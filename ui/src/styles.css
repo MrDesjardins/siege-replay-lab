@@ -23,6 +23,7 @@
   --cyan: #4cc9f0;
   --success: #5cd68a;
   --danger: #ff6b6b;
+  --danger-ink: #140a0c;
   --info: #63b3ed;
   --warning: #fbbf24;
   --radius: 14px;
@@ -58,6 +59,7 @@
     --cyan: #075f94;
     --success: #136b41;
     --danger: #a91818;
+    --danger-ink: #ffffff;
     --info: #175c96;
     --warning: #7d5100;
     --radius: 14px;
