@@ -1,0 +1,11 @@
+.team-briefing { padding: 1rem; margin-block: 1rem; border: 1px solid currentColor; border-radius: .65rem; }
+.team-briefing > summary { font-size: 1.15rem; font-weight: 700; }
+.team-briefing label { display: inline-flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.team-briefing select, .team-briefing button { font: inherit; padding: .3rem .55rem; }
+.team-briefing__controls, .team-briefing__metrics { display: flex; flex-wrap: wrap; gap: 1rem; }
+.team-briefing__metrics > div { flex: 1 1 9rem; }
+.team-briefing__metrics dd { margin: .25rem 0 0; font-size: 1.35rem; font-weight: 700; }
+.team-briefing__cue { margin-block: .75rem; padding-inline-start: .75rem; border-inline-start: .2rem solid currentColor; }
+.team-briefing__rounds, .team-briefing__operators { padding-inline-start: 1.25rem; }
+.team-briefing__operators { display: flex; flex-wrap: wrap; gap: .4rem 1.6rem; }
+.team-briefing details { margin-block: .5rem; }

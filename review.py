@@ -58,7 +58,8 @@ def round_review(round_data, name):
             if 0 <= gap <= 10:
                 event['seconds_since_team_kill'] = gap
         alive.remove(victim)
-    result = {'round': round_data['roundNumber'] + round_data.get('overtimeRoundNumber', 0) + 1,
+    # The header's roundNumber already advances through overtime.
+    result = {'round': round_data['roundNumber'] + 1,
             'site': round_data.get('site'), 'side': t.get('role') or 'Unknown',
             'operator': player['operator']['name'],
             'attack_spawn': player.get('spawn') if t.get('role') == 'Attack' else None,

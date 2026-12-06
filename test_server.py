@@ -65,6 +65,8 @@ def round_payload(number, *, site, score=(1, 0), recording_profile="pA"):
         "roundNumber": number - 1,
         "overtimeRoundNumber": 0,
         "site": site,
+        "map": {"name": "Test Map", "id": 1},
+        "gameVersion": "test-build",
         "recordingProfileID": recording_profile,
         "recordingPlayerID": None,
         "teams": teams,
@@ -290,6 +292,11 @@ class ApiTest(ServerTestBase):
         status, _, alice = self._json("GET", route + "?player=Alice")
         self.assertEqual(status, 200)
         self.assertEqual(alice["player"], "Alice")
+        self.assertEqual(alice["stats"]["schema"], "siege-match-stats/1")
+        team = alice["teamReview"]["rounds"][0]
+        self.assertEqual(team["openingSide"], "own")
+        self.assertEqual(team["opening"]["event_index"], 0)
+        self.assertIn("Alice", {member["name"] for member in team["ownRoster"]})
         self.assertEqual(len(alice["rounds"]), 1)
         review = alice["rounds"][0]
         self.assertEqual(review["round"], 1)

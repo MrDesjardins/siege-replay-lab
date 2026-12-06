@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { decodeMatch, listMatches, reviewMatch } from './api';
+import { decodeMatch, importEncounter, listMatches, reviewMatch } from './api';
 import type {
   DecodeEvent,
   DecodeResponse,
+  EncounterResponse,
   Insight,
   MatchSummary,
   PersonalEvent,
   ReviewResponse,
   ReviewRound,
+  SpatialRoundData,
 } from './types';
 import {
   normalizePlayers,
@@ -23,14 +25,19 @@ import {
   linkEvents,
   type PersonalLink,
 } from './lib/replay';
+import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { AppHeader } from './components/AppHeader';
 import { MatchPicker } from './components/MatchPicker';
 import { PlayerPicker } from './components/PlayerPicker';
 import { RoundRail, type RoundView } from './components/RoundRail';
 import { EventTimeline } from './components/EventTimeline';
+import { MatchBriefing } from './components/MatchBriefing';
+import { TeamBriefing } from './components/TeamBriefing';
 import { PovWatchlist } from './components/PovWatchlist';
 import { EventDetail, type EventDetailOverride } from './components/EventDetail';
 import { SpatialView } from './components/SpatialView';
+import { EncounterPanel } from './components/EncounterPanel';
+import { PracticeNotebook } from './components/PracticeNotebook';
 import { CoverageBadges } from './components/CoverageBadges';
 import { ErrorBanner } from './components/Feedback';
 import {
@@ -71,11 +78,20 @@ export default function App() {
   const [reviewError, setReviewError] = useState<string | null>(null);
 
   const [roundIndex, setRoundIndex] = useState(0);
+  const [timelineRevision, setTimelineRevision] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState<number | null>(null);
   const [override, setOverride] = useState<EventDetailOverride | null>(null);
 
+  const [encounter, setEncounter] = useState<EncounterResponse | null>(null);
+  const [encounterLoading, setEncounterLoading] = useState(false);
+  const [encounterError, setEncounterError] = useState<string | null>(null);
+
+  const notebook = usePracticeNotes();
+
   const decodeSeq = useRef(0);
   const reviewSeq = useRef(0);
+  const encounterSeq = useRef(0);
+  const pendingNoteSelection = useRef<{ round: number; eventIndex: number } | null>(null);
 
   const loadMatches = useCallback(async () => {
     setMatchesLoading(true);
@@ -110,6 +126,8 @@ export default function App() {
   const resetDecodedState = useCallback(() => {
     decodeSeq.current += 1;
     reviewSeq.current += 1;
+    encounterSeq.current += 1;
+    pendingNoteSelection.current = null;
     setDecode(null);
     setDecodeError(null);
     setDecoding(false);
@@ -120,11 +138,21 @@ export default function App() {
     setRoundIndex(0);
     setSelectedEvent(null);
     setOverride(null);
+    setEncounter(null);
+    setEncounterLoading(false);
+    setEncounterError(null);
   }, []);
 
   useEffect(() => {
     resetDecodedState();
   }, [selectedMatchId, resetDecodedState]);
+
+  useEffect(() => {
+    encounterSeq.current += 1;
+    setEncounter(null);
+    setEncounterError(null);
+    setEncounterLoading(false);
+  }, [roundIndex, selectedMatchId]);
 
   const loadReview = useCallback(async (matchId: string, name: string) => {
     const sequence = reviewSeq.current + 1;
@@ -151,8 +179,12 @@ export default function App() {
     if (files.length === 0) return;
     const sequence = decodeSeq.current + 1;
     decodeSeq.current = sequence;
+    encounterSeq.current += 1;
     setDecoding(true);
     setDecodeError(null);
+    setEncounter(null);
+    setEncounterLoading(false);
+    setEncounterError(null);
     try {
       const data = await decodeMatch(selectedMatch.id, files);
       if (sequence !== decodeSeq.current) return;
@@ -184,6 +216,7 @@ export default function App() {
   const handlePickPlayer = useCallback(
     (name: string) => {
       if (!selectedMatch) return;
+      pendingNoteSelection.current = null;
       setPlayer(name);
       setRoundIndex(0);
       setSelectedEvent(null);
@@ -223,6 +256,92 @@ export default function App() {
     [events, personal, insights],
   );
   const resets = useMemo(() => findClockResets(events), [events]);
+
+  const noteContext = useMemo(() => {
+    if (!decode || !selectedMatch) return null;
+    return {
+      matchId: selectedMatch.id,
+      matchName: selectedMatch.name,
+      round: currentRoundNumber,
+      player,
+    };
+  }, [decode, selectedMatch, currentRoundNumber, player]);
+
+  const selectedSourceIndex =
+    selectedEvent !== null ? (events[selectedEvent]?.event_index ?? null) : null;
+
+  const handleImportEncounter = useCallback(
+    async (manifest: unknown) => {
+      if (!selectedMatch) return;
+      const sequence = encounterSeq.current + 1;
+      encounterSeq.current = sequence;
+      setEncounterLoading(true);
+      setEncounterError(null);
+      try {
+        const data = await importEncounter(selectedMatch.id, manifest);
+        if (sequence !== encounterSeq.current) return;
+        setEncounter(data);
+        const position = events.findIndex(
+          (entry) => entry.event_index === data.sourceEventIndex,
+        );
+        if (position >= 0) {
+          setSelectedEvent(position);
+          setOverride(null);
+        }
+      } catch (error) {
+        if (sequence !== encounterSeq.current) return;
+        setEncounterError(errorMessage(error));
+        setEncounter(null);
+      } finally {
+        if (sequence === encounterSeq.current) setEncounterLoading(false);
+      }
+    },
+    [events, selectedMatch],
+  );
+
+  const clearEncounter = useCallback(() => {
+    encounterSeq.current += 1;
+    setEncounter(null);
+    setEncounterError(null);
+    setEncounterLoading(false);
+  }, []);
+
+  const encounterEventPosition = useMemo(() => {
+    if (!encounter) return -1;
+    return events.findIndex((entry) => entry.event_index === encounter.sourceEventIndex);
+  }, [encounter, events]);
+  const encounterSelected =
+    encounter !== null &&
+    selectedEvent !== null &&
+    selectedEvent === encounterEventPosition;
+  const scrubT =
+    encounterSelected && encounter.event.canonical.status === 'ok'
+      ? encounter.event.canonical.value
+      : null;
+
+  const annotatedSpatial = useMemo<SpatialRoundData | null>(() => {
+    if (!encounter) return null;
+    return {
+      version: 'spatial/1',
+      source: 'annotated import',
+      map: encounter.spatial.calibration.mapName,
+      actors: encounter.spatial.tracks.map((track) => ({
+        actor: track.actor,
+        side: track.side ?? null,
+        operator: track.operator ?? null,
+        samples: track.samples.map((sample) => ({
+          t: sample.t,
+          x: sample.x,
+          y: sample.y,
+          floor: sample.floor,
+          source: sample.source,
+          valid: sample.valid,
+        })),
+      })),
+      notes: encounter.coverage.notes,
+    };
+  }, [encounter]);
+
 
   const rounds = useMemo<RoundView[]>(() => {
     if (decode) {
@@ -270,13 +389,21 @@ export default function App() {
 
   useEffect(() => {
     setOverride(null);
+    const pending = pendingNoteSelection.current;
+    if (pending && pending.round === currentRoundNumber) {
+      pendingNoteSelection.current = null;
+    }
     if (events.length === 0) {
       setSelectedEvent(null);
       return;
     }
+    if (pending && pending.round === currentRoundNumber) {
+      setSelectedEvent(clamp(pending.eventIndex, 0, events.length - 1));
+      return;
+    }
     const involved = player ? events.findIndex((event) => isInvolved(event, player)) : -1;
     setSelectedEvent(involved >= 0 ? involved : 0);
-  }, [events, player]);
+  }, [events, player, currentRoundNumber]);
 
   useEffect(() => {
     const onKeyDown = (nativeEvent: KeyboardEvent) => {
@@ -315,6 +442,52 @@ export default function App() {
     setSelectedEvent(index);
     setOverride(null);
   };
+
+  const jumpToEvidence = (targetIndex: number, sourceIndex: number | undefined) => {
+    const targetRound = decode?.rounds[targetIndex];
+    if (!targetRound) return;
+    const position = sourceIndex === undefined ? -1 :
+      targetRound.events?.findIndex(event => event.event_index === sourceIndex) ?? -1;
+    if (sourceIndex !== undefined && position < 0) return;
+    setTimelineRevision(previous => previous + 1);
+    if (targetIndex === roundIndex) {
+      if (position >= 0) handleSelectEvent(position);
+    } else {
+      pendingNoteSelection.current = position >= 0 ? { round: targetRound.number, eventIndex: position } : null;
+      setRoundIndex(targetIndex);
+    }
+    document.getElementById('round-evidence')?.scrollIntoView({ block: 'start' });
+  };
+
+  const handleOpenNote = useCallback(
+    (note: PracticeNote) => {
+      if (!decode) return;
+      const targetRoundIndex = decode.rounds.findIndex((entry, index) => {
+        const number = typeof entry.number === 'number' ? entry.number : index + 1;
+        return number === note.round;
+      });
+      if (targetRoundIndex < 0) return;
+      const targetEvents = decode.rounds[targetRoundIndex].events ?? EMPTY_EVENTS;
+      const position = targetEvents.findIndex((entry) => entry.event_index === note.sourceIndex);
+      if (position < 0) return;
+
+      const changesPlayer =
+        note.player !== player && decode.players.includes(note.player);
+      pendingNoteSelection.current = { round: note.round, eventIndex: position };
+      setOverride(null);
+      if (changesPlayer) {
+        setPlayer(note.player);
+        if (selectedMatch) void loadReview(selectedMatch.id, note.player);
+      }
+      if (targetRoundIndex !== roundIndex) {
+        setRoundIndex(targetRoundIndex);
+      } else if (!changesPlayer) {
+        setSelectedEvent(position);
+        pendingNoteSelection.current = null;
+      }
+    },
+    [decode, loadReview, player, roundIndex, selectedMatch],
+  );
 
   const handleSelectPersonal = (link: PersonalLink) => {
     if (link.eventIndex !== null) {
@@ -584,14 +757,24 @@ export default function App() {
                 </div>
               ) : null}
 
+              {review?.player === player && review?.stats && (
+                <MatchBriefing stats={review.stats} onJump={moment => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
+              )}
+              {review?.player === player && review?.teamReview && (
+                <TeamBriefing key={`${decode?.id}:${player}`} review={review.teamReview} onJump={jumpToEvidence} />
+              )}
+              <div id="round-evidence">
               <EventTimeline
+                key={timelineRevision}
                 events={events}
+                roster={decodeRound?.players}
                 links={links}
                 resets={resets}
                 selectedIndex={selectedEvent}
                 player={player}
                 onSelect={handleSelectEvent}
               />
+              </div>
 
               <div className="workbench">
                 <div className="workbench__column">
@@ -601,8 +784,21 @@ export default function App() {
                     link={selectedEvent !== null ? links[selectedEvent] : undefined}
                     override={override}
                     player={player}
+                    encounter={encounter}
+                    encounterSelected={encounterSelected}
+                    noteContext={noteContext}
+                    notebook={notebook}
                     onPrev={handlePrevEvent}
                     onNext={handleNextEvent}
+                  />
+                  <PracticeNotebook
+                    store={notebook}
+                    matchId={selectedMatch?.id ?? null}
+                    matchName={selectedMatch?.name ?? null}
+                    player={player}
+                    currentRound={currentRoundNumber}
+                    selectedSourceIndex={selectedSourceIndex}
+                    onOpenNote={handleOpenNote}
                   />
                   <PovWatchlist
                     round={reviewRound}
@@ -616,6 +812,15 @@ export default function App() {
                   />
                 </div>
                 <div className="workbench__column">
+                  <EncounterPanel
+                    matchId={selectedMatch?.id ?? null}
+                    encounter={encounter}
+                    loading={encounterLoading}
+                    error={encounterError}
+                    selected={encounterSelected}
+                    onImport={(manifest) => void handleImportEncounter(manifest)}
+                    onClear={clearEncounter}
+                  />
                   <SpatialView
                     round={decodeRound}
                     reviewRound={reviewRound}
@@ -623,6 +828,8 @@ export default function App() {
                     player={player}
                     roundLabel={`R${roundNumber}`}
                     decodeMap={decode.map ?? null}
+                    annotated={annotatedSpatial}
+                    scrubT={scrubT}
                   />
                 </div>
               </div>

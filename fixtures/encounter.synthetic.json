@@ -1,0 +1,104 @@
+{
+  "format": "siege-encounter/1",
+  "description": "Synthetic, media-free encounter used by tests and documentation. No native decode and no POV visibility are claimed.",
+  "match": {
+    "map": "Test Map",
+    "build": "test-build"
+  },
+  "round": 1,
+  "event": {
+    "sourceIndex": 0,
+    "phase": "action"
+  },
+  "clock": {
+    "segments": [
+      {
+        "name": "action-clock",
+        "kind": "phase_clock",
+        "phase": "action",
+        "direction": "down",
+        "source": "synthetic action countdown",
+        "anchors": [
+          {
+            "source": 120,
+            "canonical": 45,
+            "provenance": "synthetic annotator at 2:00",
+            "uncertainty": 0.1,
+            "estimate": false
+          },
+          {
+            "source": 60,
+            "canonical": 105,
+            "provenance": "synthetic annotator at 1:00",
+            "uncertainty": 0.1,
+            "estimate": false
+          }
+        ]
+      },
+      {
+        "name": "pov-clip",
+        "kind": "clip",
+        "source": "synthetic-observer-clip",
+        "anchors": [
+          {
+            "source": 0,
+            "canonical": 45,
+            "provenance": "synthetic clip frame 0",
+            "uncertainty": 0.05,
+            "estimate": false
+          },
+          {
+            "source": 20,
+            "canonical": 65,
+            "provenance": "synthetic clip frame 500",
+            "uncertainty": 0.05,
+            "estimate": false
+          }
+        ]
+      }
+    ]
+  },
+  "spatial": {
+    "calibration": {
+      "units": "m",
+      "coordinateSystem": "map_xy",
+      "mapName": "Test Map",
+      "build": "test-build"
+    },
+    "window": {
+      "start": 44,
+      "end": 49,
+      "uncertainty": 0.15
+    },
+    "subject": {
+      "actor": "Alice",
+      "side": "Attack",
+      "operator": "Ash",
+      "samples": [
+        { "t": 44, "x": 0, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+        { "t": 45, "x": 2, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+        { "t": 46, "x": 4, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+        { "t": 47, "x": 6, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+        { "t": 48, "x": 8, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+        { "t": 49, "x": 10, "y": 0, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 }
+      ]
+    },
+    "teammates": [
+      {
+        "actor": "Bob",
+        "side": "Attack",
+        "operator": "Thermite",
+        "samples": [
+          { "t": 45, "x": 0, "y": 2, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+          { "t": 46, "x": 2, "y": 2, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 },
+          { "t": 47, "x": 4, "y": 2, "floor": 1, "source": "synthetic", "valid": true, "tUncertainty": 0.05 }
+        ]
+      }
+    ]
+  },
+  "video": {
+    "segment": "pov-clip",
+    "label": "Synthetic observer clip (local file only)",
+    "mimeType": "video/mp4"
+  }
+}

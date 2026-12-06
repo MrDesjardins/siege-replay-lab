@@ -25,6 +25,8 @@ Open `http://127.0.0.1:8765`, pick a match and its round files, then select a pl
 python smoke_api.py Match-2026-12-01_19-28-07-25504 --expect-rounds 6 --expect-players 10
 ```
 
+Use **Team & opponent review** to compare win conversion and follow-up picks after first contact. Filter the cohort by side, bomb site, or selected stack members. Click an opponent operator pick to isolate its rounds, inspect both rosters, and jump to the opener or next recorded opposing-team elimination.
+
 ## Review a match
 
 Use the same local `r6d.exe` built above. Open PowerShell here:
@@ -42,6 +44,8 @@ The default player is the recording player. Use `--player 'ExactUsername'` to ch
 - `probe.json` and `raw/` (`--probe`): raw byte-pattern evidence, including roster IDs, candidate vector offsets and counts. This option writes one decompressed binary per round (390 MiB total for the sample match).
 
 ## Movement research
+
+The encounter panel supports [importing calibrated annotations and explicit clock anchors](docs/ENCOUNTER_IMPORT.md) for a selected fight. You can also attach local POV footage for anchored seeking. The footage stays in your browser; imported annotations are separate from native replay positions.
 
 The project does not yet decode a player route. See [Movement findings](MOVEMENT.md) for the candidate structure, what was checked, and how to validate it. The immediate goal is a reliable series of **player → clock → position** samples that can be checked against POV before using them to judge decisions.
 

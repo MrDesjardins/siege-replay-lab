@@ -1,5 +1,11 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { Coverage, DecodeRound, ReviewRound, RoundPlayer } from '../types';
+import type {
+  Coverage,
+  DecodeRound,
+  ReviewRound,
+  RoundPlayer,
+  SpatialRoundData,
+} from '../types';
 import {
   normalizePlayers,
   operatorLabel,
@@ -16,6 +22,8 @@ export interface SpatialViewProps {
   player: string | null;
   roundLabel: string;
   decodeMap?: string | null;
+  annotated?: SpatialRoundData | null;
+  scrubT?: number | null;
 }
 
 const VIEW_W = 640;
@@ -45,11 +53,14 @@ export function SpatialView({
   player,
   roundLabel,
   decodeMap = null,
+  annotated = null,
+  scrubT = null,
 }: SpatialViewProps) {
   const scene = useMemo(
-    () => buildSpatialScene(round?.spatial, coverage),
-    [round?.spatial, coverage],
+    () => buildSpatialScene(annotated ?? round?.spatial, coverage),
+    [annotated, round?.spatial, coverage],
   );
+  const isAnnotated = annotated !== null;
   const gridId = `grid-${useId().replace(/[:]/g, '')}`;
   const [floor, setFloor] = useState<number | null>(null);
   const [showHeading, setShowHeading] = useState(false);
@@ -99,7 +110,12 @@ export function SpatialView({
             <LayersIcon className="heading-icon" /> Spatial view
           </h2>
         </div>
-        <span className="spatial-round-chip">{roundLabel}</span>
+        <div className="spatial-head__meta">
+          <span className={`spatial-source-chip${isAnnotated ? ' is-annotated' : ''}`}>
+            {isAnnotated ? 'Annotated import' : 'Decode'}
+          </span>
+          <span className="spatial-round-chip">{roundLabel}</span>
+        </div>
       </header>
 
       <div className="spatial-toolbar">
@@ -118,8 +134,11 @@ export function SpatialView({
             ))}
           </div>
         ) : (
-          <span className="spatial-toolbar__disabled">Floor —</span>
+          <span className="spatial-toolbar__disabled">Floor �?"</span>
         )}
+        {scrubT !== null ? (
+          <span className="spatial-scrub-readout">t = {scrubT.toFixed(2)} s</span>
+        ) : null}
         {scene.status === 'ready' && scene.cameraSampleCount > 0 ? (
           <label className="toggle">
             <input
@@ -147,7 +166,9 @@ export function SpatialView({
             </defs>
             <rect width={VIEW_W} height={VIEW_H} fill={`url(#${gridId})`} />
             <text className="spatial-axis-note" x={VIEW_PAD} y={VIEW_H - 10}>
-              Raw replay coordinates · orientation unverified
+              {isAnnotated
+                ? 'Calibrated annotations \u2014 not native replay or POV visibility'
+                : 'Raw replay coordinates \u2014 orientation unverified'}
             </text>
 
             {runs.map(({ track, index, runs: trackRuns }) => {
@@ -161,25 +182,48 @@ export function SpatialView({
                   onMouseEnter={() => setHovered(track.actor)}
                   onMouseLeave={() => setHovered(null)}
                 >
-                  {trackRuns.map((run, runIndex) => (
-                    <g key={`${track.actor}-${runIndex}`}>
-                      {run.length > 1 ? (
-                        <polyline
-                          className="spatial-path"
-                          points={run
-                            .map((point) => `${projection.px(point.x)},${projection.py(point.y)}`)
-                            .join(' ')}
-                        />
-                      ) : null}
-                      {run.map((point) => (
-                        <circle
-                          key={`${point.t}-${point.x}-${point.y}`}
-                          className="spatial-point"
-                          cx={projection.px(point.x)}
-                          cy={projection.py(point.y)}
-                          r="2.6"
-                        />
-                      ))}
+                  {trackRuns.map((run, runIndex) => {
+                    const scrubPoint =
+                      scrubT === null
+                        ? null
+                        : run.reduce(
+                            (best, point) =>
+                              Math.abs(point.t - scrubT) < Math.abs(best.t - scrubT)
+                                ? point
+                                : best,
+                            run[0],
+                          );
+                    const scrubActive =
+                      scrubPoint !== null &&
+                      scrubT !== null &&
+                      Math.abs(scrubPoint.t - scrubT) <= 1.2;
+                    return (
+                      <g key={`${track.actor}-${runIndex}`}>
+                        {run.length > 1 ? (
+                          <polyline
+                            className="spatial-path"
+                            points={run
+                              .map((point) => `${projection.px(point.x)},${projection.py(point.y)}`)
+                              .join(' ')}
+                          />
+                        ) : null}
+                        {run.map((point) => (
+                          <circle
+                            key={`${point.t}-${point.x}-${point.y}`}
+                            className="spatial-point"
+                            cx={projection.px(point.x)}
+                            cy={projection.py(point.y)}
+                            r="2.6"
+                          />
+                        ))}
+                        {scrubActive && scrubPoint ? (
+                          <circle
+                            className="spatial-scrub-ring"
+                            cx={projection.px(scrubPoint.x)}
+                            cy={projection.py(scrubPoint.y)}
+                            r="7"
+                          />
+                        ) : null}
                       {showHeading
                         ? run.flatMap((point) => {
                             const camera = track.camera?.find(
@@ -203,8 +247,9 @@ export function SpatialView({
                             );
                           })
                         : null}
-                    </g>
-                  ))}
+                      </g>
+                    );
+                  })}
                 </g>
               );
             })}
@@ -246,7 +291,7 @@ export function SpatialView({
             <span className="spatial-lock__icon">
               <LockIcon />
             </span>
-            <h3>No verified positions</h3>
+            <h3>{isAnnotated ? 'No valid annotated samples' : 'No verified positions'}</h3>
             <p>{scene.reason}</p>
             <p className="spatial-lock__small">
               Nothing is plotted. No route, angle, floor change or line of sight is implied.
@@ -261,14 +306,20 @@ export function SpatialView({
           label="Valid samples"
           value={`${scene.validSampleCount}/${scene.sampleCount}`}
         />
-        <SpatialStat label="Camera" value={String(scene.cameraSampleCount)} />
-        <SpatialStat label="Visibility" value={String(scene.visibilitySampleCount)} />
+        <SpatialStat
+          label="Camera"
+          value={isAnnotated ? 'Not claimed' : String(scene.cameraSampleCount)}
+        />
+        <SpatialStat
+          label="Visibility"
+          value={isAnnotated ? 'Not claimed' : String(scene.visibilitySampleCount)}
+        />
       </div>
 
       <div className="spatial-lower">
         <RoundContext
           roundLabel={roundLabel}
-          mapName={decodeMap ?? round?.map ?? round?.spatial?.map ?? null}
+          mapName={annotated?.map ?? decodeMap ?? round?.map ?? round?.spatial?.map ?? null}
           site={round?.site ?? reviewRound?.site ?? null}
           groups={groups}
           player={player}
@@ -276,16 +327,22 @@ export function SpatialView({
         <div className="spatial-contract">
           <h4>Spatial contract</h4>
           <p className="spatial-contract__version">
-            Expected <code>{SPATIAL_CONTRACT_VERSION}</code> · payload{' '}
-            <code>{round?.spatial?.version ?? 'none'}</code>
+            Expected <code>{SPATIAL_CONTRACT_VERSION}</code> {'\u00b7'} payload{' '}
+            <code>{isAnnotated ? 'annotated import' : (round?.spatial?.version ?? 'none')}</code>
           </p>
           <ul>
             <li>Versioned round-local time and an actor key</li>
             <li>Coordinates, floor, sample source and explicit validity</li>
             <li>Camera orientation kept separate from position</li>
-            <li>Visibility verified independently — never inferred from proximity</li>
+            <li>Visibility verified independently {'\u2014'} never inferred from proximity</li>
             <li>Gaps preserved; no teleport or spectator bridging</li>
           </ul>
+          {isAnnotated ? (
+            <ul className="spatial-contract__notes">
+              <li>Calibrated annotations, not native replay positions.</li>
+              <li>POV visibility and camera orientation are not claimed.</li>
+            </ul>
+          ) : null}
           {round?.spatial?.notes?.length ? (
             <ul className="spatial-contract__notes">
               {round.spatial.notes.map((note) => (

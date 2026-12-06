@@ -38,3 +38,15 @@ The current app is an event-review workbench. The missing product capability is 
 - **Native:** all available actors of a full 5v5 have independently correct identities, positions and floors. Repeated stationary points stay within a documented tolerance; known floor change is classified correctly; drone and spectator observations are never joined to operator tracks. Publish actor coverage, longest gap and timestamp error against annotated anchors. No sample-only or synthetic pass substitutes for a controlled capture and a real match.
 - **Synchronization:** phase boundaries and replay seeks line up with annotated ground truth; report measured error and coverage separately. Initial target for position/event review: at most one source tick at the 95th percentile, with finer claims barred when the source cannot support them. Scrub at desktop and mobile widths with all ten tracks visible when available; profile dropped frames and p95 responsiveness using a repeatable fixture.
 - **POV and coaching:** clearly distinguish omniscient vs POV mode. Show source-backed observations before, during and after the encounter. Map a suggestion back to a timestamp and explain why it might matter, with uncertainty and alternatives. Validate against blinded labels for supported metrics; unknown sight, audio, communication, destruction or gadget intel must remain unknown.
+
+## Local performance baseline
+
+Measured against the six-round, ten-player sample on the Windows development machine at baseline `d03b95f`, using `ReplayLibrary` directly (no HTTP, browser, media, or tracks). A fresh library instance was used for each cold decode; the OS disk cache was not cleared.
+
+- Discover seven saved matches: 64 ms (one run).
+- Decode a single round: 458 ms (one run).
+- Decode six rounds: 2.43–3.15 s (three runs).
+- Repeat the same cached decode: 76 ms median (ten calls).
+- Switch player review: 70 ms median (ten players).
+
+For encounter integration, measure first import separately from cached player switches and browser scrubbing. Playback should use already-loaded evidence; don't rerun the parser or rescan the library per scrub tick. Evaluate browser latency with representative ten-player tracks and actual footage before choosing a different renderer.

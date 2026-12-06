@@ -7,14 +7,16 @@ to it.  The JSON API follows the phase-one handoff contract in PLAN.md:
     GET  /api/matches
     POST /api/matches/{id}/decode   {"files": [...]?}
     GET  /api/matches/{id}/review?player=NAME
+    POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
 
 Decoding is cached per match and per exact, sorted file selection.  A cache
 entry is reused only while every selected file keeps the same size and
 modification time; re-requesting the same selection after a file changes
-re-decodes it.  Reviews are built from the most recent *successful* decode.
-If any file used by that decode has since changed or disappeared, the review
-endpoint returns 409 asking for a fresh decode instead of serving stale
-evidence.
+re-decodes it.  Reviews and encounter imports are built from the most recent
+*successful* decode.  If any file used by that decode has since changed or
+disappeared, those endpoints return 409 asking for a fresh decode instead of
+serving stale evidence.  Encounter manifests only carry anchors and calibrated
+annotations; the service never reads a host path named by a manifest.
 
 Only the kill feed and objective events are decoded.  Player positions and
 line of sight are not available from this decoder, so coverage reports both as
@@ -49,6 +51,13 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from review import round_review  # noqa: E402  (existing analysis engine)
+from match_stats import build_match_stats
+from team_review import build_team_review
+from encounter_import import (  # noqa: E402  (versioned encounter import)
+    MAX_ENCOUNTER_BYTES,
+    EncounterImportError,
+    load_encounter,
+)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
@@ -143,7 +152,7 @@ class _CacheEntry:
 
 def _round_number(raw: dict):
     try:
-        return int(raw.get("roundNumber") or 0) + int(raw.get("overtimeRoundNumber") or 0) + 1
+        return int(raw.get("roundNumber") or 0) + 1
     except (TypeError, ValueError):
         return None
 
@@ -176,6 +185,29 @@ def _find_recording_player(raw_rounds: Sequence[dict]):
     return None
 
 
+def _map_name(raw_rounds: Sequence[dict]) -> str | None:
+    for raw in raw_rounds:
+        value = raw.get("map")
+        if isinstance(value, dict):
+            name = value.get("name")
+        else:
+            name = value
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return None
+
+
+def _build_label(raw_rounds: Sequence[dict]) -> str | None:
+    for raw in raw_rounds:
+        for key in ("gameVersion", "codeVersion"):
+            value = raw.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, int) and not isinstance(value, bool):
+                return str(value)
+    return None
+
+
 def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dict]:
     rounds: list[dict] = []
     for raw in raw_rounds:
@@ -199,6 +231,7 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
                 {
                     "name": player.get("username"),
                     "side": side(player.get("teamIndex")),
+                    "teamIndex": player.get("teamIndex"),
                     "operator": operator.get("name") if isinstance(operator, dict) else None,
                 }
             )
@@ -257,6 +290,8 @@ def _build_decode(match: Match, files: Sequence[ReplayFile], raw_rounds: Sequenc
         "recordingPlayer": recording,
         "rounds": _build_rounds(raw_rounds, recording),
         "coverage": dict(_COVERAGE),
+        "map": _map_name(raw_rounds),
+        "build": _build_label(raw_rounds),
         "files": [item.name for item in files],
     }
 
@@ -506,10 +541,45 @@ class ReplayLibrary:
             if not rounds:
                 raise ApiError(404, f"player {canonical!r} is absent from every decoded round")
 
-            body = {"player": canonical, "rounds": rounds}
+            body = {"player": canonical, "rounds": rounds,
+                    "stats": build_match_stats(snapshot.raw_rounds, canonical),
+                    "teamReview": build_team_review(snapshot.raw_rounds, canonical)}
             if absent:
                 body["absentRounds"] = absent
             return body
+
+    # -- encounter import -------------------------------------------------
+
+    def encounter(self, match_id: str, document: object) -> dict:
+        """Analyze a versioned encounter manifest against the latest decode."""
+        with self._lock:
+            matches = self._scan()
+            match = self._find(matches, match_id)
+            snapshot = self._last.get(match.id)
+            if snapshot is None:
+                raise ApiError(409, "no successful decode for this match; decode it first")
+
+            changed = self._stale_files(match, snapshot)
+            if changed:
+                listed = ", ".join(repr(name) for name in changed)
+                raise ApiError(
+                    409,
+                    f"replay file(s) changed since the last decode ({listed}); decode again",
+                )
+
+            recording = _find_recording_player(snapshot.raw_rounds)
+            rounds = _build_rounds(snapshot.raw_rounds, recording)
+            try:
+                return load_encounter(
+                    document,
+                    match_id=match.id,
+                    match_name=match.name,
+                    rounds=rounds,
+                    decoded_map=_map_name(snapshot.raw_rounds),
+                    decoded_build=_build_label(snapshot.raw_rounds),
+                )
+            except EncounterImportError as exc:
+                raise ApiError(exc.status, exc.message)
 
 
 # ---------------------------------------------------------------------------
@@ -618,7 +688,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     # -- request parsing --------------------------------------------------
 
-    def _read_json(self) -> dict:
+    def _read_json(self, limit: int = MAX_BODY_BYTES) -> dict:
         raw_length = self.headers.get("Content-Length")
         try:
             length = int(raw_length) if raw_length is not None else 0
@@ -626,7 +696,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid Content-Length header")
         if length < 0:
             raise ApiError(400, "invalid Content-Length header")
-        if length > MAX_BODY_BYTES:
+        if length > limit:
             raise ApiError(413, "request body is too large")
         data = self.rfile.read(length) if length else b""
         if not data.strip():
@@ -718,6 +788,11 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json()
             result = self.server.library.decode(match_id, body.get("files"))
             self._send_json(200, result)
+        elif action == "encounters":
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            body = self._read_json(MAX_ENCOUNTER_BYTES)
+            self._send_json(200, self.server.library.encounter(match_id, body))
         elif action == "review":
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")

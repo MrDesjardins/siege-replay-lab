@@ -1,4 +1,4 @@
-import type { DecodeResponse, MatchesResponse, ReviewResponse } from './types';
+import type { DecodeResponse, EncounterResponse, MatchesResponse, ReviewResponse } from './types';
 
 /**
  * Same-origin by default. In `npm run dev`, Vite proxies /api to
@@ -70,4 +70,11 @@ export function reviewMatch(id: string, player: string): Promise<ReviewResponse>
   return request<ReviewResponse>(
     `/api/matches/${encodeURIComponent(id)}/review?player=${encodeURIComponent(player)}`,
   );
+}
+
+export function importEncounter(id: string, manifest: unknown): Promise<EncounterResponse> {
+  return request<EncounterResponse>(`/api/matches/${encodeURIComponent(id)}/encounters`, {
+    method: 'POST',
+    body: JSON.stringify(manifest),
+  });
 }

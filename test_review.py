@@ -18,6 +18,12 @@ def round_fixture(events):
 
 
 class ReviewTest(unittest.TestCase):
+    def test_overtime_counter_does_not_skip_round_numbers(self):
+        source = round_fixture([])
+        for index, overtime, expected in ((6, 0, 7), (7, 1, 8), (8, 2, 9)):
+            source.update(roundNumber=index, overtimeRoundNumber=overtime)
+            self.assertEqual(round_review(source, 'A')['round'], expected)
+
     def test_same_round_reframes_evidence_for_each_player(self):
         source = round_fixture([event('X', 'B', 130), event('A', 'X', 110), event('A', 'Y', 100)])
         a = round_review(source, 'A')

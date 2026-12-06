@@ -1,8 +1,11 @@
-import type { DecodeEvent, Insight, PersonalEvent } from '../types';
+import type { DecodeEvent, EncounterResponse, Insight, PersonalEvent } from '../types';
 import { aliveLabel, clockLabel, eventHeadline, kindLabel } from '../lib/format';
 import type { EventLink } from '../lib/replay';
+import type { PracticeNoteContext, PracticeNotesStore } from '../lib/practiceNotes';
+import { buildPracticeNoteTarget, practiceNoteId } from '../lib/practiceNotes';
 import { ChevronLeftIcon, ChevronRightIcon, CrosshairIcon } from './Icons';
 import { EmptyNote } from './Feedback';
+import { EventNoteEditor } from './PracticeNotebook';
 
 export interface EventDetailOverride {
   personal: PersonalEvent;
@@ -15,6 +18,10 @@ export interface EventDetailProps {
   link: EventLink | undefined;
   override: EventDetailOverride | null;
   player: string | null;
+  encounter?: EncounterResponse | null;
+  encounterSelected?: boolean;
+  noteContext?: PracticeNoteContext | null;
+  notebook?: PracticeNotesStore | null;
   onPrev: () => void;
   onNext: () => void;
 }
@@ -25,12 +32,35 @@ function sourceLabel(source: string | undefined): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
+function importedCanonical(encounter: EncounterResponse): string {
+  const canonical = encounter.event.canonical;
+  if (canonical.status !== 'ok' || canonical.value === null) {
+    return `Canonical time unavailable (${canonical.reason ?? 'unknown'})`;
+  }
+  const uncertainty =
+    canonical.uncertainty === null ? '' : ` \u00b1 ${canonical.uncertainty.toFixed(2)} s`;
+  return `Canonical t = ${canonical.value.toFixed(2)} s${uncertainty} via ${canonical.segment ?? 'anchor segment'}`;
+}
+
+function importedPlayback(encounter: EncounterResponse): string {
+  const video = encounter.video;
+  if (!video) return 'No optional clip segment declared';
+  if (video.status === 'available' && video.clipTime !== null) {
+    return `Clip ${video.segment} at ${video.clipTime.toFixed(2)} s`;
+  }
+  return `Playback unavailable for ${video.segment} (${video.reason ?? 'unknown'})`;
+}
+
 export function EventDetail({
   events,
   selectedIndex,
   link,
   override,
   player,
+  encounter = null,
+  encounterSelected = false,
+  noteContext = null,
+  notebook = null,
   onPrev,
   onNext,
 }: EventDetailProps) {
@@ -38,6 +68,16 @@ export function EventDetail({
   const personal = override?.personal ?? link?.personal;
   const insight = override?.insight ?? link?.insight;
   const clock = personal ? clockLabel(personal.clock, event?.seconds) : event ? clockLabel(event.clock, event.seconds) : '—';
+
+  const noteResult = event && noteContext ? buildPracticeNoteTarget(noteContext, event) : null;
+  const noteTarget = noteResult?.ok ? noteResult.target : null;
+  const noteUnavailable =
+    noteResult && !noteResult.ok
+      ? noteResult.reason
+      : event && !noteContext
+        ? 'This event has no active match and round context, so a note cannot be linked.'
+        : null;
+  const note = noteTarget && notebook ? notebook.noteFor(noteTarget) : null;
 
   const isDeath = personal ? personal.victim === player : false;
   const isKill = personal ? personal.killer === player : false;
@@ -118,6 +158,21 @@ export function EventDetail({
           </div>
 
           <h3 className="event-title">{title}</h3>
+
+          {encounter && encounterSelected ? (
+            <div className="event-import">
+              <div className="event-import__head">
+                <span className="evidence-chip">Imported encounter</span>
+                <span className="event-import__id">{encounter.id}</span>
+              </div>
+              <p>{importedCanonical(encounter)}</p>
+              <p>{importedPlayback(encounter)}</p>
+              <p className="event-import__note">
+                Calibrated annotations only; no native replay positions or POV visibility are
+                claimed.
+              </p>
+            </div>
+          ) : null}
 
           {override && !event ? (
             <p className="event-unlinked">
@@ -202,6 +257,17 @@ export function EventDetail({
               intel use, teammate spacing or line of sight.
             </p>
           </div>
+
+          {event && notebook ? (
+            <EventNoteEditor
+              key={noteTarget ? practiceNoteId(noteTarget) : `event-${selectedIndex ?? 'none'}`}
+              target={noteTarget}
+              unavailableReason={noteUnavailable}
+              note={note}
+              onSave={notebook.updateNote}
+              onDelete={notebook.deleteNote}
+            />
+          ) : null}
         </div>
       )}
     </section>

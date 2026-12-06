@@ -22,6 +22,7 @@ export interface ApiErrorBody {
 
 export interface RoundPlayer {
   name: string;
+  teamIndex?: number | null;
   side?: string | null;
   operator?: string | null;
 }
@@ -67,6 +68,7 @@ export interface DecodeResponse {
   rounds: DecodeRound[];
   coverage: Coverage;
   map?: string | null;
+  build?: string | null;
 }
 
 export interface PersonalEvent {
@@ -107,8 +109,61 @@ export interface ReviewRound {
 export interface ReviewResponse {
   player: string;
   rounds: ReviewRound[];
+  stats?: MatchBriefingStats;
+  teamReview?: TeamReview;
   /** Round numbers where the player is absent from the decoded roster. */
   absentRounds?: number[];
+}
+
+export interface TeamReviewRound {
+  roundIndex: number;
+  number: number;
+  site: string | null;
+  side: string;
+  enemySide: string | null;
+  won: boolean | null;
+  opening: (PersonalEvent & { personal: boolean }) | null;
+  openingSide: 'own' | 'enemy' | null;
+  followUp: { event_index: number; clock: string | null; killer: string; victim: string; side: 'own' | 'enemy' } | null;
+  ownRoster: { name: string; operator: string }[];
+  enemyRoster: { name: string; operator: string }[];
+}
+
+export interface TeamReview {
+  schema: string;
+  rounds: TeamReviewRound[];
+}
+
+export interface BriefingRate {
+  count: number;
+  denominator: number;
+  excludedUnknown: number;
+}
+
+export interface BriefingAggregate {
+  winRate: BriefingRate;
+  enemyKills: number;
+  enemyDeaths: number;
+  opening: { kills: number; deaths: number; pickConversion: BriefingRate };
+  headshots: BriefingRate;
+}
+
+export interface BriefingMoment {
+  code: string;
+  roundIndex: number;
+  eventIndex: number;
+  clock: string | null;
+  label: string;
+  fact: string;
+  reviewQuestion: string | null;
+}
+
+export interface MatchBriefingStats {
+  schema: string;
+  summary: BriefingAggregate;
+  cohort: { roundsTotal: number; roundsWithPlayer: number };
+  splits: Record<'side' | 'operator' | 'site', Record<string, BriefingAggregate>>;
+  pivotal: { selected: BriefingMoment[]; criteria: string };
 }
 
 /* ------------------------------------------------------------------------- *
@@ -125,7 +180,7 @@ export interface ReviewResponse {
  *   channels and may be absent while positions exist.
  * ------------------------------------------------------------------------- */
 
-export type SpatialSampleSource = 'replay' | 'remembered_pose' | 'manual' | 'unknown';
+export type SpatialSampleSource = 'replay' | 'remembered_pose' | 'manual' | 'synthetic' | 'unknown';
 
 export interface SpatialSample {
   /** Round-local seconds from round start. Required for ordering. */
@@ -155,7 +210,7 @@ export interface VisibilitySample {
 
 export interface SpatialActorTrack {
   actor: string;
-  side?: 'own' | 'enemy' | null;
+  side?: string | null;
   operator?: string | null;
   samples: SpatialSample[];
   camera?: CameraSample[];
@@ -176,4 +231,187 @@ export interface SpatialRoundData {
   floorBounds?: { min: number; max: number };
   actors: SpatialActorTrack[];
   notes?: string[];
+}
+
+
+/* ------------------------------------------------------------------------- *
+ * Versioned local encounter import (`siege-encounter/1`).
+ *
+ * The service validates a manifest against the latest decode and returns
+ * calibrated annotations only. Positions are never presented as native replay
+ * data and visibility is never claimed. Clock mappings keep source readings
+ * and canonical seconds separate, and an unavailable mapping stays explicit.
+ * ------------------------------------------------------------------------- */
+
+export interface EncounterCanonical {
+  status: 'ok' | 'unknown';
+  value: number | null;
+  uncertainty: number | null;
+  provenance: string[];
+  estimate: boolean;
+  segment: string | null;
+  reason: string | null;
+}
+
+export interface EncounterSourceRef {
+  sourceId: string;
+  actor: string;
+  sampleIndex: number;
+  t: number;
+  source: string;
+}
+
+export type EncounterValue = string | number | boolean | null;
+
+export interface EncounterObservation {
+  code: string;
+  label: string;
+  fact: string;
+  sources: EncounterSourceRef[];
+  qualifications: string[];
+  questions: string[];
+  values: Record<string, EncounterValue>;
+}
+
+export interface EncounterCitation {
+  kind: 'event' | 'observation';
+  code?: string;
+  label: string;
+  fact: string;
+  sources: EncounterSourceRef[];
+  qualifications: string[];
+  questions: string[];
+  values: Record<string, EncounterValue>;
+  sourceEventIndex?: number;
+  canonical?: EncounterCanonical;
+}
+
+export interface EncounterOmission {
+  metric: string;
+  reason: string;
+  detail: string;
+}
+
+export interface EncounterSample extends SpatialSample {
+  tUncertainty?: number;
+}
+
+export interface EncounterTrack {
+  actor: string;
+  side?: string | null;
+  operator?: string | null;
+  samples: EncounterSample[];
+}
+
+export interface EncounterGap {
+  reason: string;
+  beforeT: number;
+  afterT: number;
+  durationS: number;
+  before: EncounterSourceRef;
+  after: EncounterSourceRef;
+}
+
+export interface EncounterSpatial {
+  status: 'ok' | 'partial' | 'empty';
+  sourceId: string;
+  calibration: {
+    units: string;
+    coordinateSystem: string;
+    mapName: string;
+    build: string;
+  };
+  window: { start: number; end: number; uncertainty: number };
+  coverage: {
+    windowStartT: number;
+    windowEndT: number;
+    windowDurationS: number;
+    sampleCount: number;
+    validSampleCount: number;
+    firstT: number | null;
+    lastT: number | null;
+    observedDurationS: number;
+    coverageRatio: number;
+    coversStart: boolean;
+    coversEnd: boolean;
+    gaps: EncounterGap[];
+    qualifications: string[];
+  };
+  observations: EncounterObservation[];
+  omissions: EncounterOmission[];
+  questions: string[];
+  tracks: EncounterTrack[];
+}
+
+export interface EncounterClockAnchor {
+  source: number;
+  canonical: number;
+  provenance: string;
+  uncertainty: number;
+  estimate: boolean;
+}
+
+export interface EncounterClockSegment {
+  name: string;
+  kind: 'phase_clock' | 'clip';
+  source: string;
+  phase: string | null;
+  active: boolean;
+  consistent: boolean;
+  anchorCount: number;
+  firstCanonical: number | null;
+  lastCanonical: number | null;
+  rate: number | null;
+  maxResidual: number | null;
+  residualLimit: number | null;
+  anchorResiduals: number[];
+  notes: string[];
+  anchors: EncounterClockAnchor[];
+}
+
+export interface EncounterVideo {
+  segment: string;
+  label: string | null;
+  mimeType: string | null;
+  status: 'available' | 'unavailable';
+  clipTime: number | null;
+  uncertainty: number | null;
+  reason: string | null;
+}
+
+export interface EncounterEvent {
+  sourceIndex: number;
+  ordinal: number | null;
+  kind: string | null;
+  clock: string | null;
+  seconds: number | null;
+  actor: string | null;
+  target: string | null;
+  canonical: EncounterCanonical;
+}
+
+export interface EncounterResponse {
+  format: string;
+  id: string;
+  matchId: string;
+  matchName: string;
+  round: number;
+  sourceEventIndex: number;
+  description: string | null;
+  event: EncounterEvent;
+  clock: { eventPhase: string; segments: EncounterClockSegment[] };
+  spatial: EncounterSpatial;
+  video: EncounterVideo | null;
+  citations: EncounterCitation[];
+  omissions: EncounterOmission[];
+  status: 'ok' | 'partial' | 'unavailable';
+  coverage: {
+    nativePositions: boolean;
+    povVisibility: boolean;
+    annotatedPositions: boolean;
+    sourceKind: string;
+    notes: string[];
+  };
+  decodedMap: string | null;
+  decodedBuild: string | null;
 }
