@@ -53,7 +53,7 @@ export function TimelineMarkers({
   const [open, setOpen] = useState<number | null>(null);
 
   const closeList = (index: number | null) => {
-                    closeList(index);
+    setOpen(null);
     // The list unmounts with the focused option, so return focus to the
     // cluster trigger instead of leaving it on <body>.
     if (index === null) return;
