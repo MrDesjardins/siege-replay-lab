@@ -803,6 +803,8 @@ export function NativeReplay({
       poseLabel,
       alive,
       rendered: poseRendered(point, alive, effectiveFloor),
+      headingAgeS: point?.headingAgeS ?? null,
+      headingKnown: point?.heading !== null && point?.heading !== undefined,
       speed: alive ? speedAt(cleanedTracks[player.name], time) : null,
       mate,
       offFloor: Boolean(point && point.floor !== effectiveFloor),
@@ -1047,7 +1049,7 @@ export function NativeReplay({
                 className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.alive ? '' : ' is-dead'}`}
                 onClick={() => onFocus(row.player.name)}
                 aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.alive ? 'alive' : 'dead'}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${row.alive ? 'alive' : 'dead'}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
               >
                 <span className="native-player__index">{row.index}</span>
                 <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
@@ -1057,7 +1059,12 @@ export function NativeReplay({
                 <span className={`native-player__state${row.alive ? '' : ' is-dead'}`}>{row.alive ? 'Alive' : 'Dead'}</span>
                 <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
                 <span className="native-player__mate">
-                  <span className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}>{row.poseLabel}</span>
+                  <span
+                    className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}
+                    title={row.headingKnown
+                      ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'Yaw at this pose' : `Nearest yaw is ${row.headingAgeS.toFixed(1)} s old`)
+                      : 'No yaw within 1.5 s of this moment'}
+                  >{row.poseLabel}</span>
                   {' · '}
                   {row.mate ? `Near ${row.mate.name} ${row.mate.distance.toFixed(1)} m${row.mate.sameFloor ? '' : ` (${row.mate.floor})`}` : 'No living teammate'}
                 </span>

@@ -254,6 +254,7 @@ test('the visible count only includes poses that are drawn', () => {
   assert.equal(poseRendered({ floor: '1F' }, false, '1F'), false);
   assert.equal(poseRendered({ floor: '2F' }, true, '1F'), false);
   assert.equal(poseRendered({ floor: '1F' }, true, null), false);
+  assert.equal(poseRendered({ floor: null }, true, null), true);
   assert.equal(poseRendered({ floor: '1F' }, true, '1F'), true);
 });
 

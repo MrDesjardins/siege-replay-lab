@@ -168,7 +168,7 @@ export function poseRendered(
   alive: boolean,
   floor: string | null,
 ): boolean {
-  return Boolean(alive && point && floor !== null && point.floor === floor);
+  return Boolean(alive && point && point.floor === floor);
 }
 
 function inside(track: NativeSample[], t: number): NativePoint | null {
