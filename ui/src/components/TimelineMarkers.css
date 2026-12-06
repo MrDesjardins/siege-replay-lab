@@ -45,6 +45,9 @@
   top: -4px;
   border-radius: 999px;
   background: var(--danger);
+  /* The count sits on the danger surface; keep a dedicated ink per theme so it
+     meets 4.5:1 in both light and dark. */
+  color: var(--danger-ink);
   box-shadow: 0 0 0 3px var(--panel);
 }
 
