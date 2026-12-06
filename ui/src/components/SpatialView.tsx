@@ -14,6 +14,8 @@ import {
 } from '../lib/format';
 import { buildFloorRuns, buildSpatialScene, SPATIAL_CONTRACT_VERSION } from '../lib/spatial';
 import { LayersIcon, LockIcon } from './Icons';
+import { sampleTrack } from '../lib/trackPlayback';
+import { OperatorIcon } from './OperatorIcon';
 
 export interface SpatialViewProps {
   round: DecodeRound | undefined;
@@ -134,7 +136,7 @@ export function SpatialView({
             ))}
           </div>
         ) : (
-          <span className="spatial-toolbar__disabled">Floor �?"</span>
+          <span className="spatial-toolbar__disabled">Floor unavailable</span>
         )}
         {scrubT !== null ? (
           <span className="spatial-scrub-readout">t = {scrubT.toFixed(2)} s</span>
@@ -183,20 +185,7 @@ export function SpatialView({
                   onMouseLeave={() => setHovered(null)}
                 >
                   {trackRuns.map((run, runIndex) => {
-                    const scrubPoint =
-                      scrubT === null
-                        ? null
-                        : run.reduce(
-                            (best, point) =>
-                              Math.abs(point.t - scrubT) < Math.abs(best.t - scrubT)
-                                ? point
-                                : best,
-                            run[0],
-                          );
-                    const scrubActive =
-                      scrubPoint !== null &&
-                      scrubT !== null &&
-                      Math.abs(scrubPoint.t - scrubT) <= 1.2;
+                     const scrubPoint = sampleTrack(run, scrubT);
                     return (
                       <g key={`${track.actor}-${runIndex}`}>
                         {run.length > 1 ? (
@@ -216,12 +205,13 @@ export function SpatialView({
                             r="2.6"
                           />
                         ))}
-                        {scrubActive && scrubPoint ? (
+                         {scrubPoint ? (
                           <circle
                             className="spatial-scrub-ring"
                             cx={projection.px(scrubPoint.x)}
                             cy={projection.py(scrubPoint.y)}
-                            r="7"
+                             r="7"
+                             strokeDasharray={scrubPoint.interpolated ? '3 2' : undefined}
                           />
                         ) : null}
                       {showHeading
@@ -268,6 +258,7 @@ export function SpatialView({
                 onBlur={() => setHovered(null)}
               >
                 <span className="spatial-legend__swatch" style={{ background: trackColor(index) }} />
+                <OperatorIcon operator={track.operator} size={23} />
                 <span className="spatial-legend__name">{track.actor}</span>
                 <span className="spatial-legend__meta">
                   {track.operator ? `${track.operator} · ` : ''}

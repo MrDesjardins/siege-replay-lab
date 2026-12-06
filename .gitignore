@@ -2,6 +2,9 @@
 /r6d.exe
 /upstream/
 /research/scan_output.json
+/research/map3d/preview_*.svg
+/ui/public/blueprints/
+/ui/public/operators/
 __pycache__/
 *.rec
 *.mp4
@@ -9,3 +12,5 @@ __pycache__/
 *.mkv
 .env
 .env.*
+docs/screenshots/native/
+docs/screenshots/aim-*.png

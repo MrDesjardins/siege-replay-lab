@@ -1,0 +1,24 @@
+.review-modes { display: flex; gap: .4rem; flex-wrap: wrap; margin-block: .25rem; }
+.review-modes button[aria-pressed="true"] { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); }
+.replay-desk { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; }
+.replay-desk > * { min-width: 0; }
+.blueprint__site, .blueprint__credit { margin: .65rem 0; }
+.blueprint__site strong { margin-right: .5rem; }
+.blueprint__tools { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-block: .75rem; }
+.blueprint .floor-tabs { flex-wrap: wrap; align-items: center; }
+.blueprint__canvas { overflow: auto; max-height: min(62vh, 720px); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: .5rem; }
+.blueprint__canvas img { display: block; max-width: none; height: auto; }
+.blueprint__image { position: relative; }
+.blueprint__marker { position: absolute; transform: translate(-50%, -50%); background: var(--panel); color: var(--marker); border: 2px solid var(--marker); border-radius: .35rem; padding: 1px; }
+.blueprint__marker.is-interpolated { border-style: dashed; }
+.blueprint__marker.is-subject { box-shadow: 0 0 0 2px var(--text); }
+.blueprint__marker.is-highlighted { z-index: 1; box-shadow: 0 0 0 3px var(--text); }
+.blueprint__legend { display: flex; flex-wrap: wrap; gap: .3rem; list-style: none; padding: 0; margin: .55rem 0; }
+.blueprint__legend button { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line-strong); border-inline-start: 3px solid var(--marker); border-radius: .3rem; background: var(--panel-2); color: inherit; padding: .2rem .45rem; font: inherit; font-size: .8rem; overflow-wrap: anywhere; }
+.blueprint__legend button[aria-pressed="true"] { border-color: var(--marker); }
+.blueprint__register label { display: block; margin-top: .5rem; }
+.blueprint__credit { font-size: .85rem; }
+.blueprint a { color: var(--cyan); }
+.blueprint__empty { padding: 1.25rem; border: 1px dashed var(--line-strong); border-radius: .5rem; }
+.review-focus:focus-visible, .blueprint__canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 1130px) { .replay-desk { grid-template-columns: minmax(0, 1fr); } }

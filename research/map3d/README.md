@@ -1,0 +1,179 @@
+# Map3D: blueprint geometry registered to native replay coordinates
+
+`research/map3d/<slug>.json` holds stylized per-floor wall geometry (schema `map3d/1`, contract in
+`docs/AIM_API.md` §1). It is traced from Ubisoft's official 2D blueprint sheets
+(`ui/public/blueprints/<slug>-<n>.jpg`) and fitted to native replay coordinates using real player
+positions. At runtime `map3d.load_map(slug)` reads the JSON with the stdlib only; ffmpeg is a build-time
+dependency.
+
+## Rebuild
+
+```
+python research/map3d/build_map3d.py              # every map
+python research/map3d/build_map3d.py coastline    # one map
+python research/map3d/build_map3d.py bank kanal lair oregon --replays out/map3d/no-replay-scan  # cached tracks only
+python -m unittest test_map3d -v
+```
+
+Requirements: `ffmpeg`/`ffprobe` on PATH, and for matches that are not cached yet, `r6d.exe` plus the
+replay folder (`--replays`, read-only). `collect_tracks.py` caches decoded positions in
+`out/map3d/tracks/<match>.json`. The build also writes pixel-space overlays to
+`out/map3d/overlay_<slug>-<sheet>.png`: native samples drawn on the blueprint (cyan = defenders during
+preparation, red = attackers, green = defenders after preparation). Use them to check alignment by eye.
+The local `preview_<slug>.svg` shows the same in world space: the emitted walls (white = solid,
+amber = breakable), hatches, the footprint, and up to 2,500 samples per floor. These previews
+are ignored by Git because they contain individual replay samples.
+
+## Files
+
+| File | Role |
+|---|---|
+| `../../map3d.py` | Runtime: `MAPS`, `load_map`, `pixel_to_world` / `world_to_pixel`, `floor_for_z`, `slug_for_native` |
+| `build_map3d.py` | Build: floor bands, registration, metrics, JSON + previews |
+| `extract.py` | Sheet → wall boxes, diagonal segments, hatches, footprint |
+| `imaging.py` | Stdlib raster ops (ffmpeg decode, big-integer morphology, run-based components) |
+| `collect_tracks.py` | Decodes every local replay through `native_tracks.build_payload`, then caches the positions |
+
+## Method
+
+### 1. Sheet extraction (`extract.py`)
+
+Each sheet is decoded to RGB planes with ffmpeg. All mask operations run on 0/1 byte strings: thresholds use
+`bytes.translate`, boolean and morphology operations use Python big integers, and components are labelled
+from `re` runs. That keeps a sheet at about 1 s with no numpy.
+
+- **Wall ink**: pixels with all three channels at 205 or above. White regions that contain a 13×13
+  square are removed (snow, vehicles, signs), so only line-like ink stays. The legend box and a 4 px frame
+  are excluded.
+- **Breakable walls**: hazard yellow (R ≥ 150, G ≥ 120, B ≤ 75) that lies within 3 px of near-black.
+  The dashes alternate sides of the line, so the mask is closed along x and along y separately.
+- **Hatches**: yellow blobs that survive a 15×15 opening. Each one is emitted as its bounding box.
+- **Footprint**: all substantial ink is closed with r = 16 px, which seals door and window gaps. Holes
+  are then filled. Every filled blob of at least 12 % of the largest one's area is kept, which covers
+  Kanal's two buildings. `footprint` is the largest part's outline (4 px lattice, Douglas–Peucker);
+  `footprintParts` lists every part.
+- **Walls**: ink components outside the footprint (dilated by 4 px) are dropped, as are specks under
+  40 px² (door-jamb ticks, furniture glints). The rest is split into horizontal and vertical bars
+  (1-D opening, length 13 px). Each bar becomes a straight box: consecutive columns or rows with a
+  consistent cross-section are grouped. Leftover ink, mostly diagonal walls, becomes PCA segments.
+  Walls come out as boxes in sheet space, emitted as `{a, b, thickness}` centre lines after the
+  transform. The extractor checks gaps between aligned wall ends and dark stripes enclosed by bright
+  ink inside continuous wall strokes. Detected spans are emitted in `windows`. The builder cuts
+  those spans out of the rendered walls so the theater can add a sill and lintel around the opening.
+- **Rendering cleanup** on Bank, Kanal, Lair and Oregon: cap wall strokes to the nominal sheet width
+  (4, 5, 2 and 4 px respectively, about 0.34–0.42 m at the fitted scales). Merge collinear spans
+  only if they touch or overlap and discard fragments shorter than about 0.3 m. Footprints still come
+  from the original ink. The Kanal basement/roof and Oregon 3F/roof traces use tighter bounds to keep
+  repeated exterior artwork out of the geometry. The PNG overlays use the original uncropped sheets.
+
+### 2. Floor bands
+
+Native z is ground-snapped, so floors show up as sharp peaks in the histogram. Peaks holding at least 3 %
+of the samples are kept. Peaks within 2 m of a stronger one are merged into it (for example a basement
+at −5.2 m and −3.8 m). Band edges sit at the density valleys. A band's level is its strongest raw bin.
+Bands map to sheets in elevation order. Which band lands on which sheet (the offset) is searched jointly
+with the transform rather than hard-coded. Sheets with no observed band get a level extrapolated at the
+observed floor spacing (3.5 m when unknown) and `zBand: null` with a reason.
+
+Some maps use an audited sheet assignment rather than optimizing the offset:
+
+- **Bank:** blueprint numbering is B/1F/2F/Roof = 3/1/2/4. The density valley at 0.7 m incorrectly put
+  lobby mezzanine paths on 2F; the revised boundary is 2.0 m.
+- **Kanal:** the basement walking peak near −3.2 m is too sparse for the 3% peak filter. Keep it on
+  sheet 1, keep the 5.6 m landings with the 2F bridge sheet, and route high traffic (≥9.7 m) to the
+  roof. The 1F footprint has two parts. On 3F, 372 of 2,844 preparation samples around 7.4 m still
+  fall beyond the traced footprint, concentrated around pixel (1050–1060, 520–530).
+- **Lair:** the original four levels are retained; the errors were primarily in XY and stroke width.
+- **Calypso Casino:** defenders prepare at z≈35.6 in every Cigar Room / Pool round. That band maps to
+  2F. The lower band maps to 1F, and the basement has no confirmed walking peak in the available replay.
+- **Nighthaven Labs:** Assembly / Tank preparation confirms the basement band at z≈27.9, and
+  Command Center / Servers confirms the 2F band at z≈36.7.
+- **Oregon:** the 4.6 m attic split level stays on 2F, whose band ends at 5.6 m. Roof traffic at ≥9 m
+  is separate. This replay contains 143 samples in the gap, but no confirmed 3F walking peak; the
+  3F tower drawing is shown at an interpolated elevation with a null band. Those samples have no
+  sheet assignment.
+
+### 3. Registration (`build_map3d.py`)
+
+The sheets of one map are pixel-aligned, so a single similarity transform per map is fitted:
+`pixel = s·R(θ)·diag(1, f)·world + t`. It is reported inverted as `pixelToWorld`. A full affine is
+deliberately avoided, because it would absorb error as shear. The objective has four terms:
+
+- **inside**: the fraction of defender samples during preparation (t ≤ 45 s) that fall inside the
+  footprint of their band's sheet. Samples on a band with no sheet count as misses.
+- **outside**: the fraction of attacker spawn samples (the first 6 s of each attacker track) that fall
+  outside the union of footprints. This term is two-sided, so the fit cannot shrink the tracks into a
+  corner.
+- **coverage**: the mean fraction of each indoor footprint (10 px cells) reached by a sample within
+  about one cell. This stops the scale from collapsing.
+- **crossings** (refinement only, weight 2): the fraction of consecutive 5 Hz steps on one floor
+  (under 0.3 s apart and under 1.5 m) that cross an emitted solid wall. A step through a wall gives a
+  much sharper sub-metre signal than a point near one.
+
+The legacy search used on Coastline, Clubhouse and Chalet runs in two stages:
+
+1. A coarse scale and translation grid for each floor offset. The default orientation is mirrored Y
+   with 0° rotation; `--search-orientations` tries eight orientations instead. Chalet uses the
+   eight-orientation search by default: its zero-rotation rebuild had a 0.0665 wall-hit ratio,
+   while the rotation-capable search reproduced 0.0342.
+2. The best candidates per offset get a pattern search with crossings included. Under the orientation
+   audit the refinement also adjusts rotation.
+
+On Bank, Calypso Casino, Kanal, Lair, Nighthaven Labs and Oregon, the revised scorer uses defender preparation containment plus a
+weaker attacker-spawn term, and directly penalizes samples on solid wall strokes. Confirmed early
+attacker-spawn samples don't contribute to that wall penalty. The grid retains up to eight diverse
+starts around each orientation's seed, then refines those starts and the seed with rotation and a
+movement-crossing penalty. This avoids treating the choice of a bounding-box fit as evidence for a
+particular scale or translation. The reporting populations below are unchanged.
+
+### Metrics
+
+| Metric | Population |
+|---|---|
+| `insideRatio` | Defender samples during preparation on non-roof bands. A sample on an unassigned band counts as outside. |
+| `wallHitRatio` | Every sample (all players, all times) on a non-roof band that lies inside the footprint, landing on a pixel of the solid wall traces used for registration, before the window cutouts are applied. |
+| `heldOutInsideRatio` | Maps with more than one match only. For the revised scorer, derive the bands and run a fresh fit from the training matches only, then score the last match. Legacy builds report the lower of two training refits (initializing from the published orientation/offset/transform, then from a fresh grid). The published transform uses all matches. |
+
+A map is `fitted` when `insideRatio ≥ 0.90`, `wallHitRatio ≤ 0.05`, and `heldOutInsideRatio ≥ 0.85`
+when available. Otherwise it is `approximate`, with a caveat. A map with no local replay is
+`unregistered`: it is drawn standalone at 0.08 m/px with
+x to the right, y up and the origin at the sheet's top-left corner, and the UI must not overlay tracks
+on it.
+
+## Results
+
+Before values are from the registered JSON at the start of this analysis. The three previously
+fitted artifacts were retained as published. An em dash means there was only one local match.
+
+| Map | Inside before → after | Wall hits before → after | Held-out inside before → after | Now | JSON bytes |
+|---|---:|---:|---:|---|---:|
+| Bank | 0.9034 → 0.9939 | 0.1134 → 0.0336 | — | fitted | 25,766 |
+| Kanal | 0.7513 → 0.9414 | 0.0721 → 0.0302 | — | fitted | 15,466 |
+| Lair | 0.8736 → 1.0000 | 0.1820 → 0.0454 | 0.6660 → 1.0000 | fitted | 29,938 |
+| Oregon | 0.7085 → 0.9897 | 0.1641 → 0.0427 | — | fitted | 19,979 |
+| Coastline | 0.9977 → 0.9977 | 0.0251 → 0.0251 | 0.9962 → 0.9962 | fitted | 15,231 |
+| Clubhouse | 0.9669 → 0.9669 | 0.0327 → 0.0327 | 0.9735 → 0.9735 | fitted | 28,677 |
+| Chalet | 0.9382 → 0.9382 | 0.0342 → 0.0342 | — | fitted | 21,173 |
+
+Keeping the new transforms and floor bands but restoring the raw wall widths gave wall-hit ratios
+of 0.0732 (Bank), 0.0305 (Kanal), 0.0949 (Lair) and 0.0759 (Oregon). Thus Kanal's improvement is
+primarily registration; the other three also rely on rendering thinner wall strokes. This metric
+measures alignment to the emitted stylized walls, not error against the game collision mesh.
+
+## Known caveats
+
+- The walls are a stylized plan traced from the blueprint. Window detection covers recognizable
+  symbols on axis-aligned walls, and window heights are approximate. Stairs, ramps, props and
+  half-walls are not modelled.
+- Breakable and solid walls come from blueprint colours. Players walking through opened breakable walls
+  or hatches are expected and are not counted as wall hits; only solid walls count.
+- Roof sheets carry almost no wall ink, so any walls there are parapet fragments drawn at 1.2 m
+  height. Roof traffic can have a band even where no roof walls or footprint can be traced reliably.
+- Rotation is only weakly determined. On Coastline, the default 0° and the orientation audit's −1°
+  score within about 0.01; each artifact reports the orientation actually used in `method`.
+- r6-dissect does not name some maps. Coastline (`Map(436375283234)`), Kanal (`Map(441408792952)`)
+  Oregon (`Map(434715462383)`) and Calypso Casino (`Map(419965653950)`) were identified from their
+  bomb-site names.
+- Native floor bands mix indoor and outdoor samples at the same height (for example Coastline's
+  terraces at 2.0–2.8 m merge into the 1F band). That is why `insideRatio` uses only defender
+  preparation samples.

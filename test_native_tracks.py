@@ -1,0 +1,304 @@
+"""Tests for the native track payload, cache and real-match smoke check."""
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import native_tracks
+import coaching
+from research.native.extract import feedback_elapsed, plant_elapsed_from_feedback
+
+
+MATCH = Path(
+    r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games"
+    r"\Tom Clancy's Rainbow Six Siege X\MatchReplay"
+    r"\Match-2026-12-01_19-28-07-25504"
+)
+MATCH_JSON = Path(__file__).resolve().parent / "out" / MATCH.name / "match.json"
+R6D = Path(__file__).resolve().parent / "r6d.exe"
+
+
+class FeedbackClockTests(unittest.TestCase):
+    def test_objective_locates_use_the_prep_action_and_defuse_countdowns(self):
+        kind = "locateobjective"
+        self.assertEqual(feedback_elapsed(34, kind, False, None, False), 11)
+        self.assertEqual(feedback_elapsed(34, kind, False, None, True), 191)
+        self.assertEqual(feedback_elapsed(30, kind, True, 150, True), 165)
+        self.assertIsNone(feedback_elapsed(None, kind, False, None, False))
+        self.assertIsNone(feedback_elapsed(30, kind, True, None, True))
+
+    def test_plant_fallback_requires_a_completion_with_an_action_clock(self):
+        start = {"type": {"name": "DefuserPlantStart"}, "timeInSeconds": 80}
+        complete = {"type": {"name": "DefuserPlantComplete"}}
+        self.assertIsNone(plant_elapsed_from_feedback([start, complete]))
+        self.assertIsNone(plant_elapsed_from_feedback([start, dict(complete, timeInSeconds=45)]))
+        self.assertEqual(plant_elapsed_from_feedback([start, dict(complete, timeInSeconds=75)]), 150)
+
+
+def load_rounds():
+    """Decoded round metadata from the cached full parse, else r6d per file."""
+    if MATCH_JSON.is_file():
+        with open(MATCH_JSON, encoding="utf-8") as handle:
+            return json.load(handle)["rounds"]
+    if not R6D.is_file():
+        return None
+    rounds = []
+    for rec in native_tracks.find_rec_files(MATCH):
+        result = subprocess.run(
+            [str(R6D), str(rec)], capture_output=True, text=True, timeout=180,
+        )
+        if result.returncode != 0:
+            return None
+        rounds.append(json.loads(result.stdout))
+    return rounds
+
+
+def raw_round(number, score, recording_id=1):
+    return {
+        "roundNumber": number,
+        "matchID": "fake-match",
+        "gameVersion": "test",
+        "codeVersion": 1,
+        "map": {"name": "Bank", "id": 1},
+        "site": "Site",
+        "recordingPlayerID": recording_id,
+        "teams": [
+            {"name": "Attackers", "role": "Attack", "score": score[0]},
+            {"name": "Defenders", "role": "Defense", "score": score[1]},
+        ],
+        "players": [
+            {"username": "Alice", "id": 1, "profileID": "p1", "teamIndex": 0,
+             "operator": {"name": "Ash"}},
+            {"username": "Bob", "id": 2, "profileID": "p2", "teamIndex": 0,
+             "operator": {"name": "Thermite"}},
+            {"username": "Cara", "id": 3, "profileID": "p3", "teamIndex": 1,
+             "operator": {"name": "Bandit"}},
+            {"username": "Dan", "id": 4, "profileID": "p4", "teamIndex": 1,
+             "operator": {"name": "Mute"}},
+        ],
+        "matchFeedback": [],
+    }
+
+
+def fake_round(rec_path, round_json, number, caveats):
+    tracks = {
+        "Alice": [[46, 10, 10, 0, 0], [47, 12, 10, 0, 0]],
+        "Bob": [[46, 12, 12, 0, 0], [47, 14, 12, 0, 0]],
+        "Cara": [[0, 2, 2, 3, 0], [20, 3, 2, 3, 0]],
+        "Dan": [[0, 4, 2, 3, 0], [20, 5, 2, 3, 0]],
+    }
+    return {
+        "number": number,
+        "site": round_json.get("site"),
+        "winner": None,
+        "sides": {"team0": "Attack", "team1": "Defense"},
+        "players": [
+            {"name": "Alice", "team": 0, "side": "Attack", "operator": "Ash"},
+            {"name": "Bob", "team": 0, "side": "Attack", "operator": "Thermite"},
+            {"name": "Cara", "team": 1, "side": "Defense", "operator": "Bandit"},
+            {"name": "Dan", "team": 1, "side": "Defense", "operator": "Mute"},
+        ],
+        "tracks": tracks,
+        "gadgets": [],
+        "events": [],
+        "validation": {
+            "pawnsMapped": 10, "deathsWithin2s": 1.0,
+            "killsUnder45m": 1.0, "headingWithin30Pct": 0.9,
+        },
+        "durationSeconds": 225.0,
+    }
+
+
+class HelpersTest(unittest.TestCase):
+    def test_cache_key_changes_with_bytes_or_metadata(self):
+        files = [{"name": "R01.rec", "sha256": "a" * 64}]
+        first = native_tracks.cache_key(files, "meta")
+        self.assertEqual(first, native_tracks.cache_key(files, "meta"))
+        self.assertNotEqual(first, native_tracks.cache_key(files, "other-meta"))
+        changed = [{"name": "R01.rec", "sha256": "b" * 64}]
+        self.assertNotEqual(first, native_tracks.cache_key(changed, "meta"))
+
+    def test_floor_and_cell_helpers(self):
+        floors = [{"name": "1F", "zMin": 1.0, "zMax": 5.0}]
+        self.assertEqual(native_tracks.floor_for_z(2.0, floors), "1F")
+        self.assertIsNone(native_tracks.floor_for_z(6.0, floors))
+        self.assertEqual(native_tracks.cell_of(-0.1, 3.9), (-1, 1))
+        self.assertEqual(native_tracks.fmt_seconds(75.2), "1:15")
+
+    def test_validation_thresholds(self):
+        ok = {"validation": {"pawnsMapped": 10, "deathsWithin2s": 1.0,
+                             "killsUnder45m": 1.0, "headingWithin30Pct": 0.9}}
+        self.assertTrue(native_tracks.validate_round(ok)["pass"])
+        weak = {"validation": {"pawnsMapped": 10, "deathsWithin2s": 1.0,
+                               "killsUnder45m": 1.0, "headingWithin30Pct": 0.5}}
+        self.assertFalse(native_tracks.validate_round(weak)["pass"])
+        summary = native_tracks.validation_summary([ok, weak])
+        self.assertEqual(summary["status"], "partial")
+        self.assertEqual(len(summary["rounds"]), 2)
+
+    def test_no_kill_round_is_vacuously_valid(self):
+        empty = {
+            "events": [],
+            "validation": {
+                "pawnsMapped": 10, "deathsWithin2s": None,
+                "killsUnder45m": None, "headingWithin30Pct": None,
+            },
+        }
+        self.assertTrue(native_tracks.validate_round(empty)["pass"])
+        self.assertEqual(native_tracks.validation_summary([empty])["status"], "validated")
+
+
+class BuildPayloadTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name) / "Match-Fake"
+        self.root.mkdir()
+        for index in (1, 2):
+            (self.root / f"Match-Fake-R0{index}.rec").write_bytes(f"rec-{index}".encode())
+        self.rounds_json = [raw_round(0, (1, 0)), raw_round(1, (1, 1))]
+        self.cache = Path(self.temp.name) / "cache"
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def payload(self):
+        return native_tracks.build_payload(
+            self.root, self.rounds_json,
+            cache_dir=self.cache, match_id="fake", match_name="Match-Fake",
+            decode_rounds=fake_round,
+        )
+
+    def test_payload_shape_provenance_winners_and_footprint(self):
+        payload = self.payload()
+        self.assertEqual(payload["schema"], native_tracks.SCHEMA)
+        self.assertEqual(len(payload["rounds"]), 2)
+        self.assertEqual([round_record["winner"] for round_record in payload["rounds"]], [0, 1])
+        self.assertEqual(payload["match"]["recordingPlayer"], "Alice")
+        self.assertEqual(payload["match"]["finalScore"], {"us": 1, "them": 1})
+        self.assertEqual([item["name"] for item in payload["players"]],
+                         ["Alice", "Bob", "Cara", "Dan"])
+        self.assertEqual(len(payload["provenance"]["fileHashes"]), 2)
+        self.assertTrue(payload["footprint"])
+        self.assertTrue(all(cell["floor"] != "Outside" for cell in payload["footprint"]))
+        self.assertEqual(payload["validation"]["status"], "validated")
+        self.assertFalse(payload["cached"])
+
+    def test_second_call_uses_the_hash_keyed_cache(self):
+        first = self.payload()
+        second = self.payload()
+        self.assertTrue(second["cached"])
+        self.assertEqual(first["cacheKey"], second["cacheKey"])
+        cache_files = list(self.cache.glob("*.json"))
+        self.assertEqual(len(cache_files), 1)
+
+    def test_cache_key_follows_file_bytes(self):
+        first = self.payload()
+        (self.root / "Match-Fake-R01.rec").write_bytes(b"changed")
+        second = self.payload()
+        self.assertNotEqual(first["cacheKey"], second["cacheKey"])
+        self.assertFalse(second["cached"])
+
+    def test_split_payload_selects_active_round(self):
+        payload = native_tracks.split_payload(self.payload(), 2)
+        self.assertEqual(payload["activeRound"], 2)
+        self.assertEqual(payload["active"]["number"], 2)
+        self.assertEqual(len(payload["rounds"]), 2)
+
+    def test_sealed_pairs_preserve_subset_round_numbers_and_include_r10(self):
+        for i in range(3, 11):
+            (self.root / f"Match-Fake-R{i:02}.rec").write_bytes(f"rec-{i}".encode())
+        recs = native_tracks.find_rec_files(self.root)
+        self.assertEqual(len(recs), 10)
+        metadata = [dict(raw_round(i - 1, (i, 0)), site=f"Site {i}") for i in range(1, 11)]
+        pairs = list(zip(recs, metadata, strict=True))
+        for subset, numbers in [(pairs, list(range(1, 11))), ([pairs[1]], [2]), ([pairs[1], pairs[-1]], [2, 10])]:
+            def decoder(path, raw, number, caveats):
+                self.assertEqual(path.read_bytes(), f"rec-{number}".encode())
+                self.assertEqual(raw["site"], f"Site {number}")
+                return fake_round(path, raw, number, caveats)
+
+            payload = native_tracks.build_payload(self.root, [], round_pairs=subset, cache_dir=self.cache,
+                                                  decode_rounds=decoder)
+            self.assertEqual([r["number"] for r in payload["rounds"]], numbers)
+
+    def test_full_cache_replaced_atomically_and_obsolete_variant_pruned(self):
+        def full_decoder(*args, full=False):
+            self.assertTrue(full)
+            return fake_round(*args)
+
+        def build():
+            return native_tracks.build_payload(self.root, self.rounds_json, cache_dir=self.cache,
+                                               decode_rounds=full_decoder, match_id="fake", rate="full")
+
+        first = build()
+        self.payload()
+        self.rounds_json[0]["site"] = "New site"
+        with mock.patch.object(native_tracks.os, "replace", wraps=native_tracks.os.replace) as replace:
+            second = build()
+            src, dst = replace.call_args.args
+            self.assertNotEqual(src, dst)
+            self.assertEqual(src.parent, dst.parent)
+        self.assertNotEqual(first["cacheKey"], second["cacheKey"])
+        self.assertEqual(list(self.cache.glob("fake-full-*.json")), [dst])
+        self.assertEqual(len(list(self.cache.iterdir())), 2)
+        self.assertEqual(json.loads(dst.read_text(encoding="utf-8"))["cacheKey"], second["cacheKey"])
+
+
+@unittest.skipUnless(MATCH.is_dir(), "the real replay match folder is not available")
+class RealMatchSmokeTest(unittest.TestCase):
+    def test_real_match_is_validated(self):
+        rounds = load_rounds()
+        if rounds is None:
+            self.skipTest("no cached match.json and r6d.exe is not available")
+        with tempfile.TemporaryDirectory() as cache:
+            payload = native_tracks.build_payload(
+                MATCH, rounds, cache_dir=cache, match_id="smoke",
+            )
+        self.assertEqual(len(payload["rounds"]), 6)
+        self.assertEqual(payload["validation"]["status"], "validated")
+        for round_record in payload["rounds"]:
+            self.assertEqual(len(round_record["tracks"]), 10)
+            self.assertEqual(len({player["name"] for player in round_record["players"]}), 10)
+            self.assertEqual(round_record["validation"]["pawnsMapped"], 10)
+            self.assertEqual(round_record["validation"]["deathsWithin2s"], 1.0)
+            self.assertEqual(round_record["validation"]["killsUnder45m"], 1.0)
+            self.assertGreaterEqual(round_record["validation"]["headingWithin30Pct"], 0.8)
+            self.assertTrue(round_record["events"])
+        self.assertEqual(payload["match"]["recordingPlayer"], "noSleep_rb6")
+        self.assertEqual(len(payload["bounds"]["floors"]), 4)
+
+        # Coaching correctness against the same decoded match (review 2).
+        review = coaching.build_coaching(payload)
+        by_number = {item["number"]: item for item in review["rounds"]}
+        self.assertEqual(review["aggregate"]["players"]["PnutdaSqrl"]["kostRounds"], 4)
+        self.assertEqual(review["aggregate"]["players"]["seqzro"]["kostRounds"], 4)
+        self.assertFalse(by_number[1]["kost"]["PnutdaSqrl"]["kost"])
+        self.assertFalse(by_number[6]["kost"]["seqzro"]["kost"])
+        no_sleep = next(item for item in by_number[3]["roam"]["deaths"]
+                        if item["player"] == "noSleep_rb6")
+        self.assertAlmostEqual(no_sleep["distance"], 14.15, places=2)
+        self.assertFalse(no_sleep["roamDeath"])
+        self.assertEqual(by_number[3]["tempo"]["firstNearPlayer"], "WamaiAssSweat")
+        self.assertEqual(by_number[3]["tempo"]["nearObjectiveClock"], "2:33")
+        defense_r2 = next(item for item in by_number[2]["manAdvantage"] if item["team"] == 1)
+        self.assertEqual(defense_r2["manAdvantage"]["first"]["score"], "4v3")
+        self.assertEqual(defense_r2["manAdvantage"]["first"]["t"], 136.85)
+        defense_r5 = next(item for item in by_number[5]["manAdvantage"] if item["team"] == 0)
+        self.assertEqual(defense_r5["manAdvantage"]["final"]["score"], "2v1")
+        self.assertEqual(defense_r5["manAdvantage"]["final"]["clock"], "0:00")
+        r4_death = next(item for item in by_number[4]["deaths"] if item["victim"] == "noSleep_rb6")
+        # The event anchor is the pose used for distance; its age is 0 s. The
+        # older playback sample is reported separately as 2.77 s.
+        self.assertEqual(r4_death["victimPoseSource"], "event")
+        self.assertEqual(r4_death["victimPoseAgeS"], 0.0)
+        self.assertAlmostEqual(r4_death["victimTrackPoseAgeS"], 2.77, places=2)
+        self.assertAlmostEqual(r4_death["nearestPoseAgeS"], 1.51, places=2)
+        self.assertEqual(r4_death["nearestTeammate"], "PnutdaSqrl")
+        self.assertEqual(r4_death["nearestFloor"], "Roof")
+
+
+if __name__ == "__main__":
+    unittest.main()

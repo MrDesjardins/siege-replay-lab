@@ -13,6 +13,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -111,7 +112,9 @@ class ServerTestBase(unittest.TestCase):
         return directory
 
     def _serve(self, root, ui_dir):
-        library = server.ReplayLibrary(root, parser=self.parser)
+        library = server.ReplayLibrary(
+            root, parser=self.parser, cache_dir=self.temp / "cache"
+        )
         instance = server.create_server("127.0.0.1", 0, library, ui_dir)
         instance.quiet = True
         thread = threading.Thread(target=instance.serve_forever, daemon=True)
@@ -496,6 +499,112 @@ class StaticAndCorsTest(ServerTestBase):
             self.assertEqual(exc.code, 404)
             payload = json.loads(exc.read())
             self.assertIn("UI is not built", payload["error"])
+
+
+class NativeApiTest(ServerTestBase):
+    def _decode(self, name="Match-A", files=None):
+        match_id = self._matches()[name]["id"]
+        status, _, _ = self._json(
+            "POST", f"/api/matches/{match_id}/decode",
+            {"files": files} if files is not None else {},
+        )
+        self.assertEqual(status, 200)
+        return match_id
+
+    def _fake_native(self):
+        return {
+            "schema": "native/1",
+            "match": {"id": "fake", "recordingPlayer": "Alice"},
+            "players": [{"name": name} for name in ("Alice", "Bob", "Cara", "Dan")],
+            "rounds": [{"number": 1, "site": "1F Test"}, {"number": 2, "site": "2F Test"}],
+            "bounds": {"floors": []},
+            "validation": {"status": "validated"},
+            "cacheKey": "abc",
+            "cached": False,
+        }
+
+    def test_native_requires_a_decode_then_serves_the_versioned_payload(self):
+        match_id = self._matches()["Match-A"]["id"]
+        status, _, payload = self._json("GET", f"/api/matches/{match_id}/native")
+        self.assertEqual(status, 409)
+        self.assertIn("error", payload)
+
+        self._decode()
+        with mock.patch.object(
+            server.native_tracks, "build_payload", return_value=self._fake_native()
+        ):
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{match_id}/native?round=2"
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["schema"], "native/1")
+            self.assertEqual(payload["activeRound"], 2)
+            self.assertEqual(payload["active"]["number"], 2)
+            self.assertEqual(payload["validation"]["status"], "validated")
+            self.assertEqual(len(payload["rounds"]), 2)
+
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{match_id}/native?round=9"
+            )
+            self.assertEqual(status, 404)
+
+    def test_coaching_validates_player_and_selects_round(self):
+        match_id = self._decode()
+        fake = {
+            "schema": "siege-coaching/1",
+            "rounds": [{"number": 1}, {"number": 2}],
+            "recorderFocus": {"doWell": [], "fix": []},
+        }
+        with mock.patch.object(
+            server.native_tracks, "build_payload", return_value=self._fake_native()
+        ), mock.patch.object(server, "build_coaching", return_value=fake):
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{match_id}/coaching?player=Alice&round=2"
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["activeRound"], 2)
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{match_id}/coaching?player=Nobody"
+            )
+            self.assertEqual(status, 404)
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{match_id}/coaching?round=2"
+            )
+            self.assertEqual(status, 200)
+
+    def test_calibration_round_trip_and_validation(self):
+        match_id = self._decode()
+        route = (
+            f"/api/matches/{match_id}/calibration"
+            "?map=coastline&build=test-build&sheet=1"
+        )
+        status, _, payload = self._json("GET", route)
+        self.assertEqual(status, 404)
+
+        body = {"world": [[0.0, 0.0], [100.0, 0.0]], "pixels": [[0.1, 0.9], [0.9, 0.9]]}
+        status, _, saved = self._json("POST", route, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["schema"], "blueprint-calibration/1")
+        self.assertEqual(saved["world"], body["world"])
+        self.assertEqual(saved["method"], "manual two-point (scale + offset, north-up assumption)")
+
+        status, _, loaded = self._json("GET", route)
+        self.assertEqual(status, 200)
+        self.assertEqual(loaded["pixels"], body["pixels"])
+        self.assertTrue((self.temp / "cache" / "calibrations").is_dir())
+
+        status, _, payload = self._json(
+            "POST",
+            f"/api/matches/{match_id}/calibration?map=../evil&build=x&sheet=1",
+            body,
+        )
+        self.assertEqual(status, 400)
+        status, _, payload = self._json(
+            "POST",
+            f"/api/matches/{match_id}/calibration?map=coastline&build=x&sheet=1",
+            {"world": [[0.0, 0.0], [0.0, 0.0]], "pixels": body["pixels"]},
+        )
+        self.assertEqual(status, 400)
 
 
 class PathSafetyTest(unittest.TestCase):

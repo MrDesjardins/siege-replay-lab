@@ -1,0 +1,815 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Billboard, CameraControls, Html, Line } from '@react-three/drei';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { operatorSlug } from '../../components/OperatorIcon';
+import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
+import { isFight } from '../parts';
+import type { PlaybackClock } from './clock';
+import { FloorGrids, MapModel, mapBounds, type FloorState } from './MapModel';
+import {
+  EYE_HEIGHT,
+  bearing,
+  deathTime,
+  deathPose,
+  floorAt,
+  gapThreshold,
+  hasPosition,
+  sampleLivePose,
+  samplePose,
+  type Pose,
+} from './sample';
+
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+
+export type CameraPreset = 'orbit' | 'overhead' | 'pov' | 'enemy' | 'chase';
+export type FloorMode = 'auto' | 'all' | number;
+
+export interface TheaterProps {
+  detail: PlayableEngagement;
+  map: Map3D | null;
+  clock: PlaybackClock;
+  preset: CameraPreset;
+  presetNonce: number;
+  floorMode: FloorMode;
+  showOthers: boolean;
+  selected: string | null;
+  onSelect: (name: string | null) => void;
+  onPreset: (preset: CameraPreset) => void;
+  onReady?: () => void;
+}
+
+const COLORS = {
+  player: new THREE.Color('#4cc9f0'),
+  enemy: new THREE.Color('#ff7a45'),
+  teammate: new THREE.Color('#3d7f99'),
+  opponent: new THREE.Color('#99573d'),
+  bg: new THREE.Color('#070a0f'),
+};
+const GLOW = {
+  kill: new THREE.Color('#ff3b3b').multiplyScalar(2.6),
+  gap: new THREE.Color('#ffb02e').multiplyScalar(2),
+};
+
+export function usableMap(map: Map3D | null): map is Map3D {
+  return Boolean(map && map.registration.status !== 'unregistered' && map.floors.length > 0);
+}
+
+export default function Theater3D(props: TheaterProps) {
+  const { detail, map } = props;
+  const player = detail.actors.find((a) => a.role === 'player');
+  const enemy = detail.actors.find((a) => a.role === 'enemy');
+
+  const bounds = useMemo(() => {
+    const fromMap = usableMap(map) ? mapBounds(map) : null;
+    if (fromMap) return fromMap;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    detail.actors.forEach((a) => a.track.forEach((s) => { if (hasPosition(s)) { xs.push(s[1]); ys.push(s[2]); } }));
+    return xs.length ? [Math.min(...xs) - 10, Math.min(...ys) - 10, Math.max(...xs) + 10, Math.max(...ys) + 10] as const : [-10, -10, 10, 10] as const;
+  }, [map, detail]);
+
+  // Auto follows the live fighters as they cross floor bands. POV cameras follow only the viewed actor.
+  const followed = props.preset === 'enemy' ? 'enemy' : props.preset === 'pov' || props.preset === 'chase' ? 'player' : null;
+  const [autoFloors, setAutoFloors] = useState<number[]>([]);
+  useEffect(() => {
+    if (!usableMap(map)) return undefined;
+    const sources = [player, enemy].filter((a): a is EngagementActor => Boolean(a))
+      .map((a) => ({ a, death: deathTime(detail, a), gap: gapThreshold(a.track) }));
+    const update = () => {
+      const floors = new Map(sources.map(({ a, death, gap }) => [a.role, floorAt(map, a.track, props.clock.t, death, gap)]));
+      const own = followed ? floors.get(followed) ?? null : null;
+      const next = (own !== null ? [own] : [...floors.values()]).filter((i): i is number => i !== null);
+      const ids = [...new Set(next)].sort((x, y) => x - y);
+      setAutoFloors((prev) => (prev.join() === ids.join() ? prev : ids));
+    };
+    update();
+    return props.clock.subscribe(update);
+  }, [map, detail, player, enemy, props.clock, followed]);
+
+  const floorStates = useMemo<FloorState[]>(() => {
+    if (!usableMap(map)) return [];
+    const indices = autoFloors;
+    const mode = props.floorMode;
+    if (mode === 'all') return map.floors.map(() => 'active');
+    if (mode === 'auto' && indices.length === 0) return map.floors.map(() => 'ghost');
+    const hi = typeof mode === 'number' ? mode : Math.max(...indices);
+    const lo = typeof mode === 'number' ? mode : Math.min(...indices);
+    // First-person cameras sit inside the building: upper floors would float overhead, so hide them.
+    const above: FloorState = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase' ? 'hidden' : 'ghost';
+    return map.floors.map((floor, i) => (mode === 'auto' && !floor.zBand ? above : i > hi ? above : i < lo ? 'below' : 'active'));
+  }, [map, props.floorMode, props.preset, autoFloors]);
+
+  const levels = useMemo(() => {
+    const bins = new Map<number, number>();
+    detail.actors.forEach((a) => a.track.forEach((s) => {
+      if (!hasPosition(s)) return;
+      const z = Math.round(s[3] * 2) / 2;
+      bins.set(z, (bins.get(z) ?? 0) + 1);
+    }));
+    return [...bins.entries()].filter(([, n]) => n >= 3).map(([z]) => z).sort((a, b) => a - b)
+      .filter((z, i, arr) => i === 0 || z - arr[i - 1] > 1.5);
+  }, [detail]);
+
+  const cx = (bounds[0] + bounds[2]) / 2;
+  const cy = (bounds[1] + bounds[3]) / 2;
+  const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
+  const groundZ = usableMap(map) ? map.outside?.zBase ?? Math.min(...map.floors.map((f) => f.zBase)) - 0.4 : (levels[0] ?? 0) - 0.05;
+  const cutaway = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase';
+
+  return (
+    <Canvas
+      dpr={[1, 1.5]}
+      frameloop="demand"
+      gl={{ antialias: true, powerPreference: 'high-performance', stencil: false }}
+      camera={{ position: [cx - 30, cy - 40, 40], up: [0, 0, 1], fov: 45, near: 0.025, far: 800 }}
+      onCreated={({ gl }) => {
+        gl.setClearColor(COLORS.bg);
+        window.setTimeout(() => props.onReady?.(), 400);
+      }}
+      onPointerMissed={() => props.onSelect(null)}
+    >
+      <color attach="background" args={['#070a0f']} />
+      <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />
+      <fog attach="fog" args={['#121e2b', 18, Math.max(68, span * 1.15)]} />
+      <hemisphereLight args={['#b8d4ff', '#344759', 1.65]} />
+      <directionalLight position={[cx - 18, cy - 25, 36]} color="#effaff" intensity={2.4} />
+      <directionalLight position={[cx + 15, cy + 10, 19]} color="#f7caa8" intensity={0.75} />
+
+      <mesh position={[cx, cy, groundZ - 0.02]}>
+        <planeGeometry args={[span * 6, span * 6]} />
+        <meshStandardMaterial color="#101925" roughness={1} />
+      </mesh>
+      <gridHelper args={[span * 4, Math.round(span), '#293b50', '#192736']} rotation={[Math.PI / 2, 0, 0]}
+        position={[cx, cy, groundZ]} />
+
+      {usableMap(map) ? (
+        <MapModel map={map} floorStates={floorStates} cutaway={cutaway} />
+      ) : (
+        <FloorGrids levels={levels} center={[cx, cy]} size={span + 10} />
+      )}
+
+      <Scene {...props} />
+
+    </Canvas>
+  );
+}
+
+function SkyDome({ radius, center }: { radius: number; center: [number, number, number] }) {
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { top: { value: new THREE.Color('#080e19') }, horizon: { value: new THREE.Color('#24374a') } },
+        vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader:
+          `uniform vec3 top; uniform vec3 horizon; varying vec3 vDir;
+          void main() {
+            float h = smoothstep(-0.04, 0.7, normalize(vDir).z);
+            gl_FragColor = vec4(mix(horizon, top, h), 1.0);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    [],
+  );
+  useEffect(() => () => material.dispose(), [material]);
+  return (
+    <mesh position={center} material={material} renderOrder={-1}>
+      <sphereGeometry args={[radius, 32, 16]} />
+    </mesh>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Scene: actors, aim, camera                                          */
+/* ------------------------------------------------------------------ */
+
+function Scene({ detail, clock, preset, presetNonce, showOthers, selected, onSelect, onPreset }: TheaterProps) {
+  const invalidate = useThree((s) => s.invalidate);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ name: string; nonce: number } | null>(null);
+  useEffect(() => clock.subscribe(() => invalidate()), [clock, invalidate]);
+  useEffect(() => {
+    document.body.style.cursor = hovered ? 'pointer' : '';
+    return () => {
+      document.body.style.cursor = '';
+    };
+  }, [hovered]);
+
+  const player = detail.actors.find((a) => a.role === 'player');
+  const enemy = detail.actors.find((a) => a.role === 'enemy');
+
+  return (
+    <>
+      {detail.actors.map((actor) => {
+        if (actor.track.length === 0) return null;
+        const main = actor.role === 'player' || actor.role === 'enemy';
+        if (!main && !showOthers) return null;
+        const firstPerson = (preset === 'pov' && actor.role === 'player') || (preset === 'enemy' && actor.role === 'enemy');
+        return (
+          <Figure
+            key={actor.name}
+            actor={actor}
+            detail={detail}
+            clock={clock}
+            hovered={hovered === actor.name}
+            selected={selected === actor.name}
+            firstPerson={firstPerson}
+            onHover={(on) => setHovered((h) => (on ? actor.name : h === actor.name ? null : h))}
+            onSelect={() => onSelect(actor.name)}
+            onFocus={() => {
+              onSelect(actor.name);
+              setFocus((f) => ({ name: actor.name, nonce: (f?.nonce ?? 0) + 1 }));
+              if (preset !== 'orbit') onPreset('orbit');
+            }}
+          />
+        );
+      })}
+      {player && enemy ? (
+        <>
+          <AimRig detail={detail} shooter={player} target={enemy} clock={clock} primary={preset !== 'enemy'} pov={preset === 'pov'} />
+          <AimRig detail={detail} shooter={enemy} target={player} clock={clock} primary={preset === 'enemy'} pov={preset === 'enemy'} />
+          {isFight(detail.engagement) ? <PositionConnectors detail={detail} clock={clock} /> : null}
+        </>
+      ) : null}
+      <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} />
+    </>
+  );
+}
+
+/* ---------- actor figure ---------- */
+
+const geo = {
+  wedge: new THREE.ConeGeometry(0.105, 0.34, 4).rotateZ(-Math.PI / 2),
+  ring: new THREE.RingGeometry(0.43, 0.48, 32),
+  diamond: new THREE.RingGeometry(0.50, 0.56, 4),
+  hit: new THREE.CylinderGeometry(0.5, 0.5, 2, 8).rotateX(Math.PI / 2),
+  cross: new THREE.BoxGeometry(0.9, 0.12, 0.04),
+};
+
+function mergeParts(parts: THREE.BufferGeometry[]) {
+  const merged = mergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+const box = (w: number, d: number, h: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, d, h).translate(x, y, z);
+const chamfer = (r1: number, r2: number, h: number, x: number, y: number, z: number) =>
+  new THREE.CylinderGeometry(r1, r2, h, 8).rotateX(Math.PI / 2).translate(x, y, z);
+
+const armor = mergeParts([
+  chamfer(0.29, 0.22, 0.51, 0, 0, 1.17).scale(0.83, 1, 1),
+  chamfer(0.15, 0.14, 0.24, 0.02, 0, 1.62),
+  box(0.19, 0.17, 0.21, 0.01, 0.29, 1.31), box(0.19, 0.17, 0.21, 0.01, -0.29, 1.31),
+  box(0.20, 0.19, 0.16, 0.03, 0.135, 0.49), box(0.20, 0.19, 0.16, 0.03, -0.135, 0.49),
+]);
+const suit = mergeParts([
+  box(0.30, 0.41, 0.19, 0, 0, 0.88), box(0.18, 0.32, 0.40, -0.22, 0, 1.18),
+  ...[-1, 1].flatMap((i) => [
+    box(0.19, 0.19, 0.33, 0, i * 0.133, 0.68), box(0.16, 0.17, 0.34, -0.015, i * 0.136, 0.26),
+    box(0.27, 0.19, 0.13, 0.025, i * 0.136, 0.07), box(0.15, 0.14, 0.36, 0.04, i * 0.30, 1.06),
+  ]),
+]);
+const trim = mergeParts([
+  box(0.027, 0.215, 0.047, 0.152, 0, 1.634), box(0.024, 0.29, 0.043, 0.215, 0, 1.26),
+  box(0.06, 0.025, 0.1, 0.075, 0.382, 1.31), box(0.06, 0.025, 0.1, 0.075, -0.382, 1.31),
+]);
+
+const softShadow = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: 'varying vec2 tex; void main() { tex = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: 'varying vec2 tex; void main() { float s=1.-smoothstep(0.08,.5,length(tex-.5)); gl_FragColor=vec4(.012,.02,.03,s*s*.75); }',
+});
+const shadowPlane = new THREE.PlaneGeometry(1.65, 1.65);
+
+function useTexture(url: string | null) {
+  const invalidate = useThree((s) => s.invalidate);
+  const [loaded, setLoaded] = useState<{ url: string; tex: THREE.Texture } | null>(null);
+  useEffect(() => {
+    if (!url) return undefined;
+    let live = true;
+    const pending = new THREE.TextureLoader().load(url, (t) => {
+      if (!live) return;
+      t.colorSpace = THREE.SRGBColorSpace;
+      setLoaded({ url, tex: t });
+      invalidate();
+    }, undefined, () => undefined);
+    return () => {
+      live = false;
+      pending.dispose();
+    };
+  }, [url, invalidate]);
+  return loaded?.url === url ? loaded.tex : null;
+}
+
+function Figure({
+  actor,
+  detail,
+  clock,
+  hovered,
+  selected,
+  firstPerson,
+  onHover,
+  onSelect,
+  onFocus,
+}: {
+  actor: EngagementActor;
+  detail: EngagementDetail;
+  clock: PlaybackClock;
+  hovered: boolean;
+  selected: boolean;
+  firstPerson: boolean;
+  onHover: (on: boolean) => void;
+  onSelect: () => void;
+  onFocus: () => void;
+}) {
+  const role = actor.role as keyof typeof COLORS;
+  const main = role === 'player' || role === 'enemy';
+  const color = COLORS[role] ?? COLORS.opponent;
+  const root = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
+  const dead = useRef<THREE.Group>(null);
+  const heading = useRef<THREE.Mesh>(null);
+  const trail = useRef<Line2>(null);
+  const gap = useMemo(() => gapThreshold(actor.track), [actor.track]);
+  const deathT = useMemo(() => deathTime(detail, actor), [detail, actor]);
+  const slug = operatorSlug(actor.operator ?? '');
+  const badge = useTexture(slug && (main || hovered || selected) ? `/operators/${slug}.png` : null);
+  const [label, setLabel] = useState<{ yaw: number | null } | null>(null);
+  const showLabel = hovered || selected;
+  const lastTrailTime = useRef<number>();
+  const mat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: main ? color.clone().multiplyScalar(0.48) : color.clone().lerp(new THREE.Color('#354155'), 0.48),
+        roughness: 0.45,
+        metalness: 0.15,
+        flatShading: true,
+        emissive: color,
+        emissiveIntensity: main ? 0.28 : 0.05,
+        transparent: !main,
+        opacity: main ? 1 : 0.55,
+      }),
+    [color, main],
+  );
+  const darkMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: main ? '#293a4d' : '#202a36', roughness: 0.6, flatShading: true, transparent: !main, opacity: main ? 1 : 0.55 }),
+    [main],
+  );
+  const ringMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: main ? 0.9 : 0.36, depthWrite: false }),
+    [color, main],
+  );
+  useEffect(() => () => { mat.dispose(); darkMat.dispose(); ringMat.dispose(); }, [mat, darkMat, ringMat]);
+
+  useFrame(() => {
+    const t = clock.t;
+    const isDead = deathT !== null && t >= deathT;
+    const pose = isDead ? deathPose(actor.track, deathT, gap) : samplePose(actor.track, t, gap);
+    if (!root.current || !body.current || !dead.current) return;
+    if (!pose) {
+      root.current.visible = false;
+      if (trail.current) trail.current.visible = false;
+      if (showLabel) setLabel(null);
+      lastTrailTime.current = undefined;
+      return;
+    }
+    const fall = deathT === null ? 0 : THREE.MathUtils.smoothstep(t - deathT, 0, 0.26);
+    root.current.visible = isDead || !(firstPerson && pose.yaw !== null);
+    root.current.position.set(pose.x, pose.y, pose.z);
+    body.current.visible = fall < 1;
+    body.current.rotation.set(0, -fall * Math.PI / 2, THREE.MathUtils.degToRad(pose.yaw ?? 0), 'ZYX');
+    body.current.position.z = fall * 0.12;
+    dead.current.visible = isDead;
+    dead.current.scale.setScalar(0.8 + (isDead ? Math.sin(fall * Math.PI) * 0.6 : 0));
+    if (heading.current) heading.current.visible = pose.yaw !== null && !isDead;
+    const yaw = isDead ? null : pose.yaw;
+    if (showLabel) setLabel((l) => (l?.yaw === yaw || (l?.yaw != null && yaw != null && Math.abs(l.yaw - yaw) < 2) ? l : { yaw }));
+    // Trail: last 3 s of samples, fading into the background.
+    if (trail.current && lastTrailTime.current !== t) {
+      lastTrailTime.current = t;
+      const pts: number[] = [];
+      const cols: number[] = [];
+      const c = new THREE.Color();
+      const until = isDead ? deathT : t;
+      for (const s of actor.track) {
+        if (s[0] < t - 3) continue;
+        if (s[0] > until) break;
+        if (!hasPosition(s)) { pts.length = 0; cols.length = 0; continue; }
+        const age = (t - s[0]) / 3;
+        pts.push(s[1], s[2], s[3] + 0.06);
+        c.copy(color).lerp(COLORS.bg, Math.min(1, age * (main ? 1 : 1.2)));
+        cols.push(c.r, c.g, c.b);
+      }
+      if (!isDead) {
+        pts.push(pose.x, pose.y, pose.z + 0.06);
+        cols.push(color.r, color.g, color.b);
+      }
+      if (pts.length >= 6) {
+        trail.current.visible = true;
+        trail.current.geometry.setPositions(pts);
+        trail.current.geometry.setColors(cols);
+      } else {
+        trail.current.visible = false;
+      }
+    }
+  });
+
+  const handlers = {
+    onPointerOver: (e: ThreeEvent<PointerEvent>) => {
+      e.stopPropagation();
+      onHover(true);
+    },
+    onPointerOut: () => onHover(false),
+    onClick: (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      onSelect();
+    },
+    onDoubleClick: (e: ThreeEvent<MouseEvent>) => {
+      e.stopPropagation();
+      onFocus();
+    },
+  };
+
+  return (
+    <>
+      <Line ref={trail} points={[[0, 0, 0], [0, 0, 0.01]]} vertexColors={[[0, 0, 0], [0, 0, 0]]} lineWidth={main ? 3 : 1.6}
+        transparent opacity={main ? 0.8 : 0.36} toneMapped={false} depthWrite={false} />
+      <group ref={root}>
+        <mesh geometry={shadowPlane} material={softShadow} position={[0, 0, 0.027]} />
+        <mesh geometry={role === 'enemy' || role === 'opponent' ? geo.diamond : geo.ring} material={ringMat} position={[0, 0, 0.033]} />
+          {selected || hovered ? (
+            <mesh geometry={geo.ring} position={[0, 0, 0.035]} scale={1.5}>
+              <meshBasicMaterial color="#ffffff" toneMapped={false} transparent opacity={0.65} />
+            </mesh>
+          ) : null}
+        <group ref={body} {...handlers}>
+          <mesh geometry={suit} material={darkMat} />
+          <mesh geometry={armor} material={mat} />
+          <mesh geometry={trim} material={ringMat} />
+          <mesh ref={heading} geometry={geo.wedge} material={ringMat} position={[0.49, 0, 0.07]} />
+          {/* Generous invisible hit target for hover / double-click */}
+          <mesh geometry={geo.hit} position={[0, 0, 1]} visible={false} />
+        </group>
+        <group ref={dead} visible={false}>
+          <mesh geometry={geo.cross} rotation={[0, 0, Math.PI / 4]} position={[0, 0, 0.05]}>
+            <meshBasicMaterial color={GLOW.kill} toneMapped={false} />
+          </mesh>
+          <mesh geometry={geo.cross} rotation={[0, 0, -Math.PI / 4]} position={[0, 0, 0.05]}>
+            <meshBasicMaterial color={GLOW.kill} toneMapped={false} />
+          </mesh>
+        </group>
+        {badge && (main || showLabel) ? (
+          <Billboard position={[0, 0, 2.18]}>
+            <mesh renderOrder={10}>
+              <circleGeometry args={[0.32, 24]} />
+              <meshBasicMaterial color="#101c2b" toneMapped={false} transparent opacity={0.96} depthTest={false} depthWrite={false} />
+            </mesh>
+            <mesh renderOrder={11} position={[0, 0, 0.005]}>
+              <ringGeometry args={[0.305, 0.334, 24]} />
+              <meshBasicMaterial color={color} toneMapped={false} depthTest={false} depthWrite={false} transparent />
+            </mesh>
+            <mesh renderOrder={12} position={[0, 0, 0.01]}>
+              <planeGeometry args={[0.5, 0.5]} />
+              <meshBasicMaterial map={badge} transparent depthTest={false} depthWrite={false} toneMapped={false} />
+            </mesh>
+          </Billboard>
+        ) : null}
+        {showLabel && label && (!firstPerson || label.yaw === null) ? (
+          <Html position={[0, 0, 2.75]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+            <div className={`aim-3d-label aim-3d-label--${role}`}>
+              <strong>{actor.name}</strong>
+              <span>
+                {actor.operator ?? 'Unknown op'} · {role === 'player' ? 'you' : role}
+                {label?.yaw !== null && label?.yaw !== undefined ? ` · heading ${Math.round(((label.yaw % 360) + 360) % 360)}°` : ''}
+              </span>
+            </div>
+          </Html>
+        ) : null}
+      </group>
+    </>
+  );
+}
+
+/* ---------- aim visualisation ---------- */
+
+const FOV_HALF = (42 * Math.PI) / 180;
+const CONE_LEN = 9;
+const coneGeometry = (() => {
+  const g = new THREE.BufferGeometry();
+  const pos: number[] = [];
+  const col: number[] = [];
+  const steps = 24;
+  for (let i = 0; i < steps; i += 1) {
+    const a0 = -FOV_HALF + (2 * FOV_HALF * i) / steps;
+    const a1 = -FOV_HALF + (2 * FOV_HALF * (i + 1)) / steps;
+    pos.push(0, 0, 0, Math.cos(a0) * CONE_LEN, Math.sin(a0) * CONE_LEN, 0, Math.cos(a1) * CONE_LEN, Math.sin(a1) * CONE_LEN, 0);
+    col.push(1, 1, 1, 0.22, 1, 1, 1, 0, 1, 1, 1, 0);
+  }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  return g;
+})();
+
+const headBox = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.28, 0.28, 0.27));
+const chestBox = new THREE.EdgesGeometry(new THREE.BoxGeometry(0.34, 0.55, 0.47));
+const reticle = mergeParts([
+  new THREE.RingGeometry(0.10, 0.124, 24),
+  ...[0, 1, 2, 3].map((i) => new THREE.PlaneGeometry(0.085, 0.022).translate(0.151, 0, 0).rotateZ(i * Math.PI / 2)),
+]);
+
+function AimRig({ detail, shooter, target, clock, primary, pov }: { detail: EngagementDetail; shooter: EngagementActor; target: EngagementActor; clock: PlaybackClock; primary: boolean; pov: boolean }) {
+  const gap = useMemo(() => gapThreshold(shooter.track), [shooter.track]);
+  const tgap = useMemo(() => gapThreshold(target.track), [target.track]);
+  const shooterDeath = useMemo(() => deathTime(detail, shooter), [detail, shooter]);
+  const targetDeath = useMemo(() => deathTime(detail, target), [detail, target]);
+  const group = useRef<THREE.Group>(null);
+  const cone = useRef<THREE.Mesh>(null);
+  const beam = useRef<Line2>(null);
+  const beamGap = useRef<Line2>(null);
+  const toEnemy = useRef<Line2>(null);
+  const marker = useRef<THREE.Group>(null);
+  const boxes = useRef<THREE.Group>(null);
+  const work = useMemo(() => ({ eye: new THREE.Vector3(), dir: new THREE.Vector3(), end: new THREE.Vector3(), start: new THREE.Vector3() }), []);
+  const color = shooter.role === 'player' ? COLORS.player : COLORS.enemy;
+
+  useFrame(() => {
+    const t = clock.t;
+    const me = sampleLivePose(shooter.track, t, shooterDeath, gap);
+    const them = sampleLivePose(target.track, t, targetDeath, tgap);
+    const visible = Boolean(me && me.yaw !== null);
+    if (group.current) group.current.visible = visible;
+    if (!visible || !me || me.yaw === null) return;
+    const yaw = (me.yaw * Math.PI) / 180;
+    const eye = work.eye.set(me.x, me.y, me.z + EYE_HEIGHT);
+    const pitch = THREE.MathUtils.degToRad(me.yawGap ? 0 : me.pitch ?? 0);
+    const dir = work.dir.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch));
+    const dist = them ? Math.hypot(them.x - me.x, them.y - me.y) : 14;
+    const len = me.pitch != null && !me.yawGap ? (them ? Math.hypot(dist, them.z - me.z) : dist) : Math.min(dist, 3);
+    const end = work.end.copy(eye).addScaledVector(dir, len);
+    const start = work.start.copy(eye).addScaledVector(dir, pov ? 1.25 : 0.16);
+    cone.current?.position.copy(eye);
+    if (cone.current) {
+      cone.current.rotation.set(0, -pitch, yaw, 'ZYX');
+      cone.current.visible = !pov;
+    }
+    const solid = !me.yawGap;
+    if (beam.current) {
+      beam.current.visible = solid && len > 1.3;
+      if (beam.current.visible) beam.current.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
+    }
+    if (beamGap.current) {
+      beamGap.current.visible = !solid && len > 1.3;
+      if (beamGap.current.visible) {
+        beamGap.current.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
+        beamGap.current.computeLineDistances();
+      }
+    }
+    if (them) {
+      if (toEnemy.current) {
+        toEnemy.current.visible = primary && !pov;
+        if (toEnemy.current.visible) {
+          toEnemy.current.geometry.setPositions([eye.x, eye.y, eye.z, them.x, them.y, them.z + EYE_HEIGHT]);
+          toEnemy.current.computeLineDistances();
+        }
+      }
+      // The marker shows projected aim at this range; only draw it when both axes are available.
+      if (marker.current) {
+        marker.current.position.copy(end);
+        marker.current.scale.setScalar(Math.max(0.75, dist / 8));
+        marker.current.visible = !me.yawGap && me.pitch !== null && (primary || pov);
+      }
+      if (boxes.current) {
+        boxes.current.visible = primary || pov;
+        boxes.current.position.set(them.x, them.y, them.z);
+        boxes.current.rotation.z = (bearing(them, me) * Math.PI) / 180;
+      }
+    } else {
+      if (marker.current) marker.current.visible = false;
+      if (boxes.current) boxes.current.visible = false;
+      if (toEnemy.current) toEnemy.current.visible = false;
+    }
+  });
+
+  return (
+    <group ref={group}>
+      <mesh ref={cone} geometry={coneGeometry} renderOrder={3}>
+        <meshBasicMaterial vertexColors color={color} transparent opacity={primary ? 0.9 : 0.43}
+          depthWrite={false} side={THREE.DoubleSide} blending={THREE.AdditiveBlending} toneMapped={false} />
+      </mesh>
+      <Line ref={beam} points={[[0, 0, 0], [1, 0, 0]]} color={color} lineWidth={primary ? 2 : 1.2} toneMapped={false}
+        transparent opacity={primary ? 0.9 : 0.48} depthWrite={false} />
+      <Line ref={beamGap} points={[[0, 0, 0], [1, 0, 0]]} color={GLOW.gap} lineWidth={primary ? 2.2 : 1.2} dashed dashSize={0.5}
+        gapSize={0.35} toneMapped={false} transparent opacity={0.9} depthWrite={false} />
+      <Line ref={toEnemy} points={[[0, 0, 0], [1, 0, 0]]} color="#c8d4e2" lineWidth={1} dashed dashSize={0.25} gapSize={0.25}
+        transparent opacity={0.38} depthWrite={false} />
+      <group ref={marker}>
+        <Billboard>
+          <mesh geometry={reticle} renderOrder={13}>
+            <meshBasicMaterial color={color} toneMapped={false} depthTest={false} depthWrite={false} transparent />
+          </mesh>
+        </Billboard>
+      </group>
+      <group ref={boxes}>
+        {/* head (0.25 m) and chest boxes, assuming a standing target */}
+        <lineSegments geometry={headBox} position={[0, 0, EYE_HEIGHT + 0.03]} renderOrder={4}>
+          <lineBasicMaterial color={color} toneMapped={false} transparent opacity={0.9} depthWrite={false} />
+        </lineSegments>
+        <lineSegments geometry={chestBox} position={[0, 0, 1.18]} renderOrder={4}>
+          <lineBasicMaterial color={color} transparent opacity={0.6} depthWrite={false} />
+        </lineSegments>
+      </group>
+    </group>
+  );
+}
+
+function PositionConnectors({ detail, clock }: { detail: EngagementDetail; clock: PlaybackClock }) {
+  const duel = new Set(detail.actors.filter((a) => a.role === 'player' || a.role === 'enemy').map((a) => a.name));
+  const kills = detail.events.filter((e) => e.type === 'kill' && e.killer && e.victim && e.killer !== e.victim && duel.has(e.killer) && duel.has(e.victim));
+  return (
+    <>
+      {kills.map((k) => (
+        <PositionConnector key={`${k.t}${k.victim}`} detail={detail} clock={clock} t={k.t} killer={k.killer!} victim={k.victim!} />
+      ))}
+    </>
+  );
+}
+
+function PositionConnector({ detail, clock, t, killer, victim }: { detail: EngagementDetail; clock: PlaybackClock; t: number; killer: string; victim: string }) {
+  const a = detail.actors.find((x) => x.name === killer);
+  const v = detail.actors.find((x) => x.name === victim);
+  const line = useRef<Line2>(null);
+  const vt = v ? deathTime(detail, v) ?? t : t;
+  const killerDeath = a ? deathTime(detail, a) : null;
+  useFrame(() => {
+    if (!line.current || !a || !v) return;
+    const show = clock.t >= vt && clock.t <= vt + 1.6;
+    line.current.visible = show;
+    if (!show) return;
+    const pa = sampleLivePose(a.track, vt - 0.001, killerDeath);
+    const pv = samplePose(v.track, vt - 0.001);
+    if (!pa || !pv) {
+      line.current.visible = false;
+      return;
+    }
+    line.current.geometry.setPositions([pa.x, pa.y, pa.z + EYE_HEIGHT, pv.x, pv.y, pv.z + EYE_HEIGHT]);
+    (line.current.material as unknown as { opacity: number }).opacity = 1 - (clock.t - vt) / 1.6;
+  });
+  if (!a || !v) return null;
+  return <Line ref={line} points={[[0, 0, 0], [1, 0, 0]]} color={GLOW.kill} lineWidth={3} toneMapped={false} transparent />;
+}
+
+/* ---------- camera ---------- */
+
+function CameraRig({
+  detail,
+  clock,
+  preset,
+  nonce,
+  focus,
+}: {
+  detail: PlayableEngagement;
+  clock: PlaybackClock;
+  preset: CameraPreset;
+  nonce: number;
+  focus: { name: string; nonce: number } | null;
+}) {
+  const controls = useRef<CameraControls>(null);
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const player = detail.actors.find((a) => a.role === 'player');
+  const enemy = detail.actors.find((a) => a.role === 'enemy');
+  const anchorT = detail.window.contactT ?? detail.window.killT ?? detail.engagement.t;
+  const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+
+  const poseOf = (a: EngagementActor | undefined, t: number) => {
+    if (!a) return null;
+    return sampleLivePose(a.track, t, deathTime(detail, a), gapThreshold(a.track));
+  };
+
+  useEffect(() => {
+    controls.current?.updateCameraUp();
+  }, []);
+
+  // One-shot framing for orbit / overhead, and on preset change.
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return;
+    // Frame the whole fight: both fighters from contact to kill.
+    const w0 = detail.window.contactT ?? detail.window.t0;
+    const w1 = detail.window.killT ?? detail.window.t1;
+    const pts: Pose[] = [];
+    for (let t = w0; t <= w1 + 1e-3; t += Math.max(0.1, (w1 - w0) / 20)) {
+      const a = poseOf(player, t);
+      const b = poseOf(enemy, t);
+      if (a) pts.push(a);
+      if (b) pts.push(b);
+    }
+    const p = poseOf(player, clock.t) ?? poseOf(player, anchorT) ?? pts[0] ?? poseOf(enemy, clock.t) ?? poseOf(enemy, anchorT);
+    const q = poseOf(enemy, clock.t) ?? poseOf(enemy, anchorT) ?? p;
+    if (!p || !q) return;
+    if (pts.length === 0) pts.push(p, q);
+    const xs = pts.map((v) => v.x);
+    const ys = pts.map((v) => v.y);
+    const zs = pts.map((v) => v.z);
+    const mid = new THREE.Vector3(
+      (Math.min(...xs) + Math.max(...xs)) / 2,
+      (Math.min(...ys) + Math.max(...ys)) / 2,
+      (Math.min(...zs) + Math.max(...zs)) / 2 + 1,
+    );
+    const extent = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const dist = Math.max(extent, Math.hypot(p.x - q.x, p.y - q.y));
+    const animate = nonce > 0 && !reducedMotion.matches;
+    c.smoothTime = 0.24;
+    if (preset === 'orbit') {
+      const away = new THREE.Vector2(p.x - q.x, p.y - q.y);
+      if (away.lengthSq() < 0.01) away.set(-1, -1);
+      away.normalize().rotateAround(new THREE.Vector2(), 1.24);
+      const r = Math.max(7.6, dist * (camera.aspect < 1.1 ? 1.45 : 0.73));
+      void c.setLookAt(mid.x + away.x * r, mid.y + away.y * r, mid.z + r * 1.2, mid.x, mid.y, mid.z, animate);
+    } else if (preset === 'overhead') {
+      const h = Math.max(15, dist * (camera.aspect < 1.1 ? 2.05 : 1.45));
+      void c.setLookAt(mid.x, mid.y - h * 0.055, mid.z + h, mid.x, mid.y, mid.z, animate);
+    }
+  }, [preset, nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Double-click focus on one actor.
+  useEffect(() => {
+    const c = controls.current;
+    if (!c || !focus) return;
+    const a = detail.actors.find((x) => x.name === focus.name);
+    const p = poseOf(a, clock.t);
+    if (!p) return;
+    const pos = new THREE.Vector3();
+    c.getPosition(pos);
+    const tgt = new THREE.Vector3();
+    c.getTarget(tgt);
+    const offset = pos.sub(tgt).setLength(9);
+    void c.setLookAt(p.x + offset.x, p.y + offset.y, p.z + 1 + Math.max(3, offset.z), p.x, p.y, p.z + 1,
+      !reducedMotion.matches);
+  }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Only issue a new follow target when the replay moves. CameraControls handles
+  // the demand-loop invalidation until its existing transition settles.
+  const lastFollow = useRef('');
+  useFrame(({ invalidate }, delta) => {
+    const fov = preset === 'pov' || preset === 'enemy' ? 66 : preset === 'chase' ? 53 : 45;
+    const reduced = reducedMotion.matches;
+    if (camera.fov !== fov) {
+      camera.fov = reduced || Math.abs(camera.fov - fov) < 0.08 ? fov : THREE.MathUtils.damp(camera.fov, fov, 12, Math.min(delta, 0.045));
+      camera.updateProjectionMatrix();
+      if (camera.fov !== fov) invalidate();
+    }
+    const c = controls.current;
+    if (!c) return;
+    const follow = preset === 'pov' || preset === 'enemy' || preset === 'chase';
+    if (!follow) { lastFollow.current = ''; return; }
+    const key = `${preset}:${nonce}:${clock.t}`;
+    if (lastFollow.current === key) return;
+    const moving = lastFollow.current.startsWith(`${preset}:${nonce}:`);
+    lastFollow.current = key;
+    c.smoothTime = moving ? 0.075 : 0.24;
+    const who = preset === 'enemy' ? enemy : player;
+    const p = poseOf(who, clock.t);
+    if (!p) { c.stop(); return; }
+    if (p.yaw === null) {
+      // An unrecorded heading is not a POV. Keep the position visible from above.
+      void c.setLookAt(p.x - 4, p.y - 6, p.z + 7, p.x, p.y, p.z + 0.8, !reduced);
+      return;
+    }
+    const yaw = (p.yaw * Math.PI) / 180;
+    const fx = Math.cos(yaw);
+    const fy = Math.sin(yaw);
+    if (preset === 'chase') {
+      void c.setLookAt(p.x - fx * 3.1 + fy * 1.05, p.y - fy * 3.1 - fx * 1.05, p.z + 2.6,
+        p.x + fx * 5.5, p.y + fy * 5.5, p.z + EYE_HEIGHT, !reduced);
+    } else {
+      const ez = p.z + EYE_HEIGHT;
+      const pitch = THREE.MathUtils.degToRad(p.yawGap ? 0 : p.pitch ?? 0);
+      const dx = fx * Math.cos(pitch), dy = fy * Math.cos(pitch), dz = Math.sin(pitch);
+      void c.setLookAt(p.x + dx * 0.07, p.y + dy * 0.07, ez + dz * 0.07,
+        p.x + dx * 10, p.y + dy * 10, ez + dz * 10, !reduced);
+    }
+  }, -2);
+
+  // Drei skips its own update when manual controls are disabled for a follow camera.
+  useFrame((_, delta) => {
+    const c = controls.current;
+    if (c && !c.enabled) c.update(delta);
+  }, -1);
+
+  return (
+    <CameraControls
+      ref={controls}
+      makeDefault
+      enabled={preset === 'orbit' || preset === 'overhead'}
+      minDistance={0.01}
+      maxDistance={400}
+      maxPolarAngle={Math.PI * 0.5}
+      dollyToCursor
+    />
+  );
+}

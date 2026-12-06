@@ -1,0 +1,261 @@
+# Native tracks and deterministic coaching
+
+The native channel decodes the saved replay into ten player tracks, kill/plant
+events and floor bands. Coaching is then a pure Python pass over that evidence:
+every finding names the round, round-local time, HUD clock, involved players and
+the numeric evidence behind it. Nothing here reads a screenshot, a stream or the
+live game process.
+
+## Where the concepts come from
+
+- SiegeGG's player-rating model and its explanation of KOST, opening picks,
+  trade differential, survival, clutches and multikills:
+  [rating rebalance](https://siege.gg/blog/946-player-rating-rebalance),
+  [support value](https://siege.gg/news/support-value-in-siege-explained-with-the-new-rating-model).
+- Broadcast/analyst commentary on man advantage, trading, vertical and map
+  control in the 2:00–1:00 mid-round window, anchor vs roamer roles, defaults vs
+  executes and droning before committing:
+  [Red Bull pro tactics](https://www.redbull.com/gb-en/rainbow-six-siege-pro-tactics),
+  [SiegeGG attack guide](https://siege.gg/news/how-to-attack-in-rainbow-six-siege),
+  [competitive strategy](https://simplykalaa.com/rainbow-six-siege-competitive-strategy-how-pro-teams-actually-win-rounds/).
+
+Those sources describe *what good teams do*. The implementation below is a
+literal reading of the decoded tracks, not a model of intent. Where the replay
+cannot observe something (line of sight, utility, comms), the metric is omitted
+or qualified rather than inferred.
+
+## Source contract
+
+`native_tracks.build_payload` emits `native/1`:
+
+- `players[]`: name, team index, side, operator.
+- `tracks{name: [[t, x, y, z, heading|null], ...]}`: metres, seconds since
+  preparation started, 5 Hz. `heading` exists only where the verified yaw
+  quaternion exists.
+- `events[]`: `t`, HUD `clock`, `phase`, `type` (`kill`/`plant`/`other`),
+  killer/victim, positions at the event and, for kills, the killer heading error.
+- `validation`: `pawnsMapped`, `deathsWithin2s`, `killsUnder45m`,
+  `headingWithin30Pct`.
+- Match level: `bounds` (x/y extent and clustered floor bands), `footprint`
+  (2 m defender-preparation cells across all rounds), `validation.status`
+  (`validated` only when every round meets every threshold) and provenance
+  (file hashes + round-metadata hash). Results are cached under
+  `out/native/` keyed by those hashes.
+
+The acceptance gate from [NATIVE_FORMAT_SPEC.md](../research/NATIVE_FORMAT_SPEC.md)
+is met for `Match-2026-12-01_19-28-07-25504`: all six rounds report 10/10 pawns
+mapped, every victim stops within 2 s of the kill tick, every kill is under 45 m,
+and killer heading is within 30° for 83–100 % of valid kills. `python -m pytest
+-q` includes a real-match smoke test that skips when the folder is absent.
+
+## Metric definitions (exact)
+
+All times are round-local seconds, with preparation starting at `t = 0`. The
+HUD clock is `225 − t` in the action phase (`225 = 45 prep + 180 action`).
+
+### KOST and the kill feed
+
+For each player and round:
+
+- **K** — at least one `kill` event where the player is the killer and the
+  teams differ.
+- **O** — the player is the reported actor on a plant/defuse event. Plant
+  attribution is unreliable on this build, so objective credit is surfaced as
+  found, never corrected silently.
+- **S** — the player is never the victim of a kill event.
+- **T** — at least one of the player's deaths was traded (below).
+- **KOST** — any of K/O/S/T. Match aggregate `kostRate = KOST rounds / rounds`.
+
+**Confirmed KOST** is the stricter UI badge: K/S/T count only when the decoded
+feed or track proves them. On this build objective attribution is never
+verified, so O is surfaced as a reported fact but never adds confirmed KOST by
+itself. The payload covers both counts (`kostRounds`,
+`kostRoundsWithUnverifiedObjective`) so the UI can say how many rounds depend on
+the unverified objective report.
+
+### Opening pick and trade
+
+- **Opening kill/death** — the first enemy kill in the feed. A player gets
+  `openingKill` as killer, `openingDeath` as victim.
+- **Traded death** — for a death at `t`, scan later kills in feed order. The
+  death is traded when a teammate of the victim kills the original killer with
+  `0 < Δt ≤ 5.0 s`. The first such kill wins. One avenging kill can trade one
+  death; later deaths are untraded rather than counting the same kill twice. A
+  **trade kill** is a kill that avenged a teammate's death inside the window.
+  Team differential sums those two counts.
+
+### Multikill, clutch, man advantage
+
+- **Multikill** — cluster one player's enemy kills while each kill is within
+  `10 s` of the previous one. A cluster of 2+ is a 2k/3k/4k/5k.
+- **Clutch (1vX)** — after a kill leaves a team with exactly one living player
+  and the other team with at least one, a clutch starts for that survivor. It
+  ends when the survivor dies (lost), or at round end (won iff their team won).
+  `killsDuring` counts kills by the survivor inside the interval. X is the
+  enemy alive count at the start.
+- **Man advantage** — after each kill, if the killer's team has more alive
+  players, record three separate states, each with its own timestamp: the first
+  advantage, the peak advantage and the final advantage state. The team
+  `converted` the advantage if it won the round and `lost` it otherwise. This is
+  an alive-count fact, not a claim about map control.
+
+Alive counts start from the decoded roster per team (normally five). A kill is
+ignored for the simulation when killer or victim is not on the roster, or they
+are teammates; a team kill still removes the victim from **their own** team and
+does not create an advantage for the shooter's team. Advantages are only formed
+from living players at the kill tick. A post-plant `1v0` is a defuse race, so it
+is not recorded as a playable man advantage and cannot count as conversion or
+loss; `aliveAtEnd` still reports the final counts. Each of first, peak and final
+advantage keeps its own timestamp and clock rather than reusing the round clock.
+
+### Individual position
+
+From each track (5 Hz, cleaned to strictly increasing finite samples):
+
+- **Distance travelled** — sum of 3D step distance for consecutive samples with
+  `0 < Δt ≤ 1 s`. Longer gaps are not bridged. A track with fewer than two
+  usable intervals reports `distanceM = null` ("unavailable"), never `0 m`.
+- **Time stationary** — sum of `Δt` where horizontal speed `< 0.5 m/s` and
+  `Δt ≤ 0.5 s`.
+- **Average speed by phase** — distance and time classified by the segment
+  midpoint into prep (`t < 45`), action (`45 ≤ t < plant`) and post-plant, and
+  divided by the covered seconds only. A single sample has no speed.
+- **Floor timeline** — observed runs per clustered z band; a gap over 1.5 s or
+  a floor change closes a run.
+- **Heatmap** — 2 m cells per floor. `dwellS` is the sum of the sample-to-sample
+  intervals, an estimate from 5 Hz sampling.
+
+The decoder resamples to a 5 Hz grid, so a sample between two packets is an
+interpolated pose, not an observed one. Downstream code treats samples inside a
+gap longer than `1.5 s` as missing and never draws across the gap. At a death
+tick, an event-anchored pose is used when the packet carries one; otherwise the
+last track pose may be held for up to `3 s`. The finding evidence labels the
+source of the pose used separately from the last playback sample's age.
+
+### Team position and spacing
+
+Sampled once per second while any member has a sample:
+
+- **Centroid** — mean x/y of living members with a sample at that second.
+- **Spread** — mean horizontal distance from the centroid.
+- **Same-floor** — largest count of members on one floor (and that floor).
+- **Nearest pair** — minimum horizontal teammate distance.
+
+The spacing chart draws one line per team and **breaks** the line wherever that
+team has no sampled position; it never connects two samples across a missing
+interval (for example Coastline R4's 208.1 s → 227.1 s gap). A break means "no
+measurement", not "spread was constant".
+
+At each death, the victim's **nearest living teammate overall** and the
+**nearest living teammate on the victim's floor** are computed separately at the
+death time. Dead teammates are excluded. A death is **isolated** only when the
+nearest living same-floor teammate is over `12 m` away. A different-floor
+teammate can look close in horizontal metres and still have no trade angle. If
+the victim position is unavailable, the result is **unknown**, never isolated.
+This is a geometry flag, not proof that the death was untradeable: the feed
+separately records whether a trade happened inside 5 s.
+
+When an event packet carries `victimPos`, that **event anchor** is used for the
+death marker, kill line and distance. Its pose age is `0 s`. The older track
+pose that the playback clock last showed is reported separately as the track
+sample age, and a held track pose reports its own hold age. Evidence labels the
+two ages distinctly so a `2.8 s` stale playback sample is never presented as the
+age of the event-anchored distance.
+
+### Attacker tempo
+
+- **Building footprint** — 2 m cells occupied by defenders during preparation
+  (`t ≤ 45`), across all rounds, excluding the `Outside` band. It is the only
+  honest "inside the building" base because the replay has no building mesh.
+- **Objective** — centroid of all defender preparation positions on the site
+  floor (the floor with the most defender preparation samples across the match).
+- **First entry** — earliest attacker sample whose 2 m cell is in the footprint
+  and whose floor is not `Outside`.
+- **First site pressure** — earliest attacker sample within `10 m` (3D) of the
+  objective centroid.
+- **Plant** — first `plant` event time. The HUD display resets to the `0:45`
+  defuse countdown at that instant.
+- **Checkpoint** — the 1:00 action clock (`165 s` elapsed), or the effective end
+  of the round if the round ends or the plant completes earlier. A round that
+  ends before the checkpoint gets `checkpoint not reached`, never `slow`.
+- **Coverage through the checkpoint** — the longest continuously observed
+  attacker window in `[45 s, checkpoint]`, using only intervals `≤ 1.5 s`. It is
+  usable when the best window covers at least 75 % of that span and its last
+  sample reaches the checkpoint. A track that stops early or gaps out is
+  missing evidence, not proof of a slow entry.
+- **Verdict** — `slow` when an entry is found after the checkpoint, or when no
+  entry is found but attacker coverage through the checkpoint is usable;
+  `rushed` when entry is before elapsed `75 s` (action clock 2:30); otherwise
+  `on pace`. `coverage unavailable` means attacker samples exist but do not
+  cover the checkpoint, `no footprint` means no defender-preparation footprint
+  exists to test entry against, and `no coverage` means no attacker samples
+  exist after preparation. These are missing-measurement states, not slow
+  entries. Intel use is not observable, so `rushed` never claims that nobody
+  droned.
+
+### Defender roam
+
+Distance from the **inferred setup centroid** over time. A death is a **roam
+death** when it happens more than `15 m` horizontally from that centroid; the
+finding states the victim's floor when it differs from the centroid's floor, so
+a cross-floor distance is never presented as same-floor site presence. A **late
+rotation** is a *living* defender more than `15 m` from the centroid at the
+first on-site defender death, or at the plant when no on-site defender died
+first. Dead defenders are excluded from late-rotation checks. `setup_geometry`
+only resolves the site floor from the round's own label; when it cannot, the
+match-wide objective is suppressed instead of coaching against another floor.
+
+### Operator pick coverage
+
+The same signature-gadget list the UI used (hard breach, denial clear,
+electronic intel, soft destruction, flank control; breach denial, information,
+area denial, projectile interception). A role is a **gap** when no lineup
+operator appears in its list. Secondary gadgets, bans and actual utility use are
+not decoded, so a gap is a lineup question, not a verdict.
+
+### Recorder focus
+
+Findings carry a `subject` (the player the finding is about) or are team-level
+(`subject = ""`). The recorder's *do well* list is positive findings where the
+recorder is the subject; the *fix* list is negative findings where the recorder
+is the subject, or team findings they were part of. Items are ranked by an
+impact score, then round and time. Every item carries a `jump` object with the
+round, `t`, clock and players, so the UI can seek and highlight.
+
+## Explicit limits
+
+1. **No line of sight.** Positions do not prove that a teammate could see or
+   shoot the killer. Proximity is not a tradeability proof; the trade count
+   comes only from the kill feed.
+2. **No utility, destruction, smoke or drone-intel state.** Entry timing is a
+   timing observation, not proof of what was scouted.
+3. **Plant/defuse attribution is unreliable** on this build. Objective credit in
+   KOST is reported as found.
+4. **Attacker pawns are not replicated during preparation.** Attacker routes
+   before the action phase are absent, so tempo only sees the action phase.
+5. **Heading is partial.** Only verified yaw quaternions produce a heading; the
+   rest are `null` and the UI draws no wedge.
+6. **Floors are clustered bands**, not a navmesh. A floor label is an observed z
+   band.
+7. **5 Hz sampling and interpolated event times.** Speeds and dwell are
+   estimates; death packets can trail the shot by about a second. A gap longer
+   than `1.5 s` between observed poses is kept as a gap by resampling,
+   interpolation, trails and coaching; it is never drawn as a straight line. At
+   a death tick the last observed pose may be held for up to `3 s` and is marked
+   as held, not interpolated.
+8. **Tempo checkpoints are review targets**, not pro benchmarks. Contact can
+   begin before the first kill.
+
+## API
+
+- `GET /api/matches/<id>/native?round=N` — full native payload (all rounds stay
+  present for the all-round footprint) plus `activeRound`/`active`.
+- `GET /api/matches/<id>/coaching?player=NAME&round=N` — all round reports,
+  player/team aggregates and the recorder focus lists.
+- `GET|POST /api/matches/<id>/calibration?map=coastline&build=...&sheet=1` —
+  read or save a manual two-point blueprint calibration under
+  `out/calibrations/`. The overlay is never auto-aligned; it is drawn only from
+  a saved calibration.
+
+Both native and coaching require a successful decode first and re-check the
+replay file fingerprints, so a changed file cannot be served as stale evidence.

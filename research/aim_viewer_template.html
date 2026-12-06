@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aim Engagement Viewer</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#ffffff; --text:#1c2230; --muted:#5d6678; --line:#dde1e8; --accent:#2f6fde;
+          --win:#1f9d61; --loss:#d0453b; --sel:#e8f0ff; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1218; --panel:#171b23; --text:#e6e9ef; --muted:#9aa3b5;
+          --line:#2a303c; --accent:#6c9cff; --win:#3ccf8e; --loss:#ff6b5e; --sel:#1f2a40; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text);
+         display:grid; grid-template-columns: 340px 1fr; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow:auto; }
+  header { padding:12px 14px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 0 2px; }
+  header p { margin:0; color:var(--muted); font-size:12px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li button { width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); color:inherit;
+              padding:9px 14px; cursor:pointer; font:inherit; display:grid; grid-template-columns: 1fr auto; gap:2px 8px; }
+  li button:hover, li button[aria-current="true"] { background:var(--sel); }
+  .res { font-weight:600; } .won { color:var(--win); } .lost { color:var(--loss); }
+  .sub { color:var(--muted); font-size:12px; grid-column: 1 / -1; }
+  main { position:relative; overflow:hidden; }
+  canvas { display:block; }
+  .hud { position:absolute; left:12px; top:12px; right:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; pointer-events:none; }
+  .card { pointer-events:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; max-width:420px; }
+  .card h2 { font-size:14px; margin:0 0 6px; }
+  .card dl { display:grid; grid-template-columns: auto auto; gap:2px 12px; margin:0; font-size:13px; }
+  .card dt { color:var(--muted); }
+  .card dd { margin:0; font-variant-numeric: tabular-nums; }
+  .controls { position:absolute; left:12px; right:12px; bottom:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .controls button, .controls label { background:var(--panel); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:6px 10px; font:inherit; cursor:pointer; }
+  .controls input[type=range] { flex:1; min-width:160px; }
+  .legend { font-size:12px; color:var(--muted); }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; vertical-align:middle; }
+  .note { font-size:12px; color:var(--muted); margin-top:6px; }
+  @media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: 40vh 60vh; } aside { border-right:0; border-bottom:1px solid var(--line);} }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<aside>
+  <header><h1 id="title">Aim engagements</h1><p>Kill-anchored fights · horizontal aim only (pitch not decoded yet)</p></header>
+  <ul id="list"></ul>
+</aside>
+<main id="main">
+  <div class="hud"><div class="card" id="info"><h2>Select an engagement</h2></div></div>
+  <div class="controls">
+    <button id="play">Play</button>
+    <input id="scrub" type="range" min="0" max="1000" value="1000" aria-label="Time in engagement">
+    <span id="tlabel" class="legend"></span>
+    <button data-view="eye">Shooter's eye</button>
+    <button data-view="top">Overhead</button>
+    <button data-view="side">Side</button>
+    <span class="legend"><span class="sw" style="background:#2f6fde"></span>you<span class="sw" style="background:#e0533f"></span>enemy<span class="sw" style="background:#f2b01e"></span>your aim (yaw)<span class="sw" style="background:#8a93a6"></span>line to enemy</span>
+  </div>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const DATA = /*__DATA__*/null;
+const EYE = 1.6, HEAD = 1.7; // assumed standing heights (stance not decoded)
+const main = document.getElementById('main');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+main.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+scene.background = new THREE.Color(dark ? 0x0f1218 : 0xf6f7f9);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 1000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2); sun.position.set(30, -20, 60); scene.add(sun);
+
+// floors
+const bx = DATA.bounds.x, by = DATA.bounds.y;
+const cx = (bx[0] + bx[1]) / 2, cy = (by[0] + by[1]) / 2, w = bx[1] - bx[0], h = by[1] - by[0];
+const floorGroup = new THREE.Group(); scene.add(floorGroup);
+DATA.floors.forEach((f, i) => {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ color: dark ? 0x3a4256 : 0xb8c0d0, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+  m.position.set(cx, cy, f.zMin); floorGroup.add(m);
+  const g = new THREE.GridHelper(Math.max(w, h), Math.round(Math.max(w, h) / 4), dark ? 0x2c3343 : 0xc9d0dc, dark ? 0x2c3343 : 0xc9d0dc);
+  g.rotation.x = Math.PI / 2; g.position.set(cx, cy, f.zMin + 0.01); g.material.transparent = true; g.material.opacity = 0.25; floorGroup.add(g);
+});
+
+const dyn = new THREE.Group(); scene.add(dyn);
+function capsule(color) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.1, 4, 12), new THREE.MeshStandardMaterial({ color }));
+  body.rotation.x = Math.PI / 2; body.position.z = 0.85; g.add(body);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.28), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25 }));
+  head.position.z = HEAD; g.add(head);
+  return g;
+}
+function line(color, dashed = false) {
+  const mat = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 0.5, gapSize: 0.3 }) : new THREE.LineBasicMaterial({ color });
+  const l = new THREE.Line(new THREE.BufferGeometry(), mat); dyn.add(l); return l;
+}
+const me = capsule(0x2f6fde), them = capsule(0xe0533f); dyn.add(me, them);
+const meTrail = line(0x2f6fde), themTrail = line(0xe0533f);
+const aimRay = line(0xf2b01e), toEnemy = line(0x8a93a6, true);
+const dot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshBasicMaterial({ color: 0xf2b01e, depthTest: false }));
+dot.renderOrder = 10; dyn.add(dot);
+
+function setLine(l, pts) {
+  l.geometry.dispose(); l.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(p => new THREE.Vector3(...p)));
+  if (l.material.isLineDashedMaterial) l.computeLineDistances();
+}
+function sampleAt(track, t) { // linear interpolation of [t,x,y,z,heading]
+  if (!track.length) return null;
+  if (t <= track[0][0]) return track[0];
+  for (let i = 1; i < track.length; i++) {
+    if (track[i][0] >= t) {
+      const a = track[i - 1], b = track[i], k = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
+      let hd = null;
+      if (a[4] != null && b[4] != null) { let d = ((b[4] - a[4] + 540) % 360) - 180; hd = a[4] + d * k; }
+      else hd = a[4] ?? b[4];
+      return [t, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k, hd, b[0] - a[0] > 0.3];
+    }
+  }
+  return null; // after track end (dead)
+}
+
+let cur = null, t0 = 0, t1 = 1, playing = false, view = 'eye';
+const scrub = document.getElementById('scrub'), tlabel = document.getElementById('tlabel');
+function lr(v) { return v == null ? '—' : Math.abs(+v).toFixed(1) + '° ' + (+v > 0 ? 'R' : +v < 0 ? 'L' : ''); }
+function fmt(v, d = 1, s = '') { return v == null ? '—' : (+v).toFixed(d) + s; }
+
+function render(t) {
+  if (!cur) return;
+  const S = cur.samples, a = sampleAt(S.player, t), b = sampleAt(S.enemy, t);
+  me.visible = !!a && view !== 'eye'; them.visible = !!b;
+  if (a) me.position.set(a[1], a[2], a[3]);
+  if (b) them.position.set(b[1], b[2], b[3]);
+  setLine(meTrail, S.player.filter(s => s[0] <= t).map(s => [s[1], s[2], s[3] + 0.05]));
+  setLine(themTrail, S.enemy.filter(s => s[0] <= t).map(s => [s[1], s[2], s[3] + 0.05]));
+  aimRay.visible = !!(a && a[4] != null); dot.visible = false;
+  toEnemy.visible = !!(a && b);
+  if (a && b) {
+    const dist = Math.hypot(b[1] - a[1], b[2] - a[2]);
+    setLine(toEnemy, [[a[1], a[2], a[3] + EYE], [b[1], b[2], b[3] + HEAD]]);
+    if (a[4] != null) {
+      const r = a[4] * Math.PI / 180, L = Math.max(3, dist);
+      const dz = (b[3] + HEAD - a[3] - EYE) / Math.max(dist, 0.01);
+      setLine(aimRay, [[a[1], a[2], a[3] + EYE], [a[1] + Math.cos(r) * L, a[2] + Math.sin(r) * L, a[3] + EYE + dz * L]]);
+      dot.position.set(a[1] + Math.cos(r) * dist, a[2] + Math.sin(r) * dist, a[3] + EYE + dz * dist);
+    }
+    dot.visible = a[4] != null;
+  }
+  tlabel.textContent = `${fmt(t - S.kill_t, 1, ' s')} vs kill` + (a && a[5] ? ' · interpolated' : '');
+  if (view === 'eye' && a) {
+    const r = (a[4] ?? 0) * Math.PI / 180;
+    camera.position.set(a[1], a[2], a[3] + EYE);
+    controls.target.set(a[1] + Math.cos(r) * 10, a[2] + Math.sin(r) * 10, a[3] + EYE);
+    camera.lookAt(controls.target);
+  }
+}
+
+function setView(v) {
+  view = v; if (!cur) return;
+  const S = cur.samples, a = sampleAt(S.player, S.kill_t - 0.05) || S.player.at(-1), b = sampleAt(S.enemy, S.kill_t - 0.05) || S.enemy.at(-1);
+  const mx = (a[1] + b[1]) / 2, my = (a[2] + b[2]) / 2, mz = (a[3] + b[3]) / 2 + 1, d = Math.hypot(b[1] - a[1], b[2] - a[2]) + 8;
+  controls.enabled = v !== 'eye';
+  if (v === 'top') { camera.position.set(mx, my - 0.01, mz + d * 1.4); controls.target.set(mx, my, mz); }
+  if (v === 'side') { const ang = Math.atan2(b[2] - a[2], b[1] - a[1]) + Math.PI / 2; camera.position.set(mx + Math.cos(ang) * d, my + Math.sin(ang) * d, mz + 3); controls.target.set(mx, my, mz); }
+  render(currentT());
+}
+const currentT = () => t0 + (t1 - t0) * (+scrub.value / 1000);
+
+function text(tag, value, className) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function select(i, btn) {
+  cur = DATA.engagements[i];
+  document.querySelectorAll('li button').forEach(b => b.setAttribute('aria-current', 'false'));
+  btn.setAttribute('aria-current', 'true');
+  const S = cur.samples; t0 = Math.max(S.kill_t - 4, (S.player[0] || [S.kill_t])[0]); t1 = S.kill_t + 0.4;
+  scrub.value = String(Math.round(1000 * (S.kill_t - 0.05 - t0) / (t1 - t0)));
+  const m = cur.metrics;
+  const won = cur.outcome === 'won';
+  const heading = text('h2', `R${cur.round_no} · ${m.clock || ''} · `);
+  heading.append(text('span', won ? 'You killed' : 'Killed by', won ? 'won' : 'lost'), ` ${cur.enemy} (${cur.enemy_op})`);
+  const facts = document.createElement('dl');
+  const yesNo = (flag) => flag == null ? '—' : flag ? 'yes' : 'no';
+  for (const [label, value] of [
+    ['Your aim off target (yaw)', `${lr(m.horizontal_error_deg)} · ${fmt(m.horizontal_error_head, 1)} head-widths`],
+    ['Best alignment in last 2 s', fmt(m.min_abs_error_2s_deg, 1, '°')],
+    ['Distance · floor', `${fmt(cur.distance_m, 1, ' m')} · ${cur.elevation_rel || '—'}`],
+    ['Your motion', `${m.motion || '—'} (${fmt(m.speed_mps, 1, ' m/s')})`],
+    won ? ['Headshot', yesNo(cur.headshot)] : ['Facing killer (≤30°)', yesNo(m.facing_killer)],
+    ['Time to align', '— (needs 27 Hz yaw)'],
+  ]) facts.append(text('dt', label), text('dd', value));
+  document.getElementById('info').replaceChildren(heading, facts,
+    text('div', "Yellow line/dot = where you faced horizontally (dot sits at the enemy's distance). Its height is drawn toward the enemy's head because vertical aim (pitch) and stance are not decoded yet. No line of sight: walls are not in the replay.", 'note'));
+  setView(view);
+}
+
+document.getElementById('title').textContent = `Aim engagements · ${DATA.player}`;
+const list = document.getElementById('list');
+DATA.engagements.forEach((e, i) => {
+  const li = document.createElement('li'), b = document.createElement('button');
+  const won = e.outcome === 'won';
+  b.append(text('span', `R${e.round_no} · ${e.metrics.clock || ''} · vs ${e.enemy}`),
+    text('span', won ? 'Kill' : 'Death', won ? 'res won' : 'res lost'),
+    text('span', `${fmt(e.distance_m, 0, ' m')} · ${e.elevation_rel || '—'} · aim off ${fmt(e.metrics.abs_horizontal_error_deg, 1, '°')}${e.headshot ? ' · HS' : ''}`, 'sub'));
+  b.onclick = () => select(i, b); li.append(b); list.append(li);
+});
+if (!DATA.engagements.length) {
+  const empty = text('li', 'No engagements for this player.');
+  empty.style.padding = '14px';
+  list.append(empty);
+}
+
+scrub.oninput = () => { playing = false; document.getElementById('play').textContent = 'Play'; render(currentT()); };
+document.getElementById('play').onclick = (ev) => {
+  playing = !playing; ev.target.textContent = playing ? 'Pause' : 'Play';
+  if (playing && +scrub.value >= 1000) scrub.value = '0';
+};
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+
+function resize() { const r = main.getBoundingClientRect(); renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+let last = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = (now - last) / 1000; last = now;
+  if (playing && cur) {
+    const v = +scrub.value + 1000 * dt / (t1 - t0) * 0.5; // half speed
+    if (v >= 1000) { scrub.value = '1000'; playing = false; document.getElementById('play').textContent = 'Play'; } else scrub.value = String(v);
+    render(currentT());
+  } else if (cur && view === 'eye') render(currentT());
+  controls.update(); renderer.render(scene, camera);
+});
+const firstBtn = list.querySelector('button'); if (firstBtn) firstBtn.click();
+</script>
+</body>
+</html>

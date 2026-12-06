@@ -21,3 +21,7 @@ Save the original Match Replay folder and a screen recording of the same custom 
 - Leave at least two distinctive events visible in each recorded segment so we can anchor its clock. The repeated countdown itself doesn't identify which phase it came from.
 
 Example observation: `R1 | action | 2:24 | video 01:17.400 | Player A | stopped | top of east stairs, 2F`. Keep raw replays, videos and player-specific notes under the ignored `out/` directory if storing them inside the project.
+
+## Round 3: camera pitch and stance
+
+Use a custom match with the HUD clock in frame. Keep the operator stationary and hold each step for at least three seconds: level → straight up → level → straight down → level. Repeat while facing a different direction, then use two landmarks at known angles above and below level if available. Note every transition and hold on the video timeline. Repeat one level-to-up movement while crouched and compare a fixed target from standing, crouched, and prone. This can distinguish recorded view pitch from a stance-dependent estimate of where the crosshair sat relative to another player.

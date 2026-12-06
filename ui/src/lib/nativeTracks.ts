@@ -1,0 +1,621 @@
+import type {
+  DecodeEvent,
+  NativeEvent,
+  NativeFloor,
+  NativePayload,
+  NativePlayer,
+  NativeRound,
+  NativeSample,
+} from '../types';
+
+/** One gap rule for sampling, trails and coaching. See docs/COACHING.md. */
+export const MAX_GAP_SECONDS = 1.5;
+export const PREP_SECONDS = 45;
+export const ROUND_SECONDS = 225;
+export const DEFUSE_SECONDS = 45;
+/** A yaw observed at the resampled pose itself; anything older is a held heading. */
+export const FRESH_HEADING_SECONDS = 0.05;
+
+export interface NativePoint {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  heading: number | null;
+  floor: string | null;
+  interpolated: boolean;
+  /** Last observed pose held inside a real gap; never a straight-line bridge. */
+  held?: boolean;
+  /** How this point was obtained: exact sample, interpolation, or a held pose. */
+  positionSource: 'observed' | 'interpolated' | 'held';
+  /** How the heading was obtained; unavailable when no fresh yaw exists. */
+  headingSource: 'observed' | 'held' | 'unavailable';
+  /** Seconds between the point time and the yaw sample used for the heading. */
+  headingAgeS: number | null;
+}
+
+export interface NativeProjection {
+  px: (x: number) => number;
+  py: (y: number) => number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  minX: number;
+  minY: number;
+  spanX: number;
+  spanY: number;
+}
+
+export function floorForZ(z: number | null | undefined, floors: NativeFloor[]): string | null {
+  if (typeof z !== 'number' || !Number.isFinite(z)) return null;
+  for (const band of floors) {
+    if (z >= band.zMin && z <= band.zMax) return band.name;
+  }
+  return null;
+}
+
+/**
+ * Project a native heading through the same XY transform as positions.
+ *
+ * Native yaw is a world-space angle (0° along +x, counter-clockwise with +y
+ * up). The canvas maps world +y downward, so the screen vector is
+ * (cos h, sin h), NOT (cos h, -sin h). Using the flipped sign mirrored every
+ * heading arrow around the horizontal axis.
+ */
+export function headingVector(heading: number): { dx: number; dy: number } {
+  const radians = (heading * Math.PI) / 180;
+  return { dx: Math.cos(radians), dy: Math.sin(radians) };
+}
+
+export function roundDuration(round: NativeRound): number {  if (typeof round.durationSeconds === 'number' && round.durationSeconds > 0) {
+    return round.durationSeconds;
+  }
+  let end = 225;
+  for (const track of Object.values(round.tracks ?? {})) {
+    const last = track[track.length - 1];
+    if (last && Number.isFinite(last[0])) end = Math.max(end, last[0]);
+  }
+  return end;
+}
+
+export function fmtSeconds(value: number): string {
+  const seconds = Math.max(0, Math.round(value));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Displayed HUD-style clock: preparation, action, then the defuse window.
+ *
+ * A plant resets the HUD to the 0:45 defuse countdown.  Every clock in the UI
+ * (strip, cards, findings) passes the plant time so they cannot disagree.
+ */
+export function clockLabel(t: number, plantT: number | null = null): string {
+  if (t < PREP_SECONDS) return `P 0:${String(Math.max(0, Math.round(PREP_SECONDS - t))).padStart(2, '0')}`;
+  if (plantT !== null && Number.isFinite(plantT) && t >= plantT) {
+    return fmtSeconds(Math.max(0, DEFUSE_SECONDS - (t - plantT)));
+  }
+  if (t <= ROUND_SECONDS) return fmtSeconds(ROUND_SECONDS - t);
+  return '0:00';
+}
+
+export function phaseLabel(t: number, plantT: number | null): string {
+  if (t < PREP_SECONDS) return 'prep';
+  if (plantT !== null && Number.isFinite(plantT) && t >= plantT) return 'postplant';
+  return 'action';
+}
+
+export function plantTime(round: NativeRound): number | null {
+  for (const event of round.events ?? []) {
+    if (event.type === 'plant' && Number.isFinite(event.t)) return event.t;
+  }
+  return null;
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+const CLEANED_TRACKS = new WeakMap<NativeSample[], NativeSample[]>();
+
+export function sampleTrack(track: NativeSample[] | undefined): NativeSample[] {
+  if (!Array.isArray(track)) return [];
+  const cached = CLEANED_TRACKS.get(track);
+  if (cached) return cached;
+  const out: NativeSample[] = [];
+  let lastT = -Infinity;
+  for (const sample of track) {
+    if (!Array.isArray(sample) || sample.length < 4) continue;
+    if (![sample[0], sample[1], sample[2], sample[3]].every(finite)) continue;
+    if (sample[0] <= lastT) continue;
+    out.push(sample);
+    lastT = sample[0];
+  }
+  CLEANED_TRACKS.set(track, out);
+  return out;
+}
+
+function headingNear(track: NativeSample[], index: number, t: number): {
+  heading: number | null;
+  age: number | null;
+} {
+  for (const offset of [0, -1, 1, -2, 2]) {
+    const position = index + offset;
+    if (position < 0 || position >= track.length) continue;
+    const age = Math.abs(track[position][0] - t);
+    if (age > MAX_GAP_SECONDS) continue;
+    const heading = track[position][4];
+    if (typeof heading === 'number' && Number.isFinite(heading)) {
+      return { heading, age };
+    }
+  }
+  return { heading: null, age: null };
+}
+
+export function eventPosition(
+  position: [number, number, number] | null | undefined,
+  floors: NativeFloor[],
+) {
+  if (!position?.every(Number.isFinite)) return null;
+  const [x, y, z] = position;
+  return { x, y, z, floor: floorForZ(z, floors) };
+}
+
+/**
+ * The count of poses the map actually paints: alive, with a pose, on the
+ * displayed floor. A missing pose is never a visible body.
+ */
+export function poseRendered(
+  point: Pick<NativePoint, 'floor'> | null,
+  alive: boolean,
+  floor: string | null,
+): boolean {
+  return Boolean(alive && point && floor !== null && point.floor === floor);
+}
+
+function inside(track: NativeSample[], t: number): NativePoint | null {
+  let lo = 0;
+  let hi = track.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (track[mid][0] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const right = track[lo];
+  const left = track[Math.max(0, lo - 1)];
+  const span = right[0] - left[0];
+  if (span > MAX_GAP_SECONDS && t > left[0] + 1e-9 && t < right[0] - 1e-9) return null;
+  const f = span <= 1e-9 ? 0 : (t - left[0]) / span;
+  const x = left[1] + (right[1] - left[1]) * f;
+  const y = left[2] + (right[2] - left[2]) * f;
+  const z = left[3] + (right[3] - left[3]) * f;
+  const exact = Math.abs(left[0] - t) <= 1e-9 || Math.abs(right[0] - t) <= 1e-9;
+  const headingIndex = Math.abs(right[0] - t) <= 1e-9 ? lo : Math.max(0, lo - 1);
+  const near = headingNear(track, headingIndex, t);
+  return {
+    t,
+    x,
+    y,
+    z,
+    heading: near.heading,
+    floor: null,
+    interpolated: !exact && span > 1e-9,
+    positionSource: exact ? 'observed' : 'interpolated',
+    headingSource: near.heading === null
+      ? 'unavailable'
+      : (near.age ?? 0) <= FRESH_HEADING_SECONDS ? 'observed' : 'held',
+    headingAgeS: near.age,
+  };
+}
+
+/**
+ * A pose held at ``at`` keeps the yaw of the pose it copied, so the reported
+ * yaw age is measured from ``at``, not from the copied sample. A yaw older than
+ * the gap rule is unavailable: an arrow never reaches back across a real gap.
+ */
+function holdAt(point: NativePoint, at: number): NativePoint {
+  const age = point.headingAgeS === null ? null : Math.abs(at - point.t) + point.headingAgeS;
+  const heading = point.heading !== null && age !== null && age <= MAX_GAP_SECONDS
+    ? point.heading
+    : null;
+  return {
+    ...point,
+    heading,
+    headingSource: heading === null
+      ? 'unavailable'
+      : age! <= FRESH_HEADING_SECONDS ? 'observed' : 'held',
+    headingAgeS: heading === null ? null : age,
+    held: true,
+    positionSource: 'held',
+  };
+}
+
+/** Interpolate inside the observed track only. Never bridges a gap. */
+export function sampleAt(
+  track: NativeSample[] | undefined,
+  t: number,
+  floors: NativeFloor[],
+): NativePoint | null {
+  const samples = sampleTrack(track);
+  if (samples.length === 0) return null;
+  if (t < samples[0][0] || t > samples[samples.length - 1][0]) return null;
+  const point = inside(samples, t);
+  if (!point) return null;
+  return { ...point, floor: floorForZ(point.z, floors) };
+}
+
+/** Use the subject's own position, never a bystander's or a pose held through a gap. */
+export function nativeEventLocation(round: NativeRound, event: NativeEvent, floors: NativeFloor[]) {
+  if (!Number.isFinite(event.t)) return null;
+  const isDeath = event.type === 'kill' || event.type === 'death';
+  // Plant timestamps can be usable even when the reported planter is wrong.
+  if (!isDeath && event.type !== 'locate') return null;
+  const target = isDeath || Boolean(event.victim);
+  const name = target ? event.victim : event.killer;
+  return eventPosition(target ? event.victimPos : event.killerPos, floors)
+    ?? (name ? sampleAt(round.tracks[name], event.t, floors) : null);
+}
+
+export function nativeEventLocationLabel(event: NativeEvent): string {
+  if (event.type === 'plant') return 'plant location';
+  if (event.type === 'locate') {
+    const name = event.victim ?? event.killer;
+    return name ? `${name}’s position` : 'event location';
+  }
+  return 'elimination location';
+}
+
+/** Join the decoded feed to native timing without picking between ambiguous events. */
+export function nativeEventForFeed(round: NativeRound, decoded: DecodeEvent): NativeEvent | null {
+  const kind = decoded.kind?.toLowerCase();
+  const type = kind?.includes('locate') ? 'locate' : kind?.includes('plant') ? 'plant' : kind;
+  if (type !== 'kill' && type !== 'death' && type !== 'plant' && type !== 'locate') return null;
+  // The extractor normalizes a standalone death's username into the victim field.
+  const actor = type === 'death' ? null : decoded.actor ?? null;
+  const target = type === 'death' ? decoded.actor || decoded.target || null : decoded.target ?? null;
+  const candidates = (round.events ?? []).filter((event) =>
+    event.type === type && (event.killer ?? null) === actor && (event.victim ?? null) === target
+    && (type === 'kill' || type === 'death' || event.label?.toLowerCase() === kind));
+  const indexed = candidates.filter((event) => event.feedIndex != null && event.feedIndex === decoded.event_index);
+  if (indexed.length) return indexed.length === 1 ? indexed[0] : null;
+  // Remaining candidates have no feed index. A feed clock is the strongest
+  // shared timestamp; the countdown seconds are a fallback for a plant packet,
+  // whose native clock is derived from the phase clock and can differ by 1 s.
+  const clock = decoded.clock?.trim() ?? '';
+  const derivedT = typeof decoded.seconds === 'number' && Number.isFinite(decoded.seconds)
+    ? ROUND_SECONDS - decoded.seconds
+    : null;
+  if (!clock && derivedT === null) return null;
+  const timed = candidates.filter((event) => Number.isFinite(event.t));
+  const sameClock = clock ? timed.filter((event) => (event.clock ?? '').trim() === clock) : [];
+  const sameTime = derivedT === null
+    ? []
+    : timed.filter((event) => Math.abs(event.t - derivedT) <= 2.5);
+  const both = sameClock.filter((event) => sameTime.includes(event));
+  if (both.length === 1) return both[0];
+  if (both.length > 1) return null;
+  if (sameClock.length === 1) return sameClock[0];
+  if (sameClock.length > 1) return null;
+  if (sameTime.length === 1) return sameTime[0];
+  return null;
+}
+
+/** Position at a death packet that may trail the last sample by ≤1.5 s. */
+export function sampleAtClamped(
+  track: NativeSample[] | undefined,
+  t: number,
+  floors: NativeFloor[],
+  tolerance = 1.5,
+): NativePoint | null {
+  const samples = sampleTrack(track);
+  if (samples.length === 0) return null;
+  if (t >= samples[0][0] && t <= samples[samples.length - 1][0]) {
+    const point = inside(samples, t);
+    return point ? { ...point, floor: floorForZ(point.z, floors) } : null;
+  }
+  if (t < samples[0][0] && samples[0][0] - t <= tolerance) {
+    const point = inside(samples, samples[0][0]);
+    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
+  }
+  if (t > samples[samples.length - 1][0] && t - samples[samples.length - 1][0] <= tolerance) {
+    const point = inside(samples, samples[samples.length - 1][0]);
+    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
+  }
+  return null;
+}
+
+/**
+ * Exact sample, else the nearest observed pose only when it is within
+ * ``tolerance`` seconds.  Used at a death tick to keep the last known body
+ * position visible; the point is flagged ``held`` so the UI can draw it as an
+ * estimate and never as a straight-line bridge.
+ */
+export function sampleAtHeld(
+  track: NativeSample[] | undefined,
+  t: number,
+  floors: NativeFloor[],
+  tolerance = 3,
+): NativePoint | null {
+  const exact = sampleAt(track, t, floors);
+  if (exact) return { ...exact, held: false };
+  const samples = sampleTrack(track);
+  if (samples.length === 0) return null;
+  if (t < samples[0][0]) {
+    if (samples[0][0] - t > tolerance) return null;
+    const point = inside(samples, samples[0][0]);
+    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
+  }
+  if (t > samples[samples.length - 1][0]) {
+    if (t - samples[samples.length - 1][0] > tolerance) return null;
+    const point = inside(samples, samples[samples.length - 1][0]);
+    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
+  }
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (samples[mid][0] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const left = samples[Math.max(0, lo - 1)];
+  const right = samples[Math.min(lo, samples.length - 1)];
+  const chosen = t - left[0] <= tolerance ? left : right[0] - t <= tolerance ? right : null;
+  if (!chosen) return null;
+  const point = inside(samples, chosen[0]);
+  return point
+    ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) }
+    : null;
+}
+
+export function speedAt(track: NativeSample[] | undefined, t: number): number | null {
+  const samples = sampleTrack(track);
+  if (samples.length < 2) return null;
+  // Outside the observed range there is no interval to measure against, so the
+  // speed is unknown; never report the endpoint interval as the current speed.
+  if (t < samples[0][0] || t > samples[samples.length - 1][0]) return null;
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (samples[mid][0] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const left = samples[Math.max(0, lo - 1)];
+  const right = samples[lo];
+  const dt = right[0] - left[0];
+  if (dt <= 0 || dt > 1.2) return null;
+  return Math.hypot(right[1] - left[1], right[2] - left[2]) / dt;
+}
+
+export function trailPoints(
+  track: NativeSample[] | undefined,
+  t: number,
+  floors: NativeFloor[],
+  floor: string | null,
+  seconds = 5,
+): NativePoint[] {
+  return trailSegments(track, t, floors, floor, seconds).flat();
+}
+
+/** Trail split at real gaps and floor changes, so nothing is drawn across a gap. */
+export function trailSegments(
+  track: NativeSample[] | undefined,
+  t: number,
+  floors: NativeFloor[],
+  floor: string | null,
+  seconds = 5,
+): NativePoint[][] {
+  const samples = sampleTrack(track);
+  const segments: NativePoint[][] = [];
+  let current: NativePoint[] = [];
+  let lastT: number | null = null;
+  for (const sample of samples) {
+    if (sample[0] < t - seconds || sample[0] > t) continue;
+    const sampleFloor = floorForZ(sample[3], floors);
+    if (floor !== null && sampleFloor !== floor) {
+      // A floor change always breaks the trail, even when the player returns
+      // within MAX_GAP_SECONDS. A 1F -> 2F -> 1F trip is not a straight line.
+      if (current.length > 1) segments.push(current);
+      current = [];
+      lastT = sample[0];
+      continue;
+    }
+    if (lastT !== null && sample[0] - lastT > MAX_GAP_SECONDS) {
+      if (current.length > 1) segments.push(current);
+      current = [];
+    }
+    current.push({
+      t: sample[0], x: sample[1], y: sample[2], z: sample[3],
+      heading: typeof sample[4] === 'number' ? sample[4] : null,
+      floor: sampleFloor, interpolated: false,
+      positionSource: 'observed',
+      headingSource: typeof sample[4] === 'number' ? 'observed' : 'unavailable',
+      headingAgeS: typeof sample[4] === 'number' ? 0 : null,
+    });
+    lastT = sample[0];
+  }
+  if (current.length > 1) segments.push(current);
+  if (segments.length === 0) {
+    const point = sampleAt(samples, t, floors);
+    if (point && (floor === null || point.floor === floor)) segments.push([point]);
+  }
+  return segments;
+}
+
+export function projectBounds(
+  bounds: { x: [number, number]; y: [number, number] },
+  width: number,
+  height: number,
+  padding: number,
+): NativeProjection {
+  const minX = bounds.x[0];
+  const maxX = bounds.x[1];
+  const minY = bounds.y[0];
+  const maxY = bounds.y[1];
+  const spanX = Math.max(maxX - minX, 1);
+  const spanY = Math.max(maxY - minY, 1);
+  const scale = Math.min(
+    (width - padding * 2) / spanX,
+    (height - padding * 2) / spanY,
+  );
+  const offsetX = (width - spanX * scale) / 2;
+  const offsetY = (height - spanY * scale) / 2;
+  return {
+    px: (x: number) => offsetX + (x - minX) * scale,
+    py: (y: number) => offsetY + (y - minY) * scale,
+    scale,
+    offsetX,
+    offsetY,
+    minX,
+    minY,
+    spanX,
+    spanY,
+  };
+}
+
+/** Stable world bounds for one floor: observed samples plus the footprint cells. */
+export function floorBounds(
+  payload: NativePayload,
+  round: NativeRound | null,
+  floor: string | null,
+): { x: [number, number]; y: [number, number] } {
+  if (!floor) return payload.bounds;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const cell of payload.footprint ?? []) {
+    if (cell.floor === floor) {
+      xs.push(cell.x);
+      ys.push(cell.y);
+    }
+  }
+  if (round) {
+    const floors = payload.bounds.floors ?? [];
+    for (const track of Object.values(round.tracks ?? {})) {
+      for (const sample of track) {
+        if (floorForZ(sample[3], floors) !== floor) continue;
+        xs.push(sample[1]);
+        ys.push(sample[2]);
+      }
+    }
+  }
+  if (xs.length === 0 || ys.length === 0) return payload.bounds;
+  const margin = 4;
+  return {
+    x: [Math.min(...xs) - margin, Math.max(...xs) + margin],
+    y: [Math.min(...ys) - margin, Math.max(...ys) + margin],
+  };
+}
+
+export function footprintFloors(payload: NativePayload): string[] {
+  const names = new Set<string>();
+  for (const cell of payload.footprint ?? []) names.add(cell.floor);
+  for (const band of payload.bounds?.floors ?? []) {
+    if (band.name !== 'Outside') names.add(band.name);
+  }
+  return [...names];
+}
+
+export function availableFloors(payload: NativePayload): string[] {
+  const fromBounds = (payload.bounds?.floors ?? []).map((band) => band.name);
+  return [...new Set([...fromBounds, ...footprintFloors(payload)])];
+}
+
+export function sideOf(round: NativeRound, name: string, player?: NativePlayer): string | null {
+  if (player?.side) return player.side;
+  return round.players.find((entry) => entry.name === name)?.side ?? null;
+}
+
+export function teamOf(round: NativeRound, name: string): number | null {
+  return round.players.find((entry) => entry.name === name)?.team ?? null;
+}
+
+export const TEAM_COLORS = ['#4cc9f0', '#f5a524'];
+
+export function teamColor(team: number | null): string {
+  if (team === 0) return TEAM_COLORS[0];
+  if (team === 1) return TEAM_COLORS[1];
+  return '#c4b5fd';
+}
+
+export function deathTimes(round: NativeRound): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const event of round.events ?? []) {
+    if (event.type === 'kill' && event.victim && typeof event.t === 'number') {
+      map.set(event.victim, event.t);
+    }
+  }
+  return map;
+}
+
+export function isAlive(name: string, t: number, deaths: Map<string, number>): boolean {
+  const death = deaths.get(name);
+  return death === undefined || t < death;
+}
+
+export interface NearestTeammate {
+  name: string;
+  distance: number;
+  floor: string | null;
+  sameFloor: boolean;
+}
+
+export function nearestTeammate(
+  round: NativeRound,
+  payload: NativePayload,
+  name: string,
+  t: number,
+  deaths: Map<string, number>,
+): NearestTeammate | null {
+  const floors = payload.bounds.floors ?? [];
+  const subject = sampleAt(round.tracks[name], t, floors);
+  if (!subject) return null;
+  const team = teamOf(round, name);
+  let best: NearestTeammate | null = null;
+  for (const player of round.players) {
+    if (player.name === name || player.team !== team) continue;
+    if (!isAlive(player.name, t, deaths)) continue;
+    const other = sampleAt(round.tracks[player.name], t, floors);
+    if (!other) continue;
+    const distance = Math.hypot(subject.x - other.x, subject.y - other.y);
+    if (best === null || distance < best.distance) {
+      best = {
+        name: player.name,
+        distance,
+        floor: other.floor,
+        sameFloor: other.floor === subject.floor,
+      };
+    }
+  }
+  return best;
+}
+
+export interface TimelineMarker {
+  t: number;
+  type: 'kill' | 'death' | 'plant' | 'locate';
+  killer: string | null;
+  victim: string | null;
+  event: NativeEvent;
+  floor: string | null;
+}
+
+/** Timed replay events with the names and floors used by the selectable timeline. */
+export function timelineMarkers(round: NativeRound, floors: NativeFloor[] = []): TimelineMarker[] {
+  return (round.events ?? [])
+    .filter((event) => event.type === 'kill' || event.type === 'death' || event.type === 'plant' || event.type === 'locate')
+    .map((event) => ({
+      t: event.t,
+      type: event.type as TimelineMarker['type'],
+      killer: event.killer ?? null,
+      victim: event.victim ?? null,
+      event,
+      floor: floors.length ? nativeEventLocation(round, event, floors)?.floor ?? null : null,
+    }))
+    .filter((marker) => Number.isFinite(marker.t));
+}
+
+export function killMarkers(round: NativeRound): { t: number; type: 'kill' | 'plant' }[] {
+  return timelineMarkers(round).flatMap(({ t, type }) => type === 'kill' || type === 'plant' ? [{ t, type }] : []);
+}
+
+export function roundPlayer(round: NativeRound, name: string | null): NativePlayer | null {
+  if (!name) return null;
+  return round.players.find((player) => player.name === name) ?? null;
+}

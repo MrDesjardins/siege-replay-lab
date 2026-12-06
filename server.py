@@ -7,20 +7,32 @@ to it.  The JSON API follows the phase-one handoff contract in PLAN.md:
     GET  /api/matches
     POST /api/matches/{id}/decode   {"files": [...]?}
     GET  /api/matches/{id}/review?player=NAME
+    GET  /api/matches/{id}/native?round=N
+    GET  /api/matches/{id}/coaching?player=NAME&round=N
+    GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
+
+    Aim hub (docs/AIM_API.md section 2):
+    GET  /api/aim/status
+    POST /api/aim/import            {"matches": [...]} | {"all": true}, "force"?
+    GET  /api/aim/overview?player=&since=&map=
+    GET  /api/aim/matches/{id}?player=
+    GET  /api/aim/engagements/{id}
+    GET  /api/aim/map3d/{slug}
 
 Decoding is cached per match and per exact, sorted file selection.  A cache
 entry is reused only while every selected file keeps the same size and
 modification time; re-requesting the same selection after a file changes
-re-decodes it.  Reviews and encounter imports are built from the most recent
-*successful* decode.  If any file used by that decode has since changed or
-disappeared, those endpoints return 409 asking for a fresh decode instead of
-serving stale evidence.  Encounter manifests only carry anchors and calibrated
-annotations; the service never reads a host path named by a manifest.
+re-decodes it.  Reviews, native tracks and encounter imports are built from the
+most recent *successful* decode.  If any file used by that decode has since
+changed or disappeared, those endpoints return 409 asking for a fresh decode
+instead of serving stale evidence.  Encounter manifests only carry anchors and
+calibrated annotations; the service never reads a host path named by a manifest.
 
-Only the kill feed and objective events are decoded.  Player positions and
-line of sight are not available from this decoder, so coverage reports both as
-false rather than guessing.
+The event-feed decode reports no positions or visibility.  The separate native
+channel decodes verified 5 Hz positions and floors from the snapshot stream and
+labels validation explicitly; coaching metrics are derived only from that
+evidence.  Neither channel claims line of sight or utility state.
 
 The compiled UI in ``ui/dist`` (or ``--ui``) is served from the same origin.
 A Vite dev server can proxy ``/api`` here; loopback origins are also accepted
@@ -33,14 +45,17 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import math
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
 import traceback
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -50,9 +65,13 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from review import round_review  # noqa: E402  (existing analysis engine)
 from match_stats import build_match_stats
 from team_review import build_team_review
+from round_lab import build_round_lab, review_round as round_review
+import native_tracks  # noqa: E402  (verified native track decode)
+import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
+from aim_store import AimStore  # noqa: E402
+from coaching import build_coaching  # noqa: E402  (deterministic coaching core)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
     MAX_ENCOUNTER_BYTES,
     EncounterImportError,
@@ -63,6 +82,10 @@ MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
 PARSER_TIMEOUT_SECONDS = 180
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
+SOCKET_READ_TIMEOUT_SECONDS = 15
+MAX_NATIVE_CACHE_ENTRIES = 8
+_BLUEPRINT_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+_CALIBRATION_SCHEMA = "blueprint-calibration/1"
 
 _COVERAGE = {"positions": False, "visibility": False}
 
@@ -71,10 +94,11 @@ _COVERAGE = {"positions": False, "visibility": False}
 class ApiError(Exception):
     """An error returned to the client as ``{"error": ...}``."""
 
-    def __init__(self, status: int, message: str) -> None:
+    def __init__(self, status: int, message: str, extra: dict | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
+        self.extra = extra  # additional fields of the error body
 
 
 # ---------------------------------------------------------------------------
@@ -172,17 +196,7 @@ def _roster_names(raw_rounds: Sequence[dict]) -> list[str]:
 
 
 def _find_recording_player(raw_rounds: Sequence[dict]):
-    for raw in raw_rounds:
-        profile = raw.get("recordingProfileID")
-        player_id = raw.get("recordingPlayerID")
-        for player in raw.get("players") or []:
-            if not isinstance(player, dict):
-                continue
-            if profile and player.get("profileID") == profile:
-                return player.get("username")
-            if player_id is not None and player.get("id") == player_id:
-                return player.get("username")
-    return None
+    return (native_tracks.recording_player(raw_rounds) or {}).get("username")
 
 
 def _map_name(raw_rounds: Sequence[dict]) -> str | None:
@@ -230,6 +244,7 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
             players.append(
                 {
                     "name": player.get("username"),
+                    "profileId": player.get("profileID") or None,
                     "side": side(player.get("teamIndex")),
                     "teamIndex": player.get("teamIndex"),
                     "operator": operator.get("name") if isinstance(operator, dict) else None,
@@ -276,6 +291,7 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
                 "players": players,
                 "events": events,
                 "score": score,
+                "roundLab": build_round_lab(raw),
             }
         )
     return rounds
@@ -309,16 +325,23 @@ def _with_cached(result: dict, cached: bool) -> dict:
 class ReplayLibrary:
     """Read-only view over a configured replay root."""
 
-    def __init__(self, root: os.PathLike[str] | str, parser: os.PathLike[str] | str | None = None):
+    def __init__(
+        self,
+        root: os.PathLike[str] | str,
+        parser: os.PathLike[str] | str | None = None,
+        cache_dir: os.PathLike[str] | str | None = None,
+    ):
         self.root = _real(root)
         if not self.root.is_dir():
             raise ValueError(f"replay root is not a directory: {self.root}")
         self.parser = Path(parser) if parser is not None else _HERE / "r6d.exe"
         if not self.parser.is_file():
             raise ValueError(f"parser not found: {self.parser}")
-        self._lock = threading.Lock()
+        self.cache_dir = _real(cache_dir) if cache_dir is not None else _HERE / "out"
+        self._lock = threading.RLock()
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
+        self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
 
     # -- inventory --------------------------------------------------------
 
@@ -350,7 +373,7 @@ class ReplayLibrary:
             dirnames[:] = sorted(kept)
 
             files: list[ReplayFile] = []
-            for name in sorted(filenames):
+            for name in sorted(filenames, key=native_tracks.rec_sort_key):
                 if not name.lower().endswith(".rec"):
                     continue
                 try:
@@ -464,6 +487,17 @@ class ReplayLibrary:
         if not isinstance(data, dict):
             raise ApiError(502, f"parser returned non-object JSON for {item.name}")
         return data
+
+    def matches(self) -> list[Match]:
+        """Current inventory (fresh scan)."""
+        return self._scan()
+
+    def parse_match(self, match: Match) -> tuple[list[ReplayFile], tuple[dict, ...]]:
+        """Seal and parse every file of a match with the same r6-dissect path as
+        ``decode``, without holding the library lock or touching the decode cache
+        (used by the background aim import)."""
+        selected = self._seal(match, list(match.files))
+        return selected, tuple(self._parse(item) for item in selected)
 
     def decode(self, match_id: str, files=None) -> dict:
         with self._lock:
@@ -581,6 +615,436 @@ class ReplayLibrary:
             except EncounterImportError as exc:
                 raise ApiError(exc.status, exc.message)
 
+    # -- native tracks and coaching --------------------------------------
+
+    def _require_snapshot(self, match: Match) -> _Snapshot:
+        snapshot = self._last.get(match.id)
+        if snapshot is None:
+            raise ApiError(409, "no successful decode for this match; decode it first")
+        changed = self._stale_files(match, snapshot)
+        if changed:
+            listed = ", ".join(repr(name) for name in changed)
+            raise ApiError(
+                409,
+                f"replay file(s) changed since the last decode ({listed}); decode again",
+            )
+        return snapshot
+
+    def native(self, match_id: str, round_number: int | None = None) -> dict:
+        """Decode or load the verified native track payload for a match."""
+        with self._lock:
+            matches = self._scan()
+            match = self._find(matches, match_id)
+            snapshot = self._require_snapshot(match)
+            fingerprint = tuple(item.fingerprint() for item in snapshot.files)
+            cached = self._native.get(match.id)
+            if cached is not None and cached[0] == fingerprint:
+                payload = cached[1]
+            else:
+                try:
+                    payload = native_tracks.build_payload(
+                        match.directory,
+                        snapshot.raw_rounds,
+                        cache_dir=self.cache_dir / "native",
+                        match_id=match.id,
+                        match_name=match.name,
+                        round_pairs=list(zip((item.path for item in snapshot.files), snapshot.raw_rounds, strict=True)),
+                    )
+                except native_tracks.NativeDependencyError as exc:
+                    raise ApiError(503, str(exc)) from exc
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise ApiError(500, f"native decode failed: {exc}")
+                self._native[match.id] = (fingerprint, payload)
+            self._native.move_to_end(match.id)
+            while len(self._native) > MAX_NATIVE_CACHE_ENTRIES:
+                self._native.popitem(last=False)
+            if round_number is not None:
+                numbers = {item.get("number") for item in payload.get("rounds", [])}
+                if round_number not in numbers:
+                    raise ApiError(404, f"round {round_number} is not in the native payload")
+            return native_tracks.split_payload(payload, round_number)
+
+    def coaching(self, match_id: str, player: str | None = None,
+                 round_number: int | None = None) -> dict:
+        """Deterministic coaching metrics for the native tracks of a match."""
+        payload = self.native(match_id)
+        names = [item.get("name") for item in payload.get("players", []) if item.get("name")]
+        canonical = None
+        if player:
+            canonical = player if player in names else next(
+                (name for name in names if name.casefold() == player.casefold()), None
+            )
+            if canonical is None:
+                raise ApiError(404, f"player {player!r} is not in the decoded roster")
+        try:
+            result = build_coaching(payload, canonical)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ApiError(500, f"coaching failed: {exc}")
+        if round_number is not None:
+            numbers = {item.get("number") for item in result.get("rounds", [])}
+            if round_number not in numbers:
+                raise ApiError(404, f"round {round_number} is not in the coaching payload")
+            result["activeRound"] = round_number
+        return result
+
+    # -- blueprint calibration -------------------------------------------
+
+    def _calibration_path(self, map_name: str, build: str | None, sheet: int) -> Path:
+        slug = map_name.strip().lower()
+        if not _BLUEPRINT_SLUG.fullmatch(slug):
+            raise ApiError(400, "map must be a short blueprint slug (a-z, 0-9, hyphen)")
+        if sheet < 1 or sheet > 12:
+            raise ApiError(400, "sheet must be between 1 and 12")
+        build_hash = hashlib.sha256((build or "").encode("utf-8")).hexdigest()[:12]
+        return self.cache_dir / "calibrations" / f"{slug}-{build_hash}-{sheet}.json"
+
+    @staticmethod
+    def _calibration_points(name: str, value) -> list[list[float]]:
+        if not isinstance(value, list) or len(value) != 2:
+            raise ApiError(400, f"{name} must be two [x, y] points")
+        points = []
+        for point in value:
+            if not isinstance(point, list) or len(point) != 2:
+                raise ApiError(400, f"{name} must be two [x, y] points")
+            if any(not isinstance(number, (int, float)) or isinstance(number, bool)
+                   or not math.isfinite(float(number)) for number in point):
+                raise ApiError(400, f"{name} coordinates must be finite numbers")
+            points.append([float(point[0]), float(point[1])])
+        return points
+
+    def calibration(self, match_id: str, query: dict, document: dict | None = None) -> dict:
+        """Read or write a manual two-point blueprint calibration under out/."""
+        with self._lock:
+            matches = self._scan()
+            match = self._find(matches, match_id)
+            self._require_snapshot(match)
+
+            values = query.get("map") or [""]
+            map_name = values[0]
+            build_values = query.get("build") or [""]
+            build = build_values[0] or None
+            sheet_values = query.get("sheet") or ["1"]
+            try:
+                sheet = int(sheet_values[0])
+            except (TypeError, ValueError):
+                raise ApiError(400, "sheet must be an integer")
+            path = self._calibration_path(map_name, build, sheet)
+
+            if document is None:
+                if not path.is_file():
+                    raise ApiError(404, "no saved calibration for this map, build and sheet")
+                try:
+                    return json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    raise ApiError(500, "saved calibration is unreadable")
+
+            world = self._calibration_points("world", document.get("world"))
+            pixels = self._calibration_points("pixels", document.get("pixels"))
+            if any(not (0.0 <= coordinate <= 1.0) for point in pixels for coordinate in point):
+                raise ApiError(400, "pixel coordinates must be normalized to 0..1")
+            if world[0] == world[1] or pixels[0] == pixels[1]:
+                raise ApiError(400, "the two calibration points must be distinct")
+            record = {
+                "schema": _CALIBRATION_SCHEMA,
+                "map": map_name.strip().lower(),
+                "build": build,
+                "sheet": sheet,
+                "world": world,
+                "pixels": pixels,
+                "matchId": match.id,
+                "savedAt": datetime.now(timezone.utc).isoformat(),
+                "method": "manual two-point (scale + offset, north-up assumption)",
+            }
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+            return record
+
+
+# ---------------------------------------------------------------------------
+# Aim hub: background import into the aim store and read-only views
+
+
+class AimService:
+    """Background import (decode -> full-rate native tracks -> engagements ->
+    store) plus the JSON views of docs/AIM_API.md section 2."""
+
+    def __init__(self, library: ReplayLibrary, db_path: os.PathLike[str] | str,
+                 *, engine=None, store=None, native_builder=None, map_builder=None):
+        self.library = library
+        # Builds a map's 3D geometry after the first import on it (map_autobuild).
+        self.map_builder = map_builder
+        self.engine = engine or aim_engine
+        self.store = store if store is not None else AimStore(db_path)
+        self.native_builder = native_builder or native_tracks.build_payload
+        self._state = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._progress = {"done": 0, "total": 0, "current": None, "errors": [],
+                          "imported": [], "skipped": []}
+        self._importing = False
+        purge = getattr(self.store, "purge_metric_versions", None)
+        if purge is not None:
+            # Remove prototype imports; keep prior Tier A rows until a new
+            # import replaces them atomically. Their fingerprints remain pending.
+            purge("tierA/")
+
+    # -- status -----------------------------------------------------------
+
+    def _fingerprint(self, match: Match, files: Sequence[ReplayFile] | None = None) -> str:
+        """Engine versions plus the name, size and mtime of ``files`` (default:
+        the inventory's files of ``match``)."""
+        digest = hashlib.sha256()
+        for part in (self.engine.ENGINE_VERSION, self.engine.METRIC_VERSION, native_tracks.EXTRACTOR):
+            digest.update(part.encode("utf-8") + b"\x00")
+        for item in sorted(match.files if files is None else files, key=lambda f: f.name.casefold()):
+            digest.update(f"{item.name}|{item.size}|{item.mtime_ns}".encode("utf-8") + b"\x00")
+        return digest.hexdigest()
+
+    def players(self) -> list[dict]:
+        return [{"name": row["name"], "matches": row["matches"],
+                 "isRecorder": bool(row.get("recorder_matches")),
+                 "profileId": row.get("profileId"), "aliases": row.get("aliases", [])}
+                for row in self.store.players()]
+
+    def default_player(self) -> str | None:
+        rows = self.store.players()
+        recorders = [r for r in rows if r.get("recorder_matches")]
+        if not recorders:
+            return None
+        return recorders[0]["name"]
+
+    def status(self) -> dict:
+        try:
+            inventory = self.library.matches()
+            in_root = len(inventory)
+        except OSError:
+            inventory = []
+            in_root = None
+        with self._state:
+            progress = {key: (list(value) if isinstance(value, list) else value)
+                        for key, value in self._progress.items()}
+            importing = self._importing
+        stored = {m["match_id"]: m["fingerprint"] for m in self.store.list_matches()}
+        pending = [{"matchId": m.id, "name": m.name, "reason": "changed" if m.id in stored else "new"}
+                   for m in inventory if stored.get(m.id) != self._fingerprint(m)]
+        return {
+            "matchesInRoot": in_root,
+            "matchesStored": len(stored),
+            "importing": importing,
+            "progress": progress,
+            "players": self.players(),
+            "defaultPlayer": self.default_player(),
+            "pending": pending,
+            "lastErrors": self.store.last_errors(),
+        }
+
+    # -- import -----------------------------------------------------------
+
+    def start_import(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise ApiError(400, "request body must be a JSON object")
+        force = body.get("force", False)
+        if type(force) is not bool:
+            raise ApiError(400, "force must be a boolean")
+        inventory = self.library.matches()
+        if body.get("all") is True:
+            targets = list(inventory)
+        else:
+            wanted = body.get("matches")
+            if not isinstance(wanted, list) or not wanted or any(not isinstance(x, str) for x in wanted):
+                raise ApiError(400, 'body must be {"matches": ["<match id>", ...]} or {"all": true}')
+            by_key = {}
+            for match in inventory:
+                by_key[match.id] = match
+                by_key.setdefault(match.name, match)
+            unknown = [x for x in wanted if x not in by_key]
+            if unknown:
+                raise ApiError(404, f"unknown match(es): {', '.join(unknown)}")
+            targets = list(dict.fromkeys(by_key[x] for x in wanted))
+        with self._state:
+            if self._importing:
+                raise ApiError(409, "an import is already running")
+            self._importing = True
+            self._progress = {"done": 0, "total": len(targets), "current": None, "errors": [],
+                              "imported": [], "skipped": []}
+            self._thread = threading.Thread(target=self._run, args=(targets, force),
+                                            name="aim-import", daemon=True)
+            self._thread.start()
+        return self.status()
+
+    def wait(self, timeout: float | None = None) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _run(self, targets: list[Match], force: bool) -> None:
+        try:
+            for match in targets:
+                with self._state:
+                    self._progress["current"] = match.name
+                try:
+                    if self.import_match(match, force):
+                        bucket = "imported"
+                    else:
+                        bucket = "skipped"
+                    with self._state:
+                        self._progress[bucket].append(match.name)
+                except Exception as exc:  # never let one replay stop the import
+                    if isinstance(exc, ApiError):
+                        error = exc.message
+                    elif isinstance(exc, native_tracks.NativeDependencyError):
+                        error = str(exc)
+                    else:
+                        traceback.print_exc()
+                        error = f"{type(exc).__name__}: {exc}"
+                    self.store.record_import_error(match.id, match.name, error)
+                    with self._state:
+                        self._progress["errors"].append({"match": match.name, "error": error})
+                with self._state:
+                    self._progress["done"] += 1
+        finally:
+            with self._state:
+                self._importing = False
+                self._progress["current"] = None
+
+    def import_match(self, match: Match, force: bool = False) -> bool:
+        """Import one match; returns False when it was unchanged and skipped."""
+        fingerprint = self._fingerprint(match)
+        if not force and self.store.fingerprint(match.id) == fingerprint:
+            return False
+        files, raw_rounds = self.library.parse_match(match)
+        payload = self.native_builder(
+            match.directory, raw_rounds, cache_dir=self.library.cache_dir / "native",
+            match_id=match.id, match_name=match.name, rate="full",
+            round_pairs=list(zip((item.path for item in files), raw_rounds, strict=True)))
+        if any(_file_stamp(item.path) != (item.size, item.mtime_ns) for item in files):
+            raise ApiError(409, "replay files changed during import; retry the import")
+        # Store the fingerprint of the sealed files that were actually parsed,
+        # not of the (possibly older) inventory snapshot that queued the import.
+        record = self.engine.match_record(payload, raw_rounds, match_id=match.id, name=match.name,
+                                          fingerprint=self._fingerprint(match, files))
+        recorder = record.get("recording_player")
+        profile = (record.get("meta") or {}).get("recordingProfileId")
+        contacts = {p["name"] for rnd in payload.get("rounds", []) for p in rnd.get("players", [])
+                    if (p.get("profileId") == profile if profile else p.get("name") == recorder)}
+        built = self.engine.build_match(payload, None, contacts)
+        record.setdefault("meta", {})["excludedKills"] = built.get("excluded", [])
+        record["meta"]["feedResults"] = built.get("results", [])
+        self.store.import_match(record, built["rounds"], built["engagements"], built["round_players"])
+        self._after_import(record, match, payload)
+        return True
+
+    def _after_import(self, record: dict, match: Match, payload: dict) -> None:
+        """Hand the stored match to the map auto-builder; never fails the import."""
+        if self.map_builder is None:
+            return
+        try:
+            self.map_builder.on_import(record.get("map"), match.name, payload)
+        except Exception:  # noqa: BLE001 - geometry is optional
+            traceback.print_exc()
+
+    # -- views ------------------------------------------------------------
+
+    def _player(self, query: dict) -> dict:
+        values = query.get("player") or [""]
+        player = values[0].strip()
+        known = self.store.players()
+        if not player:
+            recorder = next((r for r in known if r["recorder_matches"]), None)
+            if recorder is None:
+                raise ApiError(404, "no aim data yet; POST /api/aim/import first")
+            return recorder
+        folded = player.casefold()
+        for r in known:
+            if (r.get("profileId") or "").casefold() == folded:
+                return r
+        for r in known:
+            if r["name"].casefold() == folded:
+                return r
+        for r in known:
+            if any(alias.casefold() == folded for alias in r.get("aliases", [])):
+                return r
+        raise ApiError(404, f"player {player!r} is not in the stored roster")
+
+    def overview(self, query: dict) -> dict:
+        player = self._player(query)
+        since = (query.get("since") or [""])[0].strip() or None
+        if since:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?", since):
+                raise ApiError(400, "since must be an ISO date or datetime")
+            try:
+                parsed = datetime.fromisoformat(since.removesuffix("Z") + "+00:00" if since.endswith("Z") else since)
+                if parsed.tzinfo is not None:
+                    parsed = parsed.astimezone().replace(tzinfo=None)
+            except (ValueError, OverflowError, OSError):
+                raise ApiError(400, "since must be an ISO date or datetime")
+            since = parsed.isoformat()
+        map_filter = (query.get("map") or [""])[0].strip() or None
+        return self.engine.overview(self.store, player["name"], since=since, map_filter=map_filter,
+                                    profile_id=player.get("profileId"))
+
+    def match(self, match_id: str, query: dict) -> dict:
+        player = self._player(query)
+        if self.store.get_match(match_id) is None:
+            raise ApiError(404, f"match {match_id!r} is not in the aim store")
+        try:
+            return self.engine.match_detail(self.store, match_id, player["name"], profile_id=player.get("profileId"))
+        except KeyError:
+            raise ApiError(404, f"match {match_id!r} is not in the aim store")
+
+    def engagement(self, raw_id: str) -> dict:
+        try:
+            engagement_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise ApiError(400, "engagement id must be an integer")
+        detail = self.engine.engagement_detail(self.store, engagement_id) if 0 < engagement_id <= 2**63 - 1 else None
+        if detail is None:
+            raise ApiError(404, "engagement not found")
+        return detail
+
+    def map_build(self, slug: str, geometry: dict | None) -> dict:
+        """The ``build`` block of the map3d response: is the geometry usable yet?"""
+        status = self.map_builder.status(slug) if self.map_builder is not None else None
+        registered = bool(geometry) and (geometry.get("registration") or {}).get("status") not in (None, "unregistered")
+        if status and status["state"] in ("queued", "building"):
+            reason = ("queued to build from your replays" if status["state"] == "queued"
+                      else "building from your replays now (this takes a few minutes)")
+            if registered:
+                reason = "re-fitting with your newest match; the current geometry stays until it is done"
+            return {"state": status["state"], "reason": reason}
+        if registered:
+            return {"state": "ready"}
+        if status and status["state"] == "failed":
+            return {"state": "failed", "reason": status.get("reason") or "the build failed"}
+        if geometry:
+            reason = "no replay on this map has been imported yet, so the blueprint is not aligned to player positions"
+            if status and status.get("reason"):
+                reason = status["reason"]
+            return {"state": "not-built", "reason": reason}
+        return {"state": "not-built", "reason": "no geometry has been extracted for this map yet"}
+
+    def map3d(self, slug: str) -> dict:
+        if slug not in aim_engine.MAP_SLUGS:
+            raise ApiError(404, f"unknown map {slug!r}")
+        import importlib
+        try:
+            module = importlib.import_module("map3d")
+        except ImportError:
+            raise ApiError(404, "map geometry not built")
+        loader = getattr(module, "load_map", None)
+        if loader is None:
+            raise ApiError(404, "map geometry not built")
+        try:
+            geometry = loader(slug)
+        except (FileNotFoundError, KeyError):
+            geometry = None
+        except Exception as exc:
+            traceback.print_exc()
+            raise ApiError(500, f"map geometry failed: {exc}")
+        build = self.map_build(slug, geometry)
+        if not geometry:
+            raise ApiError(404, f"Map not built yet: {build['reason']}", {"build": build})
+        return {**geometry, "build": build}
+
 
 # ---------------------------------------------------------------------------
 # HTTP layer
@@ -634,16 +1098,19 @@ class ReplayHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None):
+    def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None,
+                 aim: "AimService | None" = None):
         super().__init__(address, ReplayRequestHandler)
         self.library = library
         self.ui_dir = ui_dir
+        self.aim = aim
         self.quiet = False
 
 
 class ReplayRequestHandler(BaseHTTPRequestHandler):
     server_version = "SiegeReplayLab/1.0"
     protocol_version = "HTTP/1.1"
+    timeout = SOCKET_READ_TIMEOUT_SECONDS
 
     def log_message(self, fmt, *args):
         if getattr(self.server, "quiet", False):
@@ -683,8 +1150,23 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8", cache_control="no-store")
 
-    def _error(self, status: int, message: str) -> None:
-        self._send_json(status, {"error": message})
+    def _error(self, status: int, message: str, extra: dict | None = None) -> None:
+        body = json.dumps({**(extra or {}), "error": message}, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(status, body, "application/json; charset=utf-8", cache_control="no-store",
+                         extra={"Connection": "close"} if status in (408, 413) else None)
+        remaining = getattr(self, "_drain_after_error", 0)
+        self._drain_after_error = 0
+        if remaining:
+            try:
+                self.wfile.flush()
+                self.connection.settimeout(0.5)
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 65536))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except OSError:  # includes socket timeouts: a client that stopped sending
+                pass
 
     # -- request parsing --------------------------------------------------
 
@@ -697,8 +1179,19 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if length < 0:
             raise ApiError(400, "invalid Content-Length header")
         if length > limit:
+            self.close_connection = True
+            # Answer first, then drain (see _error): closing with unread data makes Windows reset
+            # the socket, so a client still uploading may never see the 413.
+            self._drain_after_error = length if length <= 8 * MAX_BODY_BYTES else 0
             raise ApiError(413, "request body is too large")
-        data = self.rfile.read(length) if length else b""
+        try:
+            data = self.rfile.read(length) if length else b""
+        except TimeoutError:
+            self.close_connection = True
+            raise ApiError(408, "request body read timed out")
+        if len(data) != length:
+            self.close_connection = True
+            raise ApiError(400, "incomplete request body")
         if not data.strip():
             return {}
         try:
@@ -711,10 +1204,16 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     # -- methods ----------------------------------------------------------
 
+    def _request_target(self):
+        url = urlsplit(self.path)
+        path = unquote(url.path)
+        segments = [part for part in path.split("/") if part]
+        return path, segments, url.query
+
     def do_OPTIONS(self):  # noqa: N802
         try:
-            path = urlsplit(self.path).path
-            if path == "/api" or path.startswith("/api/"):
+            _, segments, _ = self._request_target()
+            if segments[:1] == ["api"]:
                 self._send_bytes(
                     204,
                     b"",
@@ -728,7 +1227,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             else:
                 raise ApiError(404, "not found")
         except ApiError as exc:
-            self._error(exc.status, exc.message)
+            self._error(exc.status, exc.message, exc.extra)
         except Exception:
             traceback.print_exc()
             self._error(500, "internal server error")
@@ -744,27 +1243,27 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         try:
-            url = urlsplit(self.path)
-            path = url.path
-            segments = [unquote(part) for part in path.split("/") if part]
-
-            if path == "/api" or path.startswith("/api/"):
+            path, segments, query = self._request_target()
+            if segments[:1] == ["api"]:
                 origin = self.headers.get("Origin")
                 if origin and not _is_loopback_origin(origin):
+                    self.close_connection = True
                     raise ApiError(403, "cross-origin API requests are only allowed from loopback origins")
 
             if segments[:2] == ["api", "matches"]:
-                self._api_matches(method, segments, url.query)
+                self._api_matches(method, segments, query)
+            elif segments[:2] == ["api", "aim"]:
+                self._api_aim(method, segments, query)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
                 self._send_json(200, {"ok": True})
-            elif path == "/api" or path.startswith("/api/"):
+            elif segments[:1] == ["api"]:
                 raise ApiError(404, "not found")
             elif method in ("GET", "HEAD"):
                 self._serve_static(path)
             else:
                 raise ApiError(405, "method not allowed")
         except ApiError as exc:
-            self._error(exc.status, exc.message)
+            self._error(exc.status, exc.message, exc.extra)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception:
@@ -801,8 +1300,73 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             if not player.strip():
                 raise ApiError(400, "query parameter 'player' is required")
             self._send_json(200, self.server.library.review(match_id, player))
+        elif action == "native":
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            round_number = self._query_int(query, "round")
+            self._send_json(200, self.server.library.native(match_id, round_number))
+        elif action == "coaching":
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            values = parse_qs(query, keep_blank_values=True).get("player")
+            player = values[0] if values and values[0].strip() else None
+            round_number = self._query_int(query, "round")
+            self._send_json(200, self.server.library.coaching(match_id, player, round_number))
+        elif action == "calibration":
+            parsed = parse_qs(query, keep_blank_values=True)
+            if method in ("GET", "HEAD"):
+                self._send_json(200, self.server.library.calibration(match_id, parsed))
+            elif method == "POST":
+                body = self._read_json(64 * 1024)
+                self._send_json(200, self.server.library.calibration(match_id, parsed, body))
+            else:
+                raise ApiError(405, "method not allowed")
         else:
             raise ApiError(404, "not found")
+
+    def _api_aim(self, method: str, segments: list[str], query: str) -> None:
+        aim = getattr(self.server, "aim", None)
+        if aim is None:
+            raise ApiError(503, "the aim store is not configured on this server")
+        parsed = parse_qs(query, keep_blank_values=True)
+        rest = segments[2:]
+        reading = method in ("GET", "HEAD")
+        if rest == ["status"]:
+            if not reading:
+                raise ApiError(405, "method not allowed")
+            self._send_json(200, aim.status())
+        elif rest == ["import"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._send_json(202, aim.start_import(self._read_json()))
+        elif rest == ["overview"]:
+            if not reading:
+                raise ApiError(405, "method not allowed")
+            self._send_json(200, aim.overview(parsed))
+        elif len(rest) == 2 and rest[0] == "matches":
+            if not reading:
+                raise ApiError(405, "method not allowed")
+            self._send_json(200, aim.match(rest[1], parsed))
+        elif len(rest) == 2 and rest[0] == "engagements":
+            if not reading:
+                raise ApiError(405, "method not allowed")
+            self._send_json(200, aim.engagement(rest[1]))
+        elif len(rest) == 2 and rest[0] == "map3d":
+            if not reading:
+                raise ApiError(405, "method not allowed")
+            self._send_json(200, aim.map3d(rest[1]))
+        else:
+            raise ApiError(404, "not found")
+
+    @staticmethod
+    def _query_int(query: str, name: str) -> int | None:
+        values = parse_qs(query, keep_blank_values=True).get(name)
+        if not values or not values[0].strip():
+            return None
+        try:
+            return int(values[0])
+        except (TypeError, ValueError):
+            raise ApiError(400, f"query parameter {name!r} must be an integer")
 
     # -- static UI --------------------------------------------------------
 
@@ -811,7 +1375,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if ui_dir is None or not ui_dir.is_dir():
             raise ApiError(404, 'UI is not built; run "npm run build" in ui/ or pass --ui')
 
-        relative = unquote(path).lstrip("/")
+        relative = path.lstrip("/")
         if "\x00" in relative:
             raise ApiError(404, "not found")
         parts = [part for part in relative.replace("\\", "/").split("/") if part not in ("", ".")]
@@ -849,8 +1413,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 # Entry point
 
 
-def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | None) -> ReplayHTTPServer:
-    return ReplayHTTPServer((host, port), library, ui_dir)
+def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | None,
+                  aim: "AimService | None" = None) -> ReplayHTTPServer:
+    return ReplayHTTPServer((host, port), library, ui_dir, aim)
 
 
 def _default_root() -> Path | None:
@@ -886,6 +1451,18 @@ def main(argv: list[str] | None = None) -> int:
         default=_HERE / "ui" / "dist",
         help="Compiled UI directory (default: ui/dist)",
     )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=_HERE / "out",
+        help="Cache root for native decodes and calibrations (default: out/)",
+    )
+    parser.add_argument(
+        "--aim-db",
+        type=Path,
+        default=None,
+        help="Aim store SQLite path (default: <cache-dir>/aim.sqlite)",
+    )
     args = parser.parse_args(argv)
 
     root = args.root or _default_root()
@@ -895,12 +1472,19 @@ def main(argv: list[str] | None = None) -> int:
     ui_dir = args.ui if args.ui.is_absolute() else Path.cwd() / args.ui
 
     try:
-        library = ReplayLibrary(root, parser=args.parser)
+        library = ReplayLibrary(root, parser=args.parser, cache_dir=args.cache_dir)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
     try:
-        server = create_server(args.host, args.port, library, ui_dir.resolve())
+        from map_autobuild import MapAutoBuilder
+        aim = AimService(library, args.aim_db or Path(args.cache_dir) / "aim.sqlite",
+                         map_builder=MapAutoBuilder())
+    except (OSError, ValueError) as exc:
+        parser.error(f"could not open the aim store: {exc}")
+
+    try:
+        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim)
     except OSError as exc:
         parser.error(f"could not listen on {args.host}:{args.port}: {exc}")
 

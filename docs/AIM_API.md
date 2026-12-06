@@ -1,0 +1,188 @@
+# Aim hub contract (v1)
+
+This contract is shared by the three Aim workstreams. Change it only through the orchestrator.
+
+- **Map3D**: `map3d.py`, `research/map3d/`, `test_map3d.py`. Builds the 3D map geometry and fits it to native coordinates.
+- **Engine**: `aim_engine.py`, `aim_store.py`, `server.py`, `native_tracks.py`, `research/native/extract.py`, `test_aim_engine.py`, `test_server_aim.py`. Covers ingestion, engagements, metrics and the HTTP API.
+- **UI**: everything under `ui/`. Covers the Aim hub and the 3D theater.
+
+General rules:
+
+- All coordinates are **native replay metres**: x and y are horizontal, z is up, and z is ground-snapped foot height. Times are **seconds since prep start**, matching `native_tracks` tracks.
+- Every value that may be unknown is `null`, with a reason in a sibling `reasons` map. Nothing is guessed.
+- Recording player = the user, and is the default `player`.
+
+---
+
+## 1. Map geometry: `GET /api/aim/map3d/<slug>`
+
+`slug` is one of `coastline bank clubhouse chalet kanal oregon lair`. The Engine serves `map3d.load_map(slug)`, which returns this dict, or a 404 when no geometry exists.
+
+```jsonc
+{
+  "schema": "map3d/1",
+  "map": "coastline",
+  "registration": {
+    "status": "fitted" | "approximate" | "unregistered",
+    "method": "string",                // e.g. "track-occupancy fit, 2 matches"
+    "matches": ["Match-..."],          // matches whose tracks were used
+    "metrics": { "insideRatio": 0.97, "wallHitRatio": 0.01, "heldOutInsideRatio": 0.95 },
+    "pixelToWorld": [[a, b, c], [d, e, f]]   // world = A · [u, v, 1], u/v in sheet pixels
+  },
+  "floors": [
+    {
+      "name": "1F",              // label used in the UI
+      "sheet": 1,                // blueprint sheet number -> /blueprints/<map>-<sheet>.jpg
+      "image": "/blueprints/coastline-1.jpg",
+      "zBase": 2.9,              // world z of this floor's walking surface (m)
+      "height": 3.4,             // wall height up to the next floor (m)
+      "zBand": [2.08, 5.58],     // native z band whose samples belong to this floor
+      "imageCorners": [[x, y], [x, y], [x, y], [x, y]],  // world positions of sheet TL, TR, BR, BL
+      "walls": [                 // world-space boxes, axis-aligned in sheet space then transformed
+        { "a": [x1, y1], "b": [x2, y2], "thickness": 0.25, "kind": "solid" | "breakable" }
+      ],
+      "windows": [ { "a": [x1, y1], "b": [x2, y2], "thickness": 0.25 } ],  // optional blueprint window spans
+      "hatches": [ { "center": [x, y], "size": [w, d] } ],   // breakable floor traps
+      "footprint": [[x, y], ...]                              // building outline polygon (world), may be empty
+    }
+  ],
+  "outside": { "zBase": -0.3 },   // ground plane level
+  "caveats": ["string"]
+}
+```
+
+An `unregistered` map can still be drawn standalone (pixel scale 0.08 m/px), but the UI must not overlay player tracks on it. Instead it shows a "map not aligned to this replay" chip and falls back to floor grids.
+
+## 2. Engine endpoints
+
+All responses are JSON. Errors come back as `{"error": "..."}` with an HTTP status.
+
+### `GET /api/aim/status`
+```jsonc
+{ "matchesInRoot": 16, "matchesStored": 14, "importing": false,
+  "progress": { "done": 14, "total": 16, "current": "Match-...", "errors": [{"match": "...", "error": "..."}] },
+  "players": [ { "name": "noSleep_rb6", "matches": 14, "isRecorder": true } ],
+  "defaultPlayer": "noSleep_rb6" }
+```
+
+### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }` or `{ "all": true }`
+Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`.
+
+### `GET /api/aim/overview?player=&since=&map=`
+```jsonc
+{
+  "player": "noSleep_rb6",
+  "totals": { "matches": 14, "rounds": 98, "engagements": 160, "kills": 70, "deaths": 90 },
+  "kpis": [
+    { "key": "duel_win", "label": "Duel win rate", "unit": "%", "value": 0.44, "lo": 0.38, "hi": 0.50, "n": 160,
+      "trend": [ { "matchId": "...", "playedAt": "2026-12-01T19:28:07", "mapName": "Coastline", "value": 0.33, "n": 7 } ] },
+    // keys: duel_win, headshot_rate, facing_at_death, abs_horizontal_error_deg (median, deg), time_to_align_ms (median), opening_duel_win
+  ],
+  "bias": { "horizontal": { "verdict": "left|right|none|insufficient", "median": -0.3, "lo": -0.6, "hi": 0.1, "n": 40, "reason": "..." } },
+  "breakdowns": [   // context tables, each row has n plus interval stats
+    { "key": "distance_band", "label": "Distance", "rows": [ { "value": "0-5 m", "n": 20, "duelWin": {..rate_interval..}, "headshot": {...}, "medianAbsErrorDeg": 3.1 } ] },
+    // keys: distance_band, elevation_rel, motion, role, map, side, enemy_op
+  ],
+  "focus": [ { "title": "Fights from below", "detail": "...", "group": {"elevation_rel": "below"}, "n": 12, "engagementIds": [1,2] } ],
+  "recent": [ { "matchId": "...", "name": "Match-...", "playedAt": "...", "map": "coastline", "mapName": "Coastline", "score": {"us": 2, "them": 4},
+               "won": false, "rounds": 6, "engagements": 7, "kills": 2, "deaths": 5, "duelWin": 0.29, "headshots": 2,
+               "headline": "Caught looking away in 2 of 4 deaths" } ],
+   "locked": [ { "tier": "C", "label": "Stance matchups (stand / crouch / prone)", "reason": "..." } ]
+}
+```
+
+### `GET /api/aim/matches/<matchId>?player=`
+```jsonc
+{
+  "match": { "matchId": "...", "name": "...", "playedAt": "...", "map": "coastline", "mapName": "Coastline", "score": {...}, "won": false, "version": "..." },
+  "player": "noSleep_rb6",
+  "roster": [{ "name": "noSleep_rb6", "profileId": "..." }],  // participants in this match, independent of selected player
+  "rounds": [ { "round": 1, "side": "Defense", "site": "...", "won": false, "operator": "Doc",
+                "engagements": [ EngagementSummary ] } ],
+  "summary": { "kills": 2, "deaths": 5, "duelWin": {...}, "headshot": {...}, "medianAbsErrorDeg": 0.2 },
+  "feedback": [ { "tone": "good|warn|info", "text": "...", "engagementIds": [12] } ]
+}
+```
+
+`EngagementSummary`:
+```jsonc
+{ "id": 12, "matchId": "...", "round": 1, "clock": "1:58", "t": 82.9,
+  "enemy": "shootusbootus", "enemyOp": "Rauora", "playerOp": "Doc",
+  "outcome": "won|lost|traded|none", "confidence": "kill_anchored|proximity_only",
+   "distanceM": 12.8, "distanceKind": "3d", "distanceSource": "anchor", "distanceSampleOffsetMs": 0,
+   "elevationRel": "same floor|above|below|null", "role": "peeker|holder|both_moving|both_static|null",
+  "headshot": true, "motion": "moving|slow|planted|null",
+   "horizontalErrorDeg": -25.4, "horizontalErrorHead": -24.4, "minAbsError2sDeg": 25.4,
+   "pitchDeg": 5.1, "pitchKillDeg": 3.5, "verticalErrorDeg": 4.1, "verticalErrorHead": 3.7,
+   "verticalErrorKillDeg": 2.6, "verticalModel": "equal_eye_height", "plotVerticalErrorHead": 3.7,
+  "timeToAlignMs": 310, "facingKiller": true, "maxYawGapMs": 72,
+  "reasons": { "timeToAlignMs": "yaw gap 420 ms > 150 ms" } }
+```
+
+### `GET /api/aim/engagements/<id>`
+```jsonc
+{
+  "engagement": EngagementSummary,
+  "map": "coastline",
+  "mapName": "Coastline",
+  "window": { "t0": 78.9, "t1": 83.5, "contactT": 80.1, "killT": 82.9 },
+  "actors": [
+    { "name": "noSleep_rb6", "team": 1, "side": "Defense", "operator": "Doc", "role": "player",
+      "track": [[t, x, y, z, yawDeg|null, pitchDeg|null], ...] },  // full native rate (~27 Hz) for player and enemy
+    { "name": "...", "role": "enemy", ... },
+    { "name": "...", "role": "teammate|opponent", "track": [...] }   // other 8 actors, 5 Hz, same window
+  ],
+  "events": [ { "t": 82.9, "type": "kill", "killer": "...", "victim": "...", "headshot": true } ],
+  "series": { "yawError": [[t, deg|null], ...], "verticalError": [[t, deg|null], ...],
+              "distance": [[t, m|null], ...], "speed": [[t, mps|null], ...] }   // player vs enemy, ~27 Hz
+}
+```
+
+Yaw convention: degrees, math convention in the x/y plane (0° = +x, counter-clockwise), as in `native_tracks`.
+
+**Sign convention (binding for engine and UI):**
+- `horizontalErrorDeg`, `horizontalErrorHead` and every `series.yawError` value are positive when the **crosshair is to the RIGHT of the target**, and negative when it is to the left.
+- They are computed as `wrap(bearing_to_target − yaw)`, assuming a right-handed frame with z up. Handedness is unverified, so left/right *bias* verdicts carry that caveat.
+- UI labels must use this sign everywhere: "R" for positive, "L" for negative.
+- `pitchDeg` is the observed view tilt, with positive values looking above level. `verticalErrorDeg`, `verticalErrorHead`, `verticalErrorKillDeg` and `series.verticalError` are positive for aim **above the equal-eye-height target**, negative for below.
+
+---
+
+## 3. Contract v1.1 additions (review round 1)
+
+These are additive. Older fields keep their meaning.
+
+- **Validation, per match and per round.** Match objects (in `recent[]` and `matches/<id>.match`) carry:
+  - `validation: { status: "validated"|"partial"|"unvalidated", excludedRounds: [n], reasons: { "<round>": ["pawn mapping 9/10", ...] } }`
+  - Roster completeness is a separate check (v1.2). In a 5v5 mode (Bomb, Secure Area, Hostage) a round expects 10 players, however many the round header lists. A shorter header fails with a reason that starts with `roster-incomplete: 9/10 players in the round header`, unless the replay stream agrees with it. The stream agrees when it holds exactly as many pawn entities as listed players and the kill feed names no one outside the roster; that is a genuine short team, for example after a disconnect.
+  - Each round in `matches/<id>.rounds[]` carries `validated: bool` and `validationReasons: []`.
+  - Engagements from failed rounds are still stored and viewable, and carry `excluded: true` with `excludedReason`. They never enter overview KPIs, breakdowns, focus, bias or trends.
+- **Event class.** `EngagementSummary.eventClass` is one of `"duel"|"team_kill"|"suicide"|"posthumous"|"unknown_killer"|"contact"`. Only `duel` (and `contact`, for contact-only stats) feeds aim KPIs. `unknown_killer` means the feed named no killer; missing pose data leaves the affected metrics null without erasing a known identity. An answering kill against the original killer by the victim's teammate within 3 s marks the original duel as `traded`. Reciprocal enemy kills with feed timestamps within 3 s also both show `traded`: preserve both victim anchors, classify the later anchored event as `posthumous` (feed order breaks an anchor tie), and compute any supported pre-death telemetry without extending dead actors' tracks. The `posthumous` row still stays out of duel aggregates.
+- **Death time.** `EngagementSummary.playerDeathT` and `enemyDeathT` give the authoritative death times (seconds), or `null` if the player survived. The theater stops live POV and aim telemetry for an actor at its death time.
+- **Headshots.** Headshot statistics count only known flags. Every headshot stat carries `known: n`, the count of kills with a decoded flag.
+- **KPIs.** Each `kpis[]` item adds `rolling: [{ index, playedAt, value, n }]`, an engagement-level rolling window of 20 (WP4.2), plus `minN`. The overview adds `thresholds: { kpiMinN, groupMinN, focusMinN, biasMinN }`, so the UI never hard-codes them.
+- **Pending imports.** `/api/aim/status` adds:
+  - `pending: [{ matchId, name, reason: "new"|"changed" }]`, derived from current inventory IDs and fingerprints.
+  - `lastErrors: [{ matchId, name, error }]`, which persists after an import finishes.
+- **Stable IDs.** Engagement `id`s are stable across re-imports of an unchanged match. They are keyed on match, round, player profile ID and source event or contact identity. A replaced or missing ID returns `404 {"error": "engagement not found"}`, and the samples are read in one consistent transaction with the row.
+- **Players.** `players[]` in status adds `profileId` and `aliases: []`, so history follows renames. `?player=` accepts a name or profile ID.
+- **Angles.** All signed angles use the interval (−180, 180]. An exactly opposite bearing is +180.
+- **Position gaps.** Aim does not interpolate between observed positions more than 0.5 s apart. An actor track can include `[t, null, null, null, null, null]` to mark a break; its corresponding `yawSources` entry is `null`. A series may use `[t, null]` for an unavailable value or to break its line.
+- **Event timing.** A timed feed event carries `timestampSource: "packet"|"feed_clock"`; an exact (killer, victim) packet match is required to use `"packet"`, and so are two clock anchors at distinct stream offsets. `packetBracketed` is true when the packet lies within those clock offsets, false for extrapolated packet timing, and null when unavailable. Without two anchors the event falls back to the feed clock, or keeps `t: null` with `timestampSource: "unknown"`. `events[].t` uses the victim's own pre-packet death anchor where available, and `events[].packetT` preserves the source time. Standalone `death` events have no killer.
+- **Raw results.** `rawKills` and `rawDeaths` in overview totals, recent matches and match summaries count decoded feed results across represented rounds, including results not eligible for aim metrics. Since v1.2 they come from reconciled kill-feed results, not engagement rows, so a decoded kill without timing still counts. There is one result per victim; a named kill beats a standalone `death` of the same victim, whatever their feed order. A team kill counts as a raw kill, and a suicide as a death only. `kills` and `deaths` count eligible duels. Match trends for rates include `successes` and `n`; recent items also expose `duelWins`, `duelTotal` and headshot coverage.
+- **Contact source (v1.2).** `EngagementSummary.contactSource` is `"detected" | "fallback" | null`.
+  - `"detected"`: `contactT` is a proximity/facing contact start, found by the contact detector within 3 s before the kill anchor. Proximity-only contacts are always `"detected"`.
+  - `"fallback"`: no contact was detected, so the window starts 2 s before the kill anchor. Contact-time metrics (`horizontalErrorDeg`, `timeToAlignMs`, pre-aim, overshoot) are then measured from that assumed start, not from a seen contact.
+  - `null`: a non-duel (team kill, suicide, unknown killer, or a posthumous row without a reciprocal timed kill) shown at its feed time with no contact window.
+  - The store keeps it as `metrics.contact_source`. Rows stored before v1.2 say `"contact"`, which the API reports as `"detected"`.
+- **Observed span (v1.2).** Placement, timing, and `series` use positions only inside each actor's observed span, from the first to the last observed pose. A target is never extended backward before its first sample or forward past its last, so time to align cannot start before the target has a position. The separately labeled fight-distance estimate below never supplies positions to those metrics.
+- **Compatibility guarantees (v1.1):**
+  - `EngagementSummary` keeps the legacy booleans `playerKilled` and `playerDied`, and adds `player` (name) and `playerProfileId`.
+  - Headshot stats are `{ ...rate_interval, n: <known flags>, known: <known flags>, total: <kills> }`.
+  - `kpis[].rolling[]` points carry `matchId` and `engagementId` of the last engagement in the window.
+
+## 4. Observed view pitch and 3D fight distance (`tierA/5`)
+
+- **Pitch coverage.** Only native replay build `10050079` and verified tagged view rotations yield pitch. Full native track rows append `pitchDeg|null` at index 7, after `yawRecordType|null` and `observedPosition`; the native 5 Hz rows are unchanged. Engagement track rows append it at index 5 (the downsampled bystanders have `null`). Pitch is never synthesized from body yaw, interpolated, or held through gaps. A new import is needed to expose this evidence for existing matches.
+- **Vertical placement estimate.** `pitchDeg` and `pitchKillDeg` are raw view tilt near contact and the engagement measurement end, respectively. The nearest observed pitch within 100 ms can be selected, capped at the measurement end; it is not assumed to describe the exact event time. `verticalErrorDeg` (contact) and `verticalErrorKillDeg` (end) subtract `atan2(targetZ − playerZ, horizontalDistance)` from that observed pitch using positions at the rotation sample. The model assumes **equal offsets from tracked feet to eye height**: stance, actual eye/head heights, shot timing, and line of sight are unknown. These are geometric estimates, not measured misses or proof of visibility. `verticalErrorHead` is the contact estimate in 0.25 m units perpendicular to the target sightline (`tan(error) × 3D range / 0.25 m`); it is null for absolute errors of 80° or more. To plot a two-axis estimate with `horizontalErrorHead`, use `plotVerticalErrorHead`: it requires an observed pitch at the actual tick used for the horizontal value. `series.verticalError` is populated only at observed pitch ticks with paired positions.
+- **Fight distance.** On new imports, `distanceM` and `series.distance` are Euclidean **3D distances between tracked pawn positions**. Horizontal placement, head-widths and speed keep their planar math. `distanceSource` is `"anchor"` when valid paired positions exist at the decisive timestamp. For an opposing duel with a kill packet bracketed by clock anchors, fallback may use `"nearby_shared"` (a time at most 250 ms before the anchor with both positions), or `"nearby_killer_pose"` (the victim's observed anchor pose paired with the closest actually observed live killer pose within ±150 ms; the samples may have different timestamps). The fallback must be within 1 s before the packet or within 150 ms after it, does not bridge a track gap, and does not alter the aim samples. A simultaneous pair wins when equally close. `distanceSampleOffsetMs` is the selected sample's signed offset from the anchor, zero for `"anchor"`. `reasons.distanceM` describes the estimate or why it stays null. Old imports report `distanceSource: "legacy_planar"`, `distanceKind: "planar"` until re-imported and their planar distances stay out of the overview distance breakdown and focus groups. Current known distances use `distanceKind: "3d"`.

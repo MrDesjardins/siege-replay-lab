@@ -2,6 +2,26 @@
 
 The current app is an event-review workbench. The missing product capability is reliable spatial and perspective evidence synchronized to encounters. Keep the project on the configured GitHub origin. Native replay research and a useful review session backed by user-supplied observer footage or annotations should progress independently; a partial observation source cannot pass the native ten-operator gate.
 
+## Native gate status (met 2026-12-06)
+
+The ten-operator gate is met for `Match-2026-12-01_19-28-07-25504` (Coastline,
+six rounds). `native_tracks.build_payload` now produces a versioned
+`native/1` source: ten unique usernames per round, 5 Hz tracks in metres with
+optional heading, kill/plant events on a round-local clock, clustered floor
+bands, a data-derived defender-preparation footprint, file-hash provenance and
+per-round validation. On this match every round reports 10/10 pawns mapped,
+victims stop within 2 s for 100 % of kills, all kills are under 45 m, and killer
+heading is within 30° for 83–100 % of valid kills. The match-level status is
+`validated`.
+
+The native channel is promoted to first-class for replay and coaching; imported
+or annotated tracks remain a separate alternate channel with their own
+provenance. `python -m pytest -q` includes a real-match smoke test that skips
+when the game folder is absent. The UI now ships a native replay canvas and a
+coaching workspace; both read the same backend contract, and the Ubisoft
+blueprint is an optional manual two-point overlay stored under
+`out/calibrations/`, never a silent auto-alignment.
+
 ## Architecture and authority
 
 1. **Sources:** immutable inputs identified by hashes: saved `.rec`, optional operator POV or tactical observer footage, and optional floor calibration/annotations. Decode offline only. Never ingest live game process state. Preserve game build and source identity; only include source code, synthetic fixtures and aggregate findings in public Git.
@@ -18,7 +38,7 @@ The current app is an event-review workbench. The missing product capability is 
 
 **C. Spatial coaching core.** Build a pure Python module for independently tested path/encounter evidence (covered time, measured distance, displacement, stops, floor transitions observed, observed same-floor spacing at encounter). Require declared metric calibration for distances and reject unsupported coordinate systems. Handle uncertain time/group alignment, gaps and low-sample windows, and avoid implying causality. Return structured observation codes, source references, omitted-metric reasons and coaching questions; no server or UI wiring yet.
 
-**D. Integration after those land.** Add source adapters and API contract tests. First useful spatial delivery: explicit import of synchronized observer or annotated tracks with provenance, optional local POV video, and a coverage-aware encounter page. Then add native decode if the gate below passes. Compare encounter readouts against manually labeled review clips before exposing derived advice. User can filter main vs alternate evidence channels without losing the synchronized moment.
+**D. Integration after those land.** Add source adapters and API contract tests. First useful spatial delivery: explicit import of synchronized observer or annotated tracks with provenance, optional local POV video, and a coverage-aware encounter page. Native decode is now integrated (the gate passed; see the status above) and remains a separate channel from imported annotations. Compare encounter readouts against manually labeled review clips before exposing derived advice. User can filter main vs alternate evidence channels without losing the synchronized moment.
 
 ### Synchronization integration gate
 

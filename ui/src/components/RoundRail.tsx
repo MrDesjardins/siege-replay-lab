@@ -1,4 +1,5 @@
 import { resultTone, sideLabel, sideTone, resultLabel } from '../lib/format';
+import { OperatorIcon } from './OperatorIcon';
 
 export interface RoundView {
   index: number;
@@ -46,7 +47,8 @@ export function RoundRail({ rounds, selectedIndex, reviewReady, onSelect }: Roun
                   aria-pressed={active}
                   title={resultLabel(round.won)}
                 >
-                  <span className="round-item__badge">R{round.number}</span>
+                   <span className="operator-lockup"><span className="round-item__badge">R{round.number}</span>
+                     <OperatorIcon operator={round.operator} size={23} /></span>
                   <span className="round-item__body">
                     <span className="round-item__site">{round.site || 'Site unknown'}</span>
                     <span className="round-item__meta">
@@ -85,7 +87,9 @@ export function RoundRail({ rounds, selectedIndex, reviewReady, onSelect }: Roun
       )}
 
       <p className="panel__hint">
-        Keyboard: <kbd>←</kbd> <kbd>→</kbd> change rounds, <kbd>↑</kbd> <kbd>↓</kbd> step events.
+        Native playback: <kbd>Space</kbd> play/pause, <kbd>←</kbd> <kbd>→</kbd> scrub 1 s
+        (<kbd>Shift</kbd> 5 s), <kbd>1</kbd>–<kbd>9</kbd> rounds, <kbd>F</kbd> cycle floor.
+        Outside native playback, arrows change rounds and step events.
       </p>
     </section>
   );

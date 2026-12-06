@@ -11,6 +11,28 @@ sent to `POST /api/matches/{id}/encounters` as JSON. The video is never
 uploaded; it stays in the browser as an object URL and is used only to seek the
 selected encounter when a clip anchor segment covers its canonical time.
 
+### Place imported tracks on the official blueprint
+
+In **Replay → Blueprint**, open **Register tracks to blueprint** and choose a local JSON file. `world` refers to the same XY coordinates and units used in the encounter; `uv` is the position in the exact blueprint image (top-left `[0,0]`, bottom-right `[1,1]`). The first three landmarks solve translation, rotation, scale and shear. The fourth must be independently measured and have normalized image error at most 0.02. Use different registrations for each floor/sheet; register only when the exact blueprint revision matches the landmarks you measured.
+
+```json
+{
+  "format": "siege-blueprint/1",
+  "map": "Coastline",
+  "build": "your-exact-decoded-build",
+  "floor": 2,
+  "sheet": 1,
+  "points": [
+    {"world": [0, 0], "uv": [0.15, 0.20]},
+    {"world": [10, 0], "uv": [0.65, 0.20]},
+    {"world": [0, 10], "uv": [0.15, 0.70]},
+    {"world": [6, 6], "uv": [0.45, 0.50]}
+  ]
+}
+```
+
+These numbers are examples, not actual Coastline calibration. Switch to **Tracks** to import the encounter, then back to **Blueprint** and press **Play tracks**. Markers are shown only for matching map, sheet, floor, and supported sample times. The registration stays in memory and does not validate replay-derived positions or line of sight.
+
 Example: [`fixtures/encounter.synthetic.json`](../fixtures/encounter.synthetic.json).
 It is synthetic and media-free; no real capture is used by the tests.
 

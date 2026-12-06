@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 144" fill="none">
+  <defs>
+    <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12V0h12" stroke="#304456" stroke-opacity=".35"/></pattern>
+    <path id="contour" d="M-14 107C18 111 27 87 47 77s36-10 53-28c16-17 29-35 51-35 24 0 37 22 55 27 13 4 23 0 45-6"/>
+  </defs>
+  <path fill="#101d2c" d="M0 0h240v144H0z"/>
+  <path fill="url(#grid)" d="M0 0h240v144H0z"/>
+  <g stroke="#54839c" stroke-opacity=".55">
+    <use href="#contour" y="-27"/><use href="#contour" y="-15"/><use href="#contour" y="-3"/><use href="#contour" y="9"/><use href="#contour" y="21"/><use href="#contour" y="33"/><use href="#contour" y="45"/><use href="#contour" y="57"/><use href="#contour" y="69"/>
+  </g>
+  <circle cx="140" cy="72" r="12" fill="#101d2c" stroke="#4cc9f0" stroke-opacity=".7"/>
+  <path d="M140 56v9m0 14v9m-16-16h9m14 0h9" stroke="#4cc9f0" stroke-opacity=".8"/>
+  <circle cx="140" cy="72" r="2" fill="#4cc9f0"/>
+</svg>

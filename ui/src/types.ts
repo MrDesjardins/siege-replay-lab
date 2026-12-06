@@ -45,6 +45,7 @@ export interface RoundScore {
 }
 
 export interface DecodeRound {
+  roundLab?: RoundLabData;
   number: number;
   site?: string | null;
   players?: RoundPlayer[] | string[];
@@ -53,6 +54,13 @@ export interface DecodeRound {
   map?: string | null;
   /** Gate 2/3 payload. Present only on services that publish validated tracks. */
   spatial?: SpatialRoundData | null;
+}
+
+export interface RoundLabData {
+  teams: { side: string | null; won: boolean | null; players: string[] }[];
+  moments: { index: number; clock: string | null; tags: string[]; actor: string | null; victim: string | null;
+    before: number[]; after: number[] }[];
+  players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
 }
 
 export interface Coverage {
@@ -414,4 +422,553 @@ export interface EncounterResponse {
   };
   decodedMap: string | null;
   decodedBuild: string | null;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Native replay contract (`native/1`).
+ *
+ * Positions are metres, time is seconds since preparation started, and tracks
+ * are resampled at 5 Hz by the decoder. A resampled sample is an estimate, not
+ * a captured packet. `heading` is null where the replay has no verified yaw.
+ * Validation is attached to every round and to the match.
+ * ------------------------------------------------------------------------- */
+
+export type NativeSample = [number, number, number, number, number | null];
+
+export interface NativeFloor {
+  name: string;
+  zMin: number;
+  zMax: number;
+}
+
+export interface NativePlayer {
+  name: string;
+  team: number | null;
+  side: string | null;
+  operator: string | null;
+}
+
+export interface NativeEvent {
+  t: number;
+  feedIndex?: number | null;
+  clock?: string | null;
+  phase?: string | null;
+  type: string;
+  label?: string | null;
+  killer?: string | null;
+  victim?: string | null;
+  headshot?: boolean | null;
+  killerPos?: [number, number, number] | null;
+  victimPos?: [number, number, number] | null;
+  distance?: number | null;
+  killerHeadingErrorDeg?: number | null;
+}
+
+export interface NativeGadget {
+  owner: string;
+  kind: string;
+  track: NativeSample[];
+}
+
+export interface NativeRoundValidation {
+  pawnsMapped?: number | null;
+  deathsWithin2s?: number | null;
+  killsUnder45m?: number | null;
+  headingWithin30Pct?: number | null;
+}
+
+export interface NativeRound {
+  number: number;
+  site?: string | null;
+  winner?: number | null;
+  sides?: Record<string, string | null>;
+  players: NativePlayer[];
+  tracks: Record<string, NativeSample[]>;
+  gadgets?: NativeGadget[];
+  events: NativeEvent[];
+  validation: NativeRoundValidation;
+  ticksPerSecond?: number;
+  prepSeconds?: number;
+  durationSeconds?: number;
+  map?: string | null;
+}
+
+export interface NativeFootprintCell {
+  floor: string;
+  cx: number;
+  cy: number;
+  x: number;
+  y: number;
+  count: number;
+}
+
+export interface NativeValidationCheck {
+  name: string;
+  value: number | null;
+  threshold: number;
+  pass: boolean;
+  detail: string;
+}
+
+export interface NativeValidation {
+  status: 'validated' | 'partial' | 'unvalidated' | string;
+  thresholds?: Record<string, number>;
+  summary?: Record<string, { min: number; max: number }>;
+  rounds?: { round: number | null; pass: boolean; checks: NativeValidationCheck[] }[];
+}
+
+export interface NativeMatchMeta {
+  id?: string;
+  name?: string;
+  key?: string;
+  map?: string | null;
+  map_guess?: { name: string; slug?: string | null; source?: string | null } | null;
+  version?: string | null;
+  recordingPlayer?: string | null;
+  finalScore?: { us: number; them: number };
+  teamNames?: string[];
+}
+
+export interface NativePayload {
+  schema: string;
+  extractor?: string;
+  source?: string;
+  match: NativeMatchMeta;
+  players: { name: string; team?: number | null; isRecorder?: boolean }[];
+  rounds: NativeRound[];
+  bounds: { x: [number, number]; y: [number, number]; floors: NativeFloor[] };
+  footprint: NativeFootprintCell[];
+  validation: NativeValidation;
+  coverage?: Record<string, boolean>;
+  provenance?: Record<string, unknown>;
+  caveats?: string[];
+  cacheKey?: string;
+  cached?: boolean;
+  activeRound?: number;
+  active?: NativeRound | null;
+}
+
+export interface BlueprintCalibration {
+  schema: string;
+  map: string;
+  build: string | null;
+  sheet: number;
+  world: [[number, number], [number, number]];
+  pixels: [[number, number], [number, number]];
+  savedAt?: string;
+  method?: string;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Coaching contract (`siege-coaching/1`).
+ * ------------------------------------------------------------------------- */
+
+export interface CoachingJump {
+  round: number | null;
+  t: number | null;
+  clock: string | null;
+  players: string[];
+  eventId?: string | null;
+  floor?: string | null;
+}
+
+export interface CoachingFinding {
+  id: string;
+  category: string;
+  severity: 'positive' | 'high' | 'medium' | 'low' | 'info' | string;
+  impact: number;
+  title: string;
+  whyItMatters: string;
+  round: number | null;
+  t: number | null;
+  clock: string | null;
+  phase?: string | null;
+  players: string[];
+  subject?: string | null;
+  evidence: Record<string, unknown>;
+  thresholds?: Record<string, unknown>;
+  method?: string;
+  limit?: string;
+  jump: CoachingJump;
+}
+
+export interface CoachingHeatCell {
+  floor: string;
+  cx: number;
+  cy: number;
+  x: number;
+  y: number;
+  count: number;
+  dwellS: number;
+}
+
+export interface CoachingFloorRun {
+  floor: string;
+  start: number;
+  end: number;
+  seconds: number;
+}
+
+export interface CoachingSpeedPhase {
+  distanceM: number;
+  seconds: number;
+  avgSpeed: number | null;
+}
+
+export interface CoachingPosition {
+  samples: number;
+  firstT: number | null;
+  lastT: number | null;
+  distanceM: number | null;
+  distance2D: number | null;
+  stationaryS: number | null;
+  coveredSeconds?: number | null;
+  avgSpeed: number | null;
+  speedByPhase: Record<string, CoachingSpeedPhase>;
+  floorTimeline: CoachingFloorRun[];
+}
+
+export interface CoachingSpacingTeam {
+  team: number;
+  side: string | null;
+  count: number;
+  centroid: [number, number] | null;
+  spread: number | null;
+  sameFloor: number;
+  floor: string | null;
+  minPair: number | null;
+}
+
+export interface CoachingSpacingSample {
+  t: number;
+  teams: CoachingSpacingTeam[];
+}
+
+export interface CoachingTempo {
+  siteFloor: string | null;
+  objective: { x: number; y: number; z: number; floor: string | null } | null;
+  footprintCells: number;
+  footprintSource?: string;
+  attackerSamples?: number;
+  entryT: number | null;
+  entryClock: string | null;
+  entryActionClock: number | null;
+  nearObjectiveT: number | null;
+  nearObjectiveClock: string | null;
+  plantT: number | null;
+  plantClock: string | null;
+  verdict: string;
+  slow: boolean | null;
+  rushed: boolean | null;
+  firstEntryPlayer: string | null;
+  firstNearPlayer: string | null;
+}
+
+export interface CoachingRoamDefender {
+  name: string;
+  maxDistance: number;
+  maxDistanceT: number | null;
+  maxDistanceClock: string | null;
+}
+
+export interface CoachingRoamDeath {
+  t: number;
+  clock: string | null;
+  player: string;
+  killer: string;
+  distance: number;
+  roamDeath: boolean;
+  position: { x: number; y: number; z: number; floor: string | null } | null;
+}
+
+export interface CoachingLateRotation {
+  player: string;
+  t: number;
+  clock: string | null;
+  distance: number;
+  reason: string;
+  position: { x: number; y: number; z: number; floor: string | null } | null;
+}
+
+export interface CoachingRoam {
+  objective: { x: number; y: number; z: number; floor: string | null } | null;
+  defenders: CoachingRoamDefender[];
+  deaths: CoachingRoamDeath[];
+  lateRotations: CoachingLateRotation[];
+}
+
+export interface CoachingOperatorRole {
+  role: string;
+  question: string;
+  covered: boolean;
+  picks?: { operator: string; name: string }[];
+}
+
+export interface CoachingOperatorGap {
+  team: number;
+  side: string | null;
+  lineup: { name: string; operator: string | null }[];
+  roles: CoachingOperatorRole[];
+  uncovered: string[];
+}
+
+export interface CoachingPlayerKost {
+  kill: boolean;
+  objective: boolean;
+  objectiveVerified?: boolean;
+  objectiveConfirmed?: boolean;
+  objectiveNote?: string | null;
+  survived: boolean;
+  traded: boolean;
+  kost: boolean;
+  kostConfirmed?: boolean;
+  kostWithUnverifiedObjective?: boolean;
+}
+
+export interface CoachingPlayerStats {
+  name: string;
+  team: number | null;
+  side: string | null;
+  operator: string | null;
+  kills: number;
+  deaths: number;
+  openingKill: boolean;
+  openingDeath: boolean;
+  tradeKills: number;
+  tradedDeaths: number;
+  untradedDeaths: number;
+  tradeDifferential: number;
+  multikills: number;
+  multikillKills: number;
+  clutchesWon: number;
+  clutchesLost: number;
+  kost: CoachingPlayerKost;
+  isolatedDeaths: number;
+  roamDeaths: number;
+  survived: boolean;
+  position: CoachingPosition;
+}
+
+export interface CoachingAdvantageSnapshot {
+  t: number;
+  clock: string | null;
+  score: string;
+  advantage: number;
+  playable?: boolean;
+}
+
+export interface CoachingManAdvantage {
+  team: number;
+  side: string | null;
+  player: string;
+  first: CoachingAdvantageSnapshot;
+  peak: CoachingAdvantageSnapshot;
+  final: CoachingAdvantageSnapshot;
+}
+
+export interface CoachingTeamStats {
+  team: number;
+  side: string | null;
+  players: string[];
+  kills: number;
+  deaths: number;
+  eligibleDeaths?: number;
+  openingKills: number;
+  openingPickPlayers?: string[];
+  openingDeaths: number;
+  tradeKills: number;
+  tradedDeaths?: number;
+  untradedDeaths: number;
+  tradeDifferential: number;
+  manAdvantage: CoachingManAdvantage | null;
+  convertedAdvantage: boolean | null;
+  lostAdvantage: boolean | null;
+  won: boolean | null;
+}
+
+export interface CoachingDeath {
+  t: number;
+  clock: string | null;
+  phase: string | null;
+  killer: string;
+  victim: string;
+  victimTeam: number;
+  victimFloor?: string | null;
+  position: { x: number; y: number; z: number; floor: string | null; source?: string; ageS?: number } | null;
+  eventId?: string | null;
+  victimPoseSource?: string | null;
+  victimPoseAgeS?: number | null;
+  victimTrackPoseAgeS?: number | null;
+  victimPoseUnchangedS?: number | null;
+  nearestTeammate: string | null;
+  nearestDistance: number | null;
+  nearestFloor?: string | null;
+  nearestPoseSource?: string | null;
+  nearestPoseAgeS?: number | null;
+  nearestPoseUnchangedS?: number | null;
+  nearestSameFloorTeammate?: string | null;
+  nearestSameFloorDistance?: number | null;
+  nearestSameFloorPoseAgeS?: number | null;
+  sameFloor: boolean;
+  isolated: boolean | null;
+  unknownReason?: string | null;
+}
+
+export interface CoachingTradeRecord {
+  t: number;
+  clock: string | null;
+  killer: string;
+  victim: string;
+  avenger: string | null;
+  tradedAt: number | null;
+}
+
+export interface CoachingPlayerTrades {
+  tradeKills: number;
+  deathTrades: CoachingTradeRecord[];
+  untradedDeaths: CoachingTradeRecord[];
+  untraded: number;
+  tradedDeaths: number;
+  tradeDifferential: number;
+}
+
+export interface CoachingMultikill {
+  player: string;
+  t: number;
+  endT: number;
+  clock: string | null;
+  count: number;
+  victims: string[];
+}
+
+export interface CoachingClutch {
+  player: string;
+  team: number;
+  side: string | null;
+  t: number;
+  clock: string | null;
+  startT: number;
+  endT: number;
+  enemies: number;
+  won: boolean | null;
+  outcome: 'won' | 'lost' | 'unknown';
+  endReason: string;
+  trigger: string;
+  killsDuring: number;
+}
+
+export interface CoachingOpening {
+  t: number;
+  clock: string | null;
+  killer: string;
+  victim: string;
+  killerTeam: number;
+  victimTeam: number;
+  headshot: boolean | null;
+}
+
+export interface CoachingRound {
+  number: number;
+  site: string | null;
+  sides: Record<string, string | null> | null;
+  winner: number | null;
+  durationSeconds: number;
+  prepSeconds: number;
+  plantT: number | null;
+  opening: CoachingOpening | null;
+  kills: unknown[];
+  deaths: CoachingDeath[];
+  trades: Record<string, CoachingPlayerTrades>;
+  multikills: CoachingMultikill[];
+  clutches: CoachingClutch[];
+  manAdvantage: {
+    team: number;
+    side: string | null;
+    aliveAtEnd: number;
+    manAdvantage: CoachingTeamStats['manAdvantage'];
+    converted: boolean | null;
+    lostAdvantage: boolean | null;
+  }[];
+  kost: Record<string, CoachingPlayerKost>;
+  playerStats: Record<string, CoachingPlayerStats>;
+  teamStats: CoachingTeamStats[];
+  positions: Record<string, CoachingPosition>;
+  heatmaps: Record<string, CoachingHeatCell[]>;
+  spacing: CoachingSpacingSample[];
+  tempo: CoachingTempo;
+  roam: CoachingRoam;
+  operatorGaps: CoachingOperatorGap[];
+  findings: CoachingFinding[];
+  validation: NativeRoundValidation | null;
+}
+
+export interface CoachingPlayerAggregate {
+  name: string;
+  rounds: number;
+  kills: number;
+  deaths: number;
+  openingKills: number;
+  openingDeaths: number;
+  tradeKills: number;
+  tradedDeaths: number;
+  untradedDeaths: number;
+  tradeDifferential: number;
+  multikills: number;
+  multikillKills: number;
+  clutchesWon: number;
+  clutchesLost: number;
+  kostRounds: number;
+  kostRate: number | null;
+  kostRoundsWithUnverifiedObjective?: number;
+  kostRateWithUnverifiedObjective?: number | null;
+  isolatedDeaths: number;
+  roamDeaths: number;
+  survivedRounds: number;
+  distanceM: number | null;
+  distanceRounds?: number;
+  stationaryS: number | null;
+  avgSpeed: number | null;
+  sides: Record<string, number>;
+  operators: Record<string, number>;
+  sites: Record<string, number>;
+}
+
+export interface CoachingTeamAggregate {
+  team: number;
+  side: string | null;
+  rounds: number;
+  wins: number;
+  kills: number;
+  deaths: number;
+  tradeKills: number;
+  untradedDeaths: number;
+  tradeDifferential: number;
+  manAdvantageRounds: number;
+  manAdvantageConverted: number;
+  manAdvantageLost: number;
+  openingKills: number;
+  openingDeaths: number;
+  conversionRate: number | null;
+}
+
+export interface CoachingResponse {
+  schema: string;
+  matchId?: string | null;
+  matchKey?: string | null;
+  player: string;
+  nativeSchema?: string;
+  nativeValidation?: string;
+  rounds: CoachingRound[];
+  aggregate: {
+    players: Record<string, CoachingPlayerAggregate>;
+    teams: Record<string, CoachingTeamAggregate>;
+  };
+  recorderFocus: {
+    doWell: CoachingFinding[];
+    fix: CoachingFinding[];
+    criteria: string;
+  };
+  limits: string[];
+  roleChecks: Record<string, { name: string; operators: string[]; question: string }[]>;
+  activeRound?: number;
 }

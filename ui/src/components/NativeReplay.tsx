@@ -1,0 +1,1156 @@
+import {
+  useCallback, useEffect, useMemo, useRef, useState, type MouseEvent,
+} from 'react';
+import type {
+  BlueprintCalibration, CoachingFinding, NativeEvent, NativePayload, NativePlayer, NativeRound,
+} from '../types';
+import {
+  availableFloors,
+  clockLabel,
+  deathTimes,
+  eventPosition,
+  floorBounds,
+  headingVector,
+  isAlive,
+  nativeEventLocation,
+  nativeEventLocationLabel,
+  plantTime,
+  poseRendered,
+  projectBounds,
+  roundDuration,
+  sampleAt,
+  sampleAtHeld,
+  sampleTrack,
+  speedAt,
+  teamColor,
+  timelineMarkers,
+  trailSegments,
+  type NativeProjection,
+} from '../lib/nativeTracks';
+import { fetchCalibration, saveCalibration } from '../api';
+import { recorderTeam, teamRelation } from '../lib/teamLabels';
+import { TimelineMarkers } from './TimelineMarkers';
+import './NativeReplay.css';
+
+const FALLBACK_W = 920;
+const FALLBACK_H = 560;
+const PAD = 38;
+const EVENT_OVERLAY_SECONDS = 0.8;
+
+const BLUEPRINTS: Record<string, number> = {
+  coastline: 3, bank: 4, clubhouse: 4, chalet: 4, kanal: 5, oregon: 5, lair: 4,
+};
+const ALIASES: Record<string, string> = {
+  'Map(436375283234)': 'coastline',
+  'Map(441408792952)': 'kanal',
+  'Map(434715462383)': 'oregon',
+};
+
+function resolveSlug(label?: string | null, site?: string | null): string | null {
+  const name = label?.toLowerCase().replace(/y\d+$/, '').replace(/[^a-z]/g, '');
+  if (name && Object.hasOwn(BLUEPRINTS, name)) return name;
+  if (label && Object.hasOwn(ALIASES, label)) return ALIASES[label];
+  if (/hookah lounge|penthouse.*theater/i.test(site ?? '')) return 'coastline';
+  return null;
+}
+
+function cssVar(element: HTMLElement, name: string, fallback: string): string {
+  const value = getComputedStyle(element).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function darkInk(color: string): boolean {
+  const match = color.match(/^#([0-9a-f]{6})$/i);
+  if (!match) return false;
+  const value = Number.parseInt(match[1], 16);
+  const r = (value >> 16) & 255;
+  const g = (value >> 8) & 255;
+  const b = value & 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 150;
+}
+
+function drawShape(
+  ctx: CanvasRenderingContext2D,
+  side: string | null,
+  x: number,
+  y: number,
+  color: string,
+  emphasis: boolean,
+  interpolated: boolean,
+) {
+  ctx.beginPath();
+  if (side === 'Attack') {
+    ctx.moveTo(x, y - 9);
+    ctx.lineTo(x + 8, y + 7);
+    ctx.lineTo(x - 8, y + 7);
+    ctx.closePath();
+  } else if (side === 'Defense') {
+    ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(x, y - 8);
+    ctx.lineTo(x + 8, y);
+    ctx.lineTo(x, y + 8);
+    ctx.lineTo(x - 8, y);
+    ctx.closePath();
+  }
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.setLineDash(interpolated ? [3, 2] : []);
+  ctx.lineWidth = emphasis ? 2.6 : 1.2;
+  ctx.strokeStyle = emphasis ? '#ffffff' : 'rgba(0,0,0,0.45)';
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawHeading(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number,
+  stale = false) {
+  const { dx, dy } = headingVector(heading);
+  const length = 22;
+  const tipX = x + dx * length;
+  const tipY = y + dy * length;
+  ctx.save();
+  ctx.setLineDash(stale ? [4, 3] : []);
+  ctx.beginPath();
+  ctx.moveTo(x + dx * 8, y + dy * 8);
+  ctx.lineTo(tipX, tipY);
+  ctx.strokeStyle = stale ? 'rgba(160,180,200,0.55)' : 'rgba(160,180,200,0.85)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  const left = Math.atan2(dy, dx) + Math.PI * 0.82;
+  const right = Math.atan2(dy, dx) - Math.PI * 0.82;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX + Math.cos(left) * 7, tipY + Math.sin(left) * 7);
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(tipX + Math.cos(right) * 7, tipY + Math.sin(right) * 7);
+  ctx.stroke();
+  ctx.restore();
+}
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+function overlaps(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  strong: boolean,
+  ink: string,
+  paper: string,
+) {
+  ctx.fillStyle = paper;
+  ctx.globalAlpha = strong ? 0.94 : 0.8;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 4);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = strong ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.15)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = strong ? '600 12px ui-sans-serif, system-ui, sans-serif' : '12px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(text, x + 4, y + height - 5);
+}
+
+function drawBadge(ctx: CanvasRenderingContext2D, index: number, x: number, y: number, ink: string, paper: string) {
+  ctx.beginPath();
+  ctx.arc(x, y, 8, 0, Math.PI * 2);
+  ctx.fillStyle = paper;
+  ctx.globalAlpha = 0.95;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = '600 12px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(index), x, y + 0.5);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawEventMarker(ctx: CanvasRenderingContext2D, x: number, y: number, accent: string) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, 17, 0, Math.PI * 2);
+  ctx.strokeStyle = '#0b1118';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#0b1118';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+export interface NativeReplayProps {
+  round: NativeRound;
+  payload: NativePayload;
+  matchId: string | null;
+  build?: string | null;
+  mapLabel?: string | null;
+  time: number;
+  onTime: (value: number) => void;
+  playing: boolean;
+  onPlaying: (value: boolean) => void;
+  speed: number;
+  onSpeed: (value: number) => void;
+  floor: string | null;
+  onFloor: (value: string | null) => void;
+  focus: string | null;
+  onFocus: (value: string) => void;
+  highlight: string[];
+  /** The selected coaching finding, kept beside the phone map. */
+  finding?: CoachingFinding | null;
+  /** Provide a fresh event object to request another jump to the same event. */
+  locatedEvent?: NativeEvent | null;
+  /** The match strip owns the clock and transport in the workspace. */
+  chrome?: boolean;
+  onFitFloor?: () => void;
+}
+
+export function NativeReplay({
+  round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
+  speed, onSpeed, floor, onFloor, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true,
+}: NativeReplayProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [hoverCluster, setHoverCluster] = useState<string[]>([]);
+  const [overlay, setOverlay] = useState(false);
+  const [sheet, setSheet] = useState(1);
+  const [calibration, setCalibration] = useState<BlueprintCalibration | null>(null);
+  const [calibrationError, setCalibrationError] = useState<string | null>(null);
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [pendingPixels, setPendingPixels] = useState<[number, number][]>([]);
+  const [pendingWorld, setPendingWorld] = useState<string[][]>([['0', '0'], ['0', '0']]);
+  const [saving, setSaving] = useState(false);
+  const [fitMode, setFitMode] = useState<'floor' | 'all'>('floor');
+  const [view, setView] = useState({ k: 1, dx: 0, dy: 0 });
+  const dragRef = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+
+  const floors = useMemo(() => payload.bounds.floors ?? [], [payload.bounds.floors]);
+  const floorChoices = useMemo(() => availableFloors(payload), [payload]);
+  const duration = roundDuration(round);
+  const slug = resolveSlug(mapLabel ?? payload.match.map, round.site);
+  const deaths = useMemo(() => deathTimes(round), [round]);
+  const plantT = useMemo(() => plantTime(round), [round]);
+  const cleanedTracks = useMemo(() => {
+    const out: Record<string, ReturnType<typeof sampleTrack>> = {};
+    for (const [name, track] of Object.entries(round.tracks ?? {})) out[name] = sampleTrack(track);
+    return out;
+  }, [round]);
+
+  const effectiveFloor = useMemo(() => {
+    if (floor) return floor;
+    const point = focus ? sampleAt(cleanedTracks[focus], time, floors) : null;
+    if (point?.floor) return point.floor;
+    return floorChoices.find((name) => name !== 'Outside') ?? floorChoices[0] ?? null;
+  }, [floor, focus, cleanedTracks, time, floors, floorChoices]);
+  const floorLabel = effectiveFloor ?? 'Floor unavailable';
+
+  const eventPoint = useMemo(
+    () => locatedEvent ? nativeEventLocation(round, locatedEvent, floors) : null,
+    [round, locatedEvent, floors],
+  );
+  const eventFloor = eventPoint?.floor ?? null;
+  const visibleEventPoint = locatedEvent && eventPoint && eventFloor && eventFloor === effectiveFloor
+    && Math.abs(time - locatedEvent.t) <= EVENT_OVERLAY_SECONDS ? eventPoint : null;
+
+  const bounds = useMemo(() => {
+    const fitted = fitMode === 'all' ? payload.bounds : floorBounds(payload, round, effectiveFloor);
+    // A packet can have a location outside the tracked footprint of this floor.
+    if (!eventPoint || eventPoint.floor !== effectiveFloor) return fitted;
+    return {
+      x: [Math.min(fitted.x[0], eventPoint.x), Math.max(fitted.x[1], eventPoint.x)] as [number, number],
+      y: [Math.min(fitted.y[0], eventPoint.y), Math.max(fitted.y[1], eventPoint.y)] as [number, number],
+    };
+  }, [fitMode, payload, round, effectiveFloor, eventPoint]);
+
+  const baseProjection = useMemo(
+    () => projectBounds(bounds, size.w, size.h, PAD),
+    [bounds, size.w, size.h],
+  );
+
+  const projection = useMemo<NativeProjection>(() => {
+    const cx = size.w / 2;
+    const cy = size.h / 2;
+    const k = view.k;
+    return {
+      ...baseProjection,
+      scale: baseProjection.scale * k,
+      px: (x: number) => cx + (baseProjection.px(x) - cx) * k + view.dx,
+      py: (y: number) => cy + (baseProjection.py(y) - cy) * k + view.dy,
+    };
+  }, [baseProjection, size.w, size.h, view]);
+
+  useEffect(() => {
+    setHovered(null);
+    setHoverCluster([]);
+  }, [round.number, effectiveFloor]);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      setSize({ w: Math.max(240, Math.round(rect.width)), h: Math.max(220, Math.round(rect.height)) });
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setView({ k: 1, dx: 0, dy: 0 });
+  }, [effectiveFloor, fitMode, round.number]);
+
+  useEffect(() => {
+    if (!locatedEvent) return;
+    dragRef.current = null;
+    setFitMode('floor');
+    setView({ k: 1, dx: 0, dy: 0 });
+  }, [locatedEvent]);
+
+  useEffect(() => {
+    setPendingPixels([]);
+    setPendingWorld([['0', '0'], ['0', '0']]);
+  }, [overlay, slug, sheet]);
+
+  useEffect(() => {
+    if (!overlay || !matchId || !slug) {
+      setCalibration(null);
+      return;
+    }
+    let cancelled = false;
+    fetchCalibration(matchId, slug, build, sheet)
+      .then((value) => { if (!cancelled) { setCalibration(value); setCalibrationError(null); } })
+      .catch((error) => {
+        if (cancelled) return;
+        setCalibration(null);
+        setCalibrationError(
+          typeof error === 'object' && error && 'status' in error && (error as { status: number }).status === 404
+            ? null
+            : 'Could not load the saved calibration.',
+        );
+      });
+    return () => { cancelled = true; };
+  }, [overlay, matchId, slug, build, sheet]);
+
+  useEffect(() => {
+    if (!overlay || !calibration || !slug) { setImage(null); return; }
+    const asset = `/blueprints/${slug}-${calibration.sheet}.jpg`;
+    const next = new Image();
+    next.onload = () => { setImage(next); setImageFailed(false); };
+    next.onerror = () => { setImage(null); setImageFailed(true); };
+    next.src = asset;
+    return () => { next.onload = null; next.onerror = null; };
+  }, [overlay, calibration, slug]);
+
+  const worldFromPixel = useCallback((u: number, v: number): [number, number] | null => {
+    if (!calibration) return null;
+    const [[u0, v0], [u1, v1]] = calibration.pixels;
+    const [[wx0, wy0], [wx1, wy1]] = calibration.world;
+    const du = u1 - u0;
+    const dv = v1 - v0;
+    if (Math.abs(du) < 1e-6 || Math.abs(dv) < 1e-6) return null;
+    const sx = (wx1 - wx0) / du;
+    const sy = (wy1 - wy0) / dv;
+    return [wx0 + (u - u0) * sx, wy0 + (v - v0) * sy];
+  }, [calibration]);
+
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = size.w;
+    const height = size.h;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const ink = cssVar(canvas, '--text', '#e7edf5');
+    const muted = cssVar(canvas, '--muted', '#93a4b8');
+    const paper = cssVar(canvas, '--map-label-bg', 'rgba(6,10,16,0.9)');
+    const mapBg = cssVar(canvas, '--map-bg', 'rgba(8,12,18,0.55)');
+    const grid = cssVar(canvas, '--map-grid', 'rgba(255,255,255,0.06)');
+    const footprintFill = cssVar(canvas, '--map-footprint', 'rgba(76,201,240,0.07)');
+    const footprintLine = cssVar(canvas, '--map-footprint-line', 'rgba(76,201,240,0.14)');
+    const labelInk = darkInk(paper) ? '#0b1118' : ink;
+    const labelPaper = darkInk(paper) ? paper : paper;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = mapBg;
+    ctx.fillRect(0, 0, width, height);
+
+    if (overlay && image && calibration && worldFromPixel) {
+      const corners = [
+        worldFromPixel(0, 0), worldFromPixel(1, 0),
+        worldFromPixel(1, 1), worldFromPixel(0, 1),
+      ];
+      if (corners.every((corner) => corner !== null)) {
+        const xs = corners.map((corner) => projection.px((corner as [number, number])[0]));
+        const ys = corners.map((corner) => projection.py((corner as [number, number])[1]));
+        const x0 = Math.min(...xs);
+        const y0 = Math.min(...ys);
+        const w = Math.max(...xs) - x0;
+        const h = Math.max(...ys) - y0;
+        if (w > 0 && h > 0) {
+          ctx.save();
+          ctx.globalAlpha = 0.58;
+          ctx.drawImage(image, x0, y0, w, h);
+          ctx.restore();
+          ctx.strokeStyle = 'rgba(76,201,240,0.5)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x0, y0, w, h);
+        }
+      }
+    }
+
+    ctx.strokeStyle = grid;
+    ctx.lineWidth = 1;
+    for (let x = PAD; x <= width - PAD; x += 46) {
+      ctx.beginPath(); ctx.moveTo(x, PAD); ctx.lineTo(x, height - PAD); ctx.stroke();
+    }
+    for (let y = PAD; y <= height - PAD; y += 46) {
+      ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(width - PAD, y); ctx.stroke();
+    }
+
+    const footprint = (payload.footprint ?? []).filter((cell) => cell.floor === effectiveFloor);
+    ctx.fillStyle = footprintFill;
+    ctx.strokeStyle = footprintLine;
+    const cellSize = 2 * projection.scale;
+    for (const cell of footprint) {
+      const x = projection.px(cell.x) - cellSize / 2;
+      const y = projection.py(cell.y) - cellSize / 2;
+      ctx.fillRect(x, y, cellSize, cellSize);
+      ctx.strokeRect(x + 0.5, y + 0.5, cellSize - 2, cellSize - 2);
+    }
+
+    ctx.font = '600 13px ui-monospace, monospace';
+    ctx.fillStyle = muted;
+    ctx.fillText(`${round.number} · ${floorLabel} · ${clockLabel(time, plantT)}`, PAD, PAD - 12);
+
+    const placed: (Rect & { text?: string })[] = [];
+    const placedBadges: (Rect & { text?: string })[] = [];
+
+    for (const event of round.events ?? []) {
+      if (event.type !== 'kill' || typeof event.t !== 'number' || event.t > time) continue;
+      const victim = eventPosition(event.victimPos, floors)
+        ?? (event.victim ? sampleAtHeld(cleanedTracks[event.victim], event.t, floors) : null);
+      if (!victim) continue;
+      if (victim.floor !== effectiveFloor) continue;
+      const age = time - event.t;
+      const alpha = Math.max(0.22, 1 - age / 22);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = '#ff6b6b';
+      ctx.lineWidth = 2.4;
+      const x = projection.px(victim.x);
+      const y = projection.py(victim.y);
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6);
+      ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const event of round.events ?? []) {
+      if (event.type !== 'kill' || typeof event.t !== 'number') continue;
+      if (Math.abs(time - event.t) > EVENT_OVERLAY_SECONDS || !event.killer || !event.victim) continue;
+      const killer = eventPosition(event.killerPos, floors)
+        ?? sampleAtHeld(cleanedTracks[event.killer], event.t, floors);
+      const victim = eventPosition(event.victimPos, floors)
+        ?? sampleAtHeld(cleanedTracks[event.victim], event.t, floors);
+      if (!killer || !victim) continue;
+      if (killer.floor !== effectiveFloor && victim.floor !== effectiveFloor) continue;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,107,107,0.95)';
+      ctx.shadowColor = 'rgba(255,107,107,0.9)';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(projection.px(killer.x), projection.py(killer.y));
+      ctx.lineTo(projection.px(victim.x), projection.py(victim.y));
+      ctx.stroke();
+      ctx.restore();
+      const crossFloor = killer.floor !== victim.floor;
+      for (const [point, name, role] of [[killer, event.killer, 'killer'], [victim, event.victim, 'victim']] as const) {
+        if (!crossFloor) continue;
+        const x = projection.px(point.x);
+        const y = projection.py(point.y);
+        ctx.fillStyle = paper;
+        ctx.globalAlpha = 0.9;
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        const text = `${name} · ${point.floor ?? 'unknown'} · ${role}`;
+        ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+        const width = ctx.measureText(text).width + 10;
+        const height = 18;
+        const options: [number, number][] = [
+          [8, -21], [8, 6], [-width - 8, -21], [-width - 8, 6],
+          [8, -42], [8, 27], [-width - 8, -42], [-width - 8, 27],
+        ];
+        let target: Rect | null = null;
+        for (const [ox, oy] of options) {
+          const rect = { x: x + ox, y: y + oy, w: width, h: height };
+          if (rect.x < 4 || rect.y < 4 || rect.x + rect.w > size.w - 4 || rect.y + rect.h > size.h - 4) continue;
+          if (placed.some((other) => overlaps(rect, other))) continue;
+          target = rect;
+          break;
+        }
+        if (target) {
+          drawLabel(ctx, text, target.x, target.y, width, height, true, labelInk, labelPaper);
+          placed.push({ ...target, text });
+        }
+      }
+    }
+
+    for (const player of round.players) {
+      const samples = cleanedTracks[player.name];
+      if (!samples || !isAlive(player.name, time, deaths)) continue;
+      const segments = trailSegments(samples, time, floors, effectiveFloor, 5);
+      if (segments.length === 0) continue;
+      const emphasized = highlight.includes(player.name) || player.name === focus;
+      ctx.save();
+      ctx.strokeStyle = teamColor(player.team);
+      ctx.globalAlpha = emphasized ? 0.62 : 0.26;
+      ctx.lineWidth = emphasized ? 3 : 1.6;
+      ctx.setLineDash(player.team === 1 ? [5, 4] : []);
+      for (const points of segments) {
+        if (points.length < 2) continue;
+        ctx.beginPath();
+        points.forEach((point, index) => {
+          const x = projection.px(point.x);
+          const y = projection.py(point.y);
+          if (index === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const rosterIndex = new Map(round.players.map((player, index) => [player.name, index + 1]));
+    const currentPoints = new Map<string, ReturnType<typeof sampleAtHeld>>();
+    const pointFor = (name: string) => {
+      if (currentPoints.has(name)) return currentPoints.get(name) ?? null;
+      const point = sampleAtHeld(cleanedTracks[name], time, floors);
+      currentPoints.set(name, point);
+      return point;
+    };
+    const candidates: NativePlayer[] = [];
+    for (const player of round.players) {
+      if (!isAlive(player.name, time, deaths)) continue;
+      const point = pointFor(player.name);
+      if (!point || point.floor !== effectiveFloor) continue;
+      candidates.push(player);
+      const x = projection.px(point.x);
+      const y = projection.py(point.y);
+      const emphasized = highlight.includes(player.name) || player.name === focus;
+      const color = teamColor(player.team);
+      if (point.heading !== null) {
+        drawHeading(ctx, x, y, point.heading,
+          point.headingSource !== 'observed' || point.positionSource === 'held');
+      }
+      drawShape(ctx, player.side, x, y, color, emphasized,
+        point.interpolated || Boolean(point.held) || point.positionSource !== 'observed');
+      if (player.name === hovered) {
+        ctx.beginPath();
+        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+    }
+
+    candidates.sort((a, b) => {
+      const rank = (player: NativePlayer) => (
+        (highlight.includes(player.name) ? 0 : 2) + (player.name === focus ? 0 : 1) + (player.name === hovered ? -1 : 0)
+      );
+      return rank(a) - rank(b) || a.name.localeCompare(b.name);
+    });
+
+    for (const player of candidates) {
+      const point = pointFor(player.name);
+      if (!point) continue;
+      const x = projection.px(point.x);
+      const y = projection.py(point.y);
+      const emphasized = highlight.includes(player.name) || player.name === focus;
+      const text = player.name;
+      ctx.font = emphasized ? '600 12px ui-sans-serif, system-ui, sans-serif' : '12px ui-sans-serif, system-ui, sans-serif';
+      const textWidth = ctx.measureText(text).width;
+      let placedLabel = false;
+      const offsets = emphasized ? [[12, -20], [12, 18], [-textWidth - 18, -20], [-textWidth - 18, 18]] : [[12, -20]];
+      for (const [ox, oy] of offsets) {
+        const rect: Rect = { x: x + ox - 2, y: y + oy - 2, w: textWidth + 10, h: 18 };
+        if (rect.x < 4 || rect.y < 4 || rect.x + rect.w > size.w - 4 || rect.y + rect.h > size.h - 4) continue;
+        if (placed.some((other) => overlaps(rect, other))) continue;
+        drawLabel(ctx, text, rect.x, rect.y, rect.w, rect.h, emphasized, labelInk, labelPaper);
+        placed.push({ ...rect, text });
+        placedLabel = true;
+        break;
+      }
+      if (!placedLabel) {
+        const options: [number, number][] = [[12, 12], [12, -12], [-12, 12], [-12, -12], [0, 20]];
+        for (const [ox, oy] of options) {
+          const bx = x + ox;
+          const by = y + oy;
+          const rect: Rect = { x: bx - 9, y: by - 9, w: 18, h: 18 };
+          if (rect.x < 4 || rect.y < 4 || rect.x + rect.w > size.w - 4 || rect.y + rect.h > size.h - 4) continue;
+          if (placed.some((other) => overlaps(rect, other))) continue;
+          drawBadge(ctx, rosterIndex.get(player.name) ?? 0, bx, by, labelInk, labelPaper);
+          const badge = { ...rect, text: String(rosterIndex.get(player.name) ?? 0) };
+          placed.push(badge);
+          placedBadges.push(badge);
+          break;
+        }
+      }
+    }
+
+    if (visibleEventPoint) {
+      drawEventMarker(ctx, projection.px(visibleEventPoint.x), projection.py(visibleEventPoint.y),
+        cssVar(canvas, '--accent', '#f5a524'));
+    }
+
+    if (hovered && hoverCluster.length > 1) {
+      const point = pointFor(hovered);
+      if (point) {
+        const boxX = Math.min(size.w - 210, projection.px(point.x) + 14);
+        const boxY = Math.min(size.h - 58, projection.py(point.y) + 12);
+        ctx.fillStyle = paper;
+        ctx.globalAlpha = 0.96;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, 200, 44, 6);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = labelInk;
+        ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+        ctx.fillText(`${hoverCluster.length} players here`, boxX + 8, boxY + 16);
+        ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+        ctx.fillStyle = muted;
+        ctx.fillText(hoverCluster.join(' · ').slice(0, 32), boxX + 8, boxY + 32);
+      }
+    }
+
+    // Metre scale bar: the map always states its unit.
+    const pxPerMetre = projection.scale;
+    const choices = [1, 2, 5, 10, 20, 50, 100];
+    let metres = choices[0];
+    for (const choice of choices) {
+      if (choice * pxPerMetre <= 140) metres = choice;
+    }
+    const barLength = metres * pxPerMetre;
+    const barX = PAD;
+    const barY = size.h - 26;
+    ctx.strokeStyle = muted;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(barX, barY - 4); ctx.lineTo(barX, barY + 4);
+    ctx.moveTo(barX, barY); ctx.lineTo(barX + barLength, barY);
+    ctx.moveTo(barX + barLength, barY - 4); ctx.lineTo(barX + barLength, barY + 4);
+    ctx.stroke();
+    ctx.fillStyle = muted;
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.fillText(`${metres} m`, barX, barY - 8);
+    ctx.fillText(fitMode === 'all' || !effectiveFloor ? 'fit: all tracks' : `fit: ${effectiveFloor}`, barX + barLength + 10, barY + 4);
+    (canvas as HTMLCanvasElement & { __mapDebug?: unknown }).__mapDebug = {
+      floor: effectiveFloor,
+      labels: placed,
+      badges: placedBadges,
+      markers: candidates.map((player) => {
+        const point = sampleAtHeld(cleanedTracks[player.name], time, floors);
+        return point
+          ? { name: player.name, x: projection.px(point.x), y: projection.py(point.y) }
+          : null;
+      }).filter(Boolean),
+      scale: projection.scale,
+      size: { w: width, h: height },
+    };
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, overlay, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint]);
+
+  useEffect(() => {
+    draw();
+  }, [draw]);
+
+  const hitCandidates = (clientX: number, clientY: number): string[] => {
+    const canvas = canvasRef.current;
+    if (!canvas) return [];
+    const rect = canvas.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * size.w;
+    const y = ((clientY - rect.top) / rect.height) * size.h;
+    const hits: { name: string; distance: number }[] = [];
+    for (const player of round.players) {
+      if (!isAlive(player.name, time, deaths)) continue;
+      const point = sampleAtHeld(cleanedTracks[player.name], time, floors);
+      if (!point || point.floor !== effectiveFloor) continue;
+      const distance = Math.hypot(projection.px(point.x) - x, projection.py(point.y) - y);
+      if (distance <= 16) hits.push({ name: player.name, distance });
+    }
+    return hits.sort((a, b) => a.distance - b.distance).map((hit) => hit.name);
+  };
+
+  const handleCanvasMove = (clientX: number, clientY: number) => {
+    const hits = hitCandidates(clientX, clientY);
+    setHoverCluster(hits);
+    setHovered(hits[0] ?? null);
+  };
+
+  const handleCanvasClick = (clientX: number, clientY: number) => {
+    const hits = hitCandidates(clientX, clientY);
+    if (hits.length === 0) return;
+    // Clustered markers are individually selectable: each click advances to the
+    // next player under the cursor, and the player list shows the full roster.
+    const current = focus ? hits.indexOf(focus) : -1;
+    onFocus(hits[(current + 1) % hits.length]);
+  };
+
+  const roundMarkers = useMemo(() => timelineMarkers(round, floors), [round, floors]);
+  const yourTeam = recorderTeam(payload);
+  const legendTeams = yourTeam === null ? [0, 1] : [yourTeam, 1 - yourTeam];
+  const sideForTeam = (team: number) => round.players.find((player) => player.team === team)?.side ?? null;
+
+  const calibrateClick = (event: MouseEvent<HTMLImageElement>) => {
+    if (pendingPixels.length >= 2) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const u = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    const v = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+    setPendingPixels((previous) => [...previous, [u, v]]);
+  };
+
+  const save = async () => {
+    if (!matchId || !slug || pendingPixels.length !== 2) return;
+    const world = pendingWorld.map((pair) => pair.map(Number)) as [[number, number], [number, number]];
+    if (world.some((pair) => pair.some((value) => !Number.isFinite(value)))) {
+      setCalibrationError('World coordinates must be numbers.');
+      return;
+    }
+    setSaving(true);
+    setCalibrationError(null);
+    try {
+      const saved = await saveCalibration(
+        matchId, slug, build, sheet,
+        world,
+        pendingPixels as [[number, number], [number, number]],
+      );
+      setCalibration(saved);
+      setPendingPixels([]);
+    } catch {
+      setCalibrationError('Could not save the calibration.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const changeZoom = (factor: number) => {
+    setView((previous) => ({ ...previous, k: Math.min(6, Math.max(0.6, previous.k * factor)) }));
+  };
+
+  const playerRows = useMemo(() => round.players.map((player, index) => {
+    const point = sampleAtHeld(cleanedTracks[player.name], time, floors);
+    const alive = isAlive(player.name, time, deaths);
+    let poseLabel = 'No pose';
+    if (point) {
+      if (point.positionSource === 'held') {
+        poseLabel = `Held ${Math.max(0, time - point.t).toFixed(1)} s`;
+      } else if (point.positionSource === 'interpolated') {
+        poseLabel = 'Interpolated';
+      } else {
+        poseLabel = 'Resampled pose';
+      }
+    }
+    let mate: { name: string; distance: number; floor: string | null; sameFloor: boolean } | null = null;
+    if (alive && point) {
+      for (const other of round.players) {
+        if (other.name === player.name || other.team !== player.team) continue;
+        if (!isAlive(other.name, time, deaths)) continue;
+        const matePoint = sampleAtHeld(cleanedTracks[other.name], time, floors);
+        if (!matePoint) continue;
+        const distance = Math.hypot(point.x - matePoint.x, point.y - matePoint.y);
+        if (!mate || distance < mate.distance) {
+          mate = { name: other.name, distance, floor: matePoint.floor, sameFloor: matePoint.floor === point.floor };
+        }
+      }
+    }
+    return {
+      player,
+      index: index + 1,
+      floor: point?.floor ?? null,
+      floorHeld: Boolean(point?.held),
+      poseLabel,
+      alive,
+      rendered: poseRendered(point, alive, effectiveFloor),
+      speed: alive ? speedAt(cleanedTracks[player.name], time) : null,
+      mate,
+      offFloor: Boolean(point && point.floor !== effectiveFloor),
+    };
+  }), [round, cleanedTracks, time, floors, deaths, effectiveFloor]);
+
+  return (
+    <section className={`native-replay${chrome ? '' : ' native-replay--workspace'}`} aria-labelledby={chrome ? 'native-replay-title' : undefined}>
+      {chrome ? (
+        <header className="panel__head panel__head--spread">
+          <div>
+            <p className="eyebrow">Native replay</p>
+            <h2 id="native-replay-title">All ten tracks · {floorLabel}</h2>
+          </div>
+          <span className={`native-validation native-validation--${payload.validation.status}`}>
+            {payload.validation.status}
+          </span>
+        </header>
+      ) : null}
+
+      {chrome ? (
+        <>
+          <div className="native-toolbar">
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => onPlaying(!playing)}
+              aria-label={playing ? 'Pause replay' : 'Play replay'}
+            >
+              {playing ? 'Pause' : 'Play'}
+            </button>
+            <label className="native-speed">
+              Speed
+              <select value={speed} onChange={(event) => onSpeed(Number(event.target.value))} aria-label="Replay speed">
+                <option value={0.5}>0.5×</option>
+                <option value={1}>1×</option>
+                <option value={2}>2×</option>
+                <option value={4}>4×</option>
+              </select>
+            </label>
+            <span className="native-clock" aria-live="off">
+              {clockLabel(time, plantT)} · {time.toFixed(1)} s
+            </span>
+          </div>
+
+          <div className="native-scrub">
+            <input
+              type="range"
+              min={0}
+              max={duration}
+              step={0.05}
+              value={Math.min(duration, Math.max(0, time))}
+              aria-label="Scrub replay time"
+              onChange={(event) => { onTime(Number(event.target.value)); onPlaying(false); }}
+            />
+            <TimelineMarkers
+              markers={roundMarkers}
+              duration={duration}
+              plantT={plantT}
+              onSeek={(value) => { onTime(value); onPlaying(false); }}
+            />
+          </div>
+        </>
+      ) : null}
+
+      <div className="native-map">
+        <div className="native-floor-bar">
+          <div className="native-floor-bar__view" aria-live="polite">
+            {effectiveFloor ? <>Viewing floor <strong>{effectiveFloor}</strong></> : <strong>{floorLabel}</strong>}
+          </div>
+          {locatedEvent ? (
+            <div className="native-floor-bar__event">
+              <span role="status">
+                {nativeEventLocationLabel(locatedEvent)} · {clockLabel(locatedEvent.t, plantT)} · {eventFloor ? `Floor ${eventFloor}` : 'Floor unavailable'}
+              </span>
+              {eventFloor && !visibleEventPoint && (
+                <button type="button" className="map-btn native-floor-bar__event-link" onClick={() => {
+                  onFloor(eventFloor);
+                  onTime(locatedEvent.t);
+                  onPlaying(false);
+                  setView({ k: 1, dx: 0, dy: 0 });
+                  canvasRef.current?.focus({ preventScroll: true });
+                }}>
+                  Back to event · {eventFloor}
+                </button>
+              )}
+            </div>
+          ) : null}
+          <div className="native-floor-bar__choices" role="group" aria-label="Replay floor">
+            <button type="button" className="map-btn" aria-pressed={floor === null}
+              title={focus ? `Follow ${focus}` : 'Follow the selected player'} onClick={() => onFloor(null)}>
+              Follow
+            </button>
+            {floorChoices.map((name) => (
+              <button key={name} type="button" className="map-btn" aria-pressed={floor === name} onClick={() => onFloor(name)}>
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div
+          className="native-canvas-wrap"
+          ref={wrapRef}
+          onWheel={(event) => {
+            event.preventDefault();
+            const factor = event.deltaY < 0 ? 1.12 : 0.89;
+            setView((previous) => ({ ...previous, k: Math.min(6, Math.max(0.6, previous.k * factor)) }));
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            width={Math.round(size.w)}
+            height={Math.round(size.h)}
+            tabIndex={0}
+            role="img"
+            aria-label={`Top-down native replay for round ${round.number}, ${effectiveFloor ? `floor ${effectiveFloor}` : floorLabel}, at ${clockLabel(time, plantT)}. ${round.players.length} players.${visibleEventPoint ? ' Event location marked.' : ''} Use the player list for keyboard access.`}
+            onMouseMove={(event) => handleCanvasMove(event.clientX, event.clientY)}
+            onMouseLeave={() => { setHovered(null); setHoverCluster([]); }}
+            onClick={(event) => handleCanvasClick(event.clientX, event.clientY)}
+            onPointerDown={(event) => {
+              dragRef.current = { x: event.clientX, y: event.clientY, dx: view.dx, dy: view.dy };
+              (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              if (!dragRef.current) return;
+              const drag = dragRef.current;
+              setView((previous) => ({ ...previous, dx: drag.dx + event.clientX - drag.x, dy: drag.dy + event.clientY - drag.y }));
+            }}
+            onPointerUp={() => { dragRef.current = null; }}
+            onKeyDown={(event) => {
+              if (event.key === '+' || event.key === '=') { event.preventDefault(); changeZoom(1.2); }
+              else if (event.key === '-') { event.preventDefault(); changeZoom(1 / 1.2); }
+              else if (event.key === '0') { event.preventDefault(); setView({ k: 1, dx: 0, dy: 0 }); }
+            }}
+          />
+          <div className="native-map-actions" role="group" aria-label="Map zoom and fit">
+            <button type="button" className="map-btn" onClick={() => changeZoom(1.2)} aria-label="Zoom in">+</button>
+            <button type="button" className="map-btn" onClick={() => changeZoom(1 / 1.2)} aria-label="Zoom out">−</button>
+            <button type="button" className="map-btn" onClick={() => setView({ k: 1, dx: 0, dy: 0 })}>Fit</button>
+            <button
+              type="button"
+              className="map-btn"
+              aria-pressed={fitMode === 'all'}
+              onClick={() => setFitMode((previous) => (previous === 'all' ? 'floor' : 'all'))}
+            >
+              {fitMode === 'all' ? 'Fit floor' : 'Fit all'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {finding ? (
+        <aside className="native-finding-summary" aria-label="Selected finding beside the map">
+          <div className="native-finding-summary__head">
+            <span className={`coach-badge coach-badge--${finding.severity}`}>{finding.severity}</span>
+            <strong>R{finding.round ?? round.number} · {finding.clock ?? 'clock unavailable'}</strong>
+            <span>{finding.phase ?? 'phase unknown'}</span>
+          </div>
+          <p className="native-finding-summary__meta">
+            {typeof finding.evidence?.killer === 'string' ? `Killer ${finding.evidence.killer}` : 'Killer unavailable'}
+            {' · '}
+            {typeof finding.evidence?.victimFloor === 'string' ? `Victim floor ${finding.evidence.victimFloor}` : 'Victim floor unavailable'}
+          </p>
+          <p className="native-finding-summary__title">{finding.title}</p>
+          <p className="native-finding-summary__why">{finding.whyItMatters}</p>
+          <div className="native-finding-summary__targets" role="group" aria-label="Finding players and floors">
+            {[...new Set([...(finding.jump?.players ?? []), ...highlight])].map((name) => {
+              const row = playerRows.find((entry) => entry.player.name === name);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => {
+                    onFocus(name);
+                    if (row?.floor) onFloor(row.floor);
+                  }}
+                >
+                  Show {name} · {row?.floor ?? 'floor unknown'}
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+      ) : null}
+
+      <div className="native-legend" aria-label="Replay legend">        <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
+        <span><i className="native-swatch native-swatch--defense" /> Defender</span>
+        {legendTeams.map((team) => {
+          const side = sideForTeam(team);
+          return (
+            <span key={team}>
+              <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
+              {teamRelation(payload, team)}
+              {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
+            </span>
+          );
+        })}
+        <span><i className="native-swatch native-swatch--death" /> Death</span>
+        <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
+        <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
+        <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
+        <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
+        <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
+      </div>
+
+      <div className="native-players" aria-label="Players on the map">
+        <div className="native-players__head">
+          <strong>Players</strong>
+          <span className="native-players__floors">
+            {[...new Set(playerRows.filter((row) => row.offFloor && row.floor).map((row) => row.floor!))].map((name) => (
+              <button key={name} type="button" className="native-floor-switch" onClick={() => onFloor(name)}>
+                Show {name} ({playerRows.filter((row) => row.floor === name).length})
+              </button>
+            ))}
+          </span>
+          <span>{floorLabel} · {playerRows.filter((row) => row.rendered).length} poses drawn</span>
+        </div>
+        <div className="native-jump-targets" role="group" aria-label="Jump to a named player and floor">
+          {[...new Set([...highlight, ...(focus ? [focus] : [])])].map((name) => {
+            const row = playerRows.find((entry) => entry.player.name === name);
+            if (!row) return null;
+            return (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  onFocus(name);
+                  if (row.floor) onFloor(row.floor);
+                }}
+                aria-label={`Show ${name} on ${row.floor ?? 'their floor'}`}
+              >
+                {name} · {row.floor ?? 'floor unknown'}
+              </button>
+            );
+          })}
+        </div>
+        <ul className="native-players__list">
+          {playerRows.map((row) => (
+            <li key={row.player.name}>
+              <button
+                type="button"
+                className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.alive ? '' : ' is-dead'}`}
+                onClick={() => onFocus(row.player.name)}
+                aria-pressed={row.player.name === focus}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.alive ? 'alive' : 'dead'}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+              >
+                <span className="native-player__index">{row.index}</span>
+                <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
+                <span className="native-player__name">{row.player.name}</span>
+                <span className="native-player__op">{row.player.operator ?? '—'}</span>
+                <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '—'}{row.floorHeld ? ' ·last' : ''}</span>
+                <span className={`native-player__state${row.alive ? '' : ' is-dead'}`}>{row.alive ? 'Alive' : 'Dead'}</span>
+                <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
+                <span className="native-player__mate">
+                  <span className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}>{row.poseLabel}</span>
+                  {' · '}
+                  {row.mate ? `Near ${row.mate.name} ${row.mate.distance.toFixed(1)} m${row.mate.sameFloor ? '' : ` (${row.mate.floor})`}` : 'No living teammate'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <details className="native-blueprint">
+        <summary>Blueprint overlay (manual, optional)</summary>
+        <label className="native-toggle">
+          <input
+            type="checkbox"
+            checked={overlay}
+            onChange={(event) => setOverlay(event.target.checked)}
+          />
+          Show Ubisoft blueprint behind tracks
+        </label>
+        {overlay ? (
+          <>
+            <label className="native-speed">
+              Sheet
+              <select value={sheet} onChange={(event) => setSheet(Number(event.target.value))}>
+                {Array.from({ length: BLUEPRINTS[slug ?? ''] ?? 4 }, (_, index) => index + 1)
+                  .map((value) => <option key={value} value={value}>Sheet {value}</option>)}
+              </select>
+            </label>
+            {!slug && <p className="native-note">No blueprint slug could be inferred for this map.</p>}
+            {calibration ? (
+              <p className="native-note">
+                Calibrated {calibration.map} sheet {calibration.sheet}. The overlay is a manual
+                scale/offset fit, not an automatic alignment.
+              </p>
+            ) : slug ? (
+              <div className="native-calibrate">
+                <p className="native-note">
+                  No saved calibration. Click two points on the reference sheet, then enter the
+                  world x/y metres for each. Saving writes to <code>out/calibrations/</code>.
+                  The overlay stays off until both points exist.
+                </p>
+                <img
+                  src={`/blueprints/${slug}-${sheet}.jpg`}
+                  alt={`${slug} sheet ${sheet} reference for calibration`}
+                  onClick={calibrateClick}
+                />
+                {pendingPixels.length > 0 ? (
+                  <div className="native-calibrate__points">
+                    {pendingPixels.map((pixel, index) => (
+                      <div key={index} className="native-calibrate__point">
+                        <strong>Point {index + 1}</strong>
+                        <span>pixel {pixel[0].toFixed(3)}, {pixel[1].toFixed(3)}</span>
+                        <label>x
+                          <input
+                            type="number"
+                            value={pendingWorld[index][0]}
+                            onChange={(event) => setPendingWorld((previous) => {
+                              const next = previous.map((pair) => [...pair]);
+                              next[index][0] = event.target.value;
+                              return next;
+                            })}
+                          />
+                        </label>
+                        <label>y
+                          <input
+                            type="number"
+                            value={pendingWorld[index][1]}
+                            onChange={(event) => setPendingWorld((previous) => {
+                              const next = previous.map((pair) => [...pair]);
+                              next[index][1] = event.target.value;
+                              return next;
+                            })}
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={saving || pendingPixels.length !== 2}
+                  onClick={() => void save()}
+                >
+                  {saving ? 'Saving…' : 'Save calibration'}
+                </button>
+                {imageFailed ? <p className="native-note">Blueprint assets are not installed.</p> : null}
+              </div>
+            ) : null}
+            {calibrationError ? <p className="native-note native-note--error">{calibrationError}</p> : null}
+          </>
+        ) : null}
+      </details>
+    </section>
+  );
+}

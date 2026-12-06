@@ -1,0 +1,355 @@
+/**
+ * Aim hub contract types — docs/AIM_API.md (v1). Keep in step with the contract;
+ * anything the engine may not know is `null` with a sibling `reasons` entry.
+ */
+
+export type Vec2 = [number, number];
+
+/** Raw `aim_stats.rate_interval` dict used by breakdown rows and match summaries. */
+export interface RateInterval {
+  /** Posterior point estimate (same as `mean`). */
+  value?: number | null;
+  mean: number | null;
+  lo: number | null;
+  hi: number | null;
+  n: number;
+  successes?: number;
+  known?: number;
+  total?: number;
+  raw?: number | null;
+}
+
+export interface AimProgressError {
+  match: string;
+  error: string;
+}
+
+export interface AimStatus {
+  matchesInRoot: number;
+  matchesStored: number;
+  importing: boolean;
+  progress?: {
+    done: number;
+    total: number;
+    current?: string | null;
+    errors?: AimProgressError[];
+  } | null;
+  players: { name: string; matches: number; isRecorder?: boolean; profileId?: string | null; aliases?: string[] }[];
+  defaultPlayer?: string | null;
+  pending?: { matchId: string; name: string; reason: 'new' | 'changed' }[];
+  lastErrors?: { matchId: string; name: string; error: string }[];
+}
+
+export type KpiKey =
+  | 'duel_win'
+  | 'headshot_rate'
+  | 'facing_at_death'
+  | 'abs_horizontal_error_deg'
+  | 'time_to_align_ms'
+  | 'opening_duel_win'
+  | (string & {});
+
+export interface TrendPoint {
+  matchId: string;
+  playedAt: string;
+  mapName?: string | null;
+  value: number | null;
+  n: number;
+  known?: number;
+  total?: number;
+}
+
+export interface RollingPoint {
+  index: number;
+  playedAt: string;
+  matchId?: string;
+  engagementId?: number;
+  value: number | null;
+  n: number;
+}
+
+export interface Kpi {
+  key: KpiKey;
+  label: string;
+  unit: string; // '%' (value is 0..1), 'deg', 'ms'
+  value: number | null;
+  lo: number | null;
+  hi: number | null;
+  n: number;
+  trend: TrendPoint[];
+  rolling?: RollingPoint[];
+  minN?: number;
+  known?: number;
+  total?: number;
+  reason?: string | null;
+}
+
+export interface BiasAxis {
+  verdict: 'left' | 'right' | 'high' | 'low' | 'none' | 'insufficient' | (string & {});
+  median: number | null;
+  lo: number | null;
+  hi: number | null;
+  n: number;
+  reason?: string | null;
+}
+
+export interface BreakdownRow {
+  value: string | null;
+  n: number;
+  enough?: boolean;
+  duelWin: RateInterval | null;
+  headshot: RateInterval | null;
+  medianAbsErrorDeg: number | null;
+}
+
+export interface Breakdown {
+  key: string;
+  label: string;
+  rows: BreakdownRow[];
+}
+
+export interface FocusItem {
+  title: string;
+  detail: string;
+  group: Record<string, unknown>;
+  n: number;
+  engagementIds: number[];
+}
+
+export interface Score {
+  us: number;
+  them: number;
+}
+
+export interface MatchValidation {
+  status: 'validated' | 'partial' | 'unvalidated';
+  excludedRounds: number[];
+  reasons: Record<string, string[]>;
+}
+
+export interface RecentMatch {
+  matchId: string;
+  name: string;
+  playedAt: string;
+  map: string | null;
+  mapName?: string | null;
+  score: Score | null;
+  won: boolean | null;
+  rounds: number;
+  engagements: number;
+  kills: number;
+  deaths: number;
+  rawKills?: number;
+  rawDeaths?: number;
+  duelWins?: number;
+  duelTotal?: number;
+  duelWin: number | null;
+  headshots: number;
+  headshot?: RateInterval;
+  headline?: string | null;
+  validation?: MatchValidation;
+}
+
+export interface LockedTier {
+  tier: string;
+  label: string;
+  reason: string;
+}
+
+export interface AimOverview {
+  player: string;
+  totals: { matches: number; rounds: number; engagements: number; kills: number; deaths: number; rawKills?: number; rawDeaths?: number };
+  kpis: Kpi[];
+  bias?: { horizontal?: BiasAxis; vertical?: BiasAxis } | null;
+  breakdowns: Breakdown[];
+  focus: FocusItem[];
+  recent: RecentMatch[];
+  locked: LockedTier[];
+  thresholds?: { kpiMinN: number; groupMinN: number; focusMinN: number; biasMinN: number };
+}
+
+export type Outcome = 'won' | 'lost' | 'traded' | 'none';
+export type EventClass = 'duel' | 'team_kill' | 'suicide' | 'posthumous' | 'unknown_killer' | 'contact';
+
+export interface EngagementSummary {
+  id: number;
+  matchId: string;
+  round: number;
+  clock: string | null;
+  t: number;
+  enemy: string;
+  enemyOp: string | null;
+  playerOp: string | null;
+  outcome: Outcome | (string & {});
+  confidence: 'kill_anchored' | 'proximity_only' | (string & {});
+  /** How the contact anchor was found. `fallback` = no contact detected; aim is read 2 s before the kill. Missing/null = detected. */
+  contactSource?: 'detected' | 'fallback' | null;
+  player?: string;
+  playerProfileId?: string | null;
+  eventClass?: EventClass;
+  playerDeathT?: number | null;
+  enemyDeathT?: number | null;
+  playerKilled?: boolean;
+  playerDied?: boolean;
+  excluded?: boolean;
+  excludedReason?: string | null;
+  nonDuelReason?: string | null;
+  distanceM: number | null;
+  distanceSource?: string | null;
+  distanceSampleOffsetMs?: number | null;
+  distanceKind?: '3d' | 'planar' | null;
+  elevationRel: 'same floor' | 'above' | 'below' | (string & {}) | null;
+  role: 'peeker' | 'holder' | 'both_moving' | 'both_static' | (string & {}) | null;
+  headshot: boolean | null;
+  motion: 'moving' | 'slow' | 'planted' | (string & {}) | null;
+  horizontalErrorDeg: number | null;
+  horizontalErrorHead: number | null;
+  verticalErrorDeg?: number | null;
+  verticalErrorHead?: number | null;
+  plotVerticalErrorHead?: number | null;
+  verticalErrorKillDeg?: number | null;
+  pitchDeg?: number | null;
+  pitchKillDeg?: number | null;
+  minAbsError2sDeg: number | null;
+  timeToAlignMs: number | null;
+  facingKiller: boolean | null;
+  maxYawGapMs: number | null;
+  reasons?: Record<string, string>;
+}
+
+export interface MatchInfo {
+  matchId: string;
+  name: string;
+  playedAt: string;
+  map: string | null;
+  mapName?: string | null;
+  score: Score | null;
+  won: boolean | null;
+  version?: string | null;
+  validation?: MatchValidation;
+}
+
+export interface MatchRound {
+  round: number;
+  side: string | null;
+  site: string | null;
+  won: boolean | null;
+  operator: string | null;
+  engagements: EngagementSummary[];
+  validated?: boolean;
+  validationReasons?: string[];
+}
+
+export interface FeedbackItem {
+  tone: 'good' | 'warn' | 'info' | (string & {});
+  text: string;
+  engagementIds: number[];
+}
+
+export interface AimMatch {
+  match: MatchInfo;
+  player: string;
+  roster?: { name: string; profileId?: string | null }[];
+  rounds: MatchRound[];
+  summary: {
+    kills: number;
+    deaths: number;
+    rawKills?: number;
+    rawDeaths?: number;
+    duelWin: RateInterval | null;
+    headshot: RateInterval | null;
+    medianAbsErrorDeg: number | null;
+  };
+  feedback: FeedbackItem[];
+}
+
+export type PositionSample = [number, number, number, number, number | null, (number | null)?];
+/** Null position rows delimit gaps. */
+export type TrackSample = PositionSample | [number, null, null, null, null, null?];
+
+export interface EngagementActor {
+  name: string;
+  profileId?: string | null;
+  deathT?: number | null;
+  team: number;
+  side: string | null;
+  operator: string | null;
+  role: 'player' | 'enemy' | 'teammate' | 'opponent' | (string & {});
+  track: TrackSample[];
+}
+
+export interface EngagementEvent {
+  t: number;
+  packetT?: number | null;
+  packetBracketed?: boolean | null;
+  timestampSource?: string | null;
+  type: string;
+  killer?: string;
+  victim?: string;
+  headshot?: boolean;
+}
+
+export type SeriesPoint = [number, number | null];
+
+export interface EngagementDetail {
+  engagement: EngagementSummary;
+  map: string | null;
+  mapName?: string | null;
+  player?: string;
+  playerProfileId?: string | null;
+  window: EngagementWindow | null;
+  actors: EngagementActor[];
+  events: EngagementEvent[];
+  series: { yawError: SeriesPoint[]; verticalError?: SeriesPoint[]; distance: SeriesPoint[]; speed: SeriesPoint[] };
+}
+
+export interface EngagementWindow {
+  t0: number;
+  t1: number;
+  contactT: number | null;
+  killT: number | null;
+}
+
+export type PlayableEngagement = EngagementDetail & { window: EngagementWindow };
+
+export interface Map3DWall {
+  a: Vec2;
+  b: Vec2;
+  thickness: number;
+  kind: 'solid' | 'breakable' | (string & {});
+}
+
+export interface Map3DFloor {
+  name: string;
+  sheet: number;
+  image?: string | null;
+  zBase: number;
+  height: number;
+  zBand: Vec2 | null;
+  imageCorners?: [Vec2, Vec2, Vec2, Vec2] | null;
+  walls: Map3DWall[];
+  windows?: Omit<Map3DWall, 'kind'>[];
+  hatches: { center: Vec2; size: Vec2 }[];
+  footprint: Vec2[];
+}
+
+export interface Map3D {
+  schema: 'map3d/1' | (string & {});
+  map: string;
+  registration: {
+    status: 'fitted' | 'approximate' | 'unregistered' | (string & {});
+    method?: string;
+    matches?: string[];
+    metrics?: Record<string, number>;
+    pixelToWorld?: [[number, number, number], [number, number, number]] | null;
+  };
+  floors: Map3DFloor[];
+  outside?: { zBase: number } | null;
+  caveats?: string[];
+}
+
+export interface OverviewFilters {
+  player?: string | null;
+  map?: string | null;
+  since?: string | null;
+}

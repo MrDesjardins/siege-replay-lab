@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import './aim.css';
+import { ErrorBanner } from '../components/Feedback';
+import { CrosshairIcon } from '../components/Icons';
+import { FIXTURE_MODE, errorText, getStatus, importMatches, isNotFound } from './data';
+import { aimHref, parseAimHash, useHash } from './route';
+import type { AimStatus } from './types';
+import { AimHome } from './AimHome';
+import { AimMatchView } from './AimMatch';
+import { EngagementView } from './EngagementView';
+
+/**
+ * Top-level Aim experience: gates on /api/aim/status (import call-to-action,
+ * progress polling, missing backend), then routes by hash to Home, Match or
+ * the Engagement theater.
+ */
+export default function AimHub() {
+  const hash = useHash();
+  const route = parseAimHash(hash);
+  const [status, setStatus] = useState<AimStatus | null>(null);
+  const [statusError, setStatusError] = useState<{ message: string; missing: boolean } | null>(null);
+  const [player, setPlayer] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const pollTimer = useRef<number | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const next = await getStatus();
+      setStatus(next);
+      setStatusError(null);
+      setPlayer((current) => current ?? next.defaultPlayer ?? next.players[0]?.name ?? null);
+      if (!next.importing && next.matchesStored > 0) setImportError(null);
+      return next;
+    } catch (error) {
+      setStatusError({ message: errorText(error), missing: isNotFound(error) });
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  // Poll every 1.5 s while an import runs; refresh the views when it ends.
+  useEffect(() => {
+    if (!status?.importing) return;
+    pollTimer.current = window.setTimeout(async () => {
+      const next = await loadStatus();
+      if (next && !next.importing) setRefreshKey((k) => k + 1);
+    }, 1500);
+    return () => {
+      if (pollTimer.current) window.clearTimeout(pollTimer.current);
+    };
+  }, [status, loadStatus]);
+
+  // Scroll to top on route change, like a page navigation.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [hash]);
+
+  const startImport = async (retry = false) => {
+    setImportError(null);
+    try {
+      const failures = status?.lastErrors?.map((e) => e.matchId);
+      const next = await importMatches(retry && failures?.length ? { matches: failures, force: true } : { all: true });
+      setStatus(next);
+      if (!next.importing) setRefreshKey((k) => k + 1);
+    } catch (error) {
+      setImportError(errorText(error));
+    }
+  };
+
+  let body;
+  const requestedPlayer = route.view === 'invalid' ? null : route.player;
+  const activePlayer = requestedPlayer ?? player;
+  if (route.view === 'invalid') {
+    body = <div className="aim-page"><ErrorBanner title="Invalid Aim link" message="This Aim address is incomplete or malformed. Open Aim to find the match or engagement again."
+      action={<a className="btn btn--ghost" href={aimHref({ view: 'home', player })}>Back to Aim</a>} /></div>;
+  } else if (statusError) {
+    body = statusError.missing ? (
+      <section className="aim-gate" aria-labelledby="aim-gate-title">
+        <span className="aim-gate__icon"><CrosshairIcon /></span>
+        <h2 id="aim-gate-title">Aim service not available on this server build</h2>
+        <p>
+          The local service answered, but it has no <code>/api/aim</code> routes yet. Update and restart
+          <code> server.py</code>{import.meta.env.DEV ? ', or preview the experience with demo data.' : '.'}
+        </p>
+        <div className="aim-gate__actions">
+          {import.meta.env.DEV ? <a className="btn btn--primary" href="?aimFixtures=1#aim">Open demo data</a> : null}
+          <button type="button" className="btn btn--ghost" onClick={() => void loadStatus()}>Retry</button>
+        </div>
+      </section>
+    ) : (
+      <div className="aim-page">
+        <ErrorBanner
+          title="Aim service unreachable"
+          message={statusError.message}
+          action={<button type="button" className="btn btn--ghost" onClick={() => void loadStatus()}>Retry</button>}
+        />
+      </div>
+    );
+  } else if (!status) {
+    body = <AimSkeleton />;
+  } else if (status.importing || status.matchesStored === 0) {
+    body = <ImportGate status={status} error={importError} onImport={() => void startImport()} onRetry={() => void startImport(true)} />;
+  } else if (route.view === 'match') {
+    body = <AimMatchView key={JSON.stringify([route.matchId, activePlayer, refreshKey])} matchId={route.matchId} round={route.round} player={activePlayer} />;
+  } else if (route.view === 'engagement') {
+    body = <EngagementView key={`${route.id}-${refreshKey}`} id={route.id} browse={route.browse} player={activePlayer} matchId={route.matchId} roundScope={route.round} />;
+  } else {
+    body = (
+      <AimHome
+        key={refreshKey}
+        status={status}
+        player={activePlayer}
+        onPlayer={(name) => {
+          setPlayer(name);
+          window.location.hash = aimHref({ view: 'home', player: name });
+        }}
+        onImport={() => void startImport()}
+        importFeedback={<ImportFeedback status={status} error={importError} onRetry={() => void startImport(true)} />}
+      />
+    );
+  }
+
+  return (
+    <div className="aim-root">
+      {FIXTURE_MODE ? (
+        <div className="aim-demo-banner" role="note">
+          <strong>Demo data</strong>
+          <span>Fictional players and synthetic tracks for development.</span>
+          <a href={window.location.pathname + window.location.hash}>Use live data</a>
+        </div>
+      ) : null}
+      {body}
+    </div>
+  );
+}
+
+export const pendingCount = (status: AimStatus) => status.pending?.length ?? Math.max(0, status.matchesInRoot - status.matchesStored);
+
+function ImportFeedback({ status, error, onRetry }: { status: AimStatus; error: string | null; onRetry: () => void }) {
+  const recent = status.progress?.errors?.map((e) => ({ name: e.match, error: e.error }));
+  const errors = status.importing ? recent : status.lastErrors?.length ? status.lastErrors : recent;
+  return <>
+    {errors?.length ? (
+      <details className="aim-gate__errors">
+        <summary>{errors.length} {errors.length === 1 ? 'match' : 'matches'} could not be imported</summary>
+        <ul>{errors.map((e, i) => <li key={`${e.name}:${i}`}><code>{e.name}</code> — {e.error}</li>)}</ul>
+        {!status.importing ? <button type="button" className="btn btn--ghost" onClick={onRetry}>Retry failed imports</button> : null}
+      </details>
+    ) : null}
+    {error ? <ErrorBanner title="Import did not start" message={error} /> : null}
+  </>;
+}
+
+function ImportGate({ status, error, onImport, onRetry }: { status: AimStatus; error: string | null; onImport: () => void; onRetry: () => void }) {
+  const progress = status.progress;
+  const total = progress?.total || status.matchesInRoot || 0;
+  const done = progress?.done ?? 0;
+  const ratio = total ? Math.min(1, done / total) : 0;
+  return (
+    <section className="aim-gate" aria-labelledby="aim-gate-title">
+      <span className="aim-gate__icon"><CrosshairIcon /></span>
+      {status.importing ? (
+        <>
+          <h2 id="aim-gate-title">Importing your matches</h2>
+          <p>Decoding replays, rebuilding native tracks and measuring every engagement. This runs on the local service; you can keep the page open.</p>
+          <div className="aim-progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}
+            aria-label="Import progress">
+            <span style={{ width: `${ratio * 100}%` }} />
+          </div>
+          <p className="aim-gate__meta">
+            <strong>{done}</strong> of {total} matches{progress?.current ? <> · now <code>{progress.current}</code></> : null}
+          </p>
+        </>
+      ) : (
+        <>
+          <h2 id="aim-gate-title">Import your matches</h2>
+          <p>
+            {status.matchesInRoot > 0
+              ? `${status.matchesInRoot} match${status.matchesInRoot === 1 ? '' : 'es'} found in your replay folder. Import them once to measure crosshair placement, duel outcomes and trends across all of them.`
+              : 'No replays were found in the configured replay folder yet. Play a match with replay recording on, then import.'}
+          </p>
+          <div className="aim-gate__actions">
+            <button type="button" className="btn btn--primary" onClick={onImport} disabled={status.matchesInRoot === 0}>
+              Import {pendingCount(status) || ''} {pendingCount(status) === 1 ? 'match' : 'matches'}
+            </button>
+            {import.meta.env.DEV ? <a className="btn btn--ghost" href="?aimFixtures=1#aim">Preview with demo data</a> : null}
+          </div>
+          <p className="aim-gate__meta">Nothing leaves your machine. Already-imported matches are skipped.</p>
+        </>
+      )}
+      <ImportFeedback status={status} error={error} onRetry={onRetry} />
+    </section>
+  );
+}
+
+export function AimSkeleton() {
+  return (
+    <div className="aim-page" aria-busy="true" aria-label="Loading aim data">
+      <div className="aim-skel aim-skel--title" />
+      <div className="aim-kpis">
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="aim-card aim-skel aim-skel--card" />
+        ))}
+      </div>
+      <div className="aim-skel aim-skel--block" />
+    </div>
+  );
+}

@@ -1,4 +1,20 @@
-import type { DecodeResponse, EncounterResponse, MatchesResponse, ReviewResponse } from './types';
+import type {
+  BlueprintCalibration,
+  CoachingResponse,
+  DecodeResponse,
+  EncounterResponse,
+  MatchesResponse,
+  NativePayload,
+  ReviewResponse,
+} from './types';
+import type {
+  AimMatch,
+  AimOverview,
+  AimStatus,
+  EngagementDetail,
+  Map3D,
+  OverviewFilters,
+} from './aim/types';
 
 /**
  * Same-origin by default. In `npm run dev`, Vite proxies /api to
@@ -77,4 +93,90 @@ export function importEncounter(id: string, manifest: unknown): Promise<Encounte
     method: 'POST',
     body: JSON.stringify(manifest),
   });
+}
+
+export function fetchNative(id: string, round?: number): Promise<NativePayload> {
+  const suffix = round === undefined ? '' : `?round=${encodeURIComponent(round)}`;
+  return request<NativePayload>(`/api/matches/${encodeURIComponent(id)}/native${suffix}`);
+}
+
+export function fetchCoaching(
+  id: string,
+  player?: string | null,
+  round?: number,
+): Promise<CoachingResponse> {
+  const query = new URLSearchParams();
+  if (player) query.set('player', player);
+  if (round !== undefined) query.set('round', String(round));
+  const text = query.toString();
+  const suffix = text ? `?${text}` : '';
+  return request<CoachingResponse>(
+    `/api/matches/${encodeURIComponent(id)}/coaching${suffix}`,
+  );
+}
+
+export function fetchCalibration(
+  id: string,
+  map: string,
+  build: string | null | undefined,
+  sheet: number,
+): Promise<BlueprintCalibration> {
+  const query = new URLSearchParams({ map, sheet: String(sheet) });
+  if (build) query.set('build', build);
+  return request<BlueprintCalibration>(
+    `/api/matches/${encodeURIComponent(id)}/calibration?${query.toString()}`,
+  );
+}
+
+export function saveCalibration(
+  id: string,
+  map: string,
+  build: string | null | undefined,
+  sheet: number,
+  world: [[number, number], [number, number]],
+  pixels: [[number, number], [number, number]],
+): Promise<BlueprintCalibration> {
+  const query = new URLSearchParams({ map, sheet: String(sheet) });
+  if (build) query.set('build', build);
+  return request<BlueprintCalibration>(
+    `/api/matches/${encodeURIComponent(id)}/calibration?${query.toString()}`,
+    { method: 'POST', body: JSON.stringify({ world, pixels }) },
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Aim hub (docs/AIM_API.md v1). The Aim UI goes through `aim/data.ts`, which
+// swaps these for local fixtures when the URL carries ?aimFixtures=1.
+// ---------------------------------------------------------------------------
+
+export function fetchAimStatus(): Promise<AimStatus> {
+  return request<AimStatus>('/api/aim/status');
+}
+
+export function startAimImport(
+  body: { matches: string[]; force?: boolean } | { all: true; force?: boolean },
+): Promise<AimStatus> {
+  return request<AimStatus>('/api/aim/import', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function fetchAimOverview(filters: OverviewFilters = {}): Promise<AimOverview> {
+  const query = new URLSearchParams();
+  if (filters.player) query.set('player', filters.player);
+  if (filters.since) query.set('since', filters.since);
+  if (filters.map) query.set('map', filters.map);
+  const text = query.toString();
+  return request<AimOverview>(`/api/aim/overview${text ? `?${text}` : ''}`);
+}
+
+export function fetchAimMatch(matchId: string, player?: string | null): Promise<AimMatch> {
+  const suffix = player ? `?player=${encodeURIComponent(player)}` : '';
+  return request<AimMatch>(`/api/aim/matches/${encodeURIComponent(matchId)}${suffix}`);
+}
+
+export function fetchAimEngagement(id: number): Promise<EngagementDetail> {
+  return request<EngagementDetail>(`/api/aim/engagements/${encodeURIComponent(id)}`);
+}
+
+export function fetchMap3D(slug: string): Promise<Map3D> {
+  return request<Map3D>(`/api/aim/map3d/${encodeURIComponent(slug)}`);
 }

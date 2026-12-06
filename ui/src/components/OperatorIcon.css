@@ -1,0 +1,11 @@
+.operator-icon { display: inline-grid; place-items: center; flex: none; vertical-align: middle; overflow: hidden; border-radius: .28rem; background: var(--panel-3); color: var(--text); font: 700 12px system-ui; }
+.operator-icon img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.operator-lockup { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; }
+.round-lab__teams .operator-lockup { overflow-wrap: anywhere; }
+.blueprint__marker { display: inline-flex; align-items: center; gap: .25rem; }
+.blueprint__marker .operator-icon { background: transparent; }
+.operator-duel { display: flex; flex-wrap: wrap; gap: .35rem; }
+.operator-duel__person { display: flex; align-items: center; gap: .45rem; padding: .45rem; flex: 1 1 7rem; min-width: 0; border-radius: .45rem; background: var(--panel-2); border: 1px solid var(--line-strong); }
+.operator-duel__person span:not(.operator-icon) { min-width: 0; overflow-wrap: anywhere; }
+.operator-duel__person strong, .operator-duel__person small { display: block; }
+.operator-duel__person small { color: var(--muted); font-size: 12px; }

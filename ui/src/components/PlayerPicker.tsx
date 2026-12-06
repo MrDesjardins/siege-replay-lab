@@ -2,6 +2,7 @@ import type { RoundPlayer } from '../types';
 import { operatorLabel, sideLabel, sideTone } from '../lib/format';
 import { CheckIcon, UsersIcon } from './Icons';
 import { SkeletonLines } from './Feedback';
+import { OperatorIcon } from './OperatorIcon';
 
 export interface PlayerPickerProps {
   players: string[];
@@ -10,14 +11,6 @@ export interface PlayerPickerProps {
   recordingPlayer: string | null;
   loading: boolean;
   onPick: (player: string) => void;
-}
-
-function initials(name: string): string {
-  const cleaned = name.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  if (!cleaned) return '?';
-  const parts = cleaned.split(/\s+/);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 export function PlayerPicker({
@@ -90,7 +83,7 @@ export function PlayerPicker({
                           aria-pressed={current}
                           title={`${name} · ${operatorLabel(entry?.operator)}`}
                         >
-                          <span className="roster-player__avatar">{initials(name)}</span>
+                          <OperatorIcon operator={entry?.operator} size={32} />
                           <span className="roster-player__body">
                             <span className="roster-player__name">{name}</span>
                             <span className="roster-player__op">

@@ -1,4 +1,5 @@
-import type { DecodeEvent, EncounterResponse, Insight, PersonalEvent } from '../types';
+import type { DecodeEvent, EncounterResponse, Insight, PersonalEvent, RoundPlayer } from '../types';
+import { OperatorIcon } from './OperatorIcon';
 import { aliveLabel, clockLabel, eventHeadline, kindLabel } from '../lib/format';
 import type { EventLink } from '../lib/replay';
 import type { PracticeNoteContext, PracticeNotesStore } from '../lib/practiceNotes';
@@ -14,6 +15,7 @@ export interface EventDetailOverride {
 
 export interface EventDetailProps {
   events: DecodeEvent[];
+  roster?: RoundPlayer[];
   selectedIndex: number | null;
   link: EventLink | undefined;
   override: EventDetailOverride | null;
@@ -22,6 +24,7 @@ export interface EventDetailProps {
   encounterSelected?: boolean;
   noteContext?: PracticeNoteContext | null;
   notebook?: PracticeNotesStore | null;
+  mapLocation?: { label: string; floor: string | null; onShow: () => void };
   onPrev: () => void;
   onNext: () => void;
 }
@@ -53,6 +56,7 @@ function importedPlayback(encounter: EncounterResponse): string {
 
 export function EventDetail({
   events,
+  roster,
   selectedIndex,
   link,
   override,
@@ -61,12 +65,16 @@ export function EventDetail({
   encounterSelected = false,
   noteContext = null,
   notebook = null,
+  mapLocation,
   onPrev,
   onNext,
 }: EventDetailProps) {
   const event = selectedIndex !== null ? events[selectedIndex] : undefined;
   const personal = override?.personal ?? link?.personal;
   const insight = override?.insight ?? link?.insight;
+  const actor = personal?.killer ?? event?.actor;
+  const target = personal?.victim ?? event?.target;
+  const duel = !!actor && !!target && (personal || event?.kind === 'Kill');
   const clock = personal ? clockLabel(personal.clock, event?.seconds) : event ? clockLabel(event.clock, event.seconds) : '—';
 
   const noteResult = event && noteContext ? buildPracticeNoteTarget(noteContext, event) : null;
@@ -143,6 +151,15 @@ export function EventDetail({
         </EmptyNote>
       ) : (
         <div className="event-body">
+          {duel && <div className="operator-duel" aria-label={`${actor} eliminated ${target}`}>
+            {[actor, target].map((name, index) => {
+              const operator = roster?.find(entry => entry.name === name)?.operator;
+              return <div className="operator-duel__person" key={index}>
+                <OperatorIcon operator={operator} size={39} />
+                <span><small>{index === 0 ? 'Elimination' : 'Eliminated'}</small><strong>{name}</strong><small>{operator ?? 'Unknown operator'}</small></span>
+              </div>;
+            })}
+          </div>}
           <div className="event-topline">
             <span className="event-clock">{clock}</span>
             {involvement ? (
@@ -158,6 +175,12 @@ export function EventDetail({
           </div>
 
           <h3 className="event-title">{title}</h3>
+
+          {mapLocation && (mapLocation.floor ? (
+            <button type="button" className="btn btn--ghost" onClick={mapLocation.onShow}>
+              Show {mapLocation.label} on map · {mapLocation.floor}
+            </button>
+          ) : <p className="event-unlinked">No map location is available for this event.</p>)}
 
           {encounter && encounterSelected ? (
             <div className="event-import">

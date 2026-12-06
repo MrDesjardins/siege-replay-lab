@@ -1,0 +1,1151 @@
+#!/usr/bin/env python
+"""Extract a compact replay data model from Rainbow Six Siege (dissect) .rec files.
+
+Usage:
+    python tools/extract.py "<match folder>" data/r6dissect_match.json data/match_data.json
+"""
+
+import sys, os, re, json, math, struct, bisect, collections, statistics
+
+try:
+    import zstandard
+except ImportError:  # pragma: no cover
+    zstandard = None
+
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+REC_MAGIC = bytes.fromhex("607385fe")
+CLOCK_MAGIC = bytes.fromhex("1f07efc904")
+ANCHOR_MAGIC = bytes.fromhex("b6f474a304")
+FEED_MAGIC = bytes.fromhex("5934e58b04")
+
+PAWN_TYPES = ("b803", "b001", "b801")
+PAWN_POS_TYPES = (*PAWN_TYPES, "b003", "b807", "bc03")
+PAWN_PREF = {typ: rank for rank, typ in enumerate(PAWN_POS_TYPES)}
+# Offsets are relative to the first byte after hash + type.
+PAWN_YAW_OFFSETS = {"b803": 16, "b003": 16, "b807": 16, "bc03": 16,
+                    "b802": 0, "b002": 0}
+VIEW_TAG = bytes.fromhex("01a5f3b2a501000000")
+PITCH_CODE_VERSION = 10050079
+PITCH_VIEW_MASK = b"\x02\x00\x00\x00"
+GADGET_TYPES = ("e003", "c001")
+GADGET_PREF = {"e003": 0, "c001": 1}
+DESC_TYPES = ("f81f", "fe1f", "e01f", "fc1f", "ec07", "f807", "3c06", "bc02")
+
+PREP_SECONDS = 45
+ACTION_SECONDS = 180
+DEFUSE_SECONDS = 45
+ROUND_SECONDS = PREP_SECONDS + ACTION_SECONDS
+# A jump longer than this between two observed poses is a gap. Resampling,
+# trails, interpolation and coaching all use this same threshold.
+MAX_GAP_SECONDS = 1.5
+MAX_AIM_POSITION_GAP_SECONDS = 0.5
+# Bomb, Secure Area and Hostage are played 5v5: ten players are expected.
+FIVE_V_FIVE_MODES = frozenset({"bomb", "securearea", "hostage"})
+
+
+class NativeDependencyError(ImportError):
+    """Native replay decompression is unavailable."""
+
+
+# ---------------------------------------------------------------- container
+
+
+def find_all(hay, needle):
+    out = []
+    i = hay.find(needle)
+    while i != -1:
+        out.append(i)
+        i = hay.find(needle, i + 1)
+    return out
+
+
+def load_stream(path):
+    """Decompress every zstd frame in a .rec and concatenate the results."""
+    if zstandard is None:
+        raise NativeDependencyError("Native replay decoding requires zstandard; run python -m pip install -r requirements.txt")
+    with open(path, "rb") as replay:
+        data = replay.read()
+    offs = find_all(data, ZSTD_MAGIC)
+    dec = zstandard.ZstdDecompressor()
+    out = bytearray()
+    for k, off in enumerate(offs):
+        end = offs[k + 1] if k + 1 < len(offs) else len(data)
+        chunk = data[off:end]
+        try:
+            obj = dec.decompressobj()
+            out += obj.decompress(chunk)
+        except Exception:
+            try:
+                out += dec.decompress(chunk)
+            except Exception:
+                pass
+    return bytes(out)
+
+
+def find_frames(stream):
+    """Locate the snapshot frame chain: [(offset, tick, size), ...]."""
+    first = stream.find(REC_MAGIC) - 12
+    if first < 12:
+        return []
+    start = None
+    for q in range(max(0, first - 300), first):
+        if q + 26 > len(stream):
+            break
+        t, sz, z, _c = struct.unpack_from("<IIIH", stream, q)
+        if z == 0 and t < 50 and 14 < sz < 200000 and q + 12 + sz + 14 <= len(stream):
+            t2, _sz2, z2, _ = struct.unpack_from("<IIIH", stream, q + 12 + sz)
+            if z2 == 0 and t2 >= t:
+                start = q
+                break
+    frames = []
+    p = start
+    while p is not None and p + 14 <= len(stream):
+        t, sz, z, _c = struct.unpack_from("<IIIH", stream, p)
+        if z != 0 or sz < 14 or p + 12 + sz > len(stream):
+            break
+        frames.append((p, t, sz))
+        p += 12 + sz
+    return frames
+
+
+def frame_end(stream, frames):
+    if not frames:
+        return len(stream)
+    off, _t, sz = frames[-1]
+    return off + 12 + sz
+
+
+# ---------------------------------------------------------------- clock
+
+
+def parse_anchors(stream):
+    """Clock packets + tick anchors: [(offset, tick, displayed_seconds), ...]."""
+    occ = find_all(stream, ANCHOR_MAGIC)
+    out = []
+    for off in find_all(stream, CLOCK_MAGIC):
+        k = bisect.bisect_right(occ, off) - 1
+        if k >= 0 and off - occ[k] == 64:
+            tick = struct.unpack_from("<I", stream, occ[k] + 21)[0]
+            secs = struct.unpack_from("<I", stream, off + 5)[0]
+            out.append((off, tick, secs))
+    return out
+
+
+def clock_fit(anchors):
+    """Fit tick -> elapsed seconds (since prep start). Detect plant timer reset."""
+    if len(anchors) < 4:
+        return {"a": 1.0 / 220.0, "b": 0.0, "tps": 220.0, "anchors": anchors,
+                "phase": [], "reset": None, "med_rate": 220.0}
+
+    rates = []
+    for i in range(len(anchors) - 1):
+        t1, s1 = anchors[i][1], anchors[i][2]
+        t2, s2 = anchors[i + 1][1], anchors[i + 1][2]
+        if t2 > t1 and s1 > s2:
+            rates.append((t2 - t1) / (s1 - s2))
+    med = statistics.median(rates) if rates else 220.0
+    if med <= 0:
+        med = 220.0
+
+    groups = []
+    for a in anchors:
+        if not groups or a[2] > groups[-1][-1][2]:
+            groups.append([])
+        groups[-1].append(a)
+    prep = groups[0]
+    action = groups[1] if len(groups) > 1 else []
+
+    reset = None
+    for i in range(len(action) - 1):
+        t1, s1 = action[i][1], action[i][2]
+        t2, s2 = action[i + 1][1], action[i + 1][2]
+        if t2 <= t1:
+            continue
+        if s2 > s1 or (s1 > s2 and (s1 - s2) > (t2 - t1) / med + 5.0):
+            reset = i + 1
+            break
+
+    pts = [(a[1], PREP_SECONDS - a[2]) for a in prep]
+    for a in (action[:reset] if reset is not None else action):
+        pts.append((a[1], ROUND_SECONDS - a[2]))
+    if len(pts) < 3:
+        return {"a": 1.0 / med, "b": 0.0, "tps": med, "anchors": anchors,
+                "phase": [], "reset": reset, "med_rate": med}
+
+    n = len(pts)
+    sx = sum(p[0] for p in pts)
+    sy = sum(p[1] for p in pts)
+    sxx = sum(p[0] * p[0] for p in pts)
+    sxy = sum(p[0] * p[1] for p in pts)
+    den = n * sxx - sx * sx
+    a = (n * sxy - sx * sy) / den if den else 1.0 / med
+    b = (sy - a * sx) / n
+    if a <= 0:
+        a, b = 1.0 / med, 0.0
+
+    phase = []
+    for idx, anch in enumerate(anchors):
+        if idx < len(prep):
+            phase.append("prep")
+        elif reset is not None and idx >= len(prep) + reset:
+            phase.append("postplant")
+        else:
+            phase.append("action")
+
+    return {"a": a, "b": b, "tps": 1.0 / a, "anchors": anchors, "phase": phase,
+            "reset": reset, "med_rate": med}
+
+
+def plant_tick_from_reset(fit):
+    reset = fit["reset"]
+    if reset is None:
+        return None
+    anchors = fit["anchors"]
+    action_start = sum(1 for p in fit["phase"] if p == "prep")
+    if action_start + reset - 1 < 0 or action_start + reset >= len(anchors):
+        return None
+    prev = anchors[action_start + reset - 1]
+    post = anchors[action_start + reset]
+    tick = post[1] - (DEFUSE_SECONDS - post[2]) * fit["tps"]
+    if not (prev[1] - fit["tps"] <= tick <= post[1] + fit["tps"]):
+        tick = (prev[1] + post[1]) / 2.0
+    return tick
+
+
+def fmt_clock(secs):
+    secs = max(0, int(round(secs)))
+    return "%d:%02d" % (secs // 60, secs % 60)
+
+
+# ---------------------------------------------------------------- records
+
+
+def pawn_heading(payload, typ):
+    """Return (yaw in radians, field); only call on a known pawn handle."""
+    off = PAWN_YAW_OFFSETS.get(typ)
+    if off is not None and off + 16 <= len(payload):
+        x, y, z, w = struct.unpack_from("<4f", payload, off)
+        if x == y == 0 and abs(math.hypot(z, w) - 1.0) <= 0.01:
+            return 2.0 * math.atan2(z, w) + math.pi / 2.0, "body"
+
+    # b801 and the 38xx variants can omit the body rotation but carry the
+    # tagged view quaternion. Its first mask byte has bit 1 set when present.
+    if typ != "b801" and typ not in PAWN_YAW_OFFSETS and not typ.startswith("38"):
+        return None
+    view = tagged_view(payload)
+    if view is not None:
+        (x, y, z, w), _ = view
+        return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) + math.pi / 2.0, "view"
+    return None
+
+
+def tagged_view(payload):
+    tag = payload.rfind(VIEW_TAG)
+    if tag < 0 or tag + 33 > len(payload) or not payload[tag + 13] & 2:
+        return None
+    q = struct.unpack_from("<4f", payload, tag + 17)
+    if abs(math.hypot(*q) - 1.0) <= 0.01:
+        return q, payload[tag + 13:tag + 17]
+    return None
+
+
+def pawn_pitch(payload):
+    """Positive-up pitch in degrees from an observed absolute view rotation.
+
+    The plain rotation mask has independent facing evidence. Do not compose or
+    carry forward values from unverified extended/delta layouts or body yaw.
+    """
+    view = tagged_view(payload)
+    if view is None or view[1] != PITCH_VIEW_MASK:
+        return None
+    q, _ = view
+    norm = math.hypot(*q)
+    x, y, z, w = (v / norm for v in q)
+    fx = 2 * (x * y - w * z)
+    fy = 1 - 2 * (x * x + z * z)
+    fz = 2 * (y * z + w * x)
+    return math.degrees(math.atan2(fz, math.hypot(fx, fy)))
+
+
+def scan_records(stream, frames, *, pitch=False):
+    """Collect poses, ids and descriptor payloads in one pass."""
+    pawn_samples = collections.defaultdict(list)    # handle -> [(tick,x,y,z,type)]
+    gadget_samples = collections.defaultdict(list)
+    pawn_yaws = collections.defaultdict(dict)       # handle -> tick -> (radians,type,field)
+    pawn_pitches = collections.defaultdict(dict)    # handle -> tick -> pitch degrees
+    type_counts = collections.defaultdict(collections.Counter)
+    id_votes = collections.defaultdict(collections.Counter)
+    descriptors = collections.defaultdict(list)
+
+    for off, tick, sz in frames:
+        seg = stream[off + 14:off + 12 + sz]
+        for m in re.finditer(re.escape(REC_MAGIC), seg):
+            i = m.start()
+            if i < 12:
+                continue
+            h, z, ln = struct.unpack_from("<III", seg, i - 12)
+            if z != 0 or ln < 18 or i + ln > len(seg):
+                continue
+            typ = seg[i + 4:i + 6].hex()
+            type_counts[h][typ] += 1
+            if ln >= 200:
+                pid = struct.unpack_from("<Q", seg, i + ln - 8)[0]
+                id_votes[h][pid] += 1
+            if typ in DESC_TYPES and 150 <= ln <= 400:
+                if len(descriptors[h]) < 2:
+                    descriptors[h].append(seg[i:i + ln])
+            if typ in PAWN_POS_TYPES or typ in GADGET_TYPES:
+                xyz = struct.unpack_from("<3f", seg, i + 6)
+                if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
+                    samples = gadget_samples if typ in GADGET_TYPES else pawn_samples
+                    samples[h].append((tick, *xyz, typ))
+            if typ in PAWN_YAW_OFFSETS or typ == "b801" or typ.startswith("38"):
+                payload = seg[i + 6:i + ln]
+                old = pawn_yaws.get(h, {}).get(tick)
+                if old is None or old[2] != "body":
+                    found = pawn_heading(payload, typ)
+                    if found is not None:
+                        angle, field = found
+                        pawn_yaws[h][tick] = angle, typ, field
+                if pitch and (value := pawn_pitch(payload)) is not None:
+                    pawn_pitches[h][tick] = value
+
+    return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches
+
+
+def roster_expected(round_json):
+    """Players a round should have: 10 in a 5v5 mode, else the header count."""
+    mode = (round_json.get("gamemode") or {}).get("name") if isinstance(round_json.get("gamemode"), dict)         else round_json.get("gamemode")
+    key = re.sub(r"[^a-z]", "", str(mode or "").casefold())
+    return 10 if key in FIVE_V_FIVE_MODES else len(round_json.get("players") or [])
+
+
+def feed_strangers(round_json):
+    """Kill-feed names that the round header does not list."""
+    roster = {p.get("username") for p in round_json.get("players") or []}
+    names = set()
+    for event in round_json.get("matchFeedback") or []:
+        if event.get("type", {}).get("name", "").lower() in ("kill", "death"):
+            names.update(n for n in (event.get("username"), event.get("target")) if n)
+    return sorted(names - roster)
+
+
+def pawn_handles(type_counts):
+    out = []
+    for h, counts in type_counts.items():
+        if any(counts.get(t, 0) > 50 for t in PAWN_TYPES):
+            out.append(h)
+    return out
+
+
+def map_handles(handles, id_votes, name_by_id):
+    """Map pawn handles to usernames; last-8-byte id rule + elimination."""
+    mapping = {}
+    for h in handles:
+        best_name, best_n = None, 0
+        for pid, n in id_votes.get(h, {}).items():
+            nm = name_by_id.get(pid)
+            if nm is not None and n > best_n:
+                best_name, best_n = nm, n
+        if best_name is not None:
+            mapping[h] = best_name
+
+    counts = collections.Counter(mapping.values())
+    mapping = {h: name for h, name in mapping.items() if counts[name] == 1}
+    missing = [nm for nm in name_by_id.values() if nm not in mapping.values()]
+    mapless = sorted(h for h in handles if h not in mapping)
+    if len(mapless) == len(missing) == 1:
+        mapping[mapless[0]] = missing[0]
+
+    return mapping
+
+
+def merge_poses(samples, pref):
+    """Merge position records, keeping one pose per tick."""
+    by_tick = {}
+    for tick, x, y, z, typ in samples:
+        cur = by_tick.get(tick)
+        if cur is None or pref.get(typ, 9) < pref.get(cur[3], 9):
+            by_tick[tick] = (x, y, z, typ)
+    return [(tick, v[0], v[1], v[2]) for tick, v in sorted(by_tick.items())]
+
+
+def owner_of(handle, descriptors, player_ids, name_by_id):
+    votes = collections.Counter()
+    for payload in descriptors.get(handle, []):
+        for pid, nm in player_ids:
+            if payload.find(pid) != -1:
+                votes[nm] += 1
+    if not votes:
+        return None
+    return votes.most_common(1)[0][0]
+
+
+# ---------------------------------------------------------------- geometry
+
+
+def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
+    if not track:
+        return None
+    if t <= track[0][0]:
+        return track[0][1:4] if max_edge is None or track[0][0] - t <= max_edge else None
+    if t >= track[-1][0]:
+        return track[-1][1:4] if max_edge is None or t - track[-1][0] <= max_edge else None
+    k = bisect.bisect_right(times if times is not None else [p[0] for p in track], t)
+    a, b = track[k - 1], track[k]
+    dt = b[0] - a[0]
+    if dt <= 1e-9 or t == a[0]:
+        return a[1], a[2], a[3]
+    if max_gap is not None and dt > max_gap + 1e-9:
+        return None
+    f = (t - a[0]) / dt
+    return (a[1] + (b[1] - a[1]) * f,
+            a[2] + (b[2] - a[2]) * f,
+            a[3] + (b[3] - a[3]) * f)
+
+
+def heading_at(yaw, t, max_age=0.5, future_age=0.25):
+    """Use the last yaw at or before t; only fall back a little forward.
+
+    Kill-feed packets can trail the shot by a fraction of a second, and b803
+    records have gaps on some entities, so a short lookahead is tolerated.
+    """
+    if not yaw:
+        return None
+    ts = [p[0] for p in yaw]
+    k = bisect.bisect_right(ts, t) - 1
+    cand = None
+    if k >= 0 and t - ts[k] <= max_age:
+        cand = yaw[k]
+    elif k + 1 < len(yaw) and ts[k + 1] - t <= future_age:
+        cand = yaw[k + 1]
+    if cand is None:
+        return None
+    return cand[1]
+
+
+def ang_diff_deg(a, b):
+    return abs(math.degrees((a - b + math.pi) % (2.0 * math.pi) - math.pi))
+
+
+def signed_deg(rad, digits):
+    value = round((math.degrees(rad) + 180) % 360 - 180, digits)
+    return 180.0 if value == -180 else value
+
+
+def downsample(track, yaw, step, heading_check):
+    """Resample to ``step`` seconds without ever bridging an observed gap.
+
+    A grid point that falls strictly inside a pose gap longer than
+    ``MAX_GAP_SECONDS`` is omitted.  The surviving samples keep their real
+    timestamps, so downstream interpolation can see the gap and refuse to draw
+    a straight line across it.
+    """
+    if not track:
+        return []
+    t0 = max(0.0, track[0][0])
+    t1 = track[-1][0]
+    if t1 - t0 < 1e-6:
+        return [[round(max(0.0, track[0][0]), 2), round(track[0][1], 2),
+                 round(track[0][2], 2), round(track[0][3], 2), None]]
+    times = [p[0] for p in track]
+    out = []
+    n = int(math.floor((t1 - t0) / step))
+    for i in range(n + 1):
+        t = t0 + i * step
+        right_index = bisect.bisect_right(times, t)
+        left = times[max(0, min(right_index - 1, len(times) - 1))]
+        right = times[min(right_index, len(times) - 1)]
+        if right - left > MAX_GAP_SECONDS and left < t < right:
+            continue
+        p = interp_pos(track, t)
+        head = heading_at(yaw, t, max_age=2.0) if heading_check else None
+        hd = None
+        if head is not None:
+            hd = signed_deg(head, 1)
+        out.append([round(t, 2), round(p[0], 2), round(p[1], 2), round(p[2], 2), hd])
+    return out
+
+
+def full_rate(track, yaw, pitch=None):
+    """Time-union of positions and observed yaw/pitch; only position interpolates.
+
+    Extra columns carry the yaw record type and whether XYZ was observed.
+    Yaw-only samples never extend a position track past its observed bounds.
+    """
+    if not track:
+        return []
+    yaw_by_t = {t: (angle, typ) for t, angle, typ, _field in yaw}
+    pitch_by_t = pitch or {}
+    xyz_by_t = {t: (x, y, z) for t, x, y, z in track}
+    times = list(xyz_by_t)
+    out = []
+    rotation_times = yaw_by_t.keys() | pitch_by_t.keys()
+    for t in sorted(xyz_by_t.keys() | {t for t in rotation_times if times[0] <= t <= times[-1]}):
+        if t < 0.0:
+            continue
+        xyz = xyz_by_t.get(t)
+        pos = xyz if xyz is not None else interp_pos(track, t, times, max_gap=MAX_AIM_POSITION_GAP_SECONDS)
+        if pos is None:
+            continue
+        x, y, z = pos
+        angle, typ = yaw_by_t.get(t, (None, None))
+        hd = signed_deg(angle, 2) if angle is not None else None
+        tilt = pitch_by_t.get(t)
+        out.append([round(t, 3), round(x, 3), round(y, 3), round(z, 3),
+                    hd, typ, xyz is not None, round(tilt, 2) if tilt is not None else None])
+    return out
+
+
+def death_feed(feedback, feed):
+    """Join a packet only to its exact JSON pair; retain the JSON feed order."""
+    packets = collections.defaultdict(collections.deque)
+    for offset, killer, victim in feed:
+        packets[killer, victim].append(offset)
+    planted = False
+    for index, event in enumerate(feedback):
+        kind = event.get("type", {}).get("name", "").lower()
+        if kind == "defuserplantcomplete":
+            planted = True
+        if kind not in ("kill", "death"):
+            continue
+        killer = event.get("username") if kind == "kill" else None
+        victim = event.get("target") if kind == "kill" else event.get("username") or event.get("target")
+        offsets = packets[killer, victim] if kind == "kill" else None
+        yield index, event, kind, killer, victim, offsets.popleft() if offsets else None, planted
+
+
+# ---------------------------------------------------------------- feed
+
+
+def parse_feed(stream, frames, player_names):
+    names = set(player_names)
+    end = frame_end(stream, frames)
+    packets = []
+    for m in re.finditer(re.escape(FEED_MAGIC), stream):
+        off = m.start()
+        if off < end:
+            continue
+        raw = stream[off:off + 160]
+        found = [t.decode("latin1") for t in re.findall(rb'([\x20-\x7e]{3,})\"', raw)]
+        found = [q for q in found if q in names]
+        if len(found) >= 2:
+            packets.append((off, found[0], found[1]))
+    # kill-feed packets repeat earlier entries; keep the first occurrence of a pair
+    seen = set()
+    deduped = []
+    for p in packets:
+        key = (p[1], p[2])
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(p)
+    return deduped
+
+
+def tick_at_offset(anchors, off):
+    """Tick at a stream offset, interpolated between clock anchors.
+
+    Needs two anchors at distinct offsets; returns ``None`` otherwise (a single
+    anchor gives no rate, and no anchor gives no tick at all).
+    """
+    usable = []
+    for anchor in sorted(anchors, key=lambda a: a[0]):
+        if not usable or anchor[0] != usable[-1][0]:
+            usable.append(anchor)
+    if len(usable) < 2:
+        return None
+    ao = [a[0] for a in usable]
+    k = max(0, min(bisect.bisect_right(ao, off) - 1, len(usable) - 2))
+    (o1, t1, _s1), (o2, t2, _s2) = usable[k], usable[k + 1]
+    return t1 + (t2 - t1) * (off - o1) / (o2 - o1)
+
+
+def event_time(off, secs, planted, anchors, a, b, plant_t):
+    """Timing of one feed event: ``(t, tick, timestampSource)``.
+
+    An exact packet match uses two usable clock anchors; packet timing outside
+    those anchors is extrapolated. Without two anchors fall back to the feed
+    clock, or leave the time unknown.
+    """
+    if off is not None:
+        tick = tick_at_offset(anchors, off)
+        if tick is not None:
+            return a * tick + b, tick, "packet"
+    if secs is None:
+        return None, None, "unknown"
+    t = plant_t + DEFUSE_SECONDS - secs if planted and plant_t is not None else ROUND_SECONDS - secs
+    return t, (t - b) / a, "feed_clock"
+
+
+def feedback_elapsed(secs, kind, after_plant, plant_t, action_seen):
+    """Resolve a feedback countdown without defaulting missing clocks to zero."""
+    if type(secs) not in (int, float) or not math.isfinite(secs) or secs < 0:
+        return None
+    if after_plant:
+        return plant_t + DEFUSE_SECONDS - secs if plant_t is not None and secs <= DEFUSE_SECONDS else None
+    if kind == "locateobjective" and not action_seen and secs <= PREP_SECONDS:
+        return PREP_SECONDS - secs
+    return ROUND_SECONDS - secs if secs <= ACTION_SECONDS else None
+
+
+def plant_elapsed_from_feedback(feedback):
+    for event in feedback:
+        if event.get("type", {}).get("name", "").lower() != "defuserplantcomplete":
+            continue
+        secs = event.get("timeInSeconds")
+        # A value in the defuse-clock range may already be after the reset.
+        if type(secs) in (int, float) and DEFUSE_SECONDS < secs <= ACTION_SECONDS:
+            return ROUND_SECONDS - secs
+    return None
+
+
+def packet_bracketed(off, anchors):
+    """Whether the packet is inside the span of two distinct clock offsets."""
+    if off is None or not anchors:
+        return False
+    first = min(anchor[0] for anchor in anchors)
+    last = max(anchor[0] for anchor in anchors)
+    return first < last and first <= off <= last
+
+
+# ---------------------------------------------------------------- floors
+
+
+def cluster_floors(zs):
+    """Cluster pawn z over all rounds into floor bands.
+
+    The density peaks are 1F, 2F and Roof; attacker spawns sit below 1F at
+    several elevations (Coastline exterior), so the low band is labelled
+    Outside.  Band edges are the density valleys between those peaks.
+    """
+    if not zs:
+        return []
+    width = 0.25
+    lo = max(-5.0, min(zs))
+    hi = min(20.0, max(zs))
+    nbins = max(1, int((hi - lo) / width) + 1)
+    hist = [0] * nbins
+    for z in zs:
+        b = int((z - lo) / width)
+        if 0 <= b < nbins:
+            hist[b] += 1
+    smooth = [sum(hist[max(0, i - 2):min(nbins, i + 3)]) for i in range(nbins)]
+
+    def valley(za, zb):
+        ia = max(0, int((za - lo) / width))
+        ib = min(nbins - 1, int((zb - lo) / width))
+        if ia > ib:
+            return (za + zb) / 2.0
+        j = min(range(ia, ib + 1), key=lambda k: smooth[k])
+        return lo + (j + 0.5) * width
+
+    b1 = valley(2.0, 3.2)
+    b2 = valley(4.2, 6.0)
+    b3 = valley(8.0, 9.8)
+    edges = [round(min(zs), 2), round(b1, 2), round(b2, 2), round(b3, 2), round(max(zs), 2)]
+    names = ["Outside", "1F", "2F", "Roof"]
+
+    floors = []
+    for idx in range(4):
+        z0, z1 = edges[idx], edges[idx + 1]
+        if idx < 3 and z1 <= z0:
+            continue
+        n = sum(1 for z in zs if z0 <= z < z1) if idx < 3 else sum(1 for z in zs if z >= z0)
+        if n == 0:
+            continue
+        floors.append({"name": names[idx], "zMin": z0, "zMax": z1})
+    return floors
+
+
+# ---------------------------------------------------------------- round
+
+
+def process_round(rec_path, round_json, round_number, caveats, full=False):
+    """Decode one round.  ``full=True`` keeps every pose sample (see ``full_rate``)
+    instead of the default 5 Hz resample; everything else is identical."""
+    stream = load_stream(rec_path)
+    frames = find_frames(stream)
+    if not frames:
+        raise RuntimeError("no snapshot frames in %s" % rec_path)
+
+    anchors = parse_anchors(stream)
+    fit = clock_fit(anchors)
+    a, b, tps = fit["a"], fit["b"], fit["tps"]
+    to_sec = lambda tick: a * tick + b
+
+    # Require the known build from the paired metadata; all other builds leave
+    # pitch null, even if their payload happens to contain the same tag.
+    pitch_supported = full and str(round_json.get("codeVersion")) == str(PITCH_CODE_VERSION)
+    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches = scan_records(
+        stream, frames, pitch=pitch_supported)
+    handles = pawn_handles(type_counts)
+
+    players = round_json["players"]
+    name_by_id = {p["id"]: p["username"] for p in players}
+    player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
+    h2n = map_handles(handles, id_votes, name_by_id)
+    n2h = {v: k for k, v in h2n.items()}
+
+    teams = round_json["teams"]
+
+    # merge pose tracks and convert ticks to seconds
+    tracks = {}
+    yaws = {}
+    end_t = {}
+    for h, name in h2n.items():
+        track = merge_poses(pawn_samples.get(h, []), PAWN_PREF)
+        track = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
+        yaw = [(to_sec(t), *heading) for t, heading in sorted(pawn_yaws.get(h, {}).items())]
+        tracks[name] = track
+        yaws[name] = yaw
+        end_t[name] = track[-1][0] if track else 0.0
+
+    # plant timing
+    feedback = round_json.get("matchFeedback") or []
+    plant_tick = plant_tick_from_reset(fit)
+    if plant_tick is None:
+        fallback_plant_t = plant_elapsed_from_feedback(feedback)
+        if fallback_plant_t is not None:
+            plant_tick = (fallback_plant_t - b) / a
+    plant_t = to_sec(plant_tick) if plant_tick is not None else None
+
+    # classify anchor phases relative to the plant tick (for clock strings)
+    phases = list(fit["phase"])
+    if plant_tick is not None and fit["reset"] is None:
+        phases = []
+        prep_count = sum(1 for p in fit["phase"] if p == "prep")
+        for idx, anch in enumerate(anchors):
+            if idx < prep_count:
+                phases.append("prep")
+            elif anch[1] >= plant_tick:
+                phases.append("postplant")
+            else:
+                phases.append("action")
+
+    def event_phase(t):
+        if t < PREP_SECONDS:
+            return "prep"
+        if plant_t is not None and t >= plant_t:
+            return "postplant"
+        return "action"
+
+    def clock_at(tick, phase):
+        best, best_dt = None, 1e18
+        for idx, anch in enumerate(anchors):
+            if idx >= len(phases) or phases[idx] != phase:  # sparse anchors have no phases
+                continue
+            dt = abs(anch[1] - tick)
+            if dt < best_dt:
+                best_dt, best = dt, anch[2]
+        if best is not None:
+            return fmt_clock(best)
+        t = to_sec(tick)
+        if phase == "prep":
+            return fmt_clock(PREP_SECONDS - t)
+        if phase == "postplant" and plant_t is not None:
+            return fmt_clock(plant_t + DEFUSE_SECONDS - t)
+        return fmt_clock(ROUND_SECONDS - t)
+
+    # ---- events
+    feed = parse_feed(stream, frames, [p["username"] for p in players])
+    kill_events = []
+    for index, je, kind, killer, victim, off, planted in death_feed(round_json.get("matchFeedback") or [], feed):
+        # Preserve the feed identity even if neither packet nor clock timing exists.
+        t, tick, source = event_time(off, je.get("timeInSeconds"), planted, anchors, a, b, plant_t)
+        phase = event_phase(t) if t is not None else None
+        kill_events.append({
+            "t": round(t, 3) if t is not None else None,
+            "clock": je.get("time") or (clock_at(tick, phase) if phase else None),
+            "phase": phase,
+            "type": kind,
+            "label": kind.title(),
+            "feedIndex": index,
+            "timestampSource": source,
+            "packetBracketed": packet_bracketed(off, anchors) if source == "packet" else None,
+            "killer": killer,
+            "victim": victim,
+            "headshot": je.get("headshot") if type(je.get("headshot")) is bool else None,
+            "killerPos": None, "victimPos": None, "distance": None, "killerHeadingErrorDeg": None,
+        })
+
+    # plant event (time from the clock reset when available; the r6dissect time is
+    # unreliable on this version)
+    plant_events = []
+    for e in (round_json.get("matchFeedback") or []):
+        nm = e.get("type", {}).get("name", "")
+        if nm.lower() != "defuserplantcomplete":
+            continue
+        t = plant_t
+        phase = "postplant"
+        planter = e.get("username")
+        pp = interp_pos(tracks.get(planter), t) if t is not None else None
+        plant_events.append({
+            "t": round(t, 2) if t is not None else None,
+            "clock": fmt_clock(DEFUSE_SECONDS) if t is not None else e.get("time"),
+            "phase": phase if t is not None else None,
+            "type": "plant",
+            "label": nm,
+            "killer": planter,
+            "victim": None,
+            "headshot": None,
+            "killerPos": [round(v, 2) for v in pp] if pp else None,
+            "victimPos": None,
+            "distance": None,
+            "killerHeadingErrorDeg": None,
+        })
+
+    # any other feedback types
+    other_events = []
+    planted = False
+    action_seen = False
+    for index, e in enumerate(feedback):
+        nm = e.get("type", {}).get("name", "")
+        kind = nm.lower()
+        if kind == "defuserplantcomplete":
+            planted = True
+        if kind in ("kill", "death") or "plant" in kind:
+            action_seen = True
+            continue
+        secs = e.get("timeInSeconds")
+        t = feedback_elapsed(secs, kind, planted, plant_t, action_seen)
+        if t is not None and t >= PREP_SECONDS:
+            action_seen = True
+        typ = "locate" if "locate" in kind else "other"
+        other_events.append({
+            "t": round(t, 2) if t is not None else None,
+            "clock": e.get("time") or (fmt_clock(secs) if t is not None else None),
+            "phase": event_phase(t) if t is not None else None,
+            "type": typ, "label": nm, "killer": e.get("username"), "victim": e.get("target"),
+            "feedIndex": index, "timestampSource": "feed_clock" if t is not None else "unknown",
+            "headshot": None, "killerPos": None, "victimPos": None,
+            "distance": None, "killerHeadingErrorDeg": None,
+        })
+
+    events = sorted(kill_events + plant_events + other_events, key=lambda e: (e["t"] is None, e["t"]))
+
+    # ---- validation
+    def effective_end(name, kill_t):
+        """When a pawn entity lingers as a static corpse, report when it stopped."""
+        track = tracks.get(name) or []
+        if not track:
+            return None
+        tail = [p for p in track if p[0] >= kill_t - 0.5]
+        if len(tail) < 2:
+            return track[-1][0]
+        last_move = tail[0][0]
+        for a, bb in zip(tail, tail[1:]):
+            if math.dist(a[1:4], bb[1:4]) > 0.05:
+                last_move = bb[0]
+        return last_move
+
+    deaths_ok = 0
+    deaths_n = 0
+    dist_ok = 0
+    dist_n = 0
+    head_ok = 0
+    head_n = 0
+    anchors_by_victim = {}
+    failures = {"death": [], "distance": [], "heading": []}
+    team_by_player = {p["username"]: p["teamIndex"] for p in players}
+    for ev in kill_events:
+        victim, t = ev["victim"], ev["t"]
+        if t is None or victim not in team_by_player or victim in anchors_by_victim:
+            continue
+        poses = tracks.get(victim) or []
+        k = bisect.bisect_right(poses, t, key=lambda p: p[0]) - 1
+        anchors_by_victim[victim] = (poses[k][0] if k >= 0 and t - poses[k][0] <= 2.0 + 1e-9 else t)
+    checked_victims = set()
+    for ev in kill_events:
+        victim = ev["victim"]
+        killer, t = ev["killer"], ev["t"]
+        if victim not in team_by_player or victim in checked_victims:
+            continue
+        checked_victims.add(victim)
+        if victim in end_t or t is None:
+            deaths_n += 1
+            ee = effective_end(victim, t) if t is not None else None
+            if ee is not None and abs(ee - t) <= 2.0 + 1e-9:
+                deaths_ok += 1
+            else:
+                failures["death"].append(f"{victim}: no stop time" if ee is None else f"{victim}: stop {ee - t:+.2f}s from feed")
+        anchor = anchors_by_victim.get(victim)
+        if anchor is None:
+            continue
+        def pose(name, at):
+            return interp_pos(tracks.get(name), at, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
+        kp, vp = pose(killer, anchor), pose(victim, anchor)
+        ev["killerPos"] = [round(v, 2) for v in kp] if kp else None
+        ev["victimPos"] = [round(v, 2) for v in vp] if vp else None
+        ev["distance"] = round(math.dist(kp, vp), 2) if kp and vp else None
+        if (killer not in team_by_player or team_by_player[killer] == team_by_player[victim]
+                or anchors_by_victim.get(killer, math.inf) < anchor - 1e-9):
+            continue
+        if ev["distance"] is not None:
+            dist_n += 1
+            if ev["distance"] < 45.0:
+                dist_ok += 1
+            else:
+                failures["distance"].append(f"{killer} → {victim}: {ev['distance']:.1f}m")
+        # At the packet the shooter can already have turned away. Check the
+        # latest fresh heading at the victim's own pre-packet pose, and evaluate
+        # bearing at that same sample time. A stale heading isn't evidence.
+        ys = yaws.get(killer) or []
+        k = bisect.bisect_right(ys, anchor + 1e-9, key=lambda p: p[0]) - 1
+        if k >= 0 and anchor - ys[k][0] <= 0.10 + 1e-9:
+            yt, head, typ, field = ys[k]
+            yp, ye = pose(killer, yt), pose(victim, yt)
+            if yp is None or ye is None:
+                continue
+            err = ang_diff_deg(head, math.atan2(ye[1] - yp[1], ye[0] - yp[0]))
+            ev["killerHeadingErrorDeg"] = round(err, 1)
+            head_n += 1
+            if err <= 30.0:
+                head_ok += 1
+            else:
+                failures["heading"].append(f"{killer} → {victim}: {err:.1f}° ({typ}/{field})")
+
+    validation = {
+        "pawnsMapped": sum(bool(track) for track in tracks.values()),
+        "pawnsExpected": len(players),
+        # Roster completeness is separate from mapping: a header that drops a
+        # player would otherwise validate its own shortened roster.
+        "rosterSize": len(players),
+        "rosterExpected": roster_expected(round_json),
+        "pawnHandles": len(handles),
+        "feedStrangers": feed_strangers(round_json),
+        "pawnsMissing": [p["username"] for p in players if not tracks.get(p["username"])],
+        "deathsWithin2s": round(deaths_ok / deaths_n, 3) if deaths_n else None,
+        "killsUnder45m": round(dist_ok / dist_n, 3) if dist_n else None,
+        "headingWithin30Pct": round(head_ok / head_n, 3) if head_n else None,
+        "counts": {"death": [deaths_ok, deaths_n], "distance": [dist_ok, dist_n], "heading": [head_ok, head_n]},
+        "failures": failures,
+    }
+
+    # ---- output players / tracks
+    round_players = []
+    for p in players:
+        name = p["username"]
+        team = p["teamIndex"]
+        side = teams[team].get("role") if team < len(teams) else None
+        h = n2h.get(name)
+        round_players.append({
+            "name": name,
+            "profileId": p.get("profileID") or None,
+            "team": team,
+            "side": side,
+            "operator": p.get("operator", {}).get("name"),
+            "handle": hex(h) if h is not None else None,
+        })
+
+    out_tracks = {}
+    for p in round_players:
+        name = p["name"]
+        if name in tracks:
+            if full:
+                pitches = {to_sec(t): v for t, v in pawn_pitches.get(n2h[name], {}).items()}
+                out_tracks[name] = full_rate(tracks[name], yaws[name], pitches)
+            else:
+                out_tracks[name] = downsample(tracks[name], yaws[name], 0.2, True)
+
+    # ---- gadgets
+    gadgets = []
+    for h, samples in gadget_samples.items():
+        if len(samples) < 10:
+            continue
+        track = merge_poses(samples, GADGET_PREF)
+        if len(track) < 10:
+            continue
+        xs = [p[1] for p in track]
+        ys = [p[2] for p in track]
+        zs = [p[3] for p in track]
+        if max(xs) - min(xs) < 1.5 and max(ys) - min(ys) < 1.5:
+            continue
+        if any(abs(v) > 1000 for v in (min(xs), max(xs), min(ys), max(ys))) or min(zs) < -90:
+            continue
+        owner = owner_of(h, descriptors, player_ids, name_by_id)
+        if owner is None:
+            continue
+        track = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
+        out = downsample(track, [], 0.5, False)
+        if len(out) < 3:
+            continue
+        gadgets.append({"owner": owner, "kind": "drone/gadget (inferred)", "track": out})
+
+    # ---- winner from running score (spec: r6dissect `won` is unreliable)
+    result = {
+        "number": round_number,
+        "site": round_json.get("site"),
+        "winner": None,  # filled by caller from score deltas
+        "sides": {
+            "team0": teams[0].get("role") if len(teams) > 0 else None,
+            "team1": teams[1].get("role") if len(teams) > 1 else None,
+        },
+        "ticksPerSecond": round(tps, 2),
+        "prepSeconds": PREP_SECONDS,
+        "durationSeconds": round(to_sec(frames[-1][1]), 2),
+        "players": round_players,
+        "tracks": out_tracks,
+        "gadgets": gadgets,
+        "events": events,
+        "validation": validation,
+        "_z_samples": [p[3] for tr in tracks.values() for p in tr],
+    }
+    if full:
+        result["trackRate"] = "full"
+        result["pitchSupported"] = pitch_supported
+    return result
+
+
+# ---------------------------------------------------------------- main
+
+
+def main():
+    if len(sys.argv) < 4:
+        raise SystemExit("usage: extract.py <match folder> <r6dissect.json> <out.json>")
+    match_dir = sys.argv[1]
+    dissect_path = sys.argv[2]
+    out_path = sys.argv[3]
+
+    dissect = json.load(open(dissect_path, "r", encoding="utf-8"))
+    rounds_json = dissect["rounds"]
+
+    recs = sorted(
+        os.path.join(match_dir, f)
+        for f in os.listdir(match_dir)
+        if f.lower().endswith(".rec") and "-r0" in f.lower()
+    )
+    if not recs:
+        recs = sorted(os.path.join(match_dir, f) for f in os.listdir(match_dir)
+                      if f.lower().endswith(".rec"))
+
+    caveats = [
+        "Map id 436375283234 is unknown to r6-dissect; map inferred as Coastline from the bomb sites "
+        "(Hookah Lounge / Billiards Room, Kitchen / Service Entrance, Penthouse / Theater).",
+        "r6-dissect `won` flags are unreliable on this version; round winners are derived from the "
+        "running team score delta instead.",
+        "r6-dissect plant attribution is wrong on this version (it names a defender as planter); the "
+        "planter name is surfaced as-is and the plant time is taken from the replay clock reset where "
+        "the reset is visible, otherwise from the reported plant clock.",
+        "r6-dissect reports a plant timestamp inconsistent with the replay clock on this version "
+        "(round 1 says 0:44 but the clock reset places the plant with about 1:04 left on the action clock).",
+        "r6-dissect operator id 444310693746 (wash3d... in round 5) is unknown to the parser.",
+        "r6-dissect assists are always 0 on this version.",
+        "Pawn heading comes from explicit rotation records or a tagged view quaternion. Position-only "
+        "records do not establish yaw on their own.",
+        "Gadget/prop ownership is inferred by matching embedded player u64 ids in entity descriptor "
+        "records; the entity kind is a guess (drone/gadget).",
+        "Kill-feed packets can trail the shot by up to about a second; event t comes from the packet "
+        "tick while the clock string is taken from r6-dissect matchFeedback (the HUD clock).",
+        "One victim entity (round 3, RandomGamezs) persists as a static corpse for about 2.7 s after "
+        "death; the death check uses the last movement time, not the last emitted sample.",
+        "Three kills are ability/behind-cover kills whose killer heading is not aligned with the "
+        "victim bearing (round 3 seqzro->RandomGamezs 98.7 deg, round 4 seqzro->derekisalright "
+        "158.8 deg, round 6 WamaiAssSweat->wash3d... 50.6 deg); they are reported, not hidden.",
+        "Attacker pawn entities are not replicated during prep on this version; their tracks begin at "
+        "the action-phase start (about 46 s), so attacker pre-action positions are absent.",
+    ]
+
+    rounds = []
+    for idx, rec_path in enumerate(recs):
+        rj = rounds_json[idx]
+        rounds.append(process_round(rec_path, rj, idx + 1, caveats))
+
+    # winners from cumulative score deltas
+    prev = [0, 0]
+    for idx, (r, rj) in enumerate(zip(rounds, rounds_json)):
+        cur = [int(t.get("score", 0)) for t in rj["teams"]][:2]
+        while len(cur) < 2:
+            cur.append(0)
+        delta = [cur[0] - prev[0], cur[1] - prev[1]]
+        winner = 0 if delta[0] > delta[1] else 1
+        r["winner"] = winner
+        prev = cur
+
+    # match-level data
+    last = rounds_json[-1]
+    first = rounds_json[0]
+    recorder_id = first.get("recordingPlayerID")
+    recorder = None
+    for p in last["players"]:
+        if p["id"] == recorder_id:
+            recorder = p
+            break
+    if recorder is None:
+        for p in first["players"]:
+            if p["id"] == recorder_id:
+                recorder = p
+                break
+    if recorder is not None:
+        rec_team = recorder["teamIndex"]
+        recorder_name = recorder["username"]
+    else:
+        rec_team, recorder_name = 1, None
+    final = [int(t.get("score", 0)) for t in last["teams"]]
+    other = 1 - rec_team if rec_team in (0, 1) else 1
+    final_score = {"us": final[rec_team] if rec_team < len(final) else 0,
+                   "them": final[other] if other < len(final) else 0}
+
+    team_names = [t.get("name") for t in last["teams"]]
+
+    top_players = []
+    seen = set()
+    for p in last["players"]:
+        nm = p["username"]
+        if nm in seen:
+            continue
+        seen.add(nm)
+        top_players.append({
+            "name": nm,
+            "team": p["teamIndex"],
+            "isRecorder": bool(recorder_name == nm),
+        })
+
+    match = {
+        "id": last.get("matchID"),
+        "map_guess": "Coastline (inferred from bomb sites; map id 436375283234 unknown to parser)",
+        "version": "%s (code %s)" % (last.get("gameVersion"), last.get("codeVersion")),
+        "recordingPlayer": recorder_name,
+        "finalScore": final_score,
+        "teamNames": team_names,
+    }
+
+    zs = []
+    xs, ys = [], []
+    for r in rounds:
+        zs.extend(r.pop("_z_samples", []))
+        for name, tr in r["tracks"].items():
+            for p in tr:
+                xs.append(p[1])
+                ys.append(p[2])
+
+    bounds = {
+        "x": [round(min(xs), 1), round(max(xs), 1)] if xs else [0, 0],
+        "y": [round(min(ys), 1), round(max(ys), 1)] if ys else [0, 0],
+        "floors": cluster_floors(zs),
+    }
+
+    result = {
+        "match": match,
+        "players": top_players,
+        "rounds": rounds,
+        "bounds": bounds,
+        "caveats": caveats,
+    }
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+    js_path = os.path.splitext(out_path)[0] + ".js"
+    with open(js_path, "w", encoding="utf-8") as f:
+        f.write("window.MATCH_DATA = ")
+        f.write(text)
+        f.write(";\n")
+
+    print("wrote %s (%.2f MB) and %s" % (out_path, len(text) / 1e6, js_path))
+
+
+if __name__ == "__main__":
+    main()

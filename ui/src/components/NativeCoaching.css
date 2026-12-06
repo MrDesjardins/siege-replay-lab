@@ -1,0 +1,666 @@
+.native-coaching {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.coach-subject {
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-focus-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.coach-focus {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.012);
+}
+
+.coach-focus h3,
+.coach-section-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.coach-section-title {
+  margin-top: 16px;
+}
+
+.coach-focus ul,
+.coach-findings {
+  list-style: none;
+  display: grid;
+  gap: 7px;
+}
+
+.coach-finding button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.coach-finding button:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-3);
+}
+
+.coach-finding--high button,
+.coach-finding--medium button {
+  border-left-color: var(--danger);
+}
+
+.coach-finding--low button {
+  border-left-color: var(--warning);
+}
+
+.coach-finding--positive button {
+  border-left-color: var(--success);
+}
+
+.coach-finding--info button {
+  border-left-color: var(--info);
+}
+
+.coach-finding__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.coach-finding__title {
+  font-size: 12px;
+  font-weight: 600;
+  flex: 1 1 140px;
+}
+
+.coach-finding__clock {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-finding__why {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.coach-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.coach-badge--high,
+.coach-badge--medium {
+  border-color: rgba(255, 107, 107, 0.45);
+  background: rgba(255, 107, 107, 0.12);
+  color: var(--danger);
+}
+
+.coach-badge--low {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--warning);
+}
+
+.coach-badge--positive {
+  border-color: rgba(92, 214, 138, 0.45);
+  background: rgba(92, 214, 138, 0.12);
+  color: var(--success);
+}
+
+.coach-empty {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.coach-rounds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.coach-round {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.coach-round:hover {
+  border-color: var(--line-strong);
+}
+
+.coach-round.is-selected {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px rgba(76, 201, 240, 0.35) inset;
+}
+
+.coach-round__head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.coach-round__head strong {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.coach-round__result {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.coach-round__result--won { color: var(--success); }
+.coach-round__result--lost { color: var(--danger); }
+.coach-round__result--unknown { color: var(--faint); }
+
+.coach-round__site {
+  margin-left: auto;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-tempo {
+  position: relative;
+  display: block;
+  height: 9px;
+  margin: 2px 0;
+}
+
+.coach-tempo__track {
+  position: absolute;
+  inset: 3px 0;
+  border-radius: 2px;
+  background: var(--panel-3);
+}
+
+.coach-tempo__marker {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  height: 9px;
+  transform: translateX(-50%);
+}
+
+.coach-tempo__marker--entry { background: var(--danger); }
+.coach-tempo__marker--objective { background: var(--cyan); }
+.coach-tempo__marker--plant { background: var(--warning); }
+
+.coach-round__tempo-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-verdict {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.coach-verdict--slow { color: var(--danger); }
+.coach-verdict--rushed { color: var(--warning); }
+.coach-verdict--on-pace { color: var(--success); }
+
+.coach-kost {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-kost__chip {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.coach-kost__chip.is-on {
+  border-color: rgba(92, 214, 138, 0.5);
+  background: rgba(92, 214, 138, 0.15);
+  color: var(--success);
+}
+
+.coach-round__trade {
+  margin-left: 2px;
+}
+
+.coach-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.coach-chart-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.coach-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+
+.coach-chart__axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.coach-chart__death {
+  stroke: rgba(255, 107, 107, 0.28);
+  stroke-width: 1;
+}
+
+.coach-chart__death.is-isolated {
+  stroke: rgba(255, 107, 107, 0.85);
+  stroke-width: 1.6;
+}
+
+.coach-chart__label {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.coach-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--faint);
+  line-height: 1.45;
+}
+
+.coach-lineup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.coach-lineup__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.coach-lineup__item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.coach-lineup__item.is-active {
+  border-color: var(--cyan);
+  color: var(--text);
+}
+
+.coach-heatmap__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+
+.coach-heatmap__head strong {
+  color: var(--text);
+}
+
+.coach-heatmap__dwell {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.coach-heatmap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 320px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.coach-heatmap__bg {
+  fill: var(--panel-2);
+}
+
+.coach-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.coach-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.coach-table th,
+.coach-table td {
+  padding: 5px 7px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  vertical-align: top;
+}
+
+.coach-table th {
+  color: var(--faint);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 12px;
+}
+
+.coach-table tr.is-gap td:last-child {
+  color: var(--warning);
+}
+
+.coach-limits {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-limits summary {
+  cursor: pointer;
+}
+
+.coach-limits ul {
+  margin: 8px 0 0 16px;
+  display: grid;
+  gap: 5px;
+  list-style: disc;
+}
+
+@media (max-width: 900px) {
+  .coach-focus-grid,
+  .coach-two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.native-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  min-width: 0;
+}
+
+.native-workspace > * {
+  min-width: 0;
+}
+
+.native-coach-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .native-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Selected finding detail + ranked list (review 1 layout) ----------------- */
+
+.coach-detail {
+  margin: 4px 0 12px;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--info);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+}
+
+.coach-detail--high,
+.coach-detail--medium { border-left-color: var(--danger); }
+.coach-detail--low { border-left-color: var(--warning); }
+.coach-detail--positive { border-left-color: var(--success); }
+.coach-detail--info { border-left-color: var(--info); }
+
+.coach-detail__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.coach-detail__meta {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-detail__impact {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.coach-detail h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  margin-bottom: 6px;
+}
+
+.coach-detail__why {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.coach-detail__evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 12px;
+  margin: 0 0 10px;
+}
+
+.coach-detail__evidence div {
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.coach-detail__evidence dt {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.coach-detail__evidence dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.coach-detail__line {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.coach-detail__line strong {
+  color: var(--text);
+}
+
+.coach-ranked {
+  margin-bottom: 12px;
+}
+
+.coach-ranked__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-finding.is-selected button {
+  border-color: var(--cyan);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+}
+
+.coach-finding__round {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-subsections {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.coach-subsections > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-limits-list {
+  margin: 8px 0 0 18px;
+  display: grid;
+  gap: 5px;
+  list-style: disc;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-round__summary {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.native-workspace {
+  grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr);
+}
+
+@media (max-width: 1100px) {
+  .native-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Review 2: honest player scope and confirmed KOST ----------------------- */
+
+.coach-scope {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+
+.coach-scope button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.coach-scope button[aria-pressed='true'] {
+  border-color: var(--cyan);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.coach-kost-summary {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.coach-kost__chip.is-reported {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--warning);
+  text-decoration: underline dotted;
+}
+
+.coach-kost__confirmed {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 2px;
+}

@@ -1,0 +1,258 @@
+"""Tests for the generated map3d geometry (schema map3d/1) and its runtime loader.
+
+These read only the committed JSON artifacts in research/map3d; they need neither
+ffmpeg nor the replay folder.  Regenerate with ``python research/map3d/build_map3d.py``.
+"""
+
+import json
+import math
+import unittest
+from pathlib import Path
+
+import map3d
+
+ROOT = Path(__file__).resolve().parent
+PUBLIC = ROOT / "ui" / "public"
+MAX_BYTES = 1_500_000
+
+# Recorded metrics from the local replay cache. Change deliberately on rebuild.
+RECORDED = {
+    # insideRatio, wallHitRatio, heldOutInsideRatio
+    "bank": (0.9939, 0.0336, None),
+    "chalet": (0.9382, 0.0342, None),
+    "clubhouse": (0.9669, 0.0327, 0.9735),
+    "coastline": (0.9977, 0.0251, 0.9962),
+    "kanal": (0.9414, 0.0302, None),
+    "lair": (1.0, 0.0454, 1.0),
+    "oregon": (0.9897, 0.0427, None),
+    "calypso": (1.0, 0.0014, None),
+    "consulate": (0.9944, 0.022, None),
+    "nighthaven": (0.9966, 0.0413, None),
+}
+METRIC_TOLERANCE = 0.01
+
+
+def _finite(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _point(p):
+    return isinstance(p, list) and len(p) == 2 and all(_finite(c) for c in p)
+
+
+class SchemaTests(unittest.TestCase):
+    def setUp(self):
+        self.docs = {}
+        for slug in map3d.MAPS:
+            path = map3d.DATA_DIR / f"{slug}.json"
+            self.assertTrue(path.is_file(), f"missing generated geometry {path}")
+            self.assertLess(path.stat().st_size, MAX_BYTES, f"{slug}.json is too large")
+            self.docs[slug] = json.loads(path.read_text(encoding="utf-8"))
+
+    def test_every_map_matches_contract(self):
+        for slug, doc in self.docs.items():
+            with self.subTest(map=slug):
+                self.assertEqual(doc["schema"], "map3d/1")
+                self.assertEqual(doc["map"], slug)
+                reg = doc["registration"]
+                self.assertIn(reg["status"], ("fitted", "approximate", "unregistered"))
+                self.assertIsInstance(reg["method"], str)
+                self.assertIsInstance(reg["matches"], list)
+                for key in ("insideRatio", "wallHitRatio", "heldOutInsideRatio"):
+                    self.assertIn(key, reg["metrics"])
+                    value = reg["metrics"][key]
+                    self.assertTrue(value is None or (_finite(value) and 0 <= value <= 1), (key, value))
+                matrix = reg["pixelToWorld"]
+                self.assertEqual(len(matrix), 2)
+                self.assertTrue(all(len(row) == 3 and all(_finite(v) for v in row) for row in matrix))
+                a, b, _ = matrix[0]
+                d, e, _ = matrix[1]
+                self.assertGreater(abs(a * e - b * d), 0)
+
+                self.assertEqual(len(doc["floors"]), len(map3d.MAPS[slug]["sheets"]))
+                previous = None
+                for floor, (sheet, name) in zip(doc["floors"], map3d.MAPS[slug]["sheets"]):
+                    self.assertEqual(floor["sheet"], sheet)
+                    self.assertEqual(floor["name"], name)
+                    self.assertEqual(floor["image"], f"/blueprints/{slug}-{sheet}.jpg")
+                    self.assertTrue((PUBLIC / floor["image"].lstrip("/")).is_file())
+                    self.assertTrue(_finite(floor["zBase"]))
+                    self.assertTrue(_finite(floor["height"]) and floor["height"] > 0)
+                    if previous is not None:
+                        self.assertGreater(floor["zBase"], previous, "floors must be ordered bottom-up")
+                    previous = floor["zBase"]
+                    band = floor["zBand"]
+                    if band is not None:
+                        self.assertTrue(len(band) == 2 and band[0] < band[1])
+                        self.assertTrue(band[0] <= floor["zBase"] <= band[1])
+                    else:
+                        self.assertIn("zBand", floor.get("reasons", {}))
+                    self.assertEqual(len(floor["imageCorners"]), 4)
+                    self.assertTrue(all(_point(p) for p in floor["imageCorners"]))
+                    for wall in floor["walls"]:
+                        self.assertTrue(_point(wall["a"]) and _point(wall["b"]))
+                        self.assertTrue(_finite(wall["thickness"]) and wall["thickness"] > 0)
+                        self.assertIn(wall["kind"], ("solid", "breakable"))
+                    for hatch in floor["hatches"]:
+                        self.assertTrue(_point(hatch["center"]) and _point(hatch["size"]))
+                    for window in floor.get("windows", []):
+                        self.assertTrue(_point(window["a"]) and _point(window["b"]))
+                        self.assertNotEqual(window["a"], window["b"])
+                        self.assertTrue(_finite(window["thickness"]) and window["thickness"] > 0)
+                    self.assertTrue(all(_point(p) for p in floor["footprint"]))
+                self.assertIn("zBase", doc["outside"])
+                self.assertTrue(all(isinstance(c, str) for c in doc["caveats"]))
+
+    def test_image_corners_follow_transform(self):
+        for slug, doc in self.docs.items():
+            matrix = doc["registration"]["pixelToWorld"]
+            for floor in doc["floors"]:
+                tl = map3d.pixel_to_world(matrix, 0, 0)
+                with self.subTest(map=slug, floor=floor["name"]):
+                    self.assertAlmostEqual(floor["imageCorners"][0][0], tl[0], delta=0.02)
+                    self.assertAlmostEqual(floor["imageCorners"][0][1], tl[1], delta=0.02)
+
+    def test_status_matches_metrics(self):
+        for slug, doc in self.docs.items():
+            reg = doc["registration"]
+            m = reg["metrics"]
+            with self.subTest(map=slug):
+                if reg["status"] == "fitted":
+                    self.assertGreaterEqual(m["insideRatio"], 0.9)
+                    self.assertLessEqual(m["wallHitRatio"], 0.05)
+                    if m["heldOutInsideRatio"] is not None:
+                        self.assertGreaterEqual(m["heldOutInsideRatio"], 0.85)
+                    self.assertTrue(reg["matches"])
+                elif reg["status"] == "approximate":
+                    self.assertTrue(any("approximate" in c.lower() for c in doc["caveats"]))
+                else:
+                    self.assertIsNone(m["insideRatio"])
+                    self.assertEqual(reg["matches"], [])
+                if m["heldOutInsideRatio"] is None and reg["status"] != "unregistered":
+                    self.assertIn("heldOutInsideRatio", reg.get("reasons", {}))
+
+    def test_floors_have_geometry(self):
+        for slug, doc in self.docs.items():
+            non_roof = [f for f in doc["floors"] if f["name"] != "Roof"]
+            with self.subTest(map=slug):
+                self.assertTrue(any(len(f["walls"]) >= 20 for f in non_roof))
+
+
+class WindowRegressionTests(unittest.TestCase):
+    def test_clubhouse_first_floor_window(self):
+        doc = map3d.load_map("clubhouse")
+        floor = next(f for f in doc["floors"] if f["sheet"] == 2)
+        matrix = doc["registration"]["pixelToWorld"]
+        spans = [(map3d.world_to_pixel(matrix, *window["a"]),
+                  map3d.world_to_pixel(matrix, *window["b"])) for window in floor["windows"]]
+        self.assertTrue(any(math.dist(a, (590, 291.5)) < 0.2 and math.dist(b, (609, 291.5)) < 0.2
+                            for a, b in spans))
+
+    def test_clubhouse_second_floor_windows_replace_solid_wall(self):
+        doc = map3d.load_map("clubhouse")
+        floor = next(f for f in doc["floors"] if f["name"] == "2F")
+        matrix = doc["registration"]["pixelToWorld"]
+
+        def spans(items):
+            return [(map3d.world_to_pixel(matrix, *item["a"]),
+                     map3d.world_to_pixel(matrix, *item["b"])) for item in items]
+
+        for start, end, y in [(679, 698, 481), (771, 791, 481), (956, 976, 460)]:
+            with self.subTest(window=(start, end, y)):
+                self.assertTrue(any(math.dist(a, (start, y)) < 0.2 and math.dist(b, (end, y)) < 0.2
+                                    for a, b in spans(floor["windows"])))
+                center = (start + end) / 2
+                self.assertFalse(any(a[0] < center < b[0] and abs(a[1] - y) < 0.2 and abs(b[1] - y) < 0.2
+                                     for a, b in spans(floor["walls"])))
+
+
+class RegistrationRegressionTests(unittest.TestCase):
+    def test_local_replay_metrics(self):
+        for slug, expected in RECORDED.items():
+            with self.subTest(map=slug):
+                reg = map3d.load_map(slug)["registration"]
+                self.assertEqual(reg["status"], "fitted")
+                for key, value in zip(("insideRatio", "wallHitRatio", "heldOutInsideRatio"), expected):
+                    if value is None:
+                        self.assertIsNone(reg["metrics"][key], key)
+                    else:
+                        self.assertAlmostEqual(reg["metrics"][key], value, delta=METRIC_TOLERANCE, msg=key)
+
+    def test_coastline_native_levels(self):
+        doc = map3d.load_map("coastline")
+        reg = doc["registration"]
+        self.assertGreaterEqual(len(reg["matches"]), 2)
+        # The 1F/2F/Roof sheets sit at the observed native floor levels.
+        levels = {f["name"]: f["zBase"] for f in doc["floors"]}
+        self.assertAlmostEqual(levels["1F"], 3.0, delta=0.5)
+        self.assertAlmostEqual(levels["2F"], 6.4, delta=0.5)
+        scale = math.hypot(reg["pixelToWorld"][0][0], reg["pixelToWorld"][1][0])
+        self.assertTrue(0.06 <= scale <= 0.10, scale)
+
+    def test_audited_elevations_assign_the_expected_sheets(self):
+        for slug, z, expected in (
+            ("calypso", 35.6, "2F"),
+            ("nighthaven", 27.9, "B"),
+            ("nighthaven", 36.7, "2F"),
+            ("bank", 1.6, "1F"),    # lobby mezzanine
+            ("kanal", -3.2, "B"),   # sparse basement
+            ("kanal", 5.6, "2F"),   # bridge landings
+            ("kanal", 10.5, "Roof"),
+            ("oregon", 4.6, "2F"),  # attic split level
+            ("oregon", 8.4, None),  # no confirmed 3F walking band
+            ("oregon", 10.4, "Roof"),
+        ):
+            with self.subTest(map=slug, z=z):
+                floor = map3d.floor_for_z(map3d.load_map(slug), z)
+                self.assertEqual(floor["name"] if floor else None, expected)
+
+
+class LoaderTests(unittest.TestCase):
+    def test_unknown_slug_returns_none(self):
+        self.assertIsNone(map3d.load_map("nosuchmap"))
+        self.assertIsNone(map3d.load_map("../map3d"))
+        self.assertIsNone(map3d.load_map(""))
+        self.assertIsNone(map3d.load_map(None))  # type: ignore[arg-type]
+
+    def test_load_known_map(self):
+        doc = map3d.load_map("clubhouse")
+        self.assertIsNotNone(doc)
+        self.assertEqual(doc["map"], "clubhouse")
+
+    def test_native_label_lookup(self):
+        self.assertEqual(map3d.slug_for_native("ClubHouseY10"), "clubhouse")
+        self.assertEqual(map3d.slug_for_native("Map(436375283234)"), "coastline")
+        self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
+        self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
+        self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")
+        self.assertIsNone(map3d.slug_for_native(None))
+
+
+class TransformTests(unittest.TestCase):
+    def test_round_trip(self):
+        matrices = [
+            [[0.08, 0.0, -40.0], [0.0, -0.08, 60.0]],
+            [[0.05, -0.012, 3.5], [0.011, 0.052, -7.25]],
+        ]
+        doc = map3d.load_map("coastline")
+        if doc:
+            matrices.append(doc["registration"]["pixelToWorld"])
+        for matrix in matrices:
+            for u, v in ((0, 0), (1600, 900), (812.5, 333.25)):
+                x, y = map3d.pixel_to_world(matrix, u, v)
+                u2, v2 = map3d.world_to_pixel(matrix, x, y)
+                self.assertAlmostEqual(u, u2, places=6)
+                self.assertAlmostEqual(v, v2, places=6)
+
+    def test_singular_matrix_rejected(self):
+        with self.assertRaises(ValueError):
+            map3d.invert([[1, 2, 0], [2, 4, 0]])
+
+    def test_floor_for_z(self):
+        geometry = {"floors": [{"name": "1F", "zBand": [0, 4]}, {"name": "2F", "zBand": [4, 8]}, {"name": "Roof", "zBand": None}]}
+        self.assertEqual(map3d.floor_for_z(geometry, 5)["name"], "2F")
+        self.assertIsNone(map3d.floor_for_z(geometry, 20))
+
+
+if __name__ == "__main__":
+    unittest.main()
