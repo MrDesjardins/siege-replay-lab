@@ -1,7 +1,8 @@
 """Tests for the generated map3d geometry (schema map3d/1) and its runtime loader.
 
-These read only the committed JSON artifacts in research/map3d; they need neither
-ffmpeg nor the replay folder.  Regenerate with ``python research/map3d/build_map3d.py``.
+The geometry checks use committed JSON and need neither ffmpeg nor the replay
+folder. The asset check also runs locally when the optional blueprint pack is
+installed. Regenerate with ``python research/map3d/build_map3d.py``.
 """
 
 import json
@@ -75,7 +76,6 @@ class SchemaTests(unittest.TestCase):
                     self.assertEqual(floor["sheet"], sheet)
                     self.assertEqual(floor["name"], name)
                     self.assertEqual(floor["image"], f"/blueprints/{slug}-{sheet}.jpg")
-                    self.assertTrue((PUBLIC / floor["image"].lstrip("/")).is_file())
                     self.assertTrue(_finite(floor["zBase"]))
                     self.assertTrue(_finite(floor["height"]) and floor["height"] > 0)
                     if previous is not None:
@@ -102,6 +102,14 @@ class SchemaTests(unittest.TestCase):
                     self.assertTrue(all(_point(p) for p in floor["footprint"]))
                 self.assertIn("zBase", doc["outside"])
                 self.assertTrue(all(isinstance(c, str) for c in doc["caveats"]))
+
+    def test_installed_blueprint_pack_contains_referenced_sheets(self):
+        if not (PUBLIC / "blueprints").is_dir():
+            self.skipTest("optional blueprint pack is not installed; run research/fetch_blueprints.py")
+        for slug, doc in self.docs.items():
+            for floor in doc["floors"]:
+                with self.subTest(map=slug, floor=floor["name"]):
+                    self.assertTrue((PUBLIC / floor["image"].lstrip("/")).is_file(), floor["image"])
 
     def test_image_corners_follow_transform(self):
         for slug, doc in self.docs.items():

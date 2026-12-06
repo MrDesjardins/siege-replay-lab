@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   MAX_GAP_SECONDS,
   clockLabel,
   headingVector,
   nativeEventForFeed,
   nativeEventLocation,
+  poseRendered,
   projectBounds,
   sampleAt,
   sampleAtHeld,
+  speedAt,
   timelineMarkers,
   trailSegments,
 } from '../src/lib/nativeTracks.ts';
+import { elapsedAxis } from '../src/lib/chartAxis.ts';
 import { evidenceRows } from '../src/lib/findingsFormat.ts';
 import { mappedPawns, validationText } from '../src/lib/evidence.ts';
 import { matchMap } from '../src/lib/matchMap.ts';
@@ -191,4 +195,100 @@ test('validation shows expected pawns and not-assessed checks', () => {
   assert.equal(validationText(native([
     { name: 'heading_within_30deg', value: null, threshold: 0.8, pass: true, detail: 'no yaw' },
   ]), 1, 'heading_within_30deg'), 'not assessed');
+});
+
+const bands = [...floors, { name: '2F', zMin: 6, zMax: 9 }];
+
+test('a feed jump only seeks the one native kill with the same direction and clock', () => {
+  const first = { type: 'kill', t: 77.21, clock: '2:29', killer: 'a', victim: 'b' };
+  const reverse = { type: 'kill', t: 77.2, clock: '2:29', killer: 'b', victim: 'a' };
+  const later = { type: 'kill', t: 93.44, clock: '2:13', killer: 'a', victim: 'c' };
+  const round = { events: [first, reverse, later], tracks: {} };
+  assert.equal(nativeEventForFeed(round, {
+    kind: 'Kill', actor: 'a', target: 'b', clock: '2:29', seconds: 149, event_index: 0,
+  }), first);
+  assert.equal(nativeEventForFeed(round, {
+    kind: 'Kill', actor: 'b', target: 'a', clock: '2:29', seconds: 149, event_index: 1,
+  }), reverse);
+  const ambiguous = { events: [first, { ...first, t: 78.1 }], tracks: {} };
+  assert.equal(nativeEventForFeed(ambiguous, {
+    kind: 'Kill', actor: 'a', target: 'b', clock: '2:29',
+  }), null);
+  assert.equal(nativeEventForFeed(round, {
+    kind: 'Kill', actor: 'a', target: 'b', clock: '1:00',
+  }), null);
+});
+
+test('a plant falls back to countdown seconds when the native clock differs by one', () => {
+  const plant = { type: 'plant', t: 181, clock: '0:45', killer: 'planter', label: 'DefuserPlantComplete' };
+  assert.equal(nativeEventForFeed({ events: [plant], tracks: {} }, {
+    kind: 'DefuserPlantComplete', actor: 'planter', clock: '0:44', seconds: 44,
+  }), plant);
+  assert.equal(nativeEventForFeed({ events: [plant], tracks: {} }, {
+    kind: 'DefuserPlantComplete', actor: 'planter',
+  }), null);
+});
+
+test('yaw held outside the sample range reports its age and disappears past the gap rule', () => {
+  const track = [[10, 0, 0, 2, 90], [11, 1, 0, 2, 180]];
+  const freshHold = sampleAtHeld(track, 12.2, floors);
+  assert.equal(freshHold.positionSource, 'held');
+  assert.equal(freshHold.headingSource, 'held');
+  assert.ok(Math.abs(freshHold.headingAgeS - 1.2) < 1e-9);
+  const stale = sampleAtHeld(track, 12.6, floors);
+  assert.equal(stale.positionSource, 'held');
+  assert.equal(stale.heading, null);
+  assert.equal(stale.headingSource, 'unavailable');
+  assert.equal(stale.headingAgeS, null);
+});
+
+test('speed is unknown outside the observed sample range', () => {
+  const track = [[0, 0, 0, 2, 0], [1, 3, 4, 2, 0], [2, 6, 8, 2, 0]];
+  assert.equal(speedAt(track, -0.5), null);
+  assert.equal(speedAt(track, 2.5), null);
+  assert.ok(speedAt(track, 1) > 0);
+});
+
+test('the visible count only includes poses that are drawn', () => {
+  assert.equal(poseRendered(null, true, '1F'), false);
+  assert.equal(poseRendered({ floor: '1F' }, false, '1F'), false);
+  assert.equal(poseRendered({ floor: '2F' }, true, '1F'), false);
+  assert.equal(poseRendered({ floor: '1F' }, true, null), false);
+  assert.equal(poseRendered({ floor: '1F' }, true, '1F'), true);
+});
+
+test('the spacing axis states elapsed time instead of a countdown clock', () => {
+  const axis = elapsedAxis(225);
+  assert.deepEqual(axis, { start: '0:00', end: '3:45', unit: 'elapsed' });
+  assert.equal(clockLabel(225), '0:00');
+  assert.notEqual(axis.end, clockLabel(225));
+});
+
+test('timeline cluster ink meets 4.5:1 on the danger surface in both themes', () => {
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const root = css.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+  const light = css.match(/@media \(prefers-color-scheme:\s*light\)\s*\{[\s\S]*?:root\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+  const value = (block, name) => block.match(new RegExp(`--${name}\\s*:\\s*(#[0-9a-fA-F]{6})`))?.[1];
+  const channel = (hex) => {
+    const channelValue = Number.parseInt(hex, 16) / 255;
+    return channelValue <= 0.03928 ? channelValue / 12.92 : ((channelValue + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (hex) => {
+    const r = channel(hex.slice(1, 3));
+    const g = channel(hex.slice(3, 5));
+    const b = channel(hex.slice(5, 7));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  for (const block of [root, light]) {
+    const surface = value(block, 'danger');
+    const ink = value(block, 'danger-ink');
+    assert.ok(surface && ink, 'theme defines danger and danger-ink');
+    assert.ok(ratio(surface, ink) >= 4.5, `${surface} on ${ink} = ${ratio(surface, ink).toFixed(2)}`);
+  }
+  const markerCss = readFileSync(new URL('../src/components/TimelineMarkers.css', import.meta.url), 'utf8');
+  assert.match(markerCss, /timeline-marker--cluster[\s\S]*?color:\s*var\(--danger-ink\)/);
 });

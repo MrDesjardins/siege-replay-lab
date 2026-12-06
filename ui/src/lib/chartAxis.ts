@@ -1,4 +1,4 @@
-import { fmtSeconds } from './nativeTracks';
+import { fmtSeconds } from './nativeTracks.ts';
 
 /**
  * Axis labels for a chart whose x position is elapsed seconds since the
