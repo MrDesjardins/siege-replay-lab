@@ -1,0 +1,11 @@
+/out/
+/r6d.exe
+/upstream/
+/research/scan_output.json
+__pycache__/
+*.rec
+*.mp4
+*.webm
+*.mkv
+.env
+.env.*

@@ -1,0 +1,518 @@
+"""Tests for the Siege Replay Lab local service.
+
+Run with ``python -m unittest -v test_server``.  Tests use a temporary replay
+root and a tiny stand-in parser, so they never touch a real match or r6d.exe.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import server
+
+FAKE_PARSER = '''
+import json
+import pathlib
+import sys
+
+record = pathlib.Path(sys.argv[-1])
+log = pathlib.Path(__file__).with_name("calls.log")
+with log.open("a", encoding="utf-8") as handle:
+    handle.write(record.name + "\\n")
+sys.stdout.write(record.with_suffix(".json").read_text(encoding="utf-8"))
+'''
+
+
+def round_payload(number, *, site, score=(1, 0), recording_profile="pA"):
+    players = [
+        {"username": "Alice", "teamIndex": 0, "operator": {"name": "Ash"},
+         "profileID": "pA", "id": 1},
+        {"username": "Bob", "teamIndex": 0, "operator": {"name": "Thermite"},
+         "profileID": "pB", "id": 2},
+        {"username": "Cara", "teamIndex": 1, "operator": {"name": "Valkyrie"},
+         "profileID": "pC", "id": 3},
+        {"username": "Dan", "teamIndex": 1, "operator": {"name": "Mute"},
+         "profileID": "pD", "id": 4},
+    ]
+    teams = [
+        {"name": "Alpha", "role": "Attack", "score": score[0], "startingScore": 0},
+        {"name": "Bravo", "role": "Defense", "score": score[1], "startingScore": 0},
+    ]
+    if number == 1:
+        feedback = [
+            {"type": {"name": "Kill", "id": 0}, "username": "Alice", "target": "Cara",
+             "time": "2:00", "timeInSeconds": 120, "headshot": True},
+            {"type": {"name": "Kill", "id": 0}, "username": "Dan", "target": "Alice",
+             "time": "1:00", "timeInSeconds": 60, "headshot": False},
+            {"type": {"name": "Kill", "id": 0}, "username": "Bob", "target": "Dan",
+             "time": "0:50", "timeInSeconds": 50, "headshot": False},
+        ]
+    else:
+        feedback = [
+            {"type": {"name": "Kill", "id": 0}, "username": "Alice", "target": "Cara",
+             "time": "1:30", "timeInSeconds": 90, "headshot": True},
+        ]
+    return {
+        "roundNumber": number - 1,
+        "overtimeRoundNumber": 0,
+        "site": site,
+        "recordingProfileID": recording_profile,
+        "recordingPlayerID": None,
+        "teams": teams,
+        "players": players,
+        "matchFeedback": feedback,
+    }
+
+
+class ServerTestBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.temp = Path(self._tmp.name)
+        self.root = self.temp / "root"
+        self.root.mkdir()
+        self.parser = self.temp / "fake_parser.py"
+        self.parser.write_text(FAKE_PARSER, encoding="utf-8")
+        self.calls = self.temp / "calls.log"
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        self.match_a = self._write_match(
+            "Match-A",
+            {
+                "R01": round_payload(1, site="1F Test"),
+                "R02": round_payload(2, site="2F Test", score=(0, 1)),
+            },
+        )
+        self.match_b = self._write_match(
+            "Match-B", {"R01": round_payload(1, site="B Site")}
+        )
+        self.srv, self.port = self._serve(self.root, None)
+
+    # -- fixtures ---------------------------------------------------------
+
+    def _write_match(self, name, rounds):
+        directory = self.root / name
+        directory.mkdir()
+        for stem, payload in rounds.items():
+            record = directory / f"{stem}.rec"
+            record.write_bytes(("R6REC " + stem).encode("ascii"))
+            record.with_suffix(".json").write_text(json.dumps(payload), encoding="utf-8")
+        return directory
+
+    def _serve(self, root, ui_dir):
+        library = server.ReplayLibrary(root, parser=self.parser)
+        instance = server.create_server("127.0.0.1", 0, library, ui_dir)
+        instance.quiet = True
+        thread = threading.Thread(target=instance.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self._close, instance, thread)
+        return instance, instance.server_address[1]
+
+    @staticmethod
+    def _close(instance, thread):
+        instance.shutdown()
+        instance.server_close()
+        thread.join(timeout=5)
+
+    # -- helpers ----------------------------------------------------------
+
+    def _request(self, method, path, body=None, headers=None):
+        data = None
+        extra = dict(headers or {})
+        if body is not None:
+            if isinstance(body, (bytes, bytearray)):
+                data = bytes(body)
+            else:
+                data = json.dumps(body).encode("utf-8")
+                extra.setdefault("Content-Type", "application/json")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", data=data, method=method, headers=extra
+        )
+        try:
+            with self.opener.open(request, timeout=20) as response:
+                return (
+                    response.status,
+                    {key.lower(): value for key, value in response.headers.items()},
+                    response.read(),
+                )
+        except urllib.error.HTTPError as exc:
+            return (
+                exc.code,
+                {key.lower(): value for key, value in exc.headers.items()},
+                exc.read(),
+            )
+
+    def _json(self, method, path, body=None, headers=None):
+        status, response_headers, raw = self._request(method, path, body, headers)
+        return status, response_headers, json.loads(raw) if raw else None
+
+    def _call_count(self):
+        if not self.calls.exists():
+            return 0
+        return len(self.calls.read_text(encoding="utf-8").splitlines())
+
+    def _matches(self):
+        status, _, payload = self._json("GET", "/api/matches")
+        self.assertEqual(status, 200)
+        return {match["name"]: match for match in payload["matches"]}
+
+
+
+
+class ApiTest(ServerTestBase):
+    def test_matches_lists_saved_matches(self):
+        matches = self._matches()
+        self.assertEqual(set(matches), {"Match-A", "Match-B"})
+        self.assertEqual(matches["Match-A"]["files"], ["R01.rec", "R02.rec"])
+        self.assertEqual(matches["Match-B"]["files"], ["R01.rec"])
+        self.assertRegex(matches["Match-A"]["id"], r"^[0-9a-f]{16}$")
+
+    def test_decode_subset_is_cached_and_all_files_are_selectable(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/decode"
+
+        status, _, payload = self._json("POST", route, {"files": ["R01.rec"]})
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["cached"])
+        self.assertEqual(payload["id"], match_id)
+        self.assertEqual(payload["name"], "Match-A")
+        self.assertEqual(payload["files"], ["R01.rec"])
+        self.assertEqual(payload["recordingPlayer"], "Alice")
+        self.assertEqual(payload["coverage"], {"positions": False, "visibility": False})
+        self.assertEqual(payload["players"], ["Alice", "Bob", "Cara", "Dan"])
+        self.assertEqual(len(payload["rounds"]), 1)
+        self.assertEqual(self._call_count(), 1)
+
+        round_data = payload["rounds"][0]
+        self.assertEqual(round_data["number"], 1)
+        self.assertEqual(round_data["site"], "1F Test")
+        self.assertEqual(round_data["score"], {"own": 1, "enemy": 0})
+        self.assertEqual(
+            [(event["kind"], event["clock"], event["seconds"], event["actor"], event["target"])
+             for event in round_data["events"]],
+            [("Kill", "2:00", 120, "Alice", "Cara"),
+             ("Kill", "1:00", 60, "Dan", "Alice"),
+             ("Kill", "0:50", 50, "Bob", "Dan")],
+        )
+        self.assertEqual(
+            [event["event_index"] for event in round_data["events"]], [0, 1, 2]
+        )
+        self.assertEqual(
+            {(player["name"], player["side"], player["operator"])
+             for player in round_data["players"]},
+            {("Alice", "Attack", "Ash"), ("Bob", "Attack", "Thermite"),
+             ("Cara", "Defense", "Valkyrie"), ("Dan", "Defense", "Mute")},
+        )
+
+        status, _, cached = self._json("POST", route, {"files": ["R01.rec"]})
+        self.assertEqual(status, 200)
+        self.assertTrue(cached["cached"])
+        self.assertEqual(self._call_count(), 1, "a repeated identical decode must not rerun the parser")
+
+        status, _, whole = self._json("POST", route, {})
+        self.assertEqual(status, 200)
+        self.assertFalse(whole["cached"])
+        self.assertEqual([round_data["number"] for round_data in whole["rounds"]], [1, 2])
+        self.assertEqual(self._call_count(), 3)
+
+        status, _, again = self._json("POST", route)
+        self.assertEqual(status, 200)
+        self.assertTrue(again["cached"])
+        self.assertEqual(self._call_count(), 3)
+
+    def test_decode_rejects_stale_unknown_and_escaping_files(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/decode"
+        before = self._call_count()
+
+        for body in (
+            {"files": ["../secret.rec"]},
+            {"files": ["..\\secret.rec"]},
+            {"files": ["C:\\Windows\\win.ini"]},
+            {"files": ["R99.rec"]},
+            {"files": []},
+            {"files": "R01.rec"},
+            {"files": [7]},
+        ):
+            status, _, payload = self._json("POST", route, body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", payload)
+
+        status, _, payload = self._json("POST", route, b"{not json")
+        self.assertEqual(status, 400)
+        self.assertIn("error", payload)
+
+        self.assertEqual(self._call_count(), before, "invalid selections must never reach the parser")
+
+    def test_cross_origin_api_requests_are_rejected(self):
+        match_id = self._matches()["Match-A"]["id"]
+        before = self._call_count()
+        status, _, payload = self._json(
+            "POST",
+            f"/api/matches/{match_id}/decode",
+            {"files": ["R01.rec"]},
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(status, 403)
+        self.assertIn("error", payload)
+        self.assertEqual(self._call_count(), before)
+
+    def test_unknown_match_ids_do_not_escape_the_root(self):
+        for identifier in ("deadbeef", quote("../Match-A", safe=""), quote("..\\..\\x", safe="")):
+            status, _, payload = self._json("POST", f"/api/matches/{identifier}/decode", {})
+            self.assertEqual(status, 404)
+            self.assertIn("error", payload)
+            status, _, payload = self._json(
+                "GET", f"/api/matches/{identifier}/review?player=Alice"
+            )
+            self.assertEqual(status, 404)
+            self.assertIn("error", payload)
+
+    def test_review_works_for_any_player_from_the_latest_decode(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/review"
+
+        status, _, payload = self._json("GET", route + "?player=Alice")
+        self.assertEqual(status, 409)
+        self.assertIn("error", payload)
+
+        self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]})
+
+        status, _, alice = self._json("GET", route + "?player=Alice")
+        self.assertEqual(status, 200)
+        self.assertEqual(alice["player"], "Alice")
+        self.assertEqual(len(alice["rounds"]), 1)
+        review = alice["rounds"][0]
+        self.assertEqual(review["round"], 1)
+        self.assertEqual(review["side"], "Attack")
+        self.assertEqual(review["operator"], "Ash")
+        self.assertTrue(review["won"])
+        self.assertEqual(review["kills"], 1)
+        self.assertEqual(review["deaths"], 1)
+        self.assertEqual([event["event_index"] for event in review["personal"]], [0, 1])
+        self.assertEqual(review["personal"][1]["answered_by"], {"player": "Bob", "clock": "0:50"})
+        self.assertEqual(
+            [insight["event_index"] for insight in review["insights"]], [0, 1]
+        )
+
+        status, _, cara = self._json("GET", route + "?player=Cara")
+        self.assertEqual(status, 200)
+        self.assertFalse(cara["rounds"][0]["won"])
+        self.assertEqual(cara["rounds"][0]["deaths"], 1)
+
+        status, _, unknown = self._json("GET", route + "?player=Nobody")
+        self.assertEqual(status, 404)
+        self.assertIn("error", unknown)
+
+        status, _, missing = self._json("GET", route)
+        self.assertEqual(status, 400)
+        self.assertIn("error", missing)
+
+        # The latest successful decode, not the first, is what review follows.
+        self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R02.rec"]})
+        status, _, latest = self._json("GET", route + "?player=Alice")
+        self.assertEqual(status, 200)
+        self.assertEqual([round_data["round"] for round_data in latest["rounds"]], [2])
+        self.assertFalse(latest["rounds"][0]["won"])
+
+        # The earlier subset is still cached independently.
+        status, _, cached = self._json(
+            "POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(cached["cached"])
+
+    def test_file_changes_invalidate_decode_and_review(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/decode"
+        review_route = f"/api/matches/{match_id}/review"
+
+        self._json("POST", route, {"files": ["R01.rec"]})
+        self.assertEqual(self._call_count(), 1)
+
+        changed = self.match_a / "R01.rec"
+        changed.write_bytes(changed.read_bytes() + b"x")
+        payload = round_payload(1, site="1F Changed")
+        (self.match_a / "R01.json").write_text(json.dumps(payload), encoding="utf-8")
+
+        status, _, stale = self._json("GET", review_route + "?player=Alice")
+        self.assertEqual(status, 409)
+        self.assertIn("error", stale)
+
+        status, _, refreshed = self._json("POST", route, {"files": ["R01.rec"]})
+        self.assertEqual(status, 200)
+        self.assertFalse(refreshed["cached"])
+        self.assertEqual(refreshed["rounds"][0]["site"], "1F Changed")
+        self.assertEqual(self._call_count(), 2)
+
+        status, _, review = self._json("GET", review_route + "?player=Alice")
+        self.assertEqual(status, 200)
+        self.assertEqual(review["rounds"][0]["site"], "1F Changed")
+
+    def test_deleted_file_makes_subset_and_review_stale(self):
+        match_id = self._matches()["Match-A"]["id"]
+        self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]})
+        (self.match_a / "R01.rec").unlink()
+
+        status, _, payload = self._json(
+            "GET", f"/api/matches/{match_id}/review?player=Alice"
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("error", payload)
+
+        status, _, payload = self._json(
+            "POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", payload)
+
+    def test_symlinked_replay_outside_root_is_not_listed_or_decodable(self):
+        outside = self.temp / "outside.rec"
+        outside.write_bytes(b"secret")
+        link = self.match_a / "Evil.rec"
+        try:
+            os.symlink(outside, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("creating symlinks is not permitted on this host")
+
+        self.assertNotIn("Evil.rec", self._matches()["Match-A"]["files"])
+        match_id = self._matches()["Match-A"]["id"]
+        status, _, payload = self._json(
+            "POST", f"/api/matches/{match_id}/decode", {"files": ["Evil.rec"]}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", payload)
+
+
+class StaticAndCorsTest(ServerTestBase):
+    def setUp(self):
+        super().setUp()
+        self.ui = self.temp / "ui-dist"
+        (self.ui / "assets").mkdir(parents=True)
+        (self.ui / "index.html").write_text("<!doctype html><title>lab shell</title>", encoding="utf-8")
+        (self.ui / "assets" / "app.js").write_text("console.log('lab');", encoding="utf-8")
+        self.static_srv, self.static_port = self._serve(self.root, self.ui)
+
+    def _static(self, method, path, headers=None):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.static_port}{path}",
+            data=None,
+            method=method,
+            headers=dict(headers or {}),
+        )
+        try:
+            with self.opener.open(request, timeout=20) as response:
+                return (
+                    response.status,
+                    {key.lower(): value for key, value in response.headers.items()},
+                    response.read(),
+                )
+        except urllib.error.HTTPError as exc:
+            return (
+                exc.code,
+                {key.lower(): value for key, value in exc.headers.items()},
+                exc.read(),
+            )
+
+    def test_serves_compiled_ui_and_spa_fallback(self):
+        status, headers, body = self._static("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers["content-type"])
+        self.assertIn(b"lab shell", body)
+
+        status, headers, body = self._static("GET", "/assets/app.js")
+        self.assertEqual(status, 200)
+        self.assertIn("javascript", headers["content-type"])
+        self.assertEqual(headers["cache-control"], "public, max-age=31536000, immutable")
+        self.assertIn(b"console.log", body)
+
+        status, headers, body = self._static("GET", "/round/2")
+        self.assertEqual(status, 200)
+        self.assertIn(b"lab shell", body)
+
+        status, _, body = self._static("GET", "/assets/missing.js")
+        self.assertEqual(status, 404)
+        self.assertIn("error", json.loads(body))
+
+        status, _, body = self._static("GET", "/api/nope")
+        self.assertEqual(status, 404)
+        self.assertIn("error", json.loads(body))
+
+    def test_static_path_traversal_is_rejected(self):
+        for path in ("/%2e%2e/server.py", "/..%5cserver.py", "/assets/%2e%2e/%2e%2e/server.py"):
+            status, _, body = self._static("GET", path)
+            self.assertEqual(status, 404, path)
+            self.assertIn("error", json.loads(body))
+
+    def test_loopback_cors_and_preflight(self):
+        status, headers, _ = self._static(
+            "OPTIONS", "/api/matches", {"Origin": "http://localhost:5173"}
+        )
+        self.assertEqual(status, 204)
+        self.assertEqual(headers["access-control-allow-origin"], "http://localhost:5173")
+        self.assertIn("POST", headers["access-control-allow-methods"])
+
+        status, headers, _ = self._static(
+            "OPTIONS", "/api/matches", {"Origin": "https://evil.example"}
+        )
+        self.assertEqual(status, 204)
+        self.assertNotIn("access-control-allow-origin", headers)
+
+        status, headers, _ = self._static(
+            "GET", "/api/matches", {"Origin": "http://127.0.0.1:5173"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["access-control-allow-origin"], "http://127.0.0.1:5173")
+
+    def test_head_returns_headers_without_body(self):
+        status, headers, body = self._static("HEAD", "/api/matches")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"")
+        self.assertGreater(int(headers["content-length"]), 0)
+
+    def test_missing_ui_reports_helpful_error(self):
+        _, port = self._serve(self.root, self.temp / "does-not-exist")
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/")
+        try:
+            self.opener.open(request, timeout=20)
+            self.fail("expected a 404 when ui/dist is missing")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 404)
+            payload = json.loads(exc.read())
+            self.assertIn("UI is not built", payload["error"])
+
+
+class PathSafetyTest(unittest.TestCase):
+    def test_within_rejects_siblings_and_accepts_descendants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            (root / "match").mkdir(parents=True)
+            sibling = Path(tmp) / "root-sibling"
+            sibling.mkdir()
+            self.assertTrue(server._within(root, root / "match" / "R01.rec"))
+            self.assertFalse(server._within(root, sibling))
+            self.assertFalse(server._within(root, Path(tmp)))
+            self.assertTrue(server._within(root, root))
+
+    def test_within_is_case_insensitive_on_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "RootDir"
+            child = root / "child"
+            child.mkdir(parents=True)
+            if os.name == "nt":
+                self.assertTrue(server._within(root, Path(str(child).upper())))
+            else:
+                self.assertTrue(server._within(root, child))
+
+
+if __name__ == "__main__":
+    unittest.main()
