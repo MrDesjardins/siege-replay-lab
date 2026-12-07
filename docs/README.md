@@ -12,6 +12,7 @@
 - [Match Review walkthrough](MATCH_REVIEW.md), [coaching formulas](COACHING.md), and [review scorecard](SCORECARD.md)
 - [Aim reconstruction and test walkthrough](AIM_REVIEW.md), [Aim API](AIM_API.md), and [Lair encounter example](LAIR_ENCOUNTER_REVIEW.md)
 - [Live Review](LIVE_REVIEW.md) and [3D Team Recap and clips](ROUND_RECAP.md)
+- [Custom 3D inspection](CUSTOM_3D.md) — raw-tick movement, pitch, gadget candidates, and manual annotations
 - [Import annotated encounters and anchored POV](ENCOUNTER_IMPORT.md)
 
 ## Research and reference

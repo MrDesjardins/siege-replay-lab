@@ -8,13 +8,59 @@ from pathlib import Path
 from . import extract
 
 
-def summarize(stream, *, build):
+MAX_INSPECT_ACTORS = 256
+MAX_INSPECT_ROWS = 100_000
+
+
+class UnsupportedInspection(ValueError):
+    """No bounded, supported raw pose view can be made from this round."""
+
+
+def _scan_poses(stream, build):
     frames = extract.find_frames(stream)
     if not frames:
-        raise ValueError("no snapshot frames found")
+        raise UnsupportedInspection("no supported snapshot frames were found")
     positions, gadgets, types, _, _, _, pitches = extract.scan_records(
         stream, frames, pitch=str(build) == str(extract.PITCH_CODE_VERSION),
     )
+    return frames, positions, gadgets, types, pitches
+
+
+def inspect(stream, *, build):
+    """Candidate poses on the original snapshot ticks, without a clock fit."""
+    frames, positions, gadgets, types, pitches = _scan_poses(stream, build)
+    actors = []
+    row_count = 0
+
+    def add_actor(kind, handle, rows, pitch_by_tick, preference):
+        nonlocal row_count
+        if not rows and not pitch_by_tick:
+            return
+        selected = extract.merge_poses([row for row in rows if row[1:4] != (0.0, 0.0, -100.0)], preference)
+        if not selected and not pitch_by_tick:
+            return
+        row_count += len(selected) + len(pitch_by_tick)
+        if len(actors) >= MAX_INSPECT_ACTORS or row_count > MAX_INSPECT_ROWS:
+            raise UnsupportedInspection("the round exceeds the raw pose inspection response limit")
+        actors.append({
+            "id": f"{kind}-{handle:08x}",
+            "kind": kind,
+            "positions": selected,
+            "pitch": sorted(pitch_by_tick.items()),
+            "recordTypes": sorted({row[4] for row in rows}),
+        })
+
+    pawns = set(extract.pawn_handles(types))
+    for handle in sorted(pawns):
+        add_actor("operator", handle, positions.get(handle, ()), pitches.get(handle, {}), extract.PAWN_PREF)
+    for handle, rows in sorted(gadgets.items()):
+        if handle not in pawns:
+            add_actor("gadget", handle, rows, {}, extract.GADGET_PREF)
+    return {"timebase": "raw_ticks", "ticks": [frames[0][1], frames[-1][1]], "actors": actors}
+
+
+def summarize(stream, *, build):
+    frames, positions, gadgets, types, pitches = _scan_poses(stream, build)
     pawns = set(extract.pawn_handles(types))
 
     def span(rows):

@@ -23,7 +23,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Extended Custom countdowns cannot be aligned for playback
 
 - **Observed:** The frame-start bug is fixed on the [three Lair controls](research/LAIR_MOVEMENT_CONTROL.md#decoder-follow-up). The 30-minute Custom countdown still lacks a reliable snapshot-to-HUD mapping.
-- **Impact:** A recognized extended countdown blocks the match-wide native payload and new Aim imports. A failed reimport can leave previous Aim index rows readable. Feed review and local raw-tick diagnostics are available.
+- **Impact:** A recognized extended countdown blocks the match-wide native payload and new Aim imports. A failed reimport can leave previous Aim index rows readable. Feed review and [Custom 3D raw-tick inspection](CUSTOM_3D.md) are available.
 - **Next check:** Verify a Custom clock join against independently labeled, held-out anchors before enabling timed playback.
 
 ## Live Review and clip export depend on the local environment

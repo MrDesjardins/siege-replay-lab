@@ -10,6 +10,14 @@ Record consequential choices with a date, rationale, and what would change the d
 
 **Revisit if:** A format-specific clock join can demonstrate nonnegative elapsed time and measured error on held-out HUD/video anchors across the Custom settings being supported. See [the controls](research/LAIR_MOVEMENT_CONTROL.md).
 
+## 2026-12-06 — Visualize Custom evidence on raw ticks
+
+**Decision:** Make [Custom 3D](CUSTOM_3D.md) a separate inspection view with a raw-tick scrubber, separate gadget candidates, and manual wall/hatch landmarks. Keep reported view state, observed poses, and static geometry separate.
+
+**Why:** The captures support spatial inspection without a reliable HUD alignment or a verified destruction decoder. Using a separate view makes the evidence visible without feeding uncertain timing to Aim or coaching.
+
+**Revisit if:** Independent captures establish HUD alignment, gadget class/ownership, and dynamic panel location/state. Promote each field only when its own evidence supports it.
+
 ## 2026-12-06 — Keep one current status and one capture checklist
 
 **Decision:** [Status](STATUS.md) owns current priorities. The [Custom Match checklist](CUSTOM_MATCH_CAPTURE.md) owns requests to the player. Keep old plans available for context; put discoveries and negative results on the relevant research page.

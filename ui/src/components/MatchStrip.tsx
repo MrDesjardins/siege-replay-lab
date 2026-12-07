@@ -87,7 +87,7 @@ export function ReplayTransport({ native, round, time, playing, speed, onTime, o
         <button
           type="button"
           className="btn btn--primary"
-          onClick={() => onPlaying(!playing)}
+          onClick={() => { if (!playing && time >= duration) onTime(0); onPlaying(!playing); }}
           aria-label={playing ? 'Pause replay' : 'Play replay'}
         >
           {playing ? 'Pause' : 'Play'}

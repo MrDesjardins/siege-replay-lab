@@ -27,6 +27,7 @@ export interface EventTimelineProps {
   player: string | null;
   roster?: RoundPlayer[] | string[];
   onSelect: (index: number) => void;
+  onOpen?: (index: number) => void;
 }
 
 const MIN_WIDTH = 760;
@@ -43,6 +44,7 @@ export function EventTimeline({
   player,
   roster,
   onSelect,
+  onOpen = onSelect,
 }: EventTimelineProps) {
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -131,7 +133,8 @@ export function EventTimeline({
   ) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(index);
+      event.stopPropagation();
+      onOpen(index);
       return;
     }
     let target: number | null = null;
@@ -376,7 +379,7 @@ export function EventTimeline({
                         tabIndex={0}
                         aria-pressed={selected}
                         aria-label={label}
-                        onClick={() => onSelect(index)}
+                         onClick={() => onOpen(index)}
                         onKeyDown={(nativeEvent) => handleMarkerKey(nativeEvent, index)}
                       >
                         <title>{label}</title>

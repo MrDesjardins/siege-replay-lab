@@ -156,7 +156,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const [showInterior, setShowInterior] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
   const [teammate, setTeammate] = useState<Actor | null>(null);
-  const [showSeries, setShowSeries] = useState(false);
+  const [analysisView, setAnalysisView] = useState<'placement' | 'series' | 'measurements'>('placement');
   const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const webgl = useMemo(hasWebGL, []);
@@ -483,7 +483,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             </div>
             {stageView === '3d' && <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} />}
             {stageView === '3d' && <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />}
-            {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} />}
+            {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />}
           </div>
           {cameras}
           <Transport clock={clock} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
@@ -550,15 +550,6 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             </ul>
           </section>
 
-          <details className="aim-card aim-fight-details">
-            <summary>Measurements, calculations and coverage</summary>
-            <p className="aim-footnote">
-              {kind === 'duel' ? 'Kill-anchored duel.' : kind === 'contact' ? 'Proximity-only contact (no kill).' : 'Non-duel event; excluded from duel metrics.'}{' '}
-              {contactEstimated ? 'Aim offset uses a fallback 2 s before elimination.' : `Aim offset is measured at ${aimLabel}.`}{' '}
-              The measurements use decoded positions and view angles; they don’t establish visibility or bullet paths.
-            </p>
-            <FactGrid facts={facts} />
-          </details>
 
           <details className="aim-card aim-keys aim-fight-details">
             <summary>{embedded ? 'Playback shortcuts (while focused on playback)' : 'Playback shortcuts'}</summary>
@@ -574,10 +565,16 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </details>
         </aside>
         <div className="aim-theater-analysis">
-          <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />
-          <details className="aim-card aim-fight-details" onToggle={(ev) => setShowSeries(ev.currentTarget.open)}><summary>Stored aim, movement and distance series</summary>
-            {showSeries && <EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} />}
-          </details>
+           <div className="aim-seg" role="group" aria-label="Encounter analysis">
+             {([['placement', embedded ? 'Placement' : 'Placement & compare'], ['series', 'Aim & movement charts'], ['measurements', 'Measurements']] as const).map(([value, label]) =>
+               <button type="button" key={value} aria-pressed={analysisView === value} className={analysisView === value ? 'is-active' : ''} onClick={() => setAnalysisView(value)}>{label}</button>)}
+           </div>
+           <div hidden={analysisView !== 'placement'}><PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} /></div>
+           {analysisView === 'series' && <section className="aim-card" aria-label="Aim and movement charts"><EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} /></section>}
+           {analysisView === 'measurements' && <section className="aim-card" aria-label="Measurements and coverage">
+             <p className="aim-footnote">{contactEstimated ? 'Opening aim uses the fallback 2 seconds before elimination.' : `Opening aim is measured at ${aimLabel}.`} Measurements use decoded positions and view angles; visibility and bullet paths are not available.</p>
+             <FactGrid facts={facts} />
+           </section>}
         </div>
       </div>
     </div>
@@ -972,12 +969,12 @@ function StageFallback({ reason }: { reason: string }) {
   );
 }
 
-function Legend({ enemyPov }: { enemyPov: boolean }) {
+function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }) {
   return (
     <div className="aim-stage__legend" aria-label="Legend">
       <span><i className="lg lg--you" /> Player</span>
       <span><i className="lg lg--enemy" /> Enemy</span>
-      <span title="The long line uses both heading and pitch. A short line shows heading only."><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> View direction</span>
+      <span title={tactical ? 'Both fighters’ tracked markers and view guides draw over walls for review. This does not establish line of sight.' : 'The long line uses both heading and pitch. A short line shows heading only.'}><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> {tactical ? 'Tracked direction · through-wall overlay' : 'View direction'}</span>
       <span><i className="lg lg--gap" /> Yaw gap (held)</span>
       <span title="Event-time track positions joined when both are available"><i className="lg lg--kill" /> Event positions</span>
       <span><i className="lg lg--breakable" /> Breakable wall</span>

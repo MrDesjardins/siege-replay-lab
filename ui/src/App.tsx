@@ -72,6 +72,7 @@ import {
 const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
 const TeamRecap = lazy(() => import('./roundRecap/TeamRecap'));
+const CustomInspector = lazy(() => import('./custom/CustomInspector'));
 
 const EMPTY_EVENTS: DecodeEvent[] = [];
 const EMPTY_PERSONAL: PersonalEvent[] = [];
@@ -80,6 +81,7 @@ const EMPTY_INSIGHTS: Insight[] = [];
 const REVIEW_WORKSPACES = [
   ['Replay', 'Replay', 'Watch the round and inspect individual events.'],
   ['Team Recap', '3D Team Recap', 'Watch both teams’ eliminations, seek the full round, or download a highlight reel.'],
+  ['Custom Inspect', 'Custom 3D', 'Inspect a saved Custom round by raw tick and annotate wall or hatch landmarks.'],
   ['Coaching', 'Player coaching', 'Review this player’s positioning, decisions and practice priorities.'],
   ['Team', 'Team analysis', 'Compare first picks, trades and results against the opponents.'],
   ['Notes & evidence', 'Practice notes', 'Revisit saved moments and turn findings into practice.'],
@@ -145,6 +147,13 @@ export default function App() {
   const [nativeFloor, setNativeFloor] = useState<string | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<NativeEvent | null>(null);
   const [nativeFocus, setNativeFocus] = useState<string | null>(null);
+  const [evidenceView, setEvidenceView] = useState<'timeline' | 'detail' | 'pov'>('timeline');
+  const handleFocusOnMap = useCallback((name: string) => {
+    setNativeFocus(name);
+    setLocatedEvent(null);
+    setNativeFloor(null);
+    setNativeHighlight([name]);
+  }, []);
   const [nativeHighlight, setNativeHighlight] = useState<string[]>([]);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
   const [narrowViewport, setNarrowViewport] = useState(
@@ -676,6 +685,7 @@ export default function App() {
       if (nativeActive && nativeEvent.code === 'Space') {
         if (onControl) return; // let the focused button/link handle Space
         nativeEvent.preventDefault();
+        if (nativeTimeRef.current >= nativeDuration) setNativeTime(0);
         setNativePlaying((previous) => !previous);
         return;
       }
@@ -713,7 +723,7 @@ export default function App() {
         setRoundIndex((previous) =>
           clamp(previous + (nativeEvent.key === 'ArrowRight' ? 1 : -1), 0, rounds.length - 1),
         );
-      } else if (reviewMode !== 'Team Recap' && (nativeEvent.key === 'ArrowUp' || nativeEvent.key === 'ArrowDown') && events.length > 0) {
+      } else if (reviewMode !== 'Team Recap' && reviewMode !== 'Custom Inspect' && (nativeEvent.key === 'ArrowUp' || nativeEvent.key === 'ArrowDown') && events.length > 0) {
         nativeEvent.preventDefault();
         setOverride(null);
         setSelectedEvent((previous) => {
@@ -826,6 +836,7 @@ export default function App() {
   } : undefined;
 
   const focusRoundEvidence = useCallback(() => {
+    setEvidenceView('detail');
     requestAnimationFrame(() => {
       const region = document.getElementById('round-evidence');
       const disclosure = region?.querySelector('details');
@@ -1193,7 +1204,7 @@ export default function App() {
                   onEvent={handleNativeMarker}
                   onPlaying={setNativePlaying}
                   onSpeed={setNativeSpeed}
-                   active={nativeVisible && reviewMode !== 'Replay'}
+                  active={false}
                 />
               ) : null}
               {!(native && nativeRound) ? (
@@ -1297,7 +1308,7 @@ export default function App() {
 
               <div className="review-workspaces">
                 <nav className="review-modes" aria-label="Review workspace">
-                  {REVIEW_WORKSPACES.map(([mode, label, hint]) => <button key={mode}
+                  {REVIEW_WORKSPACES.map(([mode, label, hint]) => mode === 'Custom Inspect' && !decodeRound?.customInspection ? null : <button key={mode}
                     type="button" className="btn btn--ghost" aria-pressed={reviewMode === mode}
                     aria-describedby={reviewMode === mode ? 'review-workspace-hint' : undefined}
                     title={hint} onClick={() => { setReviewMode(mode); setNativePlaying(false); }}>{label}</button>)}
@@ -1305,6 +1316,13 @@ export default function App() {
                 <p className="workspace-hint" id="review-workspace-hint">{REVIEW_WORKSPACES.find(([mode]) => mode === reviewMode)?.[2]}</p>
               </div>
 
+              {reviewMode === 'Custom Inspect' && decodeRound && (
+                decodeRound.inspectionRevision ? (
+                  <Suspense fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
+                    <CustomInspector matchId={decode.id} round={decodeRound.number} revision={decodeRound.inspectionRevision} />
+                  </Suspense>
+                ) : <div className="inline-status">Select a Custom round to inspect its raw snapshot ticks.</div>
+              )}
               {reviewMode === 'Team Recap' && (decodeRound ? (
                 <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
                   <TeamRecap key={`${decode.id}:${roundIndex}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
@@ -1348,12 +1366,14 @@ export default function App() {
                         onSpeed={setNativeSpeed}
                         floor={nativeFloor}
                         onFloor={setNativeFloor}
-                        focus={nativeFocus ?? player}
-                        onFocus={setNativeFocus}
+                         focus={nativeFocus ?? player}
+                         onFocus={handleFocusOnMap}
                         highlight={nativeHighlight}
                         locatedEvent={locatedEvent}
                         finding={selectedFindingItem}
-                        chrome={false}
+                         chrome={false}
+                         transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
+                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                       {coaching && coachingRound && (
                         <NativeCoaching
@@ -1363,9 +1383,10 @@ export default function App() {
                           player={coaching.player}
                           time={nativeTime}
                           onSelectRound={handleSelectCoachingRound}
-                          onJump={handleCoachingJump}
+                           onJump={handleCoachingJump}
+                           onSeekTime={value => { setNativeTime(value); setNativePlaying(false); }}
                           focusPlayer={nativeFocus ?? player}
-                          onFocusPlayer={setNativeFocus}
+                           onFocusPlayer={handleFocusOnMap}
                           selectedFinding={selectedFinding}
                           onSelectFinding={(finding) => handleCoachingJump(finding)}
                         />
@@ -1429,8 +1450,6 @@ export default function App() {
                   ) : <div className="inline-status">This round has no unique round number in the decode. Choose another round to look up encounters in Aim.</div>
                    : native && nativeRound && replayHasTracks ? (
                     <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
-                       <ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                         onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />
                        <NativeReplay
                         round={nativeRound}
                         payload={native}
@@ -1446,12 +1465,14 @@ export default function App() {
                         floor={nativeFloor}
                         onFloor={setNativeFloor}
                         focus={nativeFocus ?? player}
-                        onFocus={setNativeFocus}
+                         onFocus={handleFocusOnMap}
                         highlight={nativeHighlight}
                         locatedEvent={locatedEvent}
                         finding={selectedFindingItem}
                         chrome={false}
-                        display={mapView}
+                         display={mapView}
+                         transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
+                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                     </div>
                    ) : (
@@ -1496,11 +1517,15 @@ export default function App() {
                   </details>
                   </div>
                   {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
-                    selected={player} spatial={annotatedSpatial} time={scrubT} onFocus={setMapFocus} onJump={index => jumpToEvidence(roundIndex, index)} />}
+                     selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={name => { setMapFocus(name); handleFocusOnMap(name); }} onJump={index => jumpToEvidence(roundIndex, index)} />}
                 </div>
                 <div className="workbench__column review-focus" role="region" aria-label="Round event evidence" id="round-evidence" tabIndex={-1}>
-                  {narrowViewport ? (
-                    <details className="phone-evidence-disclosure">
+                   <div className="replay-evidence-tabs" role="group" aria-label="Round evidence views">
+                     {([['timeline', 'Timeline'], ['detail', 'Event detail'], ['pov', 'POV watchlist']] as const).map(([value, label]) =>
+                       <button type="button" className="btn btn--ghost" key={value} aria-pressed={evidenceView === value} onClick={() => setEvidenceView(value)}>{label}</button>)}
+                   </div>
+                   <div hidden={evidenceView !== 'detail'}>{narrowViewport ? (
+                     <details className="phone-evidence-disclosure" open>
                       <summary>Event evidence · {events.length} decoded events</summary>
                       <EventDetail
                         events={events}
@@ -1534,8 +1559,8 @@ export default function App() {
                       onPrev={handlePrevEvent}
                       onNext={handleNextEvent}
                     />
-                  )}
-                  <EventTimeline
+                   )}</div>
+                   <div hidden={evidenceView !== 'timeline'}><EventTimeline
                     key={timelineRevision}
                     events={events}
                     roster={decodeRound?.players}
@@ -1543,9 +1568,10 @@ export default function App() {
                     resets={resets}
                     selectedIndex={selectedEvent}
                     player={player}
-                    onSelect={handleSelectEvent}
-                  />
-                  <PovWatchlist
+                      onSelect={handleSelectEvent}
+                      onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
+                   /></div>
+                   <div hidden={evidenceView !== 'pov'}><PovWatchlist
                     round={reviewRound}
                     player={player}
                     absent={playerAbsentInRound}
@@ -1553,8 +1579,8 @@ export default function App() {
                     selectedEventIndex={selectedEvent}
                     overrideEventIndex={override?.personal.event_index ?? null}
                     loading={reviewLoading}
-                    onSelect={handleSelectPersonal}
-                  />
+                     onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
+                   /></div>
                 </div>
               </div>
               )}

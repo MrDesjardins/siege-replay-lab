@@ -52,6 +52,8 @@ export interface RoundScore {
 export interface DecodeRound {
   roundLab?: RoundLabData;
   number: number;
+  customInspection?: boolean;
+  inspectionRevision?: string;
   site?: string | null;
   players?: RoundPlayer[] | string[];
   events?: DecodeEvent[];

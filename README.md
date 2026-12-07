@@ -148,6 +148,8 @@ python -m research.native.pose_probe "C:\path\to\round.rec" --build 10050079
 
 The probe reports raw ticks, pawn elevation ranges, observed pitch and separate gadget candidates. Recognized extended Custom countdowns are unavailable for native playback and new Aim imports; feed review remains available. An older Aim index can retain results from a previous import attempt. Gadget class, ownership and exact switch times remain unverified.
 
+For a visual inspection, decode the saved Custom match and open **Match Review → Custom 3D**. Scrub positions and observed pitch by tick, toggle the separate gadget paths, and mark a wall or hatch as a manual annotation. See [Custom 3D](docs/CUSTOM_3D.md) for what each Lair capture can demonstrate.
+
 ## Rebuild the parser
 
 With Git and Go 1.23+ installed, run from this folder:

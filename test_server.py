@@ -6,6 +6,7 @@ root and a tiny stand-in parser, so they never touch a real match or r6d.exe.
 
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import server
+from research.native import extract, pose_probe
 
 FAKE_PARSER = '''
 import json
@@ -620,6 +622,122 @@ class NativeApiTest(ServerTestBase):
             {"world": [[0.0, 0.0], [0.0, 0.0]], "pixels": body["pixels"]},
         )
         self.assertEqual(status, 400)
+
+
+class CustomInspectApiTest(ServerTestBase):
+    def _custom_match(self):
+        first = round_payload(1, site="1F Test")
+        second = round_payload(2, site="B Test")
+        second.update(matchType={"name": "CustomGameLocal"}, map={"name": "LairY10"},
+                      codeVersion=extract.PITCH_CODE_VERSION)
+        directory = self._write_match("Custom", {"R01": first, "R02": second})
+        return directory, f"/api/matches/{self._matches()['Custom']['id']}"
+
+    @staticmethod
+    def _pose_stream():
+        def record(handle, typ, x, tail=b"", *, y=2, z=3):
+            payload = extract.REC_MAGIC + bytes.fromhex(typ) + struct.pack("<3f", x, y, z) + tail
+            return struct.pack("<III", handle, 0, len(payload)) + payload
+
+        def frame(tick, *records):
+            data = b"".join(records)
+            return struct.pack("<IIIH", tick, 2 + len(data), 0, len(records)) + data
+
+        level = extract.VIEW_TAG + bytes(4) + extract.PITCH_VIEW_MASK + struct.pack("<4f", 0, 0, 0, 1)
+        pawns = [frame(tick, record(1, "b803", 1, level if tick == 7 else b""))
+                 for tick in range(7, 57)]
+        pawns.extend((frame(100, record(2, "c001", 10), record(2, "e003", 0, y=0, z=-100)), frame(101, record(2, "e003", 11)),
+                      frame(1000, record(1, "b803", 4))))
+        return b"".join(pawns)
+
+    def test_inspects_only_the_selected_custom_round_and_keeps_raw_gaps(self):
+        directory, base = self._custom_match()
+        status, _, decoded = self._json("POST", base + "/decode")
+        self.assertEqual(status, 200)
+        self.assertIs(decoded["rounds"][0]["customInspection"], False)
+        self.assertIs(decoded["rounds"][1]["customInspection"], True)
+        revision = decoded["rounds"][1]["inspectionRevision"]
+        with mock.patch.object(extract, "load_stream", return_value=self._pose_stream()) as load:
+            self.assertEqual(self._json("GET", base + "/custom-inspect?round=2&revision=older")[0], 409)
+            status, _, data = self._json("GET", base + f"/custom-inspect?round=2&revision={revision}")
+            self.assertEqual(status, 200)
+            load.assert_called_once_with(directory / "R02.rec")
+            self.assertEqual(set(data), {"round", "ticks", "floorMap", "actors", "timebase"})
+            self.assertEqual((data["round"], data["ticks"], data["floorMap"], data["timebase"]),
+                             (2, [7, 1000], "lair", "raw_ticks"))
+            pawn, gadget = data["actors"]
+            self.assertEqual(pawn, {
+                "id": "operator-00000001", "kind": "operator", "recordTypes": ["b803"],
+                "positions": [[tick, 1, 2, 3] for tick in range(7, 57)] + [[1000, 4, 2, 3]],
+                "pitch": [[7, 0]],
+            })
+            self.assertEqual(gadget, {
+                "id": "gadget-00000002", "kind": "gadget", "recordTypes": ["c001", "e003"],
+                "positions": [[100, 10, 2, 3], [101, 11, 2, 3]], "pitch": [],
+            })
+
+    def test_requires_a_fresh_decode_and_rejects_unselected_or_non_custom_rounds(self):
+        directory, base = self._custom_match()
+        route = base + "/custom-inspect"
+        with mock.patch.object(extract, "load_stream") as load:
+            self.assertEqual(self._json("GET", route)[0], 400)
+            self.assertEqual(self._json("GET", route + "?round=2")[0], 409)
+            self.assertEqual(self._json("POST", base + "/decode", {"files": ["R01.rec"]})[0], 200)
+            self.assertEqual(self._json("GET", route + "?round=2")[0], 404)
+            self.assertEqual(self._json("GET", route + "?round=1")[0], 422)
+            (directory / "R01.rec").write_bytes(b"changed")
+            self.assertEqual(self._json("GET", route + "?round=1")[0], 409)
+            load.assert_not_called()
+
+    def test_returns_unsupported_for_missing_evidence_or_over_limit(self):
+        _, base = self._custom_match()
+        status, _, decoded = self._json("POST", base + "/decode")
+        self.assertEqual(status, 200)
+        route = base + f"/custom-inspect?round=2&revision={decoded['rounds'][1]['inspectionRevision']}"
+        with mock.patch.object(extract, "load_stream", return_value=b""):
+            status, _, data = self._json("GET", route)
+            self.assertEqual(status, 422)
+            self.assertIn("no supported snapshot frames", data["error"])
+        with mock.patch.object(extract, "load_stream", return_value=self._pose_stream()), \
+                mock.patch.object(pose_probe, "MAX_INSPECT_ROWS", 50):
+            status, _, data = self._json("GET", route)
+            self.assertEqual(status, 422)
+            self.assertIn("response limit", data["error"])
+
+    def test_keeps_snapshot_tick_range_when_no_actor_can_be_classified(self):
+        _, base = self._custom_match()
+        status, _, decoded = self._json("POST", base + "/decode")
+        self.assertEqual(status, 200)
+        revision = decoded["rounds"][1]["inspectionRevision"]
+        # The same envelopes are still recognized with an unclassified record type.
+        unknown = self._pose_stream().replace(extract.REC_MAGIC + bytes.fromhex("b803"),
+                                              extract.REC_MAGIC + bytes.fromhex("0000"))
+        unknown = unknown.replace(extract.REC_MAGIC + bytes.fromhex("c001"),
+                                  extract.REC_MAGIC + bytes.fromhex("0000")).replace(
+                                      extract.REC_MAGIC + bytes.fromhex("e003"),
+                                      extract.REC_MAGIC + bytes.fromhex("0000"))
+        with mock.patch.object(extract, "load_stream", return_value=unknown):
+            status, _, data = self._json("GET", base + f"/custom-inspect?round=2&revision={revision}")
+            self.assertEqual(status, 200)
+            self.assertEqual(data["ticks"], [7, 1000])
+            self.assertEqual(data["actors"], [])
+
+    def test_redecode_rejects_the_previous_replay_revision(self):
+        directory, base = self._custom_match()
+        status, _, before = self._json("POST", base + "/decode")
+        self.assertEqual(status, 200)
+        old = before["rounds"][1]["inspectionRevision"]
+        path = directory / "R02.rec"
+        path.write_bytes(path.read_bytes() + b"\n")
+        status, _, after = self._json("POST", base + "/decode")
+        self.assertEqual(status, 200)
+        new = after["rounds"][1]["inspectionRevision"]
+        self.assertNotEqual(old, new)
+        route = base + "/custom-inspect?round=2&revision="
+        with mock.patch.object(extract, "load_stream", return_value=self._pose_stream()) as load:
+            self.assertEqual(self._json("GET", route + old)[0], 409)
+            load.assert_not_called()
+            self.assertEqual(self._json("GET", route + new)[0], 200)
 
 
 class PathSafetyTest(unittest.TestCase):

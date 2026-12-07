@@ -18,7 +18,6 @@ import {
   poseRendered,
   projectBounds,
   roundDuration,
-  sampleAt,
   sampleAtHeld,
   sampleTrack,
   speedAt,
@@ -229,12 +228,13 @@ export interface NativeReplayProps {
   chrome?: boolean;
   /** Match Review keeps the same canvas and native time/floor in all three views. */
   display?: 'Native' | 'Blueprint' | 'Tracks';
+  transport?: React.ReactNode;
   onFitFloor?: () => void;
 }
 
 export function NativeReplay({
   round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
-  speed, onSpeed, floor, onFloor, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display,
+  speed, onSpeed, floor, onFloor, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
 }: NativeReplayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -291,14 +291,14 @@ export function NativeReplay({
       const eventFloor = nativeEventLocation(round, locatedEvent, floors)?.floor;
       if (eventFloor && floorChoices.includes(eventFloor)) return eventFloor;
     }
-    const point = focus ? sampleAt(cleanedTracks[focus], time, floors) : null;
+    const point = focus ? sampleAtHeld(cleanedTracks[focus], time, floors) : null;
     if (point?.floor) return point.floor;
     return floorChoices.find((name) => name !== 'Outside') ?? floorChoices[0] ?? null;
   }, [floor, focus, cleanedTracks, time, floors, floorChoices, locatedEvent, round]);
   const floorLabel = effectiveFloor ?? 'Floor unavailable';
   const plan = registeredReplayFloor(geometry, floors.find((band) => band.name === effectiveFloor));
   const planAsset = plan?.image;
-  const planImage = display !== 'Tracks' && mapSheet?.src === planAsset ? mapSheet?.image ?? null : null;
+  const planImage = mapSheet?.src === planAsset ? mapSheet?.image ?? null : null;
   const planProjected = Boolean(planImage && sheetTransform(plan?.imageCorners, (x, y) => [x, y]));
 
   useEffect(() => {
@@ -318,8 +318,7 @@ export function NativeReplay({
     return () => { next.onload = null; next.onerror = null; };
   }, [planAsset]);
 
-  const planStatus = display === 'Tracks' ? 'Track grid · no room geometry'
-    : planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} Ubisoft plan · ${plan?.name}`
+  const planStatus = planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} Ubisoft plan · ${plan?.name}`
     : geometrySlug && geometry === undefined ? 'Track grid · checking for a registered plan…'
     : planAsset && mapSheet?.src !== planAsset ? 'Track grid · loading the floor plan…'
     : planAsset && !planImage ? 'Track grid · registered sheet image unavailable'
@@ -466,7 +465,7 @@ export function NativeReplay({
       const transform = sheetTransform(plan?.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
         ctx.save();
-        ctx.globalAlpha = display === 'Blueprint' ? 0.94 : 0.66;
+        ctx.globalAlpha = display === 'Blueprint' ? 0.94 : display === 'Tracks' ? 0.42 : 0.66;
         ctx.transform(...transform);
         ctx.drawImage(planImage, 0, 0, 1, 1);
         ctx.restore();
@@ -1011,6 +1010,7 @@ export function NativeReplay({
             </button>
           </div>
         </div>
+        {transport}
         {display && floorBar}
         {display && <p className="native-note native-map-source">{planStatus}.
           {display === 'Native' && !planProjected && ' Shaded cells count observed defender positions during prep; they do not outline rooms.'}

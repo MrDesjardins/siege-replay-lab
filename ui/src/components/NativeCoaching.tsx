@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   CoachingFinding,
   CoachingResponse,
@@ -22,6 +23,7 @@ export interface NativeCoachingProps {
   time: number;
   onSelectRound: (number: number) => void;
   onJump: (item: CoachingFinding) => void;
+  onSeekTime: (time: number) => void;
   focusPlayer: string | null;
   onFocusPlayer: (name: string) => void;
   selectedFinding: string | null;
@@ -29,6 +31,52 @@ export interface NativeCoachingProps {
 }
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, positive: 3, info: 4 };
+
+type CoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks';
+
+const COACH_TABS: { id: CoachTab; label: string }[] = [
+  { id: 'findings', label: 'Findings' },
+  { id: 'rounds', label: 'Rounds' },
+  { id: 'spacing', label: 'Spacing' },
+  { id: 'heatmap', label: 'Heatmap' },
+  { id: 'picks', label: 'Picks' },
+];
+
+function CoachTabs({ tab, onChange }: { tab: CoachTab; onChange: (next: CoachTab) => void }) {
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const index = COACH_TABS.findIndex((entry) => entry.id === tab);
+    let next = index;
+    if (event.key === 'ArrowRight') next = (index + 1) % COACH_TABS.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + COACH_TABS.length) % COACH_TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = COACH_TABS.length - 1;
+    else return;
+    event.preventDefault();
+    const target = COACH_TABS[next];
+    onChange(target.id);
+    refs.current[target.id]?.focus();
+  };
+  return (
+    <div className="coach-tabs" role="tablist" aria-label="Coaching views" onKeyDown={onKeyDown}>
+      {COACH_TABS.map((entry) => (
+        <button
+          key={entry.id}
+          ref={(node) => { refs.current[entry.id] = node; }}
+          type="button"
+          role="tab"
+          id={`coach-tab-${entry.id}`}
+          aria-selected={tab === entry.id}
+          aria-controls={`coach-panel-${entry.id}`}
+          tabIndex={tab === entry.id ? 0 : -1}
+          onClick={() => onChange(entry.id)}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function FindingCard({
   item, selected, onSelect, onJump, payload, compact = false,
@@ -197,7 +245,7 @@ function RoundCard({
   );
 }
 
-function SpacingChart({ round, payload }: { round: CoachingRound; payload: NativePayload }) {
+function SpacingChart({ round, payload, time, onSeek }: { round: CoachingRound; payload: NativePayload; time: number; onSeek: (time: number) => void }) {
   const yours = recorderTeam(payload);
   // One mapping drives both the strokes and the legend. The recorder's team is
   // always solid, so a team-0 recorder never sees the labels reversed.
@@ -219,7 +267,7 @@ function SpacingChart({ round, payload }: { round: CoachingRound; payload: Nativ
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const height = 170;
+  const height = width >= 400 ? 260 : 210;
   const pad = 30;
   const chartWidth = Math.max(240, width - 2);
   const series = round.spacing ?? [];
@@ -258,6 +306,13 @@ function SpacingChart({ round, payload }: { round: CoachingRound; payload: Nativ
         className="coach-chart"
         viewBox={`0 0 ${chartWidth} ${height}`}
         role="img"
+        onClick={event => {
+          const svg = event.currentTarget;
+          const transform = svg.getScreenCTM();
+          if (!transform) return;
+          const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+          onSeek(Math.max(0, Math.min(duration, (point.x - pad) * duration / (chartWidth - 2 * pad))));
+        }}
         aria-label={`Team spread over the round, in metres. Solid is ${solidLabel}, dashed is ${dashedLabel}. Horizontal axis is elapsed time since preparation started. Vertical marks are deaths; each gives its phase HUD clock in a tooltip. Lines break where a team has no sampled position.`}
       >
         <line x1={pad} y1={height - pad} x2={chartWidth - pad} y2={height - pad} className="coach-chart__axis" />
@@ -279,6 +334,8 @@ function SpacingChart({ round, payload }: { round: CoachingRound; payload: Nativ
             strokeDasharray={line.team === dashedTeam ? '7 5' : undefined}
             strokeLinejoin="round" />
         )))}
+        <line x1={pad + Math.max(0, Math.min(1, time / duration)) * (chartWidth - pad * 2)} x2={pad + Math.max(0, Math.min(1, time / duration)) * (chartWidth - pad * 2)}
+          y1={pad} y2={height - pad} stroke="var(--accent)" strokeWidth={2} aria-hidden="true" />
         <text x={pad} y={height - 8} className="coach-chart__label">{axis.start} {axis.unit}</text>
         <text x={chartWidth - pad} y={height - 8} textAnchor="end" className="coach-chart__label">
           {axis.end} {axis.unit}
@@ -299,16 +356,31 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
   const floorCells = cells.filter((cell) => cell.floor === active);
   const max = Math.max(1, ...floorCells.map((cell) => cell.count));
   const bounds = payload.bounds;
-  const width = 320;
-  const height = 220;
-  const pad = 10;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  // Match the viewBox to the rendered width so the floor plan reads at full
+  // width instead of shrinking to a 320 px thumbnail.
+  const [width, setWidth] = useState(640);
+  useEffect(() => {
+    const node = wrapRef.current;
+    if (!node) return;
+    const observer = new ResizeObserver((entries) => {
+      const next = Math.round(entries[0]?.contentRect.width ?? 0);
+      if (next >= 240) setWidth(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const pad = 12;
   const spanX = Math.max(1, bounds.x[1] - bounds.x[0]);
   const spanY = Math.max(1, bounds.y[1] - bounds.y[0]);
-  const scale = Math.min((width - pad * 2) / spanX, (height - pad * 2) / spanY);
-  const offsetX = (width - spanX * scale) / 2;
+  const chartWidth = Math.max(240, width - 2);
+  const idealHeight = ((chartWidth - pad * 2) * spanY) / spanX + pad * 2;
+  const height = Math.min(460, Math.max(200, idealHeight));
+  const scale = Math.min((chartWidth - pad * 2) / spanX, (height - pad * 2) / spanY);
+  const offsetX = (chartWidth - spanX * scale) / 2;
   const offsetY = (height - spanY * scale) / 2;
   return (
-    <div className="coach-heatmap">
+    <div className="coach-heatmap" ref={wrapRef}>
       <div className="coach-heatmap__head">
         <strong>{player}</strong>
         {floors.length > 1 ? (
@@ -320,8 +392,8 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
           {floorCells.reduce((sum, cell) => sum + cell.dwellS, 0).toFixed(0)} s sampled
         </span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${player} heatmap on ${active ?? 'no floor'}`}>
-        <rect x={0} y={0} width={width} height={height} className="coach-heatmap__bg" />
+      <svg viewBox={`0 0 ${chartWidth} ${height}`} role="img" aria-label={`${player} heatmap on ${active ?? 'no floor'}`}>
+        <rect x={0} y={0} width={chartWidth} height={height} className="coach-heatmap__bg" />
         {floorCells.map((cell) => {
           const x = offsetX + (cell.x - bounds.x[0] - 1) * scale;
           const y = offsetY + (cell.y - bounds.y[0] - 1) * scale;
@@ -339,13 +411,14 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
 }
 
 export function NativeCoaching({
-  payload, coaching, round, player, time, onSelectRound, onJump,
+  payload, coaching, round, player, time, onSelectRound, onJump, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
   const focus = focusPlayer ?? player;
   const [showAll, setShowAll] = useState(false);
   const [scope, setScope] = useState<'you' | 'round'>('you');
+  const [tab, setTab] = useState<CoachTab>('findings');
   const findings = useMemo(
     () => [...(round.findings ?? [])].sort(
       (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) || b.impact - a.impact,
@@ -393,57 +466,54 @@ export function NativeCoaching({
           : ''}
       </p>
 
-      <div className="coach-scope" role="group" aria-label="Finding scope">
-        <button type="button" aria-pressed={scope === 'you'} onClick={() => setScope('you')}>
-          For you ({forYou.length})
-        </button>
-        <button type="button" aria-pressed={scope === 'round'} onClick={() => setScope('round')}>
-          Whole round ({findings.length})
-        </button>
-      </div>
+      <CoachTabs tab={tab} onChange={setTab} />
 
-      {selected ? <FindingDetail item={selected} round={round} onJump={onJump} payload={payload} /> : (
-        <p className="coach-empty">No finding for this player in this decode.</p>
-      )}
-
-      <div className="coach-ranked">
-        <div className="coach-ranked__head">
-          <h3 className="coach-section-title">{scope === 'you' ? 'Your findings' : 'Round findings'}</h3>
-          <span>{scoped.length} in this {scope === 'you' ? 'player scope' : 'round'}</span>
-        </div>
-        <ol className="coach-findings">
-          {visible.map((item) => (
-            <FindingCard
-              key={item.id}
-              item={item}
-              selected={selected?.id === item.id}
-              onSelect={() => onSelectFinding(item)}
-              onJump={onJump}
-              payload={payload}
-              compact
-            />
-          ))}
-        </ol>
-        {scoped.length > 5 ? (
-          <button type="button" className="link-btn" onClick={() => setShowAll((previous) => !previous)}>
-            {showAll ? 'Show top 5' : `Show all (${scoped.length})`}
+      <div className="coach-panel" role="tabpanel" id="coach-panel-findings"
+        aria-labelledby="coach-tab-findings" hidden={tab !== 'findings'}>
+        <div className="coach-scope" role="group" aria-label="Finding scope">
+          <button type="button" aria-pressed={scope === 'you'} onClick={() => setScope('you')}>
+            For you ({forYou.length})
           </button>
-        ) : null}
-        {scoped.length === 0 ? (
-          <p className="coach-empty">No finding names this player in this round. Switch to Whole round.</p>
-        ) : null}
+          <button type="button" aria-pressed={scope === 'round'} onClick={() => setScope('round')}>
+            Whole round ({findings.length})
+          </button>
+        </div>
+
+        {selected ? <FindingDetail item={selected} round={round} onJump={onJump} payload={payload} /> : (
+          <p className="coach-empty">No finding for this player in this decode.</p>
+        )}
+
+        <div className="coach-ranked">
+          <div className="coach-ranked__head">
+            <h3 className="coach-section-title">{scope === 'you' ? 'Your findings' : 'Round findings'}</h3>
+            <span>{scoped.length} in this {scope === 'you' ? 'player scope' : 'round'}</span>
+          </div>
+          <ol className="coach-findings">
+            {visible.map((item) => (
+              <FindingCard
+                key={item.id}
+                item={item}
+                selected={selected?.id === item.id}
+                onSelect={() => onSelectFinding(item)}
+                onJump={onJump}
+                payload={payload}
+                compact
+              />
+            ))}
+          </ol>
+          {scoped.length > 5 ? (
+            <button type="button" className="link-btn" onClick={() => setShowAll((previous) => !previous)}>
+              {showAll ? 'Show top 5' : `Show all (${scoped.length})`}
+            </button>
+          ) : null}
+          {scoped.length === 0 ? (
+            <p className="coach-empty">No finding names this player in this round. Switch to Whole round.</p>
+          ) : null}
+        </div>
       </div>
 
-      <section aria-labelledby="coach-team-positions">
-        <h3 className="coach-section-title" id="coach-team-positions">Player &amp; team positions</h3>
-        <TeamPositions payload={payload} round={round} player={focus} time={time}
-          onSeek={(t, title, players, floor, eventId) => onJump({ id: 'positioning', category: 'positioning',
-            severity: 'info', impact: 0, title, whyItMatters: '', round: round.number, t, clock: clockLabel(t, round.plantT),
-            players, evidence: {}, jump: { round: round.number, t, players, floor, eventId, clock: clockLabel(t, round.plantT) } })} />
-      </section>
-
-      <details className="coach-subsections">
-        <summary>Round list, spacing chart and heatmaps</summary>
+      <div className="coach-panel" role="tabpanel" id="coach-panel-rounds"
+        aria-labelledby="coach-tab-rounds" hidden={tab !== 'rounds'}>
         <h3 className="coach-section-title">Round cards</h3>
         <div className="coach-rounds">
           {coaching.rounds.map((entry) => (
@@ -451,44 +521,45 @@ export function NativeCoaching({
               selected={entry.number === round.number} onSelect={() => onSelectRound(entry.number)} />
           ))}
         </div>
+      </div>
 
-        <div className="coach-two-col">
-          <div>
-            <h3 className="coach-section-title">Team spacing over time</h3>
-            <SpacingChart round={round} payload={payload} />
-            <p className="coach-note">
-              Mean distance from the team centroid, sampled at 1 Hz. The horizontal axis is
-              elapsed time from preparation start (not the countdown HUD clock); death marks
-              carry their HUD clock in a tooltip. {teamRelation(payload, solidTeam)} is
-              solid, {teamRelation(payload, dashedTeam)} is dashed. Vertical marks are deaths; red
-              marks are isolated deaths. Lines break where a team has no sampled position; no gap is
-              bridged. Each point uses the available player tracks, so partial coverage can change the measured spread. Spacing is horizontal geometry, not visibility.
-            </p>
-          </div>
-          <div>
-            <h3 className="coach-section-title">Heatmap by floor</h3>
-            <div className="coach-lineup">
-              {lineup.map((entry) => (
-                <button key={entry.name} type="button"
-                  className={`coach-lineup__item${entry.name === focus ? ' is-active' : ''}`}
-                  onClick={() => onFocusPlayer(entry.name)}
-                  aria-pressed={entry.name === focus}>
-                  <i style={{ background: teamColor(entry.team) }} />
-                  {entry.name}
-                </button>
-              ))}
-            </div>
-            <Heatmap payload={payload} round={round} player={focus} />
-            <p className="coach-note">
-              2 m cells per floor. Dwell is estimated from the 5 Hz sample spacing, not from a
-              continuous occupancy model.
-            </p>
-          </div>
+      <div className="coach-panel" role="tabpanel" id="coach-panel-spacing"
+        aria-labelledby="coach-tab-spacing" hidden={tab !== 'spacing'} tabIndex={0}>
+        <h3 className="coach-section-title">Team spacing over time</h3>
+         <SpacingChart round={round} payload={payload} time={time} onSeek={onSeekTime} />
+        <p className="coach-note">
+          Mean distance from the team centroid, sampled at 1 Hz. The horizontal axis is
+          elapsed time from preparation start (not the countdown HUD clock); death marks
+          carry their HUD clock in a tooltip. {teamRelation(payload, solidTeam)} is
+          solid, {teamRelation(payload, dashedTeam)} is dashed. Vertical marks are deaths; red
+          marks are isolated deaths. Lines break where a team has no sampled position; no gap is
+           bridged. Click the chart to seek, or use the round playback slider. Each point uses the available player tracks, so partial coverage can change the measured spread. Spacing is horizontal geometry, not visibility.
+        </p>
+      </div>
+
+      <div className="coach-panel" role="tabpanel" id="coach-panel-heatmap"
+        aria-labelledby="coach-tab-heatmap" hidden={tab !== 'heatmap'}>
+        <h3 className="coach-section-title">Heatmap by floor</h3>
+        <div className="coach-lineup">
+          {lineup.map((entry) => (
+            <button key={entry.name} type="button"
+              className={`coach-lineup__item${entry.name === focus ? ' is-active' : ''}`}
+              onClick={() => onFocusPlayer(entry.name)}
+              aria-pressed={entry.name === focus}>
+              <i style={{ background: teamColor(entry.team) }} />
+              {entry.name}
+            </button>
+          ))}
         </div>
+        <Heatmap payload={payload} round={round} player={focus} />
+        <p className="coach-note">
+          2 m cells per floor. Dwell is estimated from the 5 Hz sample spacing, not from a
+          continuous occupancy model.
+        </p>
+      </div>
 
-      </details>
-      <details className="coach-subsections">
-        <summary>Operator pick coverage</summary>
+      <div className="coach-panel" role="tabpanel" id="coach-panel-picks"
+        aria-labelledby="coach-tab-picks" hidden={tab !== 'picks'} tabIndex={0}>
         {round.operatorGaps.map(team => <section key={team.team}>
           <h3 className="coach-section-title">{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</h3>
           <ul className="coverage-cards">{team.roles.map(role => <li key={role.role}>
@@ -501,11 +572,19 @@ export function NativeCoaching({
           Signature gadgets only. A missing pick is a lineup question, not proof the job was
           uncovered in game.
         </p>
-      </details>
-      {round.operatorGaps.length > 0 && <ul className="coverage-summary" aria-label="Operator coverage by side">
-        {round.operatorGaps.map(team => <li key={team.team}><strong>{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</strong>
-          <small>{team.uncovered.length ? `No listed pick: ${team.uncovered.join(', ')}` : 'Every listed role has a matching pick.'}</small></li>)}
-      </ul>}
+        {round.operatorGaps.length > 0 && <ul className="coverage-summary" aria-label="Operator coverage by side">
+          {round.operatorGaps.map(team => <li key={team.team}><strong>{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</strong>
+            <small>{team.uncovered.length ? `No listed pick: ${team.uncovered.join(', ')}` : 'Every listed role has a matching pick.'}</small></li>)}
+        </ul>}
+      </div>
+
+      <section aria-labelledby="coach-team-positions">
+        <h3 className="coach-section-title" id="coach-team-positions">Player &amp; team positions</h3>
+        <TeamPositions payload={payload} round={round} player={focus} time={time}
+          onSeek={(t, title, players, floor, eventId) => onJump({ id: 'positioning', category: 'positioning',
+            severity: 'info', impact: 0, title, whyItMatters: '', round: round.number, t, clock: clockLabel(t, round.plantT),
+            players, evidence: {}, jump: { round: round.number, t, players, floor, eventId, clock: clockLabel(t, round.plantT) } })} />
+      </section>
 
       <details className="coach-subsections">
         <summary>What this cannot tell you</summary>

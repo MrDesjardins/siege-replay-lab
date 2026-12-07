@@ -264,10 +264,6 @@
     gap: 5px;
   }
 
-  .match-strip__transport .strip-select:first-of-type,
-  .match-strip__transport .btn--ghost {
-    display: none;
-  }
 
   .match-strip__scrub {
     order: 5;

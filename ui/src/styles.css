@@ -3347,3 +3347,19 @@ kbd {
   .review-match-card__body { padding: .45rem .55rem; }
   .review-match-card__body strong { font-size: .95rem; }
 }
+.replay-transport { margin-block: 8px; }
+.review-context select, .replay-transport select, .recap-controls select, .coach-floor-pick select,
+.native-coaching select, .aim-root select {
+  appearance: none;
+  min-height: 36px;
+  padding: .45rem 2rem .45rem .65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--panel-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath fill='none' stroke='%238590a0' stroke-width='1.5' stroke-linecap='round' d='m1 1 5 5 5-5'/%3E%3C/svg%3E") right .65rem center / .7rem auto no-repeat;
+  cursor: pointer;
+}
+:is(.review-context,.replay-transport,.recap-controls,.native-coaching,.aim-root) select:hover { border-color: var(--cyan); }
+:is(.review-context,.replay-transport,.recap-controls,.native-coaching,.aim-root) select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.replay-evidence-tabs { display: flex; gap: .35rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.replay-evidence-tabs .btn[aria-pressed='true'] { border-color: var(--cyan); color: var(--cyan); background: var(--panel-2); }

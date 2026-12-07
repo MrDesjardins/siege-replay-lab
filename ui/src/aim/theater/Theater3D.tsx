@@ -257,6 +257,7 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
             hovered={hovered === actor.name}
             selected={selected === actor.name}
             firstPerson={firstPerson}
+            tactical={main && (preset === 'orbit' || preset === 'overhead')}
             onHover={(on) => setHovered((h) => (on ? actor.name : h === actor.name ? null : h))}
             onSelect={() => onSelect(actor)}
             onFocus={actor.role === 'player' ? () => {
@@ -268,8 +269,8 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
       })}
       {player && enemy ? (
         <>
-          <AimRig detail={detail} shooter={player} target={enemy} clock={clock} map={map} isolated={isolated} primary={preset !== 'enemy'} pov={preset === 'pov'} />
-          <AimRig detail={detail} shooter={enemy} target={player} clock={clock} map={map} isolated={isolated} primary={preset === 'enemy'} pov={preset === 'enemy'} />
+          <AimRig detail={detail} shooter={player} target={enemy} clock={clock} map={map} isolated={isolated} primary={preset !== 'enemy'} pov={preset === 'pov'} tactical={preset === 'orbit' || preset === 'overhead'} />
+          <AimRig detail={detail} shooter={enemy} target={player} clock={clock} map={map} isolated={isolated} primary={preset === 'enemy'} pov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
         </>
       ) : null}
       <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt} />
@@ -334,6 +335,7 @@ function Figure({
   hovered,
   selected,
   firstPerson,
+  tactical,
   onHover,
   onSelect,
   onFocus,
@@ -349,6 +351,7 @@ function Figure({
   hovered: boolean;
   selected: boolean;
   firstPerson: boolean;
+  tactical: boolean;
   onHover: (on: boolean) => void;
   onSelect: () => void;
   onFocus?: () => void;
@@ -389,8 +392,8 @@ function Figure({
     [main],
   );
   const ringMat = useMemo(
-    () => new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: main ? 0.9 : 0.36, depthWrite: false }),
-    [color, main],
+    () => new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: true, opacity: main ? 0.9 : 0.36, depthWrite: false, depthTest: !tactical }),
+    [color, main, tactical],
   );
   useEffect(() => () => { mat.dispose(); darkMat.dispose(); ringMat.dispose(); }, [mat, darkMat, ringMat]);
 
@@ -405,7 +408,7 @@ function Figure({
       let visible = shown && (!map || (floor === null ? typeof floorMode !== 'number' : floorStates[floor] === 'active'));
       // DOM labels ignore the depth buffer. Check opaque map geometry only;
       // ghosts, aim guides and other actor overlays must not hide identity.
-      if (visible && pose && occluders.current?.length) {
+      if (visible && !tactical && pose && occluders.current?.length) {
         camera.getWorldPosition(badgeOrigin);
         badgeDirection.set(pose.x, pose.y, pose.z + IDENTITY_HEIGHT).sub(badgeOrigin);
         badgeRay.far = badgeDirection.length();
@@ -556,9 +559,9 @@ const reticle = mergeParts([
   ...[0, 1, 2, 3].map((i) => new THREE.PlaneGeometry(0.085, 0.022).translate(0.151, 0, 0).rotateZ(i * Math.PI / 2)),
 ]);
 
-function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov }: {
+function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, tactical }: {
   detail: EngagementDetail; shooter: EngagementActor; target: EngagementActor; clock: PlaybackClock;
-  map: Map3D | null; isolated: number | null; primary: boolean; pov: boolean;
+  map: Map3D | null; isolated: number | null; primary: boolean; pov: boolean; tactical: boolean;
 }) {
   const gap = useMemo(() => gapThreshold(shooter.track), [shooter.track]);
   const tgap = useMemo(() => gapThreshold(target.track), [target.track]);
@@ -640,10 +643,10 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov }:
         <meshBasicMaterial vertexColors color={color} transparent opacity={primary ? 0.9 : 0.43}
           depthWrite={false} side={THREE.DoubleSide} blending={THREE.AdditiveBlending} toneMapped={false} />
       </mesh>
-      <Line ref={beam} points={[[0, 0, 0], [1, 0, 0]]} color={color} lineWidth={primary ? 2 : 1.2} toneMapped={false}
-        transparent opacity={primary ? 0.9 : 0.48} depthWrite={false} />
+      <Line ref={beam} points={[[0, 0, 0], [1, 0, 0]]} color={color} lineWidth={primary ? 2 : 1.8} toneMapped={false}
+        transparent opacity={primary || tactical ? 0.9 : 0.48} depthTest={!tactical} depthWrite={false} renderOrder={tactical ? 12 : 0} />
       <Line ref={beamGap} points={[[0, 0, 0], [1, 0, 0]]} color={GLOW.gap} lineWidth={primary ? 2.2 : 1.2} dashed dashSize={0.5}
-        gapSize={0.35} toneMapped={false} transparent opacity={0.9} depthWrite={false} />
+        gapSize={0.35} toneMapped={false} transparent opacity={0.9} depthTest={!tactical} depthWrite={false} renderOrder={tactical ? 12 : 0} />
       <Line ref={toEnemy} points={[[0, 0, 0], [1, 0, 0]]} color="#c8d4e2" lineWidth={1} dashed dashSize={0.25} gapSize={0.25}
         transparent opacity={0.38} depthWrite={false} />
       <group ref={marker}>

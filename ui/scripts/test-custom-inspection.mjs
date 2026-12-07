@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { gadgetMotion, observedAt, sampleStep, splitRuns, POSITION_GAP, PITCH_GAP } from '../src/custom/observations.ts';
+
+test('the operator disappears during a long observation gap while the gadget remains separately observable', () => {
+  const operator = [[2892, 63, -27, 31], [2900, 63, -27, 31], [7183, 63, -27, 31]];
+  const gadget = [[4114, 86, -23, 27], [4122, 87, -22, 27], [4130, 88, -21, 27]];
+  assert.equal(observedAt(operator, 4122, POSITION_GAP), null);
+  assert.deepEqual(observedAt(gadget, 4122, POSITION_GAP), gadget[1]);
+  assert.deepEqual(splitRuns(operator, POSITION_GAP), [operator.slice(0, 2), operator.slice(2)]);
+  assert.equal(observedAt(operator, 7184, POSITION_GAP), null);
+});
+
+test('observed pitch remains readable without position and steps do not fabricate samples', () => {
+  const pitch = [[4599, 0], [4607, 2], [5471, 65]];
+  assert.deepEqual(observedAt(pitch, 4603, PITCH_GAP), pitch[0]);
+  assert.equal(observedAt(pitch, 5000, PITCH_GAP), null);
+  assert.equal(observedAt([], 5471, POSITION_GAP), null);
+  assert.deepEqual(observedAt(pitch, 5471, PITCH_GAP), pitch[2]);
+  assert.equal(sampleStep(pitch.map(row => row[0]), 4607, 1), 5471);
+  assert.equal(sampleStep(pitch.map(row => row[0]), 5471, -1), 4607);
+});
+
+test('gadget movement shortcuts exclude long gaps and do not mistake a vertical settle for driving', () => {
+  assert.deepEqual(gadgetMotion([[15, 0, 0, 1], [23, 0, 0, 0],
+    [4100, 100, 100, 0], [4108, 103, 104, 0], [4150, 200, 200, 0]]),
+    [{ first: 4100, last: 4108, metres: 5 }]);
+});

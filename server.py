@@ -9,6 +9,7 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     POST /api/matches/{id}/decode   {"files": [...]?}
     GET  /api/matches/{id}/review?player=NAME
     GET  /api/matches/{id}/native?round=N
+    GET  /api/matches/{id}/custom-inspect?round=N
     GET  /api/matches/{id}/coaching?player=NAME&round=N
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
@@ -73,6 +74,7 @@ from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
 import native_tracks  # noqa: E402  (verified native track decode)
 import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
+import map3d  # noqa: E402  (map slug registry)
 from aim_store import AimStore  # noqa: E402
 from coaching import build_coaching  # noqa: E402  (deterministic coaching core)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
@@ -80,6 +82,7 @@ from encounter_import import (  # noqa: E402  (versioned encounter import)
     EncounterImportError,
     load_encounter,
 )
+from research.native import extract, pose_probe  # noqa: E402  (raw Custom pose candidates)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
@@ -219,8 +222,8 @@ class ReplayFile:
     size: int
     mtime_ns: int
 
-    def fingerprint(self) -> tuple[str, int, int]:
-        return self.name, self.size, self.mtime_ns
+    def fingerprint(self) -> tuple[str, Path, int, int]:
+        return self.name, self.path, self.size, self.mtime_ns
 
 
 @dataclass(frozen=True)
@@ -240,7 +243,7 @@ class _Snapshot:
 
 @dataclass
 class _CacheEntry:
-    fingerprint: tuple[tuple[str, int, int], ...]
+    fingerprint: tuple[tuple[str, Path, int, int], ...]
     snapshot: _Snapshot
 
 
@@ -302,6 +305,12 @@ def _build_label(raw_rounds: Sequence[dict]) -> str | None:
             if isinstance(value, int) and not isinstance(value, bool):
                 return str(value)
     return None
+
+
+def _is_custom_round(raw: dict) -> bool:
+    match_type = raw.get("matchType")
+    name = match_type.get("name") if isinstance(match_type, dict) else match_type
+    return name in ("CustomGameLocal", "CustomGameOnline")
 
 
 def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dict]:
@@ -369,6 +378,7 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
         rounds.append(
             {
                 "number": _round_number(raw),
+                "customInspection": _is_custom_round(raw),
                 "site": raw.get("site"),
                 "players": players,
                 "events": events,
@@ -381,17 +391,25 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
 
 def _build_decode(match: Match, files: Sequence[ReplayFile], raw_rounds: Sequence[dict]) -> dict:
     recording = _find_recording_player(raw_rounds)
+    rounds = _build_rounds(raw_rounds, recording)
+    for item, round_view in zip(files, rounds, strict=True):
+        if round_view["customInspection"]:
+            round_view["inspectionRevision"] = _inspection_revision(item)
     return {
         "id": match.id,
         "name": match.name,
         "players": _roster_names(raw_rounds),
         "recordingPlayer": recording,
-        "rounds": _build_rounds(raw_rounds, recording),
+        "rounds": rounds,
         "coverage": dict(_COVERAGE),
         "map": _map_name(raw_rounds),
         "build": _build_label(raw_rounds),
         "files": [item.name for item in files],
     }
+
+
+def _inspection_revision(item: ReplayFile) -> str:
+    return hashlib.sha256(repr(item.fingerprint()).encode()).hexdigest()
 
 
 def _with_cached(result: dict, cached: bool) -> dict:
@@ -790,7 +808,7 @@ class ReplayLibrary:
         changed = []
         for item in snapshot.files:
             latest = current.get(item.name.casefold())
-            if latest is None or latest.size != item.size or latest.mtime_ns != item.mtime_ns:
+            if latest is None or latest.path != item.path or latest.size != item.size or latest.mtime_ns != item.mtime_ns:
                 changed.append(item.name)
         return changed
 
@@ -925,6 +943,40 @@ class ReplayLibrary:
                 if round_number not in numbers:
                     raise ApiError(404, f"round {round_number} is not in the native payload")
             return native_tracks.split_payload(payload, round_number)
+
+    def custom_inspect(self, match_id: str, round_number: int, revision: str) -> dict:
+        """Inspect exactly one decoded Custom round on its snapshot tick axis."""
+        with self._lock:
+            match = self._find(self._scan(), match_id)
+            snapshot = self._require_snapshot(match)
+            selected = [(item, raw) for item, raw in zip(snapshot.files, snapshot.raw_rounds, strict=True)
+                        if _round_number(raw) == round_number]
+            if not selected:
+                raise ApiError(404, f"round {round_number} is not in the last decode; decode that round first")
+            if len(selected) != 1:
+                raise ApiError(409, f"round {round_number} is ambiguous; decode one replay file for that round")
+            item, raw = selected[0]
+            if not _is_custom_round(raw):
+                raise ApiError(422, "raw pose inspection is only available for saved Custom rounds")
+            if revision != _inspection_revision(item):
+                raise ApiError(409, "this tab's replay revision is no longer decoded; reopen the round")
+            current = next(file for file in match.files if file.name.casefold() == item.name.casefold())
+            sealed, = self._seal(match, [current])
+            if sealed != item:
+                raise ApiError(409, "the replay file changed since the last decode; decode again")
+
+        try:
+            stream = extract.load_stream(sealed.path)
+            if _file_stamp(sealed.path) != (sealed.size, sealed.mtime_ns):
+                raise ApiError(409, "the replay file changed during inspection; decode again")
+            payload = pose_probe.inspect(stream, build=raw.get("codeVersion"))
+        except native_tracks.NativeDependencyError as exc:
+            raise ApiError(503, str(exc)) from exc
+        except pose_probe.UnsupportedInspection as exc:
+            raise ApiError(422, f"cannot inspect round {round_number}: {exc}") from exc
+        except OSError as exc:
+            raise ApiError(409, "the replay file is unavailable for inspection; decode again") from exc
+        return {"round": round_number, "floorMap": map3d.slug_for_native(_map_name((raw,))), **payload}
 
     def coaching(self, match_id: str, player: str | None = None,
                  round_number: int | None = None) -> dict:
@@ -1579,6 +1631,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method not allowed")
             round_number = self._query_int(query, "round")
             self._send_json(200, self.server.library.native(match_id, round_number))
+        elif action == "custom-inspect":
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            round_number = self._query_int(query, "round")
+            if round_number is None or round_number < 1:
+                raise ApiError(400, "query parameter 'round' must be a positive round number")
+            revision = parse_qs(query).get("revision", [""])[0]
+            self._send_json(200, self.server.library.custom_inspect(match_id, round_number, revision))
         elif action == "coaching":
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
