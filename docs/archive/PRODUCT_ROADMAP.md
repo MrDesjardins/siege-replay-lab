@@ -1,3 +1,5 @@
+> **Historical:** superseded by [the current status](../STATUS.md).
+
 # Product roadmap: from replay to deliberate practice
 
 The product should answer three questions quickly: **What changed the round? What can I actually verify? What should I practice next?** Build around a loop: choose a match → find a pivotal moment → inspect evidence → save a practice cue → see whether the pattern repeats.
@@ -14,7 +16,7 @@ The product should answer three questions quickly: **What changed the round? Wha
 - **Evidence onboarding:** help users author and validate an encounter manifest instead of hand-editing JSON. Pick the source event, mark clips and anchors, show residuals and uncovered periods, and preserve sources separately. Compare before/at/after frames on one playhead; render missing or discontinuous tracks as gaps.
 - **Movement:** by-floor routes with a coverage lane per actor. Compare exposure changes, teammate spacing, stops, floor transitions and detours only where their required inputs are observed. Add floor-plan registration for calibrated overlays; record map/build, unit, transform and uncertainty. Use observed versus interpolated encoding and hide metric labels when calibration is absent.
 - **Perspective:** independent tabs for POV footage, overhead tracks and evidence notes. To evaluate an angle, visibility, or a trade window, require appropriately synchronized evidence; static geometry alone does not capture destruction, smoke or intel. Start with footage-backed clips: first visible cue, cover at contact, and follow-up. Report missing data explicitly.
-- **Capture gate:** follow `research/CONTROL_CAPTURE.md`; validate a held-out visual anchor, known movement and a floor transition, and operator/drone separation. Validate native actor identities and coverage on a second full 5v5 before enabling native movement badges.
+- **Capture gate:** follow `docs/CUSTOM_MATCH_CAPTURE.md`; validate a held-out visual anchor, known movement and a floor transition, and operator/drone separation. Validate native actor identities and coverage on a second full 5v5 before enabling native movement badges.
 
 ## P2 — Longitudinal improvement
 

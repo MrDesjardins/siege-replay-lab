@@ -10,6 +10,9 @@ import { elapsedAxis } from '../lib/chartAxis';
 import { evidenceRows } from '../lib/findingsFormat';
 import { recorderTeam, relativeFindingTitle, teamLabel, teamRelation } from '../lib/teamLabels';
 import './NativeCoaching.css';
+import './CoverageCards.css';
+import { OperatorIcon } from './OperatorIcon';
+import { TeamPositions } from './TeamPositions';
 
 export interface NativeCoachingProps {
   payload: NativePayload;
@@ -431,8 +434,16 @@ export function NativeCoaching({
         ) : null}
       </div>
 
+      <section aria-labelledby="coach-team-positions">
+        <h3 className="coach-section-title" id="coach-team-positions">Player &amp; team positions</h3>
+        <TeamPositions payload={payload} round={round} player={focus} time={time}
+          onSeek={(t, title, players, floor, eventId) => onJump({ id: 'positioning', category: 'positioning',
+            severity: 'info', impact: 0, title, whyItMatters: '', round: round.number, t, clock: clockLabel(t, round.plantT),
+            players, evidence: {}, jump: { round: round.number, t, players, floor, eventId, clock: clockLabel(t, round.plantT) } })} />
+      </section>
+
       <details className="coach-subsections">
-        <summary>Round list, spacing, heatmaps and operator coverage</summary>
+        <summary>Round list, spacing chart and heatmaps</summary>
         <h3 className="coach-section-title">Round cards</h3>
         <div className="coach-rounds">
           {coaching.rounds.map((entry) => (
@@ -451,7 +462,7 @@ export function NativeCoaching({
               carry their HUD clock in a tooltip. {teamRelation(payload, solidTeam)} is
               solid, {teamRelation(payload, dashedTeam)} is dashed. Vertical marks are deaths; red
               marks are isolated deaths. Lines break where a team has no sampled position; no gap is
-              bridged. Spacing is geometry, not visibility.
+              bridged. Each point uses the available player tracks, so partial coverage can change the measured spread. Spacing is horizontal geometry, not visibility.
             </p>
           </div>
           <div>
@@ -475,28 +486,26 @@ export function NativeCoaching({
           </div>
         </div>
 
-        <h3 className="coach-section-title">Operator pick coverage</h3>
-        <div className="coach-table-wrap">
-          <table className="coach-table">
-            <thead>
-              <tr><th>Side</th><th>Role</th><th>Pick</th></tr>
-            </thead>
-            <tbody>
-              {round.operatorGaps.flatMap((team) => team.roles.map((role) => (
-                <tr key={`${team.team}-${role.role}`} className={role.covered ? '' : 'is-gap'}>
-                  <td>{teamLabel(payload, team.team, team.side)}</td>
-                  <td>{role.role}</td>
-                  <td>{role.covered ? (role.picks ?? []).map((pick) => pick.operator).join(', ') : 'No listed pick'}</td>
-                </tr>
-              )))}
-            </tbody>
-          </table>
-        </div>
+      </details>
+      <details className="coach-subsections">
+        <summary>Operator pick coverage</summary>
+        {round.operatorGaps.map(team => <section key={team.team}>
+          <h3 className="coach-section-title">{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</h3>
+          <ul className="coverage-cards">{team.roles.map(role => <li key={role.role}>
+            <strong>{role.role}</strong><small>{role.covered ? `${role.picks?.length ?? 0} matching picks` : 'No listed pick'}</small>
+            <div className="coverage-cards__picks">{role.picks?.map(pick => <span key={pick.name} title={pick.name}>
+              <OperatorIcon operator={pick.operator} size={22} />{pick.operator}</span>)}</div>
+          </li>)}</ul>
+        </section>)}
         <p className="coach-note">
           Signature gadgets only. A missing pick is a lineup question, not proof the job was
           uncovered in game.
         </p>
       </details>
+      {round.operatorGaps.length > 0 && <ul className="coverage-summary" aria-label="Operator coverage by side">
+        {round.operatorGaps.map(team => <li key={team.team}><strong>{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</strong>
+          <small>{team.uncovered.length ? `No listed pick: ${team.uncovered.join(', ')}` : 'Every listed role has a matching pick.'}</small></li>)}
+      </ul>}
 
       <details className="coach-subsections">
         <summary>What this cannot tell you</summary>

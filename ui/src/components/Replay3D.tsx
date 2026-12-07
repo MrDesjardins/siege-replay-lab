@@ -1,160 +1,173 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { errorText, getEngagement, getMap3D, getMatch, getStatus, isNotFound } from '../aim/data';
-import { aimHref } from '../aim/route';
+import { useEffect, useMemo, useState } from 'react';
 import { listMatches } from '../api';
-import type { AimMatch, EngagementDetail, Map3D } from '../aim/types';
-import { movingActors, replay3DChoices, samePlayer } from '../lib/replay3d';
+import { errorText, getEngagement, getMap3D, getMatch, getStatus, importMatches, isNotFound } from '../aim/data';
+import { Theater } from '../aim/EngagementView';
+import { aimHref } from '../aim/route';
+import type { AimMatch, AimStatus, Map3D, PlayableEngagement } from '../aim/types';
+import { movingActors, replay3DChoices, samePlayer, type Replay3DChoice, type TeammateEncounter } from '../lib/replay3d';
 import type { DecodeEvent } from '../types';
+import '../aim/aim.css';
 
-type Result<T> = { data: T } | { error: unknown };
-const INDEX_STALE = 'The Aim index is being updated or was built from older replay data. Update this match in Aim before opening a 3D encounter.';
+type Index = { status: AimStatus; match?: AimMatch; needsUpdate?: boolean; missing?: boolean };
 
-async function verifyIndex(matchId: string) {
-  const [status, inventory] = await Promise.all([getStatus(), listMatches()]);
-  if (!inventory.matches.some((match) => match.id === matchId)) throw new Error('The source replay is no longer in the replay folder.');
-  if (status.importing || status.pending?.some((match) => match.matchId === matchId && match.reason === 'changed')) throw new Error(INDEX_STALE);
-}
-
-export function Replay3D({ matchId, round, player, event, onView }: {
+export default function Replay3D({ matchId, round, player, event }: {
   matchId: string;
   round: number;
   player: string | null;
   event: DecodeEvent | undefined;
-  onView: (view: 'Native' | 'Blueprint' | 'Tracks') => void;
 }) {
-  const [retry, setRetry] = useState(0);
-  const [opening, setOpening] = useState(false);
-  const openRequest = useRef(0);
-  useEffect(() => () => { openRequest.current += 1; }, []);
-  const [matchResult, setMatchResult] = useState<Result<AimMatch> | null>(null);
-  const match = matchResult && 'data' in matchResult ? matchResult.data : null;
+  const [index, setIndex] = useState<Index | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [selection, setSelection] = useState<{ event: DecodeEvent | undefined; id: number } | null>(null);
+  const match = index?.match;
   const choices = useMemo(() => match && player ? replay3DChoices(match, matchId, round, player, event) : [],
     [match, matchId, round, player, event]);
-  const [selection, setSelection] = useState<{ event: DecodeEvent | undefined; id: number } | null>(null);
-  const current = (selection?.event === event && choices.find((entry) => entry.engagement.id === selection?.id)) || choices[0];
-  const id = current?.engagement.id;
-  const [loaded, setLoaded] = useState<{ id: number; result: Result<EngagementDetail> } | null>(null);
-  const checked = id === loaded?.id ? loaded?.result : null;
-  const detail = checked && 'data' in checked ? checked.data : null;
-  const slug = detail?.map;
-  const [geometry, setGeometry] = useState<{ slug: string; result: Result<Map3D | null> } | null>(null);
-  const map = slug && geometry?.slug === slug ? geometry.result : null;
+  const current = (selection?.event === event && choices.find((entry) => entry.engagement.id === selection?.id))
+    || (event ? choices.find((entry) => entry.reason === 'selected event') : choices[0]);
 
   useEffect(() => {
     if (!player) return;
     let active = true;
-    verifyIndex(matchId).then(() => getMatch(matchId, player)).then((data) => { if (active) setMatchResult({ data }); },
-      (error) => { if (active) setMatchResult({ error }); });
-    return () => { active = false; };
-  }, [matchId, player, retry]);
-
-  useEffect(() => {
-    if (!id || !player) return;
-    let active = true;
-    getEngagement(id).then((data) => {
-      if (!active) return;
-      const row = data.engagement;
-      const name = row.player || data.player || data.actors.find((actor) => actor.role === 'player')?.name;
-      if (row.id !== id || row.matchId !== matchId || row.round !== round || (name && !samePlayer(name, player))) {
-        setLoaded({ id, result: { error: new Error('The indexed encounter no longer matches the current round and player. Refresh the index before opening it.') } });
-      } else {
-        setLoaded({ id, result: { data } });
+    let timer: number;
+    const check = async () => {
+      try {
+        const [status, inventory] = await Promise.all([getStatus(), listMatches()]);
+        if (!active) return;
+        if (!inventory.matches.some(item => item.id === matchId)) throw new Error('The source replay is no longer in the replay folder.');
+        const pending = status.pending?.some((entry) => entry.matchId === matchId);
+        if (status.importing || pending) {
+          setIndex({ status, needsUpdate: pending });
+          if (status.importing) timer = window.setTimeout(() => void check(), 1500);
+          return;
+        }
+        try {
+          const match = await getMatch(matchId, player);
+          if (active) setIndex({ status, match });
+        } catch (reason) {
+          if (!isNotFound(reason)) throw reason;
+          if (active) setIndex({ status, missing: true });
+        }
+      } catch (reason) {
+        if (active) {
+          setIndex(null);
+          setError(errorText(reason));
+        }
       }
-    }, (error) => { if (active) setLoaded({ id, result: { error } }); });
-    return () => { active = false; };
-  }, [id, matchId, round, player, retry]);
+    };
+    void check();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [matchId, player, revision]);
 
-  useEffect(() => {
-    if (!slug || slug === 'unknown') return;
-    let active = true;
-    getMap3D(slug).then((data) => { if (active) setGeometry({ slug, result: { data } }); },
-      (error) => { if (active) setGeometry({ slug, result: { error } }); });
-    return () => { active = false; };
-  }, [slug, retry]);
-
-  const actors = detail ? movingActors(detail) : [];
-  const mapMessage = !slug || slug === 'unknown' ? 'Map identity is unavailable in the index. The theater can still show tracks on a grid.'
-    : !map ? 'Checking map geometry…'
-      : 'error' in map ? 'Map geometry could not be loaded. The theater can still show tracks on a grid.'
-        : !map.data || !map.data.floors.length || map.data.registration.status === 'unregistered'
-          ? 'No aligned 3D geometry is ready. Try the theater’s track grid, or open Blueprint to inspect the floor plan.'
-          : map.data.registration.status === 'fitted' ? 'Aligned map geometry available; this replay does not establish line of sight.'
-            : 'Map alignment is approximate; use the floor plan for context, not to infer line of sight.';
   const refresh = () => {
-    setMatchResult(null);
-    setLoaded(null);
-    setGeometry(null);
-    setRetry((value) => value + 1);
+    setIndex(null);
+    setError(null);
+    setRevision((value) => value + 1);
   };
+  const updateIndex = async () => {
+    setUpdating(true);
+    setError(null);
+    try {
+      await importMatches({ matches: [matchId], force: index?.status.lastErrors?.some((entry) => entry.matchId === matchId) });
+      refresh();
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setUpdating(false);
+    }
+  };
+  const importFailure = index?.status.lastErrors?.find((entry) => entry.matchId === matchId);
 
   return (
-    <section className="panel replay-3d" aria-labelledby="replay-3d-title">
-      <header className="panel__head">
-        <div>
-          <p className="eyebrow">Round {round} · {player ?? 'No player selected'}</p>
-          <h2 id="replay-3d-title">Open a fight in 3D</h2>
-        </div>
-      </header>
-      <div className="replay-3d__body">
-        <p>Watch an indexed encounter from this round in Aim’s 3D theater. For full-round playback, use Native.</p>
-        {!player ? <p>Choose a point-of-view player to look up encounters.</p> : !matchResult
-          ? <p role="status">Checking the Aim index for this match and player…</p>
-          : 'error' in matchResult ? <>
-            <p>{isNotFound(matchResult.error) ? 'No Aim index was found for this match and player. Import or update the saved match in Aim, then check again.' : errorText(matchResult.error)}</p>
-            <div className="replay-3d__actions">
-              <a className="btn btn--primary" href={aimHref({ view: 'home' })}>Open Aim imports</a>
-              <button type="button" className="btn btn--ghost" onClick={refresh}>Check again</button>
-            </div>
-          </> : choices.length === 0 ? <>
-            <p>No encounters are indexed for this player in round {round}. Pick another round or player, or update the match in Aim if the replay files changed.</p>
-            <div className="replay-3d__actions">
-              <a className="btn btn--ghost" href={aimHref({ view: 'home', player })}>Open Aim imports</a>
-              <button type="button" className="btn btn--ghost" onClick={refresh}>Check again</button>
-            </div>
-          </>
-            : current && <>
-              <label className="replay-3d__choice">Encounter
-                <select value={current.engagement.id} disabled={opening} onChange={(change) => setSelection({ event, id: Number(change.target.value) })}>
-                  {choices.map(({ engagement, reason }) => <option value={engagement.id} key={engagement.id}>
-                    {engagement.clock ?? 'Clock unknown'} · {engagement.enemy || 'Opponent unknown'} · {reason}
-                  </option>)}
-                </select>
-              </label>
-              <p>{current.reason === 'selected event' ? 'Matched the selected timeline event by players, outcome and clock.'
-                : current.reason === 'death' ? 'Showing a recorded death in this round. Select a different encounter above.'
-                  : 'Showing an indexed encounter in this round. Select a different encounter above.'}</p>
-              {checked && 'error' in checked ? <p>{isNotFound(checked.error) ? 'This encounter was removed or replaced by an import. Check the index again.' : errorText(checked.error)}</p>
-                : !checked ? <p role="status">Checking encounter tracks…</p>
-                  : !actors.length ? <p>This encounter has no playable position track. Try another indexed encounter, or use the round timeline below.</p>
-                    : <dl className="replay-3d__coverage">
-                      <div><dt>Playable tracks</dt><dd>{actors.join(', ')}.{detail?.actors.some((actor) => (actor.role === 'player' || actor.role === 'enemy') && !actors.includes(actor.name))
-                        || !detail?.actors.some((actor) => actor.role === 'player') || !detail?.actors.some((actor) => actor.role === 'enemy')
-                        ? ' One or both fighters lack playable tracks.' : ''}</dd></div>
-                      <div><dt>Geometry</dt><dd>{mapMessage}</dd></div>
-                    </dl>}
-              <div className="replay-3d__actions">
-                {actors.length > 0 && <button type="button" className="btn btn--primary" disabled={opening} onClick={async () => {
-                  const request = ++openRequest.current;
-                  setOpening(true);
-                  try {
-                    await verifyIndex(matchId);
-                    if (request !== openRequest.current) return;
-                    window.location.hash = aimHref({ view: 'engagement', id: current.engagement.id,
-                      matchId, round, player: current.engagement.playerProfileId ?? player });
-                  } catch (error) {
-                    if (request === openRequest.current) setMatchResult({ error });
-                  } finally {
-                    if (request === openRequest.current) setOpening(false);
-                  }
-                }}>{opening ? 'Checking replay…' : 'Open 3D theater'}</button>}
-                {checked && 'error' in checked && <button type="button" className="btn btn--ghost" onClick={refresh}>Check again</button>}
-              </div>
-            </>}
+    <section className="aim-root aim-root--embedded replay-3d" aria-label="Round encounter review" data-encounter-shortcuts>
+      <div className="panel replay-3d__body">
+        {!player ? <p>Choose a review player to look up this round’s encounters.</p> : error && <p role="alert">{error}</p>}
+        {player && !index && !error && <p role="status">Checking the Aim index for this match and player…</p>}
+        {index?.status.importing ? <p role="status">Aim is updating its index. Round replay remains available while it finishes.</p>
+          : (index?.needsUpdate || index?.missing) ? <>
+            <p>{index.needsUpdate ? 'This match needs an Aim index update before its encounters can play.'
+              : 'No Aim index was found for this match and player.'}</p>
+            {importFailure && <p role="alert">{importFailure.error}</p>}
+            <button type="button" className="btn btn--primary" disabled={updating} onClick={() => void updateIndex()}>
+              {updating ? 'Starting…' : importFailure ? 'Retry indexing this match' : 'Index this match'}
+            </button>
+          </> : match && !choices.length ? <p>No encounters are indexed for {player} in round {round}. Try another round or review player.</p> : null}
+        {choices.length > 0 && <>
+          <label className="replay-3d__choice">Encounter
+            <select value={current?.engagement.id ?? ''} onChange={(change) => setSelection({ event, id: Number(change.target.value) })}>
+              {!current && <option value="">Choose an indexed encounter</option>}
+              {choices.map(({ engagement, reason }) => <option value={engagement.id} key={engagement.id}>
+                {engagement.clock ?? 'Clock unknown'} · {engagement.enemy || 'Opponent unknown'} · {reason}
+              </option>)}
+            </select>
+          </label>
+          <p>{current?.reason === 'selected event' ? 'Matched the selected timeline event by players, outcome and clock.'
+            : selection?.event === event && selection?.id === current?.engagement.id ? 'Showing your chosen encounter for this player and round.'
+              : event ? 'No unique match for the selected timeline event. Choose an indexed encounter for this player and round.'
+                : 'Showing an indexed encounter for this player and round.'}</p>
+        </>}
         <div className="replay-3d__actions">
-          <button type="button" className="btn btn--ghost" onClick={() => onView('Native')}>Switch to Native</button>
-          <button type="button" className="btn btn--ghost" onClick={() => onView('Blueprint')}>Open Blueprint</button>
+          {current && <a className="btn btn--primary" href={aimHref({ view: 'engagement', id: current.engagement.id,
+            matchId, round, player: current.engagement.playerProfileId ?? player, browse: 'all' })}>Open encounter in Aim ↗</a>}
+          <a className="btn btn--ghost" href={aimHref({ view: 'match', matchId, round, player })}>Round {round} in Aim ↗</a>
+          {(error || index?.needsUpdate || index?.missing) && <button type="button" className="btn btn--ghost" disabled={updating} onClick={refresh}>Check index again</button>}
         </div>
       </div>
+      {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
+        player={player} players={index.status.players} match={match} onRefresh={refresh} />}
     </section>
   );
+}
+
+function IndexedEncounter({ choice, player, players, match, onRefresh }: {
+  choice: Replay3DChoice; player: string; players: AimStatus['players']; match: AimMatch; onRefresh: () => void;
+}) {
+  const [detail, setDetail] = useState<PlayableEngagement | null>(null);
+  const [map, setMap] = useState<Map3D | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [teammates, setTeammates] = useState<Array<TeammateEncounter & { chosen: boolean }>>([]);
+  const openTeammate = useMemo(() => (target: TeammateEncounter, chosen: boolean) => setTeammates((stack) => [...stack, { ...target, chosen }]), []);
+  const row = choice.engagement;
+
+  useEffect(() => {
+    let active = true;
+    getEngagement(row.id).then((data) => {
+      if (!active) return;
+      const e = data.engagement;
+      const name = e.player || data.player || data.actors.find((actor) => actor.role === 'player')?.name;
+      const profile = e.playerProfileId ?? data.playerProfileId;
+      if (e.id !== row.id || e.matchId !== row.matchId || e.round !== row.round ||
+          !(samePlayer(name, player) || (row.playerProfileId && profile === row.playerProfileId))) {
+        setError('The indexed encounter no longer matches this round and review player. Check the index again.');
+      } else {
+        const participants = data.actors.filter((actor) => actor.role === 'player' || actor.role === 'enemy');
+        if (!data.window || !movingActors({ ...data, actors: participants }).length) {
+          setError('This encounter has no playable position tracks for the player or opponent. Choose another encounter or use the round replay.');
+          return;
+        }
+        setDetail({ ...data, window: data.window });
+        getMap3D(data.map).then((result) => { if (active) setMap(result); }).catch(() => { if (active) setMap(null); });
+      }
+    }).catch((reason) => { if (active) setError(isNotFound(reason) ? 'This encounter was replaced. Check the index again.' : errorText(reason)); });
+    return () => { active = false; };
+  }, [row, player]);
+
+  if (error) return <div className="inline-status"><p role="status">{error}</p>
+    <button type="button" className="btn btn--ghost" onClick={onRefresh}>Check index again</button></div>;
+  if (!detail) return <div className="inline-status" role="status">Loading encounter tracks…</div>;
+  const target = teammates.at(-1);
+  const source = teammates.at(-2)?.detail.engagement.id ?? row.id;
+  return <>
+    {target && <div className="replay-3d__actions aim-inline-perspective">
+      <button type="button" className="btn btn--ghost" onClick={() => setTeammates((stack) => stack.slice(0, -1))}>Back to source encounter</button>
+      <a className="btn btn--ghost" href={aimHref({ view: 'engagement', id: target.detail.engagement.id,
+        player: target.player, matchId: row.matchId, round: row.round, from: source, chosen: target.chosen,
+        at: target.detail.engagement.t })}>Open teammate encounter in Aim ↗</a>
+    </div>}
+    <Theater key={`${teammates.length}:${target?.detail.engagement.id ?? row.id}`} detail={target?.detail ?? detail} match={target?.match ?? match}
+      map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded
+      initialEvent={Boolean(target) || choice.reason === 'selected event'} source={target ? { id: source, chosen: target.chosen } : undefined}
+      onOpenTeammate={openTeammate} />
+  </>;
 }

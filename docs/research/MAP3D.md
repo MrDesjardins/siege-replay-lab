@@ -16,7 +16,7 @@ python -m unittest test_map3d -v
 ```
 
 Requirements: `ffmpeg`/`ffprobe` on PATH, and for matches that are not cached yet, `r6d.exe` plus the
-replay folder (`--replays`, read-only). `collect_tracks.py` caches decoded positions in
+replay folder (`--replays`, read-only). `research/map3d/collect_tracks.py` caches decoded positions in
 `out/map3d/tracks/<match>.json`. The build also writes pixel-space overlays to
 `out/map3d/overlay_<slug>-<sheet>.png`: native samples drawn on the blueprint (cyan = defenders during
 preparation, red = attackers, green = defenders after preparation). Use them to check alignment by eye.
@@ -29,14 +29,14 @@ are ignored by Git because they contain individual replay samples.
 | File | Role |
 |---|---|
 | `../../map3d.py` | Runtime: `MAPS`, `load_map`, `pixel_to_world` / `world_to_pixel`, `floor_for_z`, `slug_for_native` |
-| `build_map3d.py` | Build: floor bands, registration, metrics, JSON + previews |
-| `extract.py` | Sheet → wall boxes, diagonal segments, hatches, footprint |
-| `imaging.py` | Stdlib raster ops (ffmpeg decode, big-integer morphology, run-based components) |
-| `collect_tracks.py` | Decodes every local replay through `native_tracks.build_payload`, then caches the positions |
+| `research/map3d/build_map3d.py` | Build: floor bands, registration, metrics, JSON + previews |
+| `research/map3d/extract.py` | Sheet → wall boxes, diagonal segments, hatches, footprint |
+| `research/map3d/imaging.py` | Stdlib raster ops (ffmpeg decode, big-integer morphology, run-based components) |
+| `research/map3d/collect_tracks.py` | Decodes every local replay through `native_tracks.build_payload`, then caches the positions |
 
 ## Method
 
-### 1. Sheet extraction (`extract.py`)
+### 1. Sheet extraction (`research/map3d/extract.py`)
 
 Each sheet is decoded to RGB planes with ffmpeg. All mask operations run on 0/1 byte strings: thresholds use
 `bytes.translate`, boolean and morphology operations use Python big integers, and components are labelled
@@ -93,7 +93,7 @@ Some maps use an audited sheet assignment rather than optimizing the offset:
   3F tower drawing is shown at an interpolated elevation with a null band. Those samples have no
   sheet assignment.
 
-### 3. Registration (`build_map3d.py`)
+### 3. Registration (`research/map3d/build_map3d.py`)
 
 The sheets of one map are pixel-aligned, so a single similarity transform per map is fitted:
 `pixel = s·R(θ)·diag(1, f)·world + t`. It is reported inverted as `pixelToWorld`. A full affine is

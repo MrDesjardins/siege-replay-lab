@@ -1,7 +1,7 @@
 /**
  * API and domain types for the local Replay Lab service.
  *
- * The shapes mirror PLAN.md's phase-one contract and review.py. Everything
+ * The shapes build on docs/archive/PLAN.md's phase-one contract and review.py. Everything
  * coming from the service is treated as untrusted: fields that are optional in
  * the contract are optional here, and the UI never invents missing data.
  */
@@ -10,6 +10,11 @@ export interface MatchSummary {
   id: string;
   name: string;
   files: string[];
+  playedAt?: string | null;
+  mapName?: string | null;
+  decodedFiles?: string[];
+  changedFiles?: string[];
+  aimIndexed?: boolean;
 }
 
 export interface MatchesResponse {
@@ -61,6 +66,27 @@ export interface RoundLabData {
   moments: { index: number; clock: string | null; tags: string[]; actor: string | null; victim: string | null;
     before: number[]; after: number[] }[];
   players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
+}
+
+export interface LiveReviewRound {
+  key: string;
+  matchId: string;
+  matchName: string;
+  file: string;
+  number: number;
+  map: string;
+  site: string | null;
+  savedAt: string;
+  recordingPlayer: string | null;
+  winningTeam: number;
+  teams: (RoundLabData['teams'][number] & { score: number })[];
+  moments: RoundLabData['moments'];
+  players: RoundLabData['players'];
+}
+
+export interface LiveReviewResponse {
+  state: 'checking' | 'ready' | 'waiting' | 'settling' | 'retrying';
+  round: LiveReviewRound | null;
 }
 
 export interface Coverage {
@@ -450,6 +476,7 @@ export interface NativePlayer {
 
 export interface NativeEvent {
   t: number;
+  timestampSource?: string | null;
   feedIndex?: number | null;
   clock?: string | null;
   phase?: string | null;

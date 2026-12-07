@@ -1,6 +1,7 @@
 """Tests for the native track payload, cache and real-match smoke check."""
 
 import json
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -9,7 +10,9 @@ from unittest import mock
 
 import native_tracks
 import coaching
-from research.native.extract import feedback_elapsed, plant_elapsed_from_feedback
+from research.native.extract import (
+    REC_MAGIC, feedback_elapsed, find_frames, frame_end, plant_elapsed_from_feedback, scan_records,
+)
 
 
 MATCH = Path(
@@ -19,6 +22,71 @@ MATCH = Path(
 )
 MATCH_JSON = Path(__file__).resolve().parent / "out" / MATCH.name / "match.json"
 R6D = Path(__file__).resolve().parent / "r6d.exe"
+
+
+class SnapshotFrameTests(unittest.TestCase):
+    @staticmethod
+    def frame(tick, field=0, tag=REC_MAGIC):
+        payload = tag + b"\xb0\x01" + struct.pack("<3f", tick, 2, 3)
+        return SnapshotFrameTests.frame_with_payload(tick, payload, field)
+
+    @staticmethod
+    def frame_with_payload(tick, payload, field=0):
+        record = struct.pack("<III", 42, field, len(payload)) + payload
+        return struct.pack("<IIIH", tick, len(record) + 2, 0, 1) + record
+
+    def test_skips_false_start_and_keeps_structural_frames_without_pose_records(self):
+        # Legacy offsets line up at 19/20-byte sizes with nonsensical counts.
+        decoy = b"".join(struct.pack("<IIIH", tick, size, 0, 22529) + b"\0" * (size - 2)
+                         for tick, size in [(18, 19), (235, 20)])
+        # A marker decoy can also be inside a plausible-looking envelope, but
+        # it cannot corroborate the snapshot chain on its own.
+        prefix = decoy + self.frame(1) + b"garbage"
+        unparsed = self.frame_with_payload(3, b"\x61" + REC_MAGIC[1:])
+        snapshots = self.frame(2, field=99) + unparsed + self.frame(5) + self.frame(9) + self.frame(14)
+        stream = prefix + snapshots + b"event bytes follow"
+        frames = find_frames(stream)
+        self.assertEqual(frames[0][0], len(prefix))
+        self.assertEqual([tick for _, tick, _ in frames], [2, 3, 5, 9, 14])
+        self.assertEqual(frame_end(stream, frames), len(prefix) + len(snapshots))
+        pawns, *_ = scan_records(stream, frames)
+        self.assertEqual([row[0] for row in pawns[42]], [5, 9, 14])
+
+    def test_stops_before_another_chain_on_duplicate_or_reset_tick(self):
+        snapshots = self.frame(1) + self.frame(8) + self.frame(12)
+        for next_tick in (1, 12):
+            with self.subTest(next_tick=next_tick):
+                stream = snapshots + self.frame(next_tick) + self.frame(next_tick + 5)
+                frames = find_frames(stream)
+                self.assertEqual([tick for _, tick, _ in frames], [1, 8, 12])
+                self.assertEqual(frame_end(stream, frames), len(snapshots))
+
+    def test_prefers_longer_supported_chain_and_keeps_alternate_first_tag(self):
+        decoy = self.frame(1) + self.frame(8) + b"padding"
+        real = self.frame(1, tag=b"\x61" + REC_MAGIC[1:]) + b"".join(self.frame(t) for t in (55, 62, 73))
+        frames = find_frames(decoy + real)
+        self.assertEqual(frames[0][0], len(decoy))
+        self.assertEqual([tick for _, tick, _ in frames], [1, 55, 62, 73])
+
+    def test_stops_at_invalid_record_with_plausible_header(self):
+        snapshots = self.frame(1) + self.frame(8)
+        bad_length = bytearray(self.frame(12))
+        struct.pack_into("<I", bad_length, 22, 19)  # only 18 payload bytes fit
+        bad_count = bytearray(self.frame(12))
+        struct.pack_into("<H", bad_count, 12, 2)  # no room for another envelope
+        for invalid in (bad_length, bad_count, self.frame(12, tag=b"\x70" + REC_MAGIC[1:])):
+            with self.subTest(invalid=invalid):
+                stream = snapshots + invalid + self.frame(20)
+                self.assertEqual(frame_end(stream, find_frames(stream)), len(snapshots))
+                self.assertEqual(find_frames(bytes(invalid) + self.frame(20)), [])
+
+    def test_trailing_frame_does_not_swallow_tail_with_a_fake_second_record(self):
+        snapshots = self.frame(1) + self.frame(8)
+        fake = bytearray(self.frame(12) + b"x" * 30)
+        struct.pack_into("<I", fake, 4, len(fake) - 12)
+        struct.pack_into("<H", fake, 12, 2)
+        stream = snapshots + fake
+        self.assertEqual(frame_end(stream, find_frames(stream)), len(snapshots))
 
 
 class FeedbackClockTests(unittest.TestCase):

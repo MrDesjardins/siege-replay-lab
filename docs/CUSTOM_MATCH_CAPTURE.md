@@ -1,0 +1,49 @@
+# Siege Custom Match: what to record
+
+**2026-12-06 update:** The Lair wall pair, wall/hatch follow-up, and hard-wall/paper control have all been compared. The hard-wall shots ruled out the candidate record type and length as a destruction marker. No more wall captures are needed for the next analysis pass. See [the control results](WALL_STATE_RESEARCH.md#hard-wall-and-paper-control--record-presence-is-not-destruction).
+
+**Movement, pitch and drone received:** The [three Lair controls](research/LAIR_MOVEMENT_CONTROL.md) are enough for the next decoder pass. No repeat capture is needed now.
+
+For new wall captures, follow the matched-run steps below. Add the movement, view and drone checks in a separate round if you have time. There is no need to recreate a full 5v5; invite one friend if Custom Match requires it or if you want to do the optional two-player checks.
+
+## Set up once
+
+1. Enable **Match Replay** in Siege and use a Custom lobby that saves replay files. Check that Match A saved before investing time in Match B. Start a screen recording with the HUD clock visible before the relevant rounds. Use a map and bomb site you can select twice; **Lair** is useful because the app already has reference plans there, but any familiar map works.
+2. Pick one clearly identifiable, destructible interior wall panel. Note the map, site, floor, both adjacent rooms or a nearby landmark, and which panel it is. Pick a second nearby panel to leave untouched in both matches as a reference.
+3. Use the same map, site, attack/defense side, operator/loadout and approximate camera position for both wall runs. Ask anyone else in the match to stay still and avoid gadgets, shots or damage around the test wall. Start with both panels intact.
+
+## 1. Wall control and action — do this first
+
+1. **Match A — control.** During the action phase, stand at the landmark with the target panel in view for at least five seconds. At a clock time you can repeat (for example, `2:15` remaining), do nothing. Keep the wall in frame for another five seconds. Leave both panels intact for the rest of the round. Let the match finish and confirm the round is in Siege's Match Replay list.
+2. **Match B — action.** Repeat the setup. Hold the intact panel in view for five seconds. At about the same countdown time, make **one obvious opening in the target panel** using an in-game action you can name. Stop, hold the opening in frame for five more seconds, and leave the reference panel untouched. Note the exact clock/video time of the action and what you used. Finish the round normally; keep other changes away from the test panels.
+3. **In Siege's Match Replay**, reopen each saved round. Record or clip the target and reference panels before and after the noted time and as close to round end as the view allows. Use a free camera if available. This gives us Siege's own replay view to compare against the files. A screenshot marking the panel on the floor plan is useful; room/landmark notes are enough if you don't have one.
+4. **If easy:** In a separate round or match, repeat the single action on a *different* panel and note its location. This is the independent check that a decoder candidate follows the changed wall rather than the original location or operator. Skip it if time is short; send the matched pair first.
+
+**Timing notes for both matches:** In each continuous HUD clip, note the video time of three distinct countdown changes around the target time, for example when `2:18`, `2:15`, and `2:12` first appear. Do this even when nothing happens in Match A. We'll align using the first and last and check the middle one independently. With only two anchors we can align the clip, but leave held-out error unmeasured. In Match B, also note the exact video time of the opening.
+
+**What we'll check:** Can we distinguish the changed panel from the untouched one, and can we locate or time the change? A final-state match alone does not establish when it changed. See [wall-state research](WALL_STATE_RESEARCH.md).
+
+## 2. Movement, pitch and drone — one separate round
+
+Use an attacker with a drone; do these during the **action phase**, away from the wall control. Keep the HUD clock and landmarks visible. If time is short, do steps 1–3 and leave the optional checks for later.
+
+1. **Movement:** Stand still for five seconds at a named landmark. Walk to a second landmark on the same floor and stop for five seconds. Walk up or down a named staircase and stop for five seconds on the next floor. Call out the landmarks and floors or note them after.
+2. **View pitch:** With your feet fixed and facing one direction, look **level → up → level → down → level**, holding each view for at least three seconds. Repeat facing another direction if you can. Then keep a fixed landmark in view while switching **standing → crouched → prone**, three seconds each. Avoid walking during this step.
+3. **Drone separation:** Deploy the drone and leave it parked for five seconds. Drive it away from the landmark while your operator stays still, then park it for five seconds. Exit drone view, walk your operator a short distance with the drone still parked, then stop for five seconds. Note when each started and stopped moving.
+4. **Optional with a friend:** One of you walks while the other stands still, then swap. If the match allows spectating a teammate after death, record one switch and note both usernames and the switch time. Skip either check if your lobby can't do it.
+
+**What we'll check:** Track identity, stationary points and floor transition; view pitch versus stance/eye-height assumptions; and whether drone/spectator motion stays separate from the operator's track.
+
+## 3. Optional later rounds — only if you want to collect more
+
+- **Shot vs. reload:** Keep the HUD ammo count visible. Stand still, take one shot at a durable reference surface, pause five seconds, then reload once and pause five seconds. Record each action separately. In another pass, record an ADS toggle without firing or moving. These are field-discovery examples, not a shot/hit validation result.
+- **Plant vs. defuse:** With one attacker and one defender, record the completed plant and completed defuse and both HUD clock transitions. Note both usernames and the site. Record at least one other visible anchor within each phase you want checked up to the round end; report any phase too short to do that reliably.
+- **Live Review smoke check:** If you have the app open on a second monitor, note whether the saved round appeared automatically and whether **Open Round N in Match Review** opened that exact round. Time it from the file save if you can see it; the game may delay the save. See [Live Review](LIVE_REVIEW.md) for expected behavior.
+
+## Send back
+
+- The original `MatchReplay` **folder names or local paths** for both matches; leave the `.rec` files and filenames intact. Copy the original folders somewhere safe if they may rotate out. If available, include the game build and exact usernames. State which checks were skipped or are missing a replay file.
+- The **local path(s)** to the HUD recording and in-game replay clips. Keep original files local (inside this repo, use ignored `out/`). If the app did not save the control and action as separate matches, report the actual folder/round mapping.
+- A few timestamp notes. Format: `match | round | phase | HUD clock | video time | actor | action | landmark/floor`. For example: `B | R1 | action | 2:14 | 01:17.400 | Player A | opening made | panel beside north doorway, B`. Mark prep/action/post-plant explicitly. Capture at least two distinct visible anchors in each usable segment and a third where possible so one can be held out for checking alignment.
+
+You don't need to run decoder commands. A clean wall pair with timestamp notes is enough for the first pass.

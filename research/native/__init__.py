@@ -1,1 +1,1 @@
-"""Verified native replay decoding and validation (see NATIVE_FORMAT_SPEC.md)."""
+"""Verified native replay decoding (see docs/research/NATIVE_FORMAT_SPEC.md)."""

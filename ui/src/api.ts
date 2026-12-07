@@ -3,6 +3,7 @@ import type {
   CoachingResponse,
   DecodeResponse,
   EncounterResponse,
+  LiveReviewResponse,
   MatchesResponse,
   NativePayload,
   ReviewResponse,
@@ -72,6 +73,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listMatches(): Promise<MatchesResponse> {
   return request<MatchesResponse>('/api/matches');
+}
+
+export async function fetchLiveReview(): Promise<LiveReviewResponse> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  try {
+    return await request<LiveReviewResponse>('/api/live-review', { signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new ApiError('Checking for a saved round timed out. Try again.');
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export function decodeMatch(id: string, files?: string[]): Promise<DecodeResponse> {

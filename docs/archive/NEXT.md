@@ -1,3 +1,5 @@
+> **Historical:** superseded by [the current status](../STATUS.md).
+
 # Spatial review, synchronized replay, and coaching
 
 The current app is an event-review workbench. The missing product capability is reliable spatial and perspective evidence synchronized to encounters. Keep the project on the configured GitHub origin. Native replay research and a useful review session backed by user-supplied observer footage or annotations should progress independently; a partial observation source cannot pass the native ten-operator gate.
@@ -32,7 +34,7 @@ blueprint is an optional manual two-point overlay stored under
 
 ## Workstreams and sequencing
 
-**A. Native decoder feasibility.** Audit frame boundaries and decompressed byte coverage independently of the original heuristic scan. Rank compact/quantized scalar candidates and entity-handle joins; compare the selected round against the other five. Use the [capture protocol](research/CONTROL_CAPTURE.md) for stationary, walk–pause, floor transition, two moving operators, stationary-operator/drone, death, and spectator controls. Publish negative results and stop promoting a candidate if it cannot be falsified by a control. Do not conclude that all movement data is absent based on one byte signature.
+**A. Native decoder feasibility.** Audit frame boundaries and decompressed byte coverage independently of the original heuristic scan. Rank compact/quantized scalar candidates and entity-handle joins; compare the selected round against the other five. Use the [capture protocol](../CUSTOM_MATCH_CAPTURE.md) for stationary, walk–pause, floor transition, two moving operators, stationary-operator/drone, death, and spectator controls. Publish negative results and stop promoting a candidate if it cannot be falsified by a control. Do not conclude that all movement data is absent based on one byte signature.
 
 **B. Synchronization core.** Build a pure Python module mapping sources to elapsed round time from explicit anchors. Require strict anchor order, named independent segments, no extrapolation, and explicit unknown results for gaps/ambiguity. Return provenance and a stated anchor uncertainty; use conservative bounds or label them as estimates. Unit-test skipped clocks, prep/action/post-plant resets, inconsistent anchors, duplicate clock labels, large gaps, out-of-range requests and deterministic round trips. No server or UI modifications in this workstream.
 

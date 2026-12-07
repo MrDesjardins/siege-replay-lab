@@ -396,6 +396,8 @@ export function SeriesChart({
   unit,
   symmetric = false,
   signedAngle = false,
+  fixedRange,
+  historyOnly = false,
   band,
   markers = [],
   gaps = [],
@@ -410,6 +412,8 @@ export function SeriesChart({
   unit: string;
   symmetric?: boolean;
   signedAngle?: boolean;
+  fixedRange?: number;
+  historyOnly?: boolean;
   band?: number | null;
   markers?: { t: number; kind: string }[];
   gaps?: [number, number][];
@@ -419,35 +423,41 @@ export function SeriesChart({
   const W = 600;
   const H = 96;
   const m = { l: 40, r: 10, t: 8, b: 14 };
-  const vals = points.map((p) => p[1]).filter((v): v is number => v !== null);
-  let lo = vals.length ? Math.min(...vals) : 0;
-  let hi = vals.length ? Math.max(...vals) : 1;
-  if (symmetric) {
-    const a = Math.max(5, Math.min(180, Math.max(Math.abs(lo), Math.abs(hi)) * 1.1));
-    lo = -a;
-    hi = a;
-  } else {
-    lo = Math.min(0, lo);
-    hi = hi * 1.15 || 1;
-  }
-  const x = (t: number) => m.l + ((t - t0) / (t1 - t0 || 1)) * (W - m.l - m.r);
-  const y = (v: number) => m.t + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo || 1)) * (H - m.t - m.b);
-  let d = '';
-  let previous: number | null = null;
-  for (const [t, v] of points) {
-    if (v === null) {
-      previous = null;
-      continue;
+  const { lo, hi, x, y, d, ticks } = useMemo(() => {
+    const vals = fixedRange == null ? points.flatMap(([, v]) => v === null ? [] : [v]) : [];
+    let lo = vals.length ? Math.min(...vals) : 0;
+    let hi = vals.length ? Math.max(...vals) : 1;
+    if (fixedRange != null) {
+      lo = -fixedRange;
+      hi = fixedRange;
+    } else if (symmetric) {
+      hi = Math.max(5, Math.min(180, Math.max(Math.abs(lo), Math.abs(hi)) * 1.1));
+      lo = -hi;
+    } else {
+      lo = Math.min(0, lo);
+      hi = hi * 1.15 || 1;
     }
-    const continuous = previous !== null && (!signedAngle || Math.abs(previous - v) <= 180);
-    d += `${continuous ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
-    previous = v;
-  }
+    const x = (t: number) => m.l + ((t - t0) / (t1 - t0 || 1)) * (W - m.l - m.r);
+    const y = (v: number) => m.t + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo || 1)) * (H - m.t - m.b);
+    let d = '';
+    let ticks = '';
+    let previous: number | null = null;
+    for (const [t, v] of points) {
+      if (v === null) { previous = null; continue; }
+      const continuous = previous !== null && (!signedAngle || Math.abs(previous - v) <= 180);
+      const px = x(t), py = y(v);
+      d += `${continuous ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`;
+      if (historyOnly) ticks += `M${(px - 0.7).toFixed(1)},${py.toFixed(1)}h1.4`;
+      previous = v;
+    }
+    return { lo, hi, x, y, d, ticks };
+  }, [points, t0, t1, symmetric, signedAngle, fixedRange, historyOnly]);
   const current = useMemo(() => {
+    if (historyOnly) return null;
     let best: SeriesPoint | null = null;
     for (const p of points) if (p[0] <= time + 1e-3) best = p;
     return best;
-  }, [points, time]);
+  }, [historyOnly, points, time]);
   const seek = (event: PointerEvent<SVGSVGElement>) => {
     if (!onSeek) return;
     const box = event.currentTarget.getBoundingClientRect();
@@ -458,7 +468,7 @@ export function SeriesChart({
     <figure className="aim-series">
       <figcaption>
         <span>{title}</span>
-        <strong className="aim-series__now">{current && current[1] !== null ? format(current[1]) : '—'}</strong>
+        {!historyOnly && <strong className="aim-series__now">{current && current[1] !== null ? format(current[1]) : '—'}</strong>}
       </figcaption>
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -483,7 +493,8 @@ export function SeriesChart({
           <line key={`${mk.kind}${mk.t}`} x1={x(mk.t)} x2={x(mk.t)} y1={m.t} y2={H - m.b} className={`aim-series__marker aim-series__marker--${mk.kind}`} />
         ))}
         <path d={d} className="aim-series__line" vectorEffect="non-scaling-stroke" />
-        <line x1={x(time)} x2={x(time)} y1={0} y2={H} className="aim-series__playhead" vectorEffect="non-scaling-stroke" />
+        {historyOnly && <path d={ticks} className="aim-series__line" vectorEffect="non-scaling-stroke" />}
+        {time >= t0 && time <= t1 && <line x1={x(time)} x2={x(time)} y1={0} y2={H} className="aim-series__playhead" vectorEffect="non-scaling-stroke" />}
       </svg>
     </figure>
   );

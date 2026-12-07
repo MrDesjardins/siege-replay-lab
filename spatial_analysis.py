@@ -5,7 +5,7 @@ It never reads a replay, a live game process, the network, or the UI.  Its job
 is to turn explicit, timestamped samples into inspectable observations about a
 bounded encounter window.
 
-Rules encoded here (see ``NEXT.md`` workstream C):
+Rules encoded here (see ``docs/archive/NEXT.md`` workstream C):
 
 * Every distance requires a declared metric calibration.  Screen-space,
   pixel, normalised, or otherwise unsupported coordinate systems are rejected.

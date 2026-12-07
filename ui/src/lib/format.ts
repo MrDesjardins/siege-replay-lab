@@ -103,10 +103,7 @@ export function eventHeadline(event: DecodeEvent): string {
 
   if (label === 'elimination') return `${actor} eliminated ${target}`;
   if (label === 'death') return `${event.target || event.actor || 'A player'} died`;
-  if (label.includes('plant')) return `${actor} planted the defuser`;
-  if (label.includes('defuse') || label.includes('disable')) {
-    return `${actor} disabled the defuser`;
-  }
+  if (/^Defuser(?:Plant|Disable)/i.test(event.kind ?? '')) return kindLabel(event.kind);
   if (event.actor && event.target) return `${label}: ${actor} → ${target}`;
   if (event.actor) return `${label}: ${actor}`;
   return kindLabel(event.kind);

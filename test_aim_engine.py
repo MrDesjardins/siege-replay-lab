@@ -380,6 +380,44 @@ class BuilderTests(unittest.TestCase):
         self.assertTrue(blob["series"]["yawError"])
         self.assertTrue(any(ev["type"] == "kill" for ev in blob["events"]))
 
+    def test_thinned_bystander_keeps_the_native_death_tick_and_position_provenance(self):
+        rnd = duel_round()
+        rnd["tracks"]["D"] = [
+            [9.001, 1, 2, 3, 5, "body", True],
+            [9.1, 1.5, 2, 3, 6, "view", False],
+            [9.301, 3, 2, 3, None, None, True],
+            [9.373, 3.215, 2, 3.42, None, None, True],
+            [9.403, 3.337, 2, 3.5, 8, "view", False],
+            [9.5, 4, 2, 3.6, 9, "body", True],
+        ]
+        rnd["events"].append(kill(9.43, "E", "D"))
+        engs, _ = ae.build_round_engagements(rnd, {}, contacts_for=[])
+        samples = next(e["samples"] for e in engs if (e["player"], e["enemy"]) == ("A", "B"))
+        bystander = next(a for a in samples["actors"] if a["name"] == "D")
+        self.assertEqual(bystander["role"], "opponent")
+        self.assertEqual(bystander["deathT"], 9.373)
+        self.assertEqual([row[0] for row in bystander["track"]], [9.001, 9.201, 9.373])
+        self.assertEqual([row[6] for row in bystander["track"]], [True, False, True])
+        self.assertEqual(bystander["track"][-1], [9.373, 3.215, 2, 3.42, None, None, True])
+        self.assertEqual(next(e for e in samples["events"] if e["victim"] == "D")["t"], 9.373)
+
+    def test_thinned_track_cannot_fabricate_a_death_endpoint_across_a_gap(self):
+        raw = [[9.001, 1, 2, 3, 5, "body", True], [9.55, 2, 2, 3, 6, "view", False],
+               [10.9, 3, 2, 3, 7, "body", True]]
+        for cutoff in (9.55, 10.2):  # explicitly resampled tick, then a tick with no row at all
+            with self.subTest(cutoff=cutoff):
+                rows = ae.Track(raw, cutoff).thinned(9, 11)
+                self.assertEqual([row[0] for row in rows if row[1] is not None], [9.001])
+
+    def test_full_track_keeps_source_xyz_flags_and_marks_legacy_rows_unknown(self):
+        raw = [[9.001, 1, 2, 3, 5, "body", True, None], [9.1, 2, 2, 3, 6, "view", False, 4],
+               [9.201, 3, 2, 3, 7]]
+        tr = ae.Track(raw)
+        self.assertEqual(tr.window(9, 9.3), [[9.001, 1, 2, 3, 5, None, True],
+                                             [9.1, 2, 2, 3, 6, 4, False],
+                                             [9.201, 3, 2, 3, 7, None, None]])
+        self.assertEqual(tr.yaw_sources(9, 9.3), ["body", "view", None])
+
     def test_player_filter_and_contacts_for(self):
         only_a, _ = ae.build_round_engagements(self.rnd, {}, player="A")
         self.assertTrue(only_a)
@@ -728,6 +766,7 @@ class ViewTests(unittest.TestCase):
         self.assertIn("not enough evidence", duel["reason"])
         self.assertEqual(duel["trend"][0]["n"], 2)
         self.assertEqual(o["bias"]["horizontal"]["verdict"], "insufficient")
+        self.assertEqual(o["bias"]["vertical"]["n"], 0)
         self.assertEqual([b["key"] for b in o["breakdowns"]],
                          ["distance_band", "elevation_rel", "motion", "role", "map", "side", "enemy_op"])
         self.assertEqual(o["focus"], [])
@@ -739,6 +778,26 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(o["kpis"][0]["reasons"]["value"], o["kpis"][0]["reason"])
         self.assertEqual(o["recent"][0]["map"], "bank")
         self.assertEqual({t["tier"] for t in o["locked"]}, {"C", "D", "E"})
+
+    def test_vertical_bias_requires_paired_aim_at_a_detected_contact(self):
+        def row(i, **metrics):
+            return {"player": "A", "enemy": "B", "round_no": 1, "t_start": i,
+                    "confidence": "kill_anchored", "outcome": "won",
+                    "metrics": {"event_class": "duel", "player_killed": True,
+                                "contact_source": "detected", "horizontal_error_deg": 1, "paired_contact_gap_checked": True,
+                                "plot_vertical_error_head": 0.8, **metrics}}
+
+        self.store.import_match({"match_id": "m1", "map": "bank"}, [{"round_no": 1, "validated": True}],
+                                [row(i) for i in range(ae.BIAS_MIN_N)] + [
+                                    row(30, plot_vertical_error_head=0),
+                                    row(31, contact_source="fallback", plot_vertical_error_head=-5),
+                                    row(32, horizontal_error_deg=90, plot_vertical_error_head=-5),
+                                    row(33, plot_vertical_error_head=None, vertical_error_head=-5),
+                                    row(34, paired_contact_gap_checked=False, plot_vertical_error_head=-5),
+                                ], [{"round_no": 1, "player": "A"}])
+        v = ae.overview(self.store, "A")["bias"]["vertical"]
+        self.assertEqual((v["verdict"], v["median"], v["n"]), ("high", 0.8, ae.BIAS_MIN_N + 1))
+        self.assertEqual(v["eligible"], ae.BIAS_MIN_N + 3)
 
     def test_overview_does_not_mix_legacy_planar_distance_into_distance_groups(self):
         def make(i, lost):
@@ -871,6 +930,8 @@ class ReviewRound2Tests(unittest.TestCase):
             self.assertEqual(len(a_kill), 1)
             self.assertEqual(a_kill[0]["metrics"]["event_class"], "duel")
             self.assertTrue(a_kill[0]["metrics"]["player_killed"])
+            self.assertEqual([(ev["type"], ev["killer"]) for ev in a_kill[0]["samples"]["events"] if ev["victim"] == "B"],
+                             [("kill", "A")])
             summary = ae.match_detail(store, "m1", "A")["summary"]
             self.assertEqual((summary["kills"], summary["rawKills"], summary["rawDeaths"]), (1, 1, 1))
             self.assertEqual(ae.match_detail(store, "m1", "B")["summary"]["rawDeaths"], 1)
@@ -879,14 +940,31 @@ class ReviewRound2Tests(unittest.TestCase):
 
     def test_untimed_named_kill_takes_timing_from_a_standalone_death(self):
         rnd = duel_round()
-        rnd["events"] = [dict(kill(None, "A", "B"), feedIndex=0),
+        rnd["tracks"]["B"] = [row for row in rnd["tracks"]["B"] if row[0] < 10]
+        rnd["events"] = [dict(kill(None, "A", "B", headshot=True), feedIndex=0, timestampSource="unknown"),
                          {"type": "death", "victim": "B", "t": 10.0, "feedIndex": 1,
-                          "timestampSource": "feed_clock"}]
+                           "timestampSource": "feed_clock"}]
         engs, report = ae.build_round_engagements(rnd, {}, contacts_for=[])
         self.assertEqual([(k["killer"], k["victim"]) for k in report["kills"]], [("A", "B")])
         won = next(e for e in engs if e["player"] == "A" and e["enemy"] == "B")
         self.assertEqual(won["metrics"]["timestamp_source"], "feed_clock")
         self.assertEqual(won["metrics"]["event_class"], "duel")
+        lost = next(e for e in engs if e["player"] == "B" and e["enemy"] == "A")
+        for perspective in (won, lost):
+            blob = perspective["samples"]
+            self.assertLess(blob["window"]["killT"], 10.0)
+            self.assertEqual(blob["events"], [{"type": "kill", "killer": "A", "victim": "B", "headshot": True,
+                                               "t": blob["window"]["killT"], "packetT": 10.0, "packetBracketed": None,
+                                               "timestampSource": "feed_clock", "anchorMethod": "victim_last_sample"}])
+
+    def test_feed_anchor_without_a_recent_pose_keeps_actual_packet_provenance(self):
+        rnd = duel_round()
+        rnd["tracks"]["B"] = []
+        rnd["events"] = [dict(kill(10, "A", "B"), timestampSource="packet", packetBracketed=True)]
+        engs, _ = ae.build_round_engagements(rnd, {}, contacts_for=[])
+        event, = engs[0]["samples"]["events"]
+        self.assertEqual((event["t"], event["packetT"], event["anchorMethod"]), (10, 10, "kill_packet"))
+        self.assertEqual((event["timestampSource"], event["packetBracketed"]), ("packet", True))
 
     # -- finding 3: no extrapolation before the first observed target sample --
 

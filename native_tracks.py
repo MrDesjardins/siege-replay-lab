@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/8"
+EXTRACTOR = "native_tracks/10"
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -54,11 +54,12 @@ DEFUSE_SECONDS = 45
 MAX_GAP_SECONDS = 1.5
 MAX_AIM_POSITION_GAP_SECONDS = _extract.MAX_AIM_POSITION_GAP_SECONDS
 NativeDependencyError = _extract.NativeDependencyError
+UnsupportedRoundClock = _extract.UnsupportedRoundClock
 _CACHE_WRITES = threading.Lock()
 CELL_SIZE = 2.0
 DEFAULT_CACHE_DIR = _HERE / "out" / "native"
 
-# Thresholds used by NATIVE_FORMAT_SPEC.md section 6.
+# Thresholds used by docs/research/NATIVE_FORMAT_SPEC.md section 6.
 HEADING_MIN_PCT = 0.80
 DISTANCE_MAX_M = 45.0
 DEATH_MAX_S = 2.0
@@ -602,7 +603,7 @@ def build_payload(
         },
         "provenance": {
             "source": "native replay (.rec), r6-dissect header/event join",
-            "format": "dissect snapshot stream (see research/NATIVE_FORMAT_SPEC.md)",
+            "format": "dissect snapshot stream (see docs/research/NATIVE_FORMAT_SPEC.md)",
             "extractor": EXTRACTOR,
             "files": [item["name"] for item in fingerprints],
             "fileHashes": {item["name"]: item["sha256"] for item in fingerprints},

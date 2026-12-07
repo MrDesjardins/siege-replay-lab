@@ -1,17 +1,19 @@
 import type { ReactNode } from 'react';
 import type { MatchSummary } from '../types';
 import { FileIcon, LogoMark } from './Icons';
+import { LIVE_HREF } from '../live/poller';
 
-export type AppMode = 'Review' | 'Aim';
+const WORKSPACES = { Decode: 'Decode Maps', Review: 'Match Review', Aim: 'Aim', Live: 'Live Review' } as const;
+export type AppMode = keyof typeof WORKSPACES;
 
 export interface AppHeaderProps {
   selectedMatch: MatchSummary | null;
   mode?: AppMode;
-  onModeChange?: (mode: AppMode) => void;
+  aimHref: string;
   children?: ReactNode;
 }
 
-export function AppHeader({ selectedMatch, mode = 'Review', onModeChange, children }: AppHeaderProps) {
+export function AppHeader({ selectedMatch, mode = 'Review', aimHref, children }: AppHeaderProps) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -24,24 +26,21 @@ export function AppHeader({ selectedMatch, mode = 'Review', onModeChange, childr
         </div>
       </div>
 
-      {onModeChange ? (
-        <nav className="mode-switch" aria-label="Workspace">
-          {(['Review', 'Aim'] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
-              aria-current={mode === item ? 'page' : undefined}
-              onClick={() => onModeChange(item)}
-            >
-              {item === 'Review' ? 'Match review' : 'Aim'}
-            </button>
-          ))}
-        </nav>
-      ) : null}
+      <nav className="mode-switch" aria-label="Workspace">
+        {(['Decode', 'Review', 'Aim', 'Live'] as const).map((item) => (
+          <a
+            key={item}
+            href={item === 'Decode' ? '#decode' : item === 'Review' ? '#review' : item === 'Aim' ? aimHref : LIVE_HREF}
+            className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
+            aria-current={mode === item ? 'page' : undefined}
+          >
+            {WORKSPACES[item]}
+          </a>
+        ))}
+      </nav>
 
       <div className="topbar__right">
-        {mode === 'Aim' ? null : selectedMatch ? (
+        {mode !== 'Review' ? null : selectedMatch ? (
           <span
             className="topbar__match"
             title={`${selectedMatch.name} · ${selectedMatch.files.length} replay file${
@@ -54,7 +53,7 @@ export function AppHeader({ selectedMatch, mode = 'Review', onModeChange, childr
         ) : (
           <span className="topbar__match topbar__match--empty">No match selected</span>
         )}
-        {mode === 'Aim' ? null : <span className="topbar__divider" aria-hidden="true" />}
+        {mode === 'Review' && <span className="topbar__divider" aria-hidden="true" />}
         {children ?? <span className="topbar__status">Local service · 127.0.0.1:8765</span>}
       </div>
     </header>

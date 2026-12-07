@@ -69,6 +69,14 @@
   min-width: 0;
 }
 
+.native-map--review .native-floor-bar {
+  margin: 6px 0 0;
+}
+
+.native-map-source {
+  margin: 8px 0 0;
+}
+
 #replay-native-map {
   scroll-margin-top: 85px;
 }

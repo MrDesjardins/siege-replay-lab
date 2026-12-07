@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useMapNavigation } from '../lib/useMapNavigation';
 import type { SpatialRoundData } from '../types';
 import { buildFloorRuns } from '../lib/spatial';
 import { sampleTrack } from '../lib/trackPlayback';
@@ -52,13 +53,14 @@ function BlueprintSheets({ slug, build, spatial, time, player, eligible }: {
   player?: string | null; eligible: boolean;
 }) {
   const [sheet, setSheet] = useState(1);
-  const [zoom, setZoom] = useState(100);
+  const canvas = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [registrations, setRegistrations] = useState<Record<number, Registration>>({});
   const [error, setError] = useState<string | null>(null);
   const [activeLegend, setActiveLegend] = useState<string | null>(null);
   const [title, count] = maps[slug];
   const asset = `/blueprints/${slug}-${sheet}.jpg`;
+  const nav = useMapNavigation(canvas, failed !== asset, asset);
   const source = `https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/maps/${slug}`;
   const registration = eligible && spatial?.map?.toLowerCase() === title.toLowerCase() ? registrations[sheet] : undefined;
   const markers = registration && spatial ? spatial.actors.flatMap((actor, index) => {
@@ -72,20 +74,20 @@ function BlueprintSheets({ slug, build, spatial, time, player, eligible }: {
       <div role="group" aria-label="Blueprint sheets" className="floor-tabs">
         {Array.from({ length: count }, (_, i) => i + 1).map(number => <button type="button" key={number}
           className={`floor-tab${sheet === number ? ' is-active' : ''}`} aria-pressed={sheet === number}
-          onClick={() => { setSheet(number); setZoom(100); setFailed(null); }}>Sheet {number}</button>)}
+          onClick={() => { setSheet(number); setFailed(null); }}>Sheet {number}</button>)}
       </div>
       {failed !== asset && <div role="group" aria-label="Blueprint zoom" className="floor-tabs">
-        <button type="button" className="floor-tab" disabled={zoom <= 100} onClick={() => setZoom(value => value - 50)} aria-label="Zoom out">−</button>
-        <button type="button" className="floor-tab" onClick={() => setZoom(100)}>Fit</button>
-        <button type="button" className="floor-tab" disabled={zoom >= 250} onClick={() => setZoom(value => value + 50)} aria-label="Zoom in">+</button>
+        <button type="button" className="floor-tab" onClick={() => nav.zoom(0.8)} aria-label="Zoom out">−</button>
+        <button type="button" className="floor-tab" onClick={nav.reset}>Fit</button>
+        <button type="button" className="floor-tab" onClick={() => nav.zoom(1.25)} aria-label="Zoom in">+</button>
         <a href={asset} target="_blank" rel="noreferrer">Full size</a>
       </div>}
     </div>
     {failed === asset ? <p className="blueprint__empty">Blueprint assets are not installed. Run <code>python research/fetch_blueprints.py {slug}</code> and rebuild the UI, or <a href={source}>open Ubisoft’s map page</a>.</p> :
-      <div className="blueprint__canvas" tabIndex={0} aria-label={`${title} blueprint viewer`}>
-        <div className="blueprint__image" style={{ width: `${zoom}%` }}>
-          <img key={asset} src={asset} alt={`${title} official blueprint, sheet ${sheet} of ${count}`}
-            style={{ width: '100%' }} onError={() => setFailed(asset)} />
+      <div ref={canvas} className="blueprint__canvas map-pan-surface" tabIndex={0} aria-label={`${title} blueprint viewer. Drag to pan, wheel to zoom.`} {...nav.handlers}>
+        <div className="blueprint__image" style={{ transform: `translate(${nav.view.x}px, ${nav.view.y}px) scale(${nav.view.zoom})` }}>
+          <img key={asset} src={asset} loading="lazy" alt={`${title} official blueprint, sheet ${sheet} of ${count}`}
+             draggable={false} style={{ width: '100%' }} onError={() => setFailed(asset)} />
           {markers.map(({ actor, u, v, index, interpolated }) => <span key={actor.actor}
             className={`blueprint__marker${interpolated ? ' is-interpolated' : ''}${player === actor.actor ? ' is-subject' : ''}${activeLegend === actor.actor ? ' is-highlighted' : ''}`}
             title={`${actor.actor} · ${actor.operator ?? 'Unknown operator'}${interpolated ? ' · interpolated' : ''}`}
@@ -122,7 +124,7 @@ function BlueprintSheets({ slug, build, spatial, time, player, eligible }: {
         } catch (e) { setError(e instanceof Error ? e.message : 'Registration failed.'); }
       }} /></label>
       {error && <p role="alert">{error}</p>}
-      <p>Use three measured landmarks and a fourth independent check. Registration is local to this view.</p>
+      <p>Use three measured landmarks and a fourth independent check. This registration applies only to annotated tracks in this reference viewer.</p>
     </details>}
     <p className="blueprint__credit"><a href={source} target="_blank" rel="noreferrer">Official Ubisoft blueprint ↗</a>
       {registration ? ` · User-registered floor ${registration.floor} · landmark error ${(registration.residual * 100).toFixed(2)}% · ${markers.length} players at this time. Dashed = interpolated.` :

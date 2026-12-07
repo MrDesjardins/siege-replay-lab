@@ -1,0 +1,261 @@
+import { DEFUSE_SECONDS, PREP_SECONDS, ROUND_SECONDS, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
+import type { DecodeEvent, DecodeRound, NativeEvent, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
+
+export type Position = [number, number, number];
+export type Team = 0 | 1 | null;
+type Result = 'kill' | 'death';
+
+export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[] }
+export interface RecapEvent {
+  id: string;
+  kind: string;
+  result: Result | null;
+  actor: string | null;
+  target: string | null;
+  actorTeam: Team;
+  targetTeam: Team;
+  time: number | null;
+  clock: string | null;
+  actorPosition: Position | null;
+  targetPosition: Position | null;
+  order: number;
+}
+
+export interface RecapRound {
+  duration: number;
+  plantTime: number | null;
+  players: RecapPlayer[];
+  events: RecapEvent[];
+  eliminations: RecapEvent[];
+  deaths: Map<string, number>;
+}
+
+interface Entry {
+  kind: string;
+  result: Result | null;
+  actor: string | null;
+  target: string | null;
+  time: number | null;
+  clock: string | null;
+  index: number | null;
+  actorPosition: Position | null;
+  targetPosition: Position | null;
+  order: number;
+}
+
+const clean = (value: string | null | undefined) => typeof value === 'string' ? value.trim() || null : null;
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const team = (value: unknown): Team => value === 0 || value === 1 ? value : null;
+const resultOf = (kind: string): Result | null => kind.toLowerCase() === 'kill' ? 'kill' : kind.toLowerCase() === 'death' ? 'death' : null;
+const isPlant = (kind: string) => /^(?:defuserplantcomplete|plant)$/i.test(kind);
+const timeIn = (value: unknown, end: number): number | null => finite(value) && value >= 0 && value <= end ? value : null;
+const indexOf = (value: unknown): number | null => finite(value) && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const validPosition = (value: unknown): Position | null => Array.isArray(value) && value.length === 3 && value.every(finite) ? value as Position : null;
+const byOrder = (a: Entry, b: Entry) => a.order - b.order;
+
+export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null): RecapRound {
+  const players = new Map<string, RecapPlayer>();
+  const addPlayer = (name: string | null, data?: { team: Team; side: string | null }) => {
+    if (!name) return;
+    const previous = players.get(name);
+    players.set(name, { name, team: data?.team ?? previous?.team ?? null,
+      side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]) });
+  };
+  for (const player of decoded.players ?? []) {
+    if (typeof player === 'string') addPlayer(clean(player));
+    else if (player) addPlayer(clean(player.name), { team: team(player.teamIndex), side: clean(player.side) });
+  }
+  for (const player of native?.players ?? []) {
+    const name = clean(player.name);
+    addPlayer(name, { team: team(player.team), side: clean(player.side) });
+  }
+  for (const name of Object.keys(native?.tracks ?? {})) if (!players.has(name)) addPlayer(name);
+  const duration = native ? roundDuration(native) : ROUND_SECONDS + DEFUSE_SECONDS;
+  const nativeEvents = native?.events ?? [];
+  const decodedEvents = decoded.events ?? [];
+  const plant = nativeEvents.find(e => e.type === 'plant' && e.timestampSource !== 'unknown' && timeIn(e.t, duration) !== null);
+  const decodedPlant = decodedEvents.find(e => isPlant(e.kind ?? ''));
+  const plantTime = plant ? plant.t : finite(decodedPlant?.seconds) && decodedPlant.seconds > DEFUSE_SECONDS && decodedPlant.seconds <= ROUND_SECONDS - PREP_SECONDS
+    ? timeIn(ROUND_SECONDS - decodedPlant.seconds, duration) : null;
+
+  const decodedEntries: Entry[] = [];
+  let postPlant = false;
+  let action = false;
+  for (const event of decodedEvents) {
+    const kind = clean(event.kind) ?? 'Unknown event';
+    const result = resultOf(kind);
+    const isPlantEvent = isPlant(kind);
+    const time: number | null = isPlantEvent ? plantTime : decodedTime(event, kind, postPlant, action, plantTime, duration);
+    postPlant ||= isPlantEvent;
+    action ||= Boolean(result || isPlantEvent || (time !== null && time >= PREP_SECONDS));
+    const index = indexOf(event.event_index);
+    decodedEntries.push({ kind, result, ...participants(result, event.actor, event.target), time, clock: clean(event.clock),
+      index, order: index ?? decodedEntries.length, actorPosition: null, targetPosition: null });
+  }
+  const nativeEntries: Entry[] = nativeEvents.map((event, offset) => {
+    const kind = clean(event.label) ?? clean(event.type) ?? 'Unknown event';
+    const result = resultOf(event.type);
+    const index = indexOf(event.feedIndex);
+    const ids = participants(result, event.killer, event.victim, true);
+    const raw = event as NativeEvent & { packetBracketed?: boolean | null };
+    const afterUnresolvedPlant = plantTime === null && (event.phase === 'postplant' ||
+      (index !== null && (decodedPlant?.event_index ?? Infinity) < index));
+    const time = event.timestampSource === 'unknown' || raw.packetBracketed === false ||
+      (afterUnresolvedPlant && event.timestampSource !== 'packet') ? null : timeIn(event.t, duration);
+    const spatial = result && time !== null;
+    const position = (name: string | null, tuple: unknown): Position | null => {
+      if (!spatial || !name) return null;
+      // An explicit null is the extractor withholding event-level evidence;
+      // do not replace it with a looser estimate from the 5 Hz round track.
+      if (tuple !== undefined) return validPosition(tuple);
+      const p = sampleAt(players.get(name)?.track, time, []);
+      return p ? [p.x, p.y, p.z] : null;
+    };
+    return { kind, result, ...ids, index, time, clock: clean(event.clock), order: index ?? decodedEntries.length + offset,
+      actorPosition: position(ids.actor, event.killerPos), targetPosition: position(ids.target, event.victimPos) };
+  });
+
+  const joined = [...decodedEntries];
+  const used = new Set<number>();
+  for (const source of nativeEntries) {
+    const match = decodedEntries.flatMap((candidate, i) => {
+      if (used.has(i) || !compatible(source, candidate)) return [];
+      if (source.index !== null && candidate.index !== null) return source.index === candidate.index ? [i] : [];
+      if (source.time !== null && candidate.time !== null) return Math.abs(source.time - candidate.time) <= 1 ? [i] : [];
+      return source.clock && candidate.clock && clockKey(source.clock) === clockKey(candidate.clock) ? [i] : [];
+    });
+    if (match.length === 1) {
+      const i = match[0];
+      used.add(i);
+      const feed = joined[i];
+      joined[i] = { ...source, kind: feed.kind, actor: source.actor ?? feed.actor, target: source.target ?? feed.target,
+        index: source.index ?? feed.index, order: feed.order, clock: source.clock ?? feed.clock, time: source.time ?? feed.time };
+    } else joined.push(source);
+  }
+
+  // Siege rounds have one elimination per named victim. A credited kill is
+  // preferred over its standalone death; unknown victims need a shared index
+  // before we can tell whether two unidentified records are the same event.
+  const groups = new Map<string, Entry[]>();
+  joined.sort(byOrder).forEach((entry, i) => {
+    const key = entry.result && entry.target ? `victim:${entry.target}` : entry.index !== null
+      ? `index:${entry.index}:${entry.result ? 'result' : canonicalKind(entry.kind)}:${entry.actor ?? ''}:${entry.target ?? ''}` : `record:${i}`;
+    const list = groups.get(key) ?? [];
+    list.push(entry);
+    groups.set(key, list);
+  });
+  const events: RecapEvent[] = [];
+  const deaths = new Map<string, number>();
+  for (const [id, list] of groups) {
+    const event = list.find(e => e.result === 'kill' && e.actor) ?? list.find(e => e.result === 'kill') ?? list[0];
+    const timed = event.time !== null ? event : list.find(e => e.time !== null && (!event.actor || !e.actor || event.actor === e.actor));
+    const time = timed?.time ?? null;
+    const sameMoment = (e: Entry) => time !== null && e.time !== null && Math.abs(e.time - time) < 0.001;
+    const actualTarget = list.find(e => e === event && e.targetPosition) ?? list.find(e => e.targetPosition && sameMoment(e) && (!event.actor || !e.actor || e.actor === event.actor));
+    const actorPosition = event.actorPosition ?? list.find(e => e.actor === event.actor && sameMoment(e) && e.actorPosition)?.actorPosition ?? null;
+    if (event.result) {
+      if (event.actor && !players.has(event.actor)) addPlayer(event.actor);
+      if (event.target && !players.has(event.target)) addPlayer(event.target);
+    }
+    if (event.result && event.target && time !== null) deaths.set(event.target, time);
+    events.push({ id, kind: event.kind, result: event.result, actor: event.actor, target: event.target,
+      actorTeam: players.get(event.actor ?? '')?.team ?? null, targetTeam: players.get(event.target ?? '')?.team ?? null,
+      time, clock: timed?.clock ?? event.clock, actorPosition, targetPosition: actualTarget?.targetPosition ?? null,
+      order: Math.min(...list.map(e => e.order)) });
+  }
+  events.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.order - b.order);
+  return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths };
+}
+
+function participants(result: Result | null, a?: string | null, b?: string | null, native = false) {
+  const actor = clean(a);
+  const target = clean(b);
+  if (result !== 'death') return { actor, target };
+  return { actor: null, target: native ? target ?? actor : actor ?? target };
+}
+
+function canonicalKind(kind: string): string {
+  const key = kind.toLowerCase();
+  if (isPlant(kind)) return 'plant';
+  return key.includes('locate') ? 'locate' : key;
+}
+
+function compatible(a: Entry, b: Entry) {
+  return canonicalKind(a.kind) === canonicalKind(b.kind) && a.result === b.result
+    && (!a.actor || !b.actor || a.actor === b.actor) && (!a.target || !b.target || a.target === b.target);
+}
+
+function clockKey(clock: string) {
+  const match = /^(\d+):(\d\d)$/.exec(clock);
+  return match ? `${Number(match[1])}:${match[2]}` : clock;
+}
+
+function decodedTime(event: DecodeEvent, kind: string, postPlant: boolean, action: boolean, plantTime: number | null, duration: number): number | null {
+  const seconds = event.seconds;
+  if (!finite(seconds) || seconds < 0) return null;
+  if (postPlant) return plantTime !== null && seconds <= DEFUSE_SECONDS ? timeIn(plantTime + DEFUSE_SECONDS - seconds, duration) : null;
+  if (/locate/i.test(kind) && !action && seconds <= PREP_SECONDS) return timeIn(PREP_SECONDS - seconds, duration);
+  // Short countdowns in pre-action feedback can belong to either prep or action.
+  if (!resultOf(kind) && !action && seconds <= PREP_SECONDS) return null;
+  return seconds <= ROUND_SECONDS - PREP_SECONDS ? timeIn(ROUND_SECONDS - seconds, duration) : null;
+}
+
+export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim'; heading: number | null }
+
+export function recapPoses(round: RecapRound, time: number | null, event: RecapEvent | null): RecapPose[] {
+  if (time === null) return [];
+  const atEvent = event?.time != null && Math.abs(event.time - time) < 0.001 && event.result;
+  return round.players.flatMap((player): RecapPose[] => {
+    const actor = event?.result && player.name === event.actor;
+    const victim = event?.result && player.name === event.target;
+    const death = round.deaths.get(player.name);
+    const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
+    if (marker) return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: null }];
+    if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
+    if (death !== undefined && time >= death) return [];
+    const pose = sampleAt(player.track, time, []);
+    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: pose.headingSource === 'observed' ? pose.heading : null }] : [];
+  });
+}
+
+export function recapTeamScore(score: DecodeRound['score'], recorder: string | null, players: Pick<NativePlayer, 'name' | 'team'>[]) {
+  const own = Array.isArray(score) ? score[0] : score?.own;
+  const opponent = Array.isArray(score) ? score[1] : score?.enemy;
+  const value = (n: unknown) => finite(n) && n >= 0 ? n : null;
+  const recorderTeam = team(players.find(p => p.name === recorder)?.team);
+  const pair = [value(own), value(opponent)] as const;
+  return { teams: recorderTeam === 0 ? pair : recorderTeam === 1 ? [pair[1], pair[0]] as const : [null, null] as const,
+    recorderRelative: recorderTeam === null && pair.some(n => n !== null) ? pair : null };
+}
+
+export function recapFloor(point: Position, floors: NativeFloor[]) {
+  return floors.find(floor => point[2] >= floor.zMin && point[2] <= floor.zMax)?.name ?? null;
+}
+
+export interface Chapter { event: RecapEvent; offset: number; duration: number; lead: number; start: number | null }
+
+export function recapChapters(events: RecapEvent[]): Chapter[] {
+  const timed = events.filter(e => e.time !== null).sort((a, b) => a.time! - b.time! || a.order - b.order);
+  const untimed = events.filter(e => e.time === null).sort((a, b) => a.order - b.order);
+  let offset = 0;
+  return [...timed, ...untimed].map((event, i) => {
+    const time = event.time;
+    // No replay time overlaps between chapters, even for very close kills.
+    const previous = timed[i - 1]?.time ?? 0;
+    const start = time === null ? null : Math.max(previous, time - 1.65);
+    const lead = start === null ? 0 : time! - start;
+    const duration = lead + (time === null ? 2.15 : 1.7);
+    const chapter = { event, offset, duration, lead, start };
+    offset += duration;
+    return chapter;
+  });
+}
+
+export function recapFrame(chapters: Chapter[], seconds: number) {
+  const index = chapters.findIndex(c => seconds < c.offset + c.duration);
+  const chapter = chapters[index < 0 ? chapters.length - 1 : index];
+  if (!chapter) return null;
+  const lead = chapter.start === null ? 0 : Math.min(chapter.lead, Math.max(0, seconds - chapter.offset));
+  return { index: index < 0 ? chapters.length - 1 : index, event: chapter.event,
+    time: chapter.start === null ? null : lead === chapter.lead ? chapter.event.time : chapter.start + lead };
+}

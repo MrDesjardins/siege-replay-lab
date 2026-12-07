@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import {
   MAX_GAP_SECONDS,
   clockLabel,
+  deathTimes,
+  isAlive,
   headingVector,
   nativeEventForFeed,
   nativeEventLocation,
@@ -24,10 +26,31 @@ import { aimHref, parseAimHash } from '../src/aim/route.ts';
 import { fightRange, verticalDeg } from '../src/aim/format.ts';
 import { samplePose } from '../src/aim/theater/sample.ts';
 
+test('native replay and spacing stop a player at the first timed death report', () => {
+  const events = [{ type: 'death', victim: 'A', t: 65 }, { type: 'kill', victim: 'A', t: 65.3 },
+    { type: 'death', victim: 'B', t: null }, { type: 'death', victim: 'C', t: 71 }];
+  for (const ordered of [events, [...events].reverse()]) {
+    const times = deathTimes({ events: ordered });
+    assert.equal(isAlive('A', 64.99, times), true);
+    assert.equal(isAlive('A', 65, times), false);
+    assert.equal(isAlive('B', 72, times), true);
+    assert.equal(isAlive('C', 71, times), false);
+  }
+});
+
 test('theater links round-trip round scope and the selected player identity', () => {
   const route = { view: 'engagement', id: 35, browse: 'all', player: 'P / ü', matchId: 'match:xyz', round: 6 };
   assert.deepEqual(parseAimHash(aimHref(route)), route);
   assert.equal(parseAimHash('#aim/engagement/35?round=-1').round, undefined);
+});
+
+test('teammate links preserve the nested source route and reject an outside return link', () => {
+  const original = aimHref({ view: 'engagement', id: 35, browse: 'all', player: 'P', matchId: 'M', round: 2 });
+  const first = aimHref({ view: 'engagement', id: 36, from: 35, returnTo: original });
+  const second = aimHref({ view: 'engagement', id: 37, from: 36, returnTo: first });
+  assert.equal(parseAimHash(second).returnTo, first);
+  assert.equal(parseAimHash(parseAimHash(second).returnTo).returnTo, original);
+  assert.equal(parseAimHash('#aim/engagement/36?from=35&return=https%3A%2F%2Fexample.com').returnTo, undefined);
 });
 
 test('theater pitch uses close bracketed samples and never projects through a pitch gap', () => {

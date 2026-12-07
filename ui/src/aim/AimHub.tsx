@@ -63,7 +63,9 @@ export default function AimHub() {
     setImportError(null);
     try {
       const failures = status?.lastErrors?.map((e) => e.matchId);
-      const next = await importMatches(retry && failures?.length ? { matches: failures, force: true } : { all: true });
+      const request: Parameters<typeof importMatches>[0] = route.view === 'match' ? { matches: [route.matchId], force: retry }
+        : retry && failures?.length ? { matches: failures, force: true } : { all: true };
+      const next = await importMatches(request);
       setStatus(next);
       if (!next.importing) setRefreshKey((k) => k + 1);
     } catch (error) {
@@ -102,12 +104,22 @@ export default function AimHub() {
     );
   } else if (!status) {
     body = <AimSkeleton />;
+  } else if (route.view === 'match' && (status.importing || !status.matchesStored || status.pending?.some((entry) => entry.matchId === route.matchId))) {
+    body = status.importing ? <ImportGate status={status} error={importError} onImport={() => void startImport()} onRetry={() => void startImport(true)} /> : (
+      <section className="aim-gate" aria-labelledby="aim-gate-title">
+        <h2 id="aim-gate-title">Index this match{route.round ? ` · Round ${route.round}` : ''}</h2>
+        <p>Aim needs an up-to-date index of this match to show its encounters and measurements.</p>
+        <button type="button" className="btn btn--primary" onClick={() => void startImport()}>Index this match</button>
+        <ImportFeedback status={status} error={importError} onRetry={() => void startImport(true)} />
+      </section>
+    );
   } else if (status.importing || status.matchesStored === 0) {
     body = <ImportGate status={status} error={importError} onImport={() => void startImport()} onRetry={() => void startImport(true)} />;
   } else if (route.view === 'match') {
     body = <AimMatchView key={JSON.stringify([route.matchId, activePlayer, refreshKey])} matchId={route.matchId} round={route.round} player={activePlayer} />;
   } else if (route.view === 'engagement') {
-    body = <EngagementView key={`${route.id}-${refreshKey}`} id={route.id} browse={route.browse} player={activePlayer} matchId={route.matchId} roundScope={route.round} />;
+    body = <EngagementView key={`${route.id}-${route.from ?? ''}-${route.chosen ?? ''}-${route.at ?? ''}-${refreshKey}`} id={route.id} browse={route.browse} player={activePlayer}
+      matchId={route.matchId} roundScope={route.round} from={route.from} chosen={route.chosen} at={route.at} returnTo={route.returnTo} players={status.players} />;
   } else {
     body = (
       <AimHome

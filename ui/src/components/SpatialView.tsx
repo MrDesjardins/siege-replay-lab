@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useMapNavigation } from '../lib/useMapNavigation';
 import type {
   Coverage,
   DecodeRound,
@@ -102,6 +103,8 @@ export function SpatialView({
       py: (y: number) => offsetY + (y - minY) * scale,
     };
   }, [scene.extent]);
+  const viewport = useRef<HTMLDivElement>(null);
+  const nav = useMapNavigation(viewport, scene.status === 'ready' && projection !== null, `${roundLabel}:${floor}`);
 
   return (
     <section className="panel spatial-panel" aria-labelledby="spatial-heading">
@@ -154,12 +157,13 @@ export function SpatialView({
       </div>
 
       {scene.status === 'ready' && projection ? (
-        <div className="spatial-viewport">
+        <div ref={viewport} className="spatial-viewport map-pan-surface" tabIndex={0} {...nav.handlers}>
           <svg
             className="spatial-svg"
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
             role="img"
             aria-label={`Validated spatial samples for ${roundLabel}`}
+            style={{ transform: `translate(${nav.view.x}px, ${nav.view.y}px) scale(${nav.view.zoom})` }}
           >
             <defs>
               <pattern id={gridId} width="28" height="28" patternUnits="userSpaceOnUse">

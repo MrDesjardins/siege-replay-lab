@@ -170,6 +170,7 @@ export function AimHome({
   const duelKpi = data.kpis.find((k) => k.key === 'duel_win');
   const headshotKpi = data.kpis.find((k) => k.key === 'headshot_rate');
   const hBias = data.bias?.horizontal;
+  const vBias = data.bias?.vertical;
   const mapNames = new Map(allMaps);
   const perspective = currentPlayer?.profileId ?? player ?? data.player;
   const groupMinN = data.thresholds?.groupMinN;
@@ -203,7 +204,12 @@ export function AimHome({
 
       <section className="aim-kpis" aria-label="Key aim indicators">
         {kpis.map((kpi) => (
-          <KpiCard key={kpi.key} kpi={kpi} minN={kpi.minN ?? data.thresholds?.kpiMinN} active={trendKey === kpi.key} onSelect={() => setTrendKey(kpi.key)} />
+          <KpiCard key={kpi.key} kpi={kpi} minN={kpi.minN ?? data.thresholds?.kpiMinN} active={trendKey === kpi.key} onSelect={() => {
+            setTrendKey(kpi.key);
+            const heading = document.getElementById('aim-trend-title');
+            heading?.scrollIntoView({ block: 'center' });
+            heading?.focus({ preventScroll: true });
+          }} />
         ))}
       </section>
 
@@ -212,7 +218,7 @@ export function AimHome({
           <header className="aim-card__head">
             <div>
               <p className="eyebrow">{trendKpi?.rolling ? 'Trend over engagements' : 'Trend over matches'}</p>
-              <h3 id="aim-trend-title">{trendKpi?.label}</h3>
+              <h3 id="aim-trend-title" tabIndex={-1}>{trendKpi?.label}</h3>
             </div>
             <div className="aim-seg aim-seg--small" role="radiogroup" aria-label="Trend metric">
               {data.kpis.filter((k) => k.trend.length > 0 || k.rolling?.length).map((k) => (
@@ -265,6 +271,17 @@ export function AimHome({
               </p>
             </div>
           ) : null}
+          {vBias && <div className="aim-bias">
+            <div className="aim-bias__head">
+              <span>Vertical bias at contact · estimated</span>
+              <InfoTip label="About vertical bias">Signed vertical offset in head-widths, assuming equal eye heights above the tracked feet. {vBias.reason}</InfoTip>
+            </div>
+            <BiasMeter median={vBias.median} lo={vBias.lo} hi={vBias.hi} vertical />
+            <p className="aim-bias__verdict">
+              <strong>{vBias.n === 0 ? 'No paired aim samples at detected contacts' : biasVerdict(vBias.verdict, true)}</strong>
+              <span className="aim-n">median {vBias.median == null ? '—' : `${Math.abs(vBias.median).toFixed(2)} heads${vBias.median === 0 ? '' : vBias.median > 0 ? ' high' : ' low'}`} · {vBias.eligible == null ? `n = ${vBias.n}` : `${vBias.n} of ${vBias.eligible} eligible measured`}</span>
+            </p>
+          </div>}
         </section>
 
         <section className="aim-card aim-focus" aria-labelledby="aim-focus-title">
@@ -465,26 +482,31 @@ function shortLabel(key: string, fallback: string) {
   );
 }
 
-function biasVerdict(v: string) {
+function biasVerdict(v: string, vertical = false) {
   if (v === 'left') return 'You tend to aim left of targets';
   if (v === 'right') return 'You tend to aim right of targets';
-  if (v === 'none') return 'No consistent left/right bias';
+  if (v === 'high') return 'Estimated aim tends high';
+  if (v === 'low') return 'Estimated aim tends low';
+  if (v === 'none') return vertical ? 'No consistent high/low bias' : 'No consistent left/right bias';
   return 'Not enough evidence for a verdict';
 }
 
-function BiasMeter({ median, lo, hi }: { median: number | null; lo: number | null; hi: number | null }) {
+function BiasMeter({ median, lo, hi, vertical }: { median: number | null; lo: number | null; hi: number | null; vertical?: boolean }) {
   const r = Math.max(3, Math.ceil(Math.max(Math.abs(lo ?? 0), Math.abs(hi ?? 0), Math.abs(median ?? 0))));
   const pos = (v: number) => `${50 + (v / r) * 46}%`;
   return (
+    <>
     <div className="aim-biasmeter" aria-hidden="true">
-      <span className="aim-biasmeter__head" />
+      <span className="aim-biasmeter__head" style={{ left: pos(-0.5), right: `calc(100% - ${pos(0.5)})` }} />
       {lo !== null && hi !== null ? (
         <span className="aim-biasmeter__range" style={{ left: pos(lo), right: `calc(100% - ${pos(hi)})` }} />
       ) : null}
       {median !== null ? <span className="aim-biasmeter__dot" style={{ left: pos(median) }} /> : null}
-      <span className="aim-biasmeter__l">L</span>
-      <span className="aim-biasmeter__r">R</span>
+      <span className="aim-biasmeter__l">{vertical ? 'Low' : 'L'}</span>
+      <span className="aim-biasmeter__r">{vertical ? 'High' : 'R'}</span>
     </div>
+    <p className="aim-biasmeter__legend">Green band: within half a head-width of center (reference only). Blue dot: median. Blue line: 90% interval when available.</p>
+    </>
   );
 }
 
@@ -515,7 +537,8 @@ function KpiCard({ kpi, minN, active, onSelect }: { kpi: Kpi; minN?: number; act
           : `${delta > 0 ? '+' : '−'}${Math.abs(Math.round(delta))} ms`;
   const unavailable = kpi.value === null;
   return (
-    <article className={`aim-card aim-kpi${active ? ' is-active' : ''}${unavailable ? ' is-unavailable' : ''}`}>
+    <article className={`aim-card aim-kpi aim-kpi--selectable${active ? ' is-active' : ''}${unavailable ? ' is-unavailable' : ''}`}>
+      <button type="button" className="aim-kpi__open" onClick={onSelect} aria-pressed={active} aria-label={`Show ${kpi.label} trend`} />
       <header className="aim-kpi__head">
         <h3>{kpi.label}</h3>
         <InfoTip label={`About ${kpi.label}`}>{KPI_HELP[kpi.key] ?? kpi.label}</InfoTip>
@@ -536,10 +559,9 @@ function KpiCard({ kpi, minN, active, onSelect }: { kpi: Kpi; minN?: number; act
             <span className="aim-n">n = {kpi.n}</span>
           </p>
           <div className="aim-kpi__foot">
-            <button type="button" className="aim-kpi__spark" onClick={onSelect} aria-pressed={active}
-              aria-label={`Show ${kpi.label} trend`}>
+            <div className="aim-kpi__spark">
               <Sparkline points={values} lowerIsBetter={!better} domain={kpi.unit === '%' ? [0, 1] : undefined} />
-            </button>
+            </div>
             {deltaText ? (
                  <span className={`aim-delta aim-delta--${deltaTone}`} title={kpi.rolling ? 'Latest rolling window vs the preceding non-overlapping window' : 'Last 3 matches vs earlier matches'}>
                    <span aria-hidden="true">{zero ? '—' : delta! > 0 ? '▲' : '▼'}</span> {deltaText}

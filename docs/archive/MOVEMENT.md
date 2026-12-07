@@ -1,3 +1,5 @@
+> **Historical:** superseded by [the current status](../STATUS.md).
+
 # Movement findings — first Coastline replay
 
 Source: one six-round sample, replay code `10050079` (`Y11S4_Alpha05`). The map name is inferred from its bomb sites.
@@ -10,9 +12,9 @@ Source: one six-round sample, replay code `10050079` (`Y11S4_Alpha05`). The map 
 
 The floats could encode actor or object coordinates, including positions of gadgets or other entities associated with a player's ID. The byte order alone does not establish entity type, chronological order, or map axes. These values should not be connected into a route or used to infer rotations.
 
-The [follow-up scan](research/FINDINGS.md) separated the baseline, clocked gameplay, and trailing data. The candidate pattern was absent from the clocked gameplay region in all six rounds. This rules out that specific pattern as a live position stream on the sample build; it leaves compact encodings and other record types open.
+The [follow-up scan](../research/FINDINGS.md) separated the baseline, clocked gameplay, and trailing data. The candidate pattern was absent from the clocked gameplay region in all six rounds. This rules out that specific pattern as a live position stream on the sample build; it leaves compact encodings and other record types open.
 
-The [independent container audit](research/native_audit.md) reconstructed the existing dumps byte-for-byte from all 850 compressed frames. The dumps omit the surrounding container descriptors and prefix, so those remain research inputs. The audit also identified a separate approximately 27 Hz millisecond clock across all six rounds. This is a candidate for more precise timing within a phase after validation, not evidence that positions are encoded at that rate.
+The [independent container audit](../research/native_audit.md) reconstructed the existing dumps byte-for-byte from all 850 compressed frames. The dumps omit the surrounding container descriptors and prefix, so those remain research inputs. The audit also identified a separate approximately 27 Hz millisecond clock across all six rounds. This is a candidate for more precise timing within a phase after validation, not evidence that positions are encoded at that rate.
 
 ## Next experiment: a controlled replay
 

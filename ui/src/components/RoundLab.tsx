@@ -11,22 +11,50 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time }: {
   const [subject, setSubject] = useState('');
   const [all, setAll] = useState(false);
   const player = data.players.find(p => p.name === (subject || selected));
-  const points = all ? data.moments : data.moments.filter(m => m.tags.length);
+  const highlights = new Set<number>();
+  for (const tag of ['Last opponent eliminated', 'Disable recorded', 'Plant recorded', 'First pick', 'Numbers evened']) {
+    if (highlights.size === 3) break;
+    const moment = data.moments.find(m => m.tags.includes(tag));
+    if (moment) highlights.add(moment.index);
+  }
+  const points = all ? data.moments : data.moments.filter(m => highlights.has(m.index));
+  const sides = data.teams.map((team, i) => team.side ?? `Team ${i + 1}`);
+  const score = (values: number[]) => values.map((value, i) => `${sides[i]} ${value}`).join(' · ');
   return <section className="panel round-lab" aria-label="Full round analysis">
-    <p className="eyebrow">Round review</p><h2>Turning points &amp; player feedback</h2>
-    <p>Player counts follow the recorded feed, in {data.teams.map((team, i) => team.side ?? `Team ${i + 1}`).join(' vs ')} order. Objective attribution is unavailable.</p>
+    <p className="eyebrow">Round story</p><h2>Turning points</h2>
+    {highlights.size > 0 && <p>{data.moments.filter(m => highlights.has(m.index)).map(m => `${m.tags[0]}${m.clock ? ` at ${m.clock}` : ''}`).join(' · ')}</p>}
+    <ol className="round-lab__moments">{points.map(moment => <li key={moment.index}>
+      <button type="button" className="round-lab__moment" onClick={() => onJump(moment.index)}>
+        <span className="round-lab__clock">{moment.clock ?? 'No clock'}</span>
+        <span><strong>{moment.tags[0] ?? 'Elimination'}</strong>
+          <small>{moment.tags.some(tag => tag === 'Plant recorded' || tag === 'Disable recorded') ? 'Objective actor not verified' : moment.actor && moment.victim ? `${moment.actor} eliminated ${moment.victim}` : moment.victim ? `${moment.victim} was eliminated` : 'Open event evidence'}</small>
+          {moment.tags.length > 1 && <small>{moment.tags.slice(1).join(' · ')}</small>}</span>
+        <span><small>After this event</small><strong>{score(moment.after)}</strong>
+          <small>Before: {score(moment.before)}</small></span>
+      </button>
+    </li>)}</ol>
+    {!points.length && <p>No tagged turning points in the decoded feed.</p>}
+    {data.moments.length > 0 && <button type="button" aria-expanded={all} onClick={() => setAll(v => !v)}>{all ? 'Show only key moments' : `Show all ${data.moments.length} recorded events`}</button>}
+    <details className="round-lab__support"><summary>Player counts by event</summary>
     <svg viewBox={`0 0 ${Math.max(2, data.moments.length + 1) * 36} 83`} role="img"
       aria-label="Player count by recorded event. Horizontal spacing is event order, not time." className="round-lab__counts">
+      {[0, 1, 2, 3, 4, 5].filter(n => n <= Math.max(1, ...data.teams.map(team => team.players.length))).map(n => {
+        const y = 65 - n * 52 / Math.max(1, ...data.teams.map(team => team.players.length));
+        return <g key={n}><text x={4} y={y + 3} fontSize={8} fill="currentColor">{n}</text>
+          <line x1={16} x2={Math.max(2, data.moments.length + 1) * 36 - 5} y1={y} y2={y} stroke="currentColor" opacity={0.14} /></g>;
+      })}
       {data.teams.map((team, index) => {
         const values = [team.players.length, ...data.moments.map(moment => moment.after[index])];
         const max = Math.max(1, ...data.teams.map(side => side.players.length));
         const points = values.map((value, i) => [18 + i * 36, 65 - value * 52 / max]);
-        return <path key={index} fill="none" stroke={index === 0 ? '#ffc078' : '#7cdbf3'} strokeWidth="3"
+        return <path key={index} fill="none" className={index ? 'round-lab__line--secondary' : 'round-lab__line--primary'} strokeWidth="3"
           d={points.map(([x, y], i) => i === 0 ? `M ${x} ${y}` : `H ${x} V ${y}`).join(' ')} />;
       })}
     </svg>
-    <p className="round-lab__legend">{data.teams.map((team, i) => <span key={i} style={{ color: i ? '#7cdbf3' : '#ffc078' }}>
-      {team.side ?? `Team ${i + 1}`}</span>)}<span>Recorded event order →</span></p>
+    <p className="round-lab__legend">{data.teams.map((team, i) => <span key={i} className={i ? 'round-lab__legend--secondary' : 'round-lab__legend--primary'}>
+      {team.side ?? `Team ${i + 1}`}</span>)}<span>Vertical: players remaining · horizontal: recorded event order</span></p>
+    </details>
+    <details className="round-lab__support"><summary>Round roster · choose a player</summary>
     <div className="round-lab__teams">{data.teams.map((team, i) => <section key={i}>
       <h3>{team.side ?? `Team ${i + 1}`} · {team.won === null ? 'Result unknown' : team.won ? 'Won' : 'Lost'}</h3>
       {team.players.map(name => {
@@ -37,22 +65,14 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time }: {
         </button>;
       })}
     </section>)}</div>
-    <CoachingPanel data={data} subject={player?.name} spatial={spatial} time={time} onJump={onJump} />
-    <label><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Show every recorded elimination</label>
-    <ol className="round-lab__moments">{points.map(moment => <li key={moment.index}>
-      <button type="button" onClick={() => onJump(moment.index)}>
-        <strong>{moment.clock ?? '—'}</strong> {moment.tags.join(' · ') || 'Elimination'}
-        {moment.actor && moment.victim ? ` · ${moment.actor} → ${moment.victim}` : moment.victim ? ` · ${moment.victim}` : ''}
-        <span>{moment.before.join('v')} → {moment.after.join('v')}</span>
-      </button>
-    </li>)}</ol>
-    {!points.length && <p>No matching turning points in the decoded feed.</p>}
-    {player && <div className="round-lab__feedback"><h3 className="operator-lockup"><OperatorIcon operator={player.operator} />{player.name} · {player.operator}</h3>
+    </details>
+    {player && <div className="round-lab__feedback"><h3 className="operator-lockup"><OperatorIcon operator={player.operator} />Player feedback · {player.name}</h3>
       {!player.insights.length && <p>No personal elimination evidence. Use POV footage to review their contribution.</p>}
       {player.insights.map(insight => <article key={`${insight.event_index}:${insight.code}`}>
         <button type="button" onClick={() => onJump(insight.event_index)}>{insight.clock ?? '—'} · {insight.label}</button>
         <p>{insight.fact} {insight.review_question}</p>
       </article>)}
     </div>}
+    <CoachingPanel data={data} subject={player?.name} spatial={spatial} time={time} onJump={onJump} />
   </section>;
 }

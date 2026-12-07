@@ -27,7 +27,7 @@ DEFAULT_M_PER_PX = 0.08  # standalone drawing scale for unregistered maps
 # table (found in r6d.exe) has e.g. ``ClubHouse``/``ClubHouseY10``,
 # ``KafeDostoyevskyY10``, ``ConsulateY7``, ``HerefordBase``, ``Stadium2020``.
 # Maps it does not name show up as ``Map(<id>)``; those ids were identified
-# from bomb-site names and a registration fit (research/map3d/README.md).
+# from bomb-site names and a registration fit (docs/research/MAP3D.md).
 # Slugs are the map's common short name in lowercase letters only.
 MAPS: dict[str, dict[str, Any]] = {
     "coastline": {

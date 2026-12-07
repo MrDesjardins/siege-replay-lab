@@ -90,6 +90,7 @@ export interface BiasAxis {
   lo: number | null;
   hi: number | null;
   n: number;
+  eligible?: number;
   reason?: string | null;
 }
 
@@ -263,7 +264,8 @@ export interface AimMatch {
   feedback: FeedbackItem[];
 }
 
-export type PositionSample = [number, number, number, number, number | null, (number | null)?];
+/** XYZ provenance: true = observed, false = resampled, null/absent = unknown. */
+export type PositionSample = [t: number, x: number, y: number, z: number, yaw: number | null, pitch?: number | null, observedPosition?: boolean | null];
 /** Null position rows delimit gaps. */
 export type TrackSample = PositionSample | [number, null, null, null, null, null?];
 
@@ -276,17 +278,19 @@ export interface EngagementActor {
   operator: string | null;
   role: 'player' | 'enemy' | 'teammate' | 'opponent' | (string & {});
   track: TrackSample[];
+  yawSources?: (string | null)[];
 }
 
 export interface EngagementEvent {
-  t: number;
+  t: number | null;
   packetT?: number | null;
   packetBracketed?: boolean | null;
   timestampSource?: string | null;
+  anchorMethod?: 'victim_last_sample' | 'kill_packet' | null;
   type: string;
-  killer?: string;
-  victim?: string;
-  headshot?: boolean;
+  killer?: string | null;
+  victim?: string | null;
+  headshot?: boolean | null;
 }
 
 export type SeriesPoint = [number, number | null];
@@ -300,6 +304,7 @@ export interface EngagementDetail {
   window: EngagementWindow | null;
   actors: EngagementActor[];
   events: EngagementEvent[];
+  defensiveSetup?: { x: number; y: number; z: number; floor: string; source: string; roamDistanceM: number } | null;
   series: { yawError: SeriesPoint[]; verticalError?: SeriesPoint[]; distance: SeriesPoint[]; speed: SeriesPoint[] };
 }
 
@@ -319,6 +324,16 @@ export interface Map3DWall {
   kind: 'solid' | 'breakable' | (string & {});
 }
 
+export interface MapReferenceObject {
+  outline: Vec2[];
+  heightM: number;
+  label: string;
+  source: string;
+  /** Confidence in the footprint interpretation. All heights are estimates. */
+  confidence?: 'inferred' | 'ambiguous';
+  color?: string;
+}
+
 export interface Map3DFloor {
   name: string;
   sheet: number;
@@ -331,6 +346,8 @@ export interface Map3DFloor {
   windows?: Omit<Map3DWall, 'kind'>[];
   hatches: { center: Vec2; size: Vec2 }[];
   footprint: Vec2[];
+  /** Optional static blueprint references in registered replay metres. */
+  referenceObjects?: MapReferenceObject[];
 }
 
 export interface Map3D {

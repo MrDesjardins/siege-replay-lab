@@ -1,0 +1,272 @@
+"""Live Review exercises saved rounds through the HTTP service and parser."""
+
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import server
+from test_server import ServerTestBase, round_payload
+
+
+class LiveReviewTest(ServerTestBase):
+    def setUp(self):
+        super().setUp()
+        # The HTTP tests below use the stand-in JSON parser. The archive test
+        # exercises the real container verifier and r6-dissect together.
+        check_container = mock.patch.object(server, "_live_container_complete", return_value=True)
+        check_container.start()
+        self.addCleanup(check_container.stop)
+
+    def _stamp(self, path, *, age=60):
+        value = time.time_ns() - age * 10**9
+        os.utime(path, ns=(value, value))
+
+    def _check(self):
+        status, headers, result = self._json("GET", "/api/live-review")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["cache-control"], "no-store")
+        return result
+
+    def test_uses_header_round_number_and_preserves_match_review_snapshot(self):
+        # The newest file belongs to an older match. The newer match's file
+        # names and mtimes both misleadingly put round 1 ahead of round 7.
+        old = self._write_match("Match-2026-12-01_19-30-00-99", {
+            "R09": round_payload(9, site="Older match", score=(1, 0)),
+        })
+        recent = self._write_match("Match-2026-12-01_20-30-00-10", {
+            "R01": {**round_payload(7, site="2F Armory", score=(0, 1)), "matchID": "actual-match"},
+            "R99": round_payload(1, site="Earlier round"),
+        })
+        for path, age in [(old / "R09.rec", 30), (recent / "R01.rec", 90), (recent / "R99.rec", 60)]:
+            self._stamp(path, age=age)
+        self.match_a.rename(self.temp / self.match_a.name)
+        self.match_b.rename(self.temp / self.match_b.name)
+        match_id = self._matches()[recent.name]["id"]
+        decode = f"/api/matches/{match_id}/decode"
+        status, _, _ = self._json("POST", decode, {"files": ["R99.rec"]})
+        self.assertEqual(status, 200)
+
+        result = self._check()
+        self.assertEqual(result["state"], "ready")
+        reviewed = result["round"]
+        self.assertEqual((reviewed["matchId"], reviewed["file"], reviewed["number"], reviewed["key"]),
+                         (match_id, "R01.rec", 7, "actual-match:7"))
+        self.assertEqual(reviewed["winningTeam"], 1)
+        self.assertEqual(reviewed["recordingPlayer"], "Alice")
+        self.assertEqual(reviewed["moments"][0]["tags"], ["First pick"])
+        self.assertEqual(reviewed["players"][0]["kills"], 1)
+
+        calls = self._call_count()
+        self.assertEqual(self._check(), result)
+        self.assertEqual(self._call_count(), calls)
+        status, _, review = self._json("GET", f"/api/matches/{match_id}/review?player=Alice")
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["round"] for entry in review["rounds"]], [1])
+
+        next_match = self._write_match("Match-2026-12-01_21-30-00-10", {
+            "R01": {**round_payload(1, site="Next match"), "matchID": "next-match"},
+        })
+        self.assertEqual(self._check(), {"state": "settling", "round": reviewed})
+        self._stamp(next_match / "R01.rec")
+        self.assertEqual(self._check()["round"]["key"], "next-match:1")
+
+    def test_settling_incomplete_and_locked_rounds_are_retried(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        for file in self.match_a.glob("*.rec"):
+            self._stamp(file)
+        last = self._check()["round"]
+        self.assertEqual(last["number"], 2)
+        new = self.match_a / "R17.rec"
+        new.write_bytes(b"save in progress")
+        new.with_suffix(".json").write_text(json.dumps(round_payload(3, site="1F Next", score=(0, 0))))
+        calls = self._call_count()
+        self.assertEqual(self._check(), {"state": "settling", "round": last})
+        self.assertEqual(self._call_count(), calls, "a fresh write should not be parsed")
+
+        self._stamp(new, age=120)  # older mtime than R02, but potentially a newer round
+        with mock.patch.object(server, "LIVE_RETRY_SECONDS", 0):
+            self.assertEqual(self._check(), {"state": "retrying", "round": last})
+            new.with_suffix(".json").write_text(json.dumps(round_payload(3, site="1F Next")))
+            parse = self.srv.library._parse
+
+            def locked_once(file, **kwargs):
+                if file.name == new.name:
+                    raise PermissionError("game still has the file open")
+                return parse(file, **kwargs)
+
+            with mock.patch.object(self.srv.library, "_parse", side_effect=locked_once):
+                self.assertEqual(self._check(), {"state": "retrying", "round": last})
+            self.assertEqual(self._check()["round"]["number"], 3)
+
+    def test_changed_file_is_not_published_and_another_tab_does_not_decode(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        for file in self.match_a.glob("*.rec"):
+            self._stamp(file)
+        last = self._check()["round"]
+        file = self.match_a / "R02.rec"
+        file.write_bytes(b"replacement")
+        self._stamp(file)
+        entered = threading.Event()
+        release = threading.Event()
+        parse = self.srv.library._parse
+        responses = []
+
+        def changing(item, **kwargs):
+            raw = parse(item, **kwargs)
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("test did not release the parser")
+            file.write_bytes(b"file changed during decode")
+            self._stamp(file)
+            return raw
+
+        with mock.patch.object(self.srv.library, "_parse", side_effect=changing) as parser:
+            worker = threading.Thread(target=lambda: responses.append(self._check()))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self._check(), {"state": "checking", "round": last})
+                self.assertEqual(parser.call_count, 1)
+            finally:
+                release.set()
+                worker.join(5)
+
+        self.assertEqual(responses, [{"state": "settling", "round": last}])
+        self.assertEqual(self._check()["state"], "ready")
+
+    def test_empty_inventory_and_missing_replay_root(self):
+        empty = self.temp / "empty"
+        empty.mkdir()
+        self.srv, self.port = self._serve(empty, None)
+        self.assertEqual(self._check(), {"state": "waiting", "round": None})
+        empty.rmdir()
+        status, _, result = self._json("GET", "/api/live-review")
+        self.assertEqual(status, 503)
+        self.assertIn("unavailable", result["error"])
+
+    def test_removed_newer_match_does_not_restore_old_review(self):
+        self.match_a.rename(self.temp / self.match_a.name)
+        self.match_b.rename(self.temp / self.match_b.name)
+        old = self._write_match("Match-2026-12-01_19-30-00-99", {
+            "R09": round_payload(9, site="Older match"),
+        })
+        recent = self._write_match("Match-2026-12-01_20-30-00-10", {
+            "R04": round_payload(4, site="Recent match"),
+            "R03": round_payload(3, site="Previous round"),
+        })
+        for path in [*old.glob("*.rec"), *recent.glob("*.rec")]:
+            self._stamp(path)
+        previous = self._check()["round"]
+        self.assertEqual((previous["matchName"], previous["number"]), (recent.name, 4))
+
+        (recent / "R04.rec").unlink()
+        self.assertEqual(self._check(), {"state": "ready", "round": previous})
+        recent.rename(self.temp / recent.name)
+        self.assertEqual(self._check(), {"state": "ready", "round": previous})
+
+        newer = self._write_match("Match-2026-12-01_21-30-00-10", {
+            "R01": round_payload(1, site="Newer match"),
+        })
+        self.assertEqual(self._check(), {"state": "settling", "round": previous})
+        self._stamp(newer / "R01.rec", age=120)
+        self.assertEqual(self._check()["round"]["matchName"], newer.name)
+
+    def test_unreadable_published_round_stays_visible_when_earlier_round_is_touched(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        earlier = self.match_a / "R01.rec"
+        latest = self.match_a / "R02.rec"
+        self._stamp(earlier)
+        self._stamp(latest)
+        previous = self._check()["round"]
+        self.assertEqual(previous["number"], 2)
+
+        latest.with_suffix(".json").unlink()
+        self._stamp(latest, age=120)
+        self._stamp(earlier, age=30)
+        self.assertEqual(self._check(), {"state": "retrying", "round": previous})
+
+    def test_retry_does_not_starve_untried_files_and_uses_remaining_budget(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        self._stamp(self.match_a / "R01.rec", age=120)
+        self._stamp(self.match_a / "R02.rec")
+        library = self.srv.library
+        clock = mock.Mock(return_value=100.0)
+        parse = library._parse
+        timeouts = []
+
+        def verify_container(*_):
+            clock.return_value += 1.25
+            return True
+
+        def parse_with_clock(item, *, timeout):
+            timeouts.append((item.name, timeout))
+            if item.name == "R02.rec":
+                clock.return_value += timeout
+                raise server.ApiError(504, "parser timed out")
+            return parse(item, timeout=timeout)
+
+        with (mock.patch.object(server, "LIVE_RETRY_SECONDS", 0),
+              mock.patch.object(server, "_live_container_complete", side_effect=verify_container),
+              mock.patch.object(server.time, "monotonic", clock),
+              mock.patch.object(library, "_parse", side_effect=parse_with_clock)):
+            self.assertEqual(self._check(), {"state": "retrying", "round": None})
+            self.assertEqual(timeouts, [("R02.rec", 3.75)])
+            result = self._check()
+            self.assertEqual((result["state"], result["round"]["number"]), ("retrying", 1))
+            self.assertEqual(timeouts, [("R02.rec", 3.75), ("R01.rec", 3.75), ("R02.rec", 2.5)])
+
+
+class LiveReviewArchiveTest(unittest.TestCase):
+    def test_complete_frame_prefix_is_readable_but_not_publishable(self):
+        root = server._default_root()
+        folder = "Match-2026-12-05_23-11-40-48640"
+        parser = Path(__file__).with_name("r6d.exe")
+        if root is None or not parser.is_file():
+            self.skipTest("requires the local Siege replay archive and r6-dissect")
+        source = root / folder
+        prior_file = source / f"{folder}-R03.rec"
+        final_file = source / f"{folder}-R04.rec"
+        if not prior_file.is_file() or not final_file.is_file():
+            self.skipTest("requires the archived Lair rounds 3 and 4")
+
+        full = final_file.read_bytes()
+        # Document the real failure: stop exactly at the final zstd chunk's
+        # descriptor. All bytes in the header and earlier frames still parse.
+        tags = list(re.finditer(rb"200VRPMC.{8}\x28\xb5\x2f\xfd", full, re.DOTALL))
+        self.assertGreater(len(tags), 2)
+        prefix_end = tags[-1].start()
+
+        with tempfile.TemporaryDirectory() as temp:
+            temp_root = Path(temp)
+            match = temp_root / folder
+            match.mkdir()
+            prior = match / prior_file.name
+            prior.write_bytes(prior_file.read_bytes())
+            stamp = time.time() - 60
+            os.utime(prior, (stamp, stamp))
+            library = server.ReplayLibrary(temp_root, parser=parser)
+            previous = library.live_review()["round"]
+            self.assertEqual((previous["map"], previous["number"]), ("Lair", 3))
+
+            candidate = match / final_file.name
+            candidate.write_bytes(full[:prefix_end])
+            os.utime(candidate, (stamp - 60, stamp - 60))
+            raw = library._parse(server.ReplayFile(candidate.name, candidate, *server._file_stamp(candidate)))
+            self.assertEqual(raw["roundNumber"], 3)
+            self.assertEqual(sorted(team["score"] - team["startingScore"] for team in raw["teams"]), [0, 1])
+            with mock.patch.object(library, "_parse", wraps=library._parse) as parse:
+                self.assertEqual(library.live_review(), {"state": "retrying", "round": previous})
+                parse.assert_not_called()
+
+            with candidate.open("ab") as replay:
+                replay.write(full[prefix_end:])
+            os.utime(candidate, (stamp - 60, stamp - 60))
+            result = library.live_review()
+            self.assertEqual((result["state"], result["round"]["number"], result["round"]["winningTeam"]),
+                             ("ready", 4, 1))

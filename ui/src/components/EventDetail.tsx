@@ -89,7 +89,8 @@ export function EventDetail({
 
   const isDeath = personal ? personal.victim === player : false;
   const isKill = personal ? personal.killer === player : false;
-  const involvement = personal
+  const objective = Boolean(event && /^Defuser(?:Plant|Disable)/i.test(event.kind ?? ''));
+  const involvement = objective ? 'Objective report' : personal
     ? isDeath
       ? 'Your death'
       : isKill
@@ -99,7 +100,7 @@ export function EventDetail({
       ? 'Not your event'
       : null;
 
-  const title = personal
+  const title = objective && event ? eventHeadline(event) : personal
     ? isDeath
       ? `Died to ${personal.killer || 'unknown player'}`
       : `Eliminated ${personal.victim || 'unknown player'}`
@@ -175,6 +176,7 @@ export function EventDetail({
           </div>
 
           <h3 className="event-title">{title}</h3>
+          {objective && <p className="event-unlinked">Objective actor not verified{event?.actor ? ` · feed reports ${event.actor}` : ''}.</p>}
 
           {mapLocation && (mapLocation.floor ? (
             <button type="button" className="btn btn--ghost" onClick={mapLocation.onShow}>
@@ -204,7 +206,7 @@ export function EventDetail({
             </p>
           ) : null}
 
-          {!personal && event ? (
+          {!objective && !personal && event ? (
             <p className="event-unlinked">
               This feed event does not involve {player ?? 'the selected player'}. It stays in the
               timeline for team context only.

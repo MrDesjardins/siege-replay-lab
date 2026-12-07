@@ -101,7 +101,7 @@ function TeamCard({
         <div><dt>Traded deaths / eligible</dt><dd>{tradedDeaths} / {eligibleDeaths}</dd></div>
         <div><dt>Trade kills / untraded</dt><dd>{tradeKills} / {untraded}</dd></div>
         <div><dt>Man advantage converted</dt><dd>{advantages.length ? `${converted} / ${advantages.length}` : 'No advantage'}</dd></div>
-        <div><dt>Mean spacing (action, both ≥4 alive)</dt><dd>{avgSpread === null ? 'No comparable samples' : `${avgSpread.toFixed(1)} m · ${spreadSamples} samples`}</dd></div>
+        <div><dt>Mean spacing (action, ≥4 tracked per team)</dt><dd>{avgSpread === null ? 'No comparable samples' : `${avgSpread.toFixed(1)} m · ${spreadSamples} samples`}</dd></div>
         <div><dt>Role gaps</dt><dd>{roleRows.length ? `${uncovered} / ${roleRows.length} uncovered` : 'Unavailable'}</dd></div>
       </dl>
       <div className="native-team-card__lineup-block">

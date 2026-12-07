@@ -1,21 +1,29 @@
-import { Component, Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ErrorBanner } from '../components/Feedback';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/Icons';
-import { InfoTip, SeriesChart } from './charts';
+import { isSameEncounterMoment, playableTeammate, samePlayer, teammateRows, type TeammateEncounter } from '../lib/replay3d';
+import { PlacementPanel } from './PlacementPanel';
+import { ReplayEvents } from './ReplayEvents';
+import { SeriesChart } from './charts';
 import { FIXTURE_MODE, errorText, getEngagement, getMap3D, getMatch, isNotFound } from './data';
 import { dateLabel, deg, elevationLabel, fightRange, mapLabel, motionLabel, num, signedDeg, verticalDeg } from './format';
 import { AIM_FALLBACK_LABEL, Breadcrumbs, ExcludedChip, FactGrid, OutcomePill, combineTrades, estimatedContact, eventClass, isContact, isFight, isMutualTrade, playerDied, type EngagementBrowse } from './parts';
 import { aimHref, navigateAim } from './route';
+import { fightContext } from './theater/fightContext';
 import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
-import { deathTime, floorAt, gapThreshold, hasPosition, liveSeries, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
-import type { CameraPreset, FloorMode } from './theater/Theater3D';
-import type { AimMatch, EngagementDetail, Map3D, Map3DFloor, PlayableEngagement, Vec2 } from './types';
+import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
+import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
+import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
+import { activeFloor, DEFAULT_TRACK_VIEW, TRACK_CENTER, TRACK_HEIGHT, TRACK_MAX_ZOOM, TRACK_MIN_ZOOM, TRACK_WIDTH, zoomTrack } from './theater/view';
+import type { CameraPreset } from './theater/Theater3D';
+import type { FloorMode } from './theater/view';
+import type { AimMatch, AimStatus, EngagementDetail, EngagementSummary, Map3D, Map3DFloor, PlayableEngagement, Vec2 } from './types';
 
 const Theater3D = lazy(() => import('./theater/Theater3D'));
 
 const PRESETS: { key: CameraPreset; label: string; hint: string }[] = [
-  { key: 'orbit', label: 'Orbit', hint: 'Framed on both fighters; drag to orbit, scroll to zoom' },
+  { key: 'orbit', label: 'Orbit', hint: 'Drag to pan, right-drag to orbit, wheel to zoom' },
   { key: 'overhead', label: 'Tactical', hint: 'Top-down tactical view' },
   { key: 'pov', label: 'Your view', hint: 'Reconstructed from heading, available pitch, and assumed eye height' },
   { key: 'enemy', label: 'Enemy view', hint: "Reconstructed from the enemy's heading, available pitch, and assumed eye height" },
@@ -44,13 +52,19 @@ class SceneBoundary extends Component<{ fallback: ReactNode; children: ReactNode
 
 function perspectiveOf(detail: EngagementDetail, fallback: string | null): string | null {
   const actor = detail.actors.find((a) => a.role === 'player');
-  return detail.engagement.playerProfileId || detail.playerProfileId || detail.engagement.player || detail.player || actor?.name || fallback;
+  return detail.engagement.playerProfileId || detail.playerProfileId || actor?.profileId || detail.engagement.player || detail.player || actor?.name || fallback;
 }
 
-export function EngagementView({ id, player, browse, matchId, roundScope }: { id: number; player: string | null; browse?: EngagementBrowse; matchId?: string; roundScope?: number }) {
-  const [detail, setDetail] = useState<EngagementDetail | null>(null);
+function matchDateTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+}
+
+export function EngagementView({ id, player, browse, matchId, roundScope, from, chosen, at, returnTo, players }: { id: number; player: string | null; browse?: EngagementBrowse; matchId?: string; roundScope?: number; from?: number; chosen?: boolean; at?: number; returnTo?: string; players: AimStatus['players'] }) {
+  const [detail, setDetail] = useState<PlayableEngagement | null>(null);
   const [match, setMatch] = useState<AimMatch | null>(null);
   const [map, setMap] = useState<Map3D | null | undefined>(undefined);
+  const [matchUnavailable, setMatchUnavailable] = useState(false);
   const [error, setError] = useState<{ message: string; missing: boolean } | null>(null);
 
   useEffect(() => {
@@ -59,31 +73,49 @@ export function EngagementView({ id, player, browse, matchId, roundScope }: { id
     setDetail(null);
     setMatch(null);
     setMap(undefined);
-    getEngagement(id)
-      .then((d) => {
+    setMatchUnavailable(false);
+    Promise.all([getEngagement(id), from ? getEngagement(from) : Promise.resolve(null)])
+      .then(([d, source]) => {
         if (!live) return;
-        setDetail(d);
-        if (!d.window) return;
-        getMatch(d.engagement.matchId, perspectiveOf(d, player)).then((m) => live && setMatch(m)).catch(() => undefined);
+        if (!d.window) {
+          setError({ message: 'This event has no recorded playback window.', missing: true });
+          return;
+        }
+        if (from) {
+          const actor = d.actors.find((a) => a.role === 'player');
+          const teammate = actor && source?.actors.find((a) => a.role === 'teammate'
+            && (actor.profileId && a.profileId ? actor.profileId.toLowerCase() === a.profileId.toLowerCase() : samePlayer(actor.name, a.name)));
+          const origin = source?.window ? { ...source, window: source.window } : null;
+          const identity = perspectiveOf(d, null);
+          if (d.engagement.id !== id || d.engagement.matchId !== matchId || d.engagement.round !== roundScope
+            || !(samePlayer(player, identity) || samePlayer(player, actor?.name))
+            || at === undefined || !origin || origin.engagement.id !== from || !teammate || !playableTeammate(d, { ...d.engagement, t: at }, origin, teammate)
+            || (!chosen && !isSameEncounterMoment(origin, d.engagement))) {
+            setError({ message: 'The teammate encounter no longer matches the source replay. Return to the source and choose again.', missing: true });
+            return;
+          }
+        }
+        setDetail({ ...d, window: d.window });
+        getMatch(d.engagement.matchId, perspectiveOf(d, player)).then((m) => live && setMatch(m)).catch(() => live && setMatchUnavailable(true));
         getMap3D(d.map).then((m) => live && setMap(m)).catch(() => live && setMap(null));
       })
-      .catch((e) => live && setError({ message: errorText(e), missing: isNotFound(e) }));
+      .catch((e) => live && setError({ message: isNotFound(e) ? 'This engagement may have been replaced during an import. Open the match to find the current replay.' : errorText(e), missing: isNotFound(e) }));
     return () => {
       live = false;
     };
-  }, [id, player]);
+  }, [id, player, from, chosen, at, matchId, roundScope]);
 
   const perspective = detail ? perspectiveOf(detail, player) : player;
   const home = aimHref({ view: 'home', player: perspective });
   const backMatchId = detail?.engagement.matchId ?? matchId;
-  if (error || (detail && !detail.window)) {
-    const unavailable = !error || error.missing;
+  if (error) {
+    const unavailable = error.missing;
     return (
       <div className="aim-page">
         <Breadcrumbs items={[{ label: 'Aim', href: home }, { label: `Engagement ${id}` }]} />
         <ErrorBanner title={unavailable ? 'Engagement replay unavailable' : 'Could not load this engagement'}
-          message={error?.missing ? 'This engagement may have been replaced during an import. Open the match to find the current replay.' : error?.message ?? 'This event has no recorded playback window.'}
-          action={<a className="btn btn--ghost" href={backMatchId ? aimHref({ view: 'match', matchId: backMatchId, player: perspective }) : home}>{backMatchId ? 'Back to match' : 'Back to Aim'}</a>} />
+           message={error.message}
+            action={<a className="btn btn--ghost" href={from ? returnTo ?? aimHref({ view: 'engagement', id: from, matchId: backMatchId, round: roundScope }) : backMatchId ? aimHref({ view: 'match', matchId: backMatchId, round: roundScope, player: perspective }) : home}>{from ? 'Back to source encounter' : backMatchId ? roundScope ? `Back to round ${roundScope}` : 'Back to match' : 'Back to Aim'}</a>} />
       </div>
     );
   }
@@ -98,22 +130,38 @@ export function EngagementView({ id, player, browse, matchId, roundScope }: { id
       </div>
     );
   }
-  return <Theater key={id} detail={{ ...detail, window: detail.window }} match={match} map={map} browse={browse} player={perspective} roundScope={roundScope === detail.engagement.round ? roundScope : undefined} />;
+  return <Theater key={id} detail={detail} match={match} map={map} browse={browse} player={perspective} players={players}
+    roundScope={roundScope === detail.engagement.round ? roundScope : undefined} initialEvent={Boolean(from)} matchUnavailable={matchUnavailable}
+    source={from ? { id: from, chosen: Boolean(chosen), returnTo } : undefined} />;
 }
 
-function Theater({ detail, match, map, browse, player, roundScope }: { detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null; roundScope?: number }) {
+export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, onOpenTeammate, matchUnavailable = false }: {
+  detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null;
+  roundScope?: number; players: AimStatus['players']; embedded?: boolean; initialEvent?: boolean; source?: { id: number; chosen: boolean; returnTo?: string };
+  onOpenTeammate?: (target: TeammateEncounter, chosen: boolean) => void;
+  matchUnavailable?: boolean;
+}) {
   const e = detail.engagement;
+  const context = useMemo(() => fightContext(detail), [detail]);
   const { t0, t1, contactT, killT } = detail.window;
-  const clock = useMemo(() => new PlaybackClock(t0, t1, contactT ?? e.t), [t0, t1, contactT, e.t]);
+  const start = initialEvent ? killT ?? e.t : contactT ?? e.t;
+  const clock = useMemo(() => new PlaybackClock(t0, t1, Math.max(t0, Math.min(t1, start))), [t0, t1, start]);
   useClockDriver(clock);
   const [preset, setPreset] = useState<CameraPreset>('orbit');
   const [presetNonce, setPresetNonce] = useState(0);
   const [floorMode, setFloorMode] = useState<FloorMode>('auto');
+  const [isolateFloor, setIsolateFloor] = useState(false);
+  const floorGroup = useId();
   const [showOthers, setShowOthers] = useState(true);
+  const [showInterior, setShowInterior] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
+  const [teammate, setTeammate] = useState<Actor | null>(null);
+  const [showSeries, setShowSeries] = useState(false);
+  const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const webgl = useMemo(hasWebGL, []);
   const [stageView, setStageView] = useState<'3d' | 'tracks'>(() => webgl ? '3d' : 'tracks');
+  const stageRoot = useRef<HTMLDivElement>(null);
 
   const kind = eventClass(e);
   // The other row of a mutual kill (the same opponent answered within 3 s), from the match list.
@@ -132,6 +180,8 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
   const prev = index > 0 ? ordered[index - 1] : null;
   const next = index >= 0 && index < ordered.length - 1 ? ordered[index + 1] : null;
   const round = match?.rounds.find((r) => r.round === e.round);
+  const mapName = mapLabel(match?.match.map ?? detail.map, match?.match.mapName ?? detail.mapName);
+  const playedAt = match?.match.playedAt;
   const playerActor = detail.actors.find((a) => a.role === 'player');
   const enemyActor = detail.actors.find((a) => a.role === 'enemy');
   // One set of yaw validity spans drives the scrubber hatches, chart shading and chart breaks.
@@ -141,19 +191,48 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
     return yawSpans(playerActor.track, t0, death !== null ? Math.min(t1, death) : t1);
   }, [detail, playerActor, t0, t1]);
   const sampleHz = useMemo(() => Math.round(1 / Math.max(0.01, playerActor ? yawSpacing(playerActor.track) : 0.037)), [playerActor]);
-  const sampleTimes = useMemo(() => {
-    const times = (a?: Actor) => [...new Set((a?.track ?? []).filter(hasPosition).map((s) => s[0]))].sort((x, y) => x - y);
-    return [times(playerActor), times(enemyActor)];
-  }, [playerActor, enemyActor]);
+  const sampleTimes = useMemo(() => [...new Set([playerActor, enemyActor]
+    .flatMap((actor) => (actor?.track ?? []).filter(hasPosition).map((row) => row[0])))].sort((a, b) => a - b), [playerActor, enemyActor]);
   const contactEstimated = estimatedContact(e);
   const mapStatus = map === undefined ? 'loading' : map === null ? 'missing' : map.registration.status;
-  const mapUsable = map && map.registration.status !== 'unregistered' && map.floors.length > 0;
+  const mapUsable = map && (map.registration.status === 'fitted' || map.registration.status === 'approximate') && map.floors.length > 0;
+  const stageMap = mapUsable ? map : null;
+  const interior = useMemo(() => interiorCoverage(stageMap), [stageMap]);
+  const events = useMemo(() => replayEvents(detail), [detail]);
+  const contexts = useMemo(() => new Map(events.map((ev) => [ev.id, eventContext(detail, ev, stageMap)])), [detail, events, stageMap]);
+  const eventAt = useCallback((t: number) => {
+    const event = activeReplayEvent(events, selectedEvent, t);
+    return event ? contexts.get(event.id) ?? null : null;
+  }, [contexts, events, selectedEvent]);
   const watchHref = (id: number, browseMode = scope) => aimHref({ view: 'engagement', id, browse: browseMode, player, matchId: e.matchId, round: roundScope });
 
   const choosePreset = useCallback((p: CameraPreset) => {
+    if (p === 'pov' || p === 'enemy' || p === 'chase') setFloorMode('auto');
     setPreset(p);
     setPresetNonce((n) => n + 1);
   }, []);
+  const chooseEnemy = useCallback(() => {
+    if (!webgl || !enemyActor) return;
+    setTeammate(null);
+    setSelected(enemyActor.name);
+    setStageView('3d');
+    choosePreset('enemy');
+  }, [choosePreset, enemyActor, webgl]);
+  const selectActor = useCallback((actor: Actor) => {
+    if (actor.role === 'enemy') { chooseEnemy(); return; }
+    if (actor.role === 'teammate') {
+      clock.setPlaying(false);
+      setSelected(actor.name);
+      setTeammate(actor);
+      return;
+    }
+    setTeammate(null);
+    setSelected((name) => name === actor.name ? null : actor.name);
+  }, [chooseEnemy, clock]);
+  const openTeammate = useCallback((target: TeammateEncounter, chosen: boolean) => {
+    if (onOpenTeammate) { onOpenTeammate(target, chosen); return; }
+    navigateAim({ view: 'engagement', id: target.detail.engagement.id, player: target.player, matchId: e.matchId, round: e.round, from: e.id, chosen, at: target.detail.engagement.t, returnTo: window.location.hash });
+  }, [e.id, e.matchId, e.round, onOpenTeammate]);
   const step = useCallback(
     (dir: number, big = false) => {
       clock.setPlaying(false);
@@ -161,23 +240,17 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
         clock.seek(clock.t + dir);
         return;
       }
-      // Step to the adjacent recorded sample of the player (the enemy's once the player's run out).
+      // Include both fighters so a pitch row from either can be inspected exactly.
       const eps = 1e-4;
-      for (const times of sampleTimes) {
-        const next = dir > 0 ? times.find((t) => t > clock.t + eps) : [...times].reverse().find((t) => t < clock.t - eps);
-        if (next !== undefined) {
-          clock.seek(next);
-          return;
-        }
-      }
-      clock.seek(dir > 0 ? t1 : t0);
+      const next = dir > 0 ? sampleTimes.find((t) => t > clock.t + eps) : [...sampleTimes].reverse().find((t) => t < clock.t - eps);
+      clock.seek(next ?? (dir > 0 ? t1 : t0));
     },
     [clock, sampleTimes, t0, t1],
   );
 
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      const target = ev.target as HTMLElement | null;
+  const onKey = useCallback((ev: KeyboardEvent | ReactKeyboardEvent) => {
+      if (ev.defaultPrevented) return;
+      const target = ev.target instanceof Element ? ev.target : null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
       if (ev.code === 'Space' && !target?.closest('button, a, summary')) {
@@ -189,39 +262,32 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
         step(ev.key === 'ArrowRight' ? 1 : -1, ev.shiftKey);
       } else if (stageView === '3d' && /^[1-5]$/.test(ev.key)) {
         choosePreset(PRESETS[Number(ev.key) - 1].key);
-      } else if (ev.key === '[' && prev) {
+      } else if (!embedded && ev.key === '[' && prev) {
         navigateAim({ view: 'engagement', id: prev.id, browse: scope, player, matchId: e.matchId, round: roundScope });
-      } else if (ev.key === ']' && next) {
+      } else if (!embedded && ev.key === ']' && next) {
         navigateAim({ view: 'engagement', id: next.id, browse: scope, player, matchId: e.matchId, round: roundScope });
       } else if (ev.key === 'k' || ev.key === 'K') {
         clock.setPlaying(false);
-        if (killT !== null) clock.seek(killT);
+        if (killT !== null) { setSelectedEvent('elimination'); setPresetNonce((n) => n + 1); clock.seek(killT); }
       } else if (ev.key === 'c' || ev.key === 'C') {
         clock.setPlaying(false);
-        if (contactT !== null) clock.seek(contactT);
-      } else if (stageView === '3d' && (ev.key === 'f' || ev.key === 'F')) {
+        if (contactT !== null) { setSelectedEvent('contact'); setPresetNonce((n) => n + 1); clock.seek(contactT); }
+      } else if (mapUsable && (ev.key === 'f' || ev.key === 'F')) {
         const floors = mapUsable && map ? map.floors.map((_, i) => i) : [];
-        const choices: FloorMode[] = ['auto', 'all', ...floors];
+        const choices: FloorMode[] = isolateFloor || stageView === 'tracks' ? ['auto', ...floors] : ['auto', 'all', ...floors];
         setFloorMode((m) => choices[(choices.indexOf(m) + 1) % choices.length]);
       }
-    };
+  }, [clock, step, choosePreset, prev, next, killT, contactT, map, mapUsable, isolateFloor, scope, player, e.matchId, roundScope, stageView, embedded]);
+
+  useEffect(() => {
+    if (embedded) return;
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [clock, step, choosePreset, prev, next, killT, contactT, map, mapUsable, scope, player, e.matchId, roundScope, stageView]);
+  }, [embedded, onKey]);
 
   const rel = (t: number) => (killT !== null ? t - killT : t - t0);
-  const packetMarkers = new Map<number, boolean>();
-  for (const ev of detail.events) {
-    if ((ev.type !== 'kill' && ev.type !== 'death') || ev.packetT == null || ev.packetT < t0 || ev.packetT > t1 ||
-      (killT !== null && Math.abs(ev.packetT - killT) <= 0.05)) continue;
-    const estimated = ev.timestampSource !== 'packet' || ev.packetBracketed !== true;
-    packetMarkers.set(ev.packetT, estimated && (packetMarkers.get(ev.packetT) ?? true));
-  }
-  const markers: Marker[] = [
-    ...(contactT !== null ? [{ t: contactT, kind: 'contact', estimated: contactEstimated }] : []),
-    ...(killT !== null ? [{ t: killT, kind: 'kill' }] : []),
-    ...(Array.from(packetMarkers, ([t, estimated]) => ({ t, estimated, kind: 'feed' }))),
-  ];
+  const markers: Marker[] = [...new Map(events.map((ev) => [`${ev.kind}:${ev.t}`, ev])).values()]
+    .filter((ev) => ev.kind !== 'feed' || !events.some((a) => a.kind === 'kill' && a.t === ev.t));
   const aimLabel = contactT === null ? 'anchor' : 'contact';
   const aimFactLabel = contactEstimated ? AIM_FALLBACK_LABEL : `Aim at ${aimLabel}`;
   // In a mutual kill the death-side row carries the pre-death facing measurement.
@@ -282,14 +348,18 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
           {map !== undefined ? (
             <Theater3D
               detail={detail}
-              map={mapUsable ? map : null}
+              map={stageMap}
               clock={clock}
               preset={preset}
               presetNonce={presetNonce}
               floorMode={floorMode}
+              isolateFloor={isolateFloor}
               showOthers={showOthers}
+              showInterior={showInterior}
               selected={selected}
-              onSelect={setSelected}
+              eventAt={eventAt}
+              onSelect={selectActor}
+              onDeselect={() => setSelected(null)}
               onPreset={(p) => setPreset(p)}
               onReady={() => setReady(true)}
             />
@@ -299,24 +369,36 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
         </Suspense>
       </SceneBoundary>
     );
+  const cameras = stageView === '3d' ? <div className="aim-stage__cams" role="toolbar" aria-label="Camera">
+    {PRESETS.map((p, i) => (
+      <button key={p.key} type="button" className={preset === p.key ? 'is-active' : ''} aria-pressed={preset === p.key}
+        onClick={() => choosePreset(p.key)} title={`${p.hint}  (${i + 1})`}>
+        <kbd>{i + 1}</kbd>{p.label}
+      </button>
+    ))}
+  </div> : null;
 
   return (
-    <div className="aim-page aim-page--wide">
-      <Breadcrumbs
+    <div className={embedded ? 'aim-theater-embedded' : 'aim-page aim-page--wide'}>
+      {!embedded && <Breadcrumbs
         items={[
           { label: 'Aim', href: aimHref({ view: 'home', player }) },
           { label: match ? `${mapLabel(match.match.map, match.match.mapName)} · ${dateLabel(match.match.playedAt)}` : mapLabel(detail.map, detail.mapName), href: aimHref({ view: 'match', matchId: e.matchId, player }) },
           { label: `Round ${e.round}`, href: aimHref({ view: 'match', matchId: e.matchId, round: e.round, player }) },
           { label: `vs ${e.enemy}` },
         ]}
-      />
+      />}
 
       <header className="aim-eng-hero">
         <div className="aim-eng-hero__text">
+          <dl className="aim-eng-context" aria-label="Match and event context">
+            <div><dt>Map / round</dt><dd>{mapName} · Round {e.round}{round?.side ? ` · ${round.side}` : ''}</dd></div>
+            <div><dt>Match played</dt><dd>{playedAt ? <time dateTime={playedAt}>{matchDateTime(playedAt)}</time> : match || matchUnavailable ? 'Date and time unavailable' : 'Loading…'}</dd></div>
+            <div><dt>Event clock</dt><dd>{e.clock ?? 'Unknown'}{Number.isFinite(e.t) && <small> · {e.t.toFixed(3)} s replay elapsed</small>}</dd></div>
+          </dl>
           <div className="aim-eng-hero__line">
             <OutcomePill outcome={e.outcome} headshot={e.headshot} kind={kind} />
             {e.excluded ? <ExcludedChip reason={e.excludedReason} /> : null}
-            <span className="aim-muted">Round {e.round} · {e.clock ?? '—'} on the clock{round?.side ? ` · ${round.side}` : ''}</span>
           </div>
           <h2>
             <span className="aim-eng-hero__fighter">
@@ -324,24 +406,30 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
               <span>{playerActor?.name ?? 'Player'} <small>{e.playerOp ?? 'Unknown operator'}</small></span>
             </span>
             <span className="aim-eng-hero__vs">vs</span>
-            <span className="aim-eng-hero__fighter">
+            <button type="button" className="aim-eng-hero__fighter aim-eng-hero__enemy-action" onClick={chooseEnemy}
+              disabled={!webgl || !enemyActor} aria-label={`Open Enemy view for ${e.enemy || 'the opponent'} (4)`}>
               <span className="aim-eng-hero__op aim-eng-hero__op--enemy"><OperatorIcon operator={e.enemyOp} size={34} /></span>
-              <span>{e.enemy} <small>{e.enemyOp ?? 'Unknown operator'}</small></span>
-            </span>
+              <span>{e.enemy || 'Unknown opponent'} <small>{e.enemyOp ?? 'Unknown operator'}{webgl && enemyActor && ' · Enemy view (4)'}</small></span>
+            </button>
           </h2>
+          {source && <p className="aim-eng-hero__trade">{source.chosen ? 'You chose this teammate encounter · timing may differ' : 'Matched teammate encounter · same opponent, nearby replay time'}
+            {!embedded && <> · <a href={source.returnTo ?? aimHref({ view: 'engagement', id: source.id, matchId: e.matchId, round: e.round })}>Back to source encounter</a></>}
+          </p>}
           {e.excludedReason ? <p className="aim-muted">{e.excludedReason}</p> : null}
           {partner ? (
             <p className="aim-eng-hero__trade">
               Mutual kill · traded with <strong>{e.enemy}</strong> ·{' '}
-              <a href={watchHref(partner.id)}>{partner.playerKilled ? 'Open your kill' : 'Open your death'} ({partner.clock ?? '—'})</a>
+               {embedded ? <span>Other event at {partner.clock ?? 'unknown clock'}</span>
+                 : <a href={watchHref(partner.id)}>{partner.playerKilled ? 'Open your kill' : 'Open your death'} ({partner.clock ?? '—'})</a>}
               {isFight(e) ? null : <span className="aim-muted"> · this side is kept out of duel stats</span>}
             </p>
           ) : null}
         </div>
-        <div className="aim-eng-hero__nav" aria-label="Browse engagements">
+        {!embedded && <div className="aim-eng-hero__nav" aria-label="Browse engagements">
           <button type="button" className="aim-browse" aria-pressed={scope === 'all'} disabled={defaultScope === 'all'}
             title={scope === 'all' ? 'Restore the default browse list' : 'Include duels, close contacts and other events when browsing'}
-            onClick={() => navigateAim({ view: 'engagement', id: e.id, browse: scope === 'all' ? defaultScope : 'all', player, matchId: e.matchId, round: roundScope })}>
+            onClick={() => navigateAim({ view: 'engagement', id: e.id, browse: scope === 'all' ? defaultScope : 'all', player, matchId: e.matchId, round: roundScope,
+               from: source?.id, chosen: source?.chosen, at: source ? e.t : undefined, returnTo: source?.returnTo })}>
             {scope === 'all' ? 'All engagements' : scope === 'contacts' ? 'Contacts only' : 'Duels only'}
           </button>
           <a className={`btn btn--ghost btn--icon${prev ? '' : ' is-disabled'}`} href={prev ? watchHref(prev.id) : undefined}
@@ -353,14 +441,67 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
             aria-label="Next engagement (])" aria-disabled={!next} title="Next engagement  ]">
             <ChevronRightIcon width={18} height={18} />
           </a>
-        </div>
+        </div>}
       </header>
 
       <div className="aim-theater-layout">
+        <div className="aim-theater-playback" onKeyDown={embedded ? onKey : undefined}>
+          <div className="aim-stage-controls">
+            <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Encounter display">
+              <button type="button" disabled={!webgl} aria-pressed={stageView === '3d'} onClick={() => setStageView('3d')}>3D encounter</button>
+              <button type="button" aria-pressed={stageView === 'tracks'} onClick={() => setStageView('tracks')}>Top-down tracks</button>
+              {!webgl && <span>3D unavailable in this browser</span>}
+            </div>
+            <label className="aim-toggle aim-isolate-floor" title={!mapUsable ? 'Isolation requires a registered map floor' : 'Hide geometry and overlays outside the active floor'}>
+              <input type="checkbox" checked={isolateFloor} disabled={!mapUsable} onChange={(ev) => {
+                if (ev.target.checked && floorMode === 'all') setFloorMode('auto');
+                setIsolateFloor(ev.target.checked);
+              }} />
+              <span>Isolate active floor</span>
+            </label>
+          </div>
+          <FighterFloors clock={clock} detail={detail} map={stageMap} mode={floorMode} preset={stageView === '3d' ? preset : null} />
+          {teammate && <TeammateLookup key={teammate.name} teammate={teammate} detail={detail} onOpen={openTeammate}
+            onClose={() => { setTeammate(null); setSelected(null); }} />}
+          <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
+            role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}>
+            {stageView === '3d' ? scene3d : <EncounterTracks clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
+              floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} />}
+            <div className="aim-stage__chips">
+              {!mapUsable && mapStatus !== 'loading' ? (
+                <span className="aim-stage-chip aim-stage-chip--warn">{mapStatus === 'unregistered' ? 'Map not aligned · track grid' : 'No map geometry · track grid'}</span>
+              ) : mapStatus === 'approximate' ? (
+                <span className="aim-stage-chip" title={map?.registration.method}>Map alignment approximate</span>
+              ) : mapStatus === 'fitted' ? (
+                <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
+              ) : null}
+              {stageView === '3d' && <span className="aim-stage-chip" title="Stance is not decoded; eye height is assumed 1.6 m">Eye 1.6 m · assumed standing</span>}
+              {stageView === '3d' && showInterior && interior.floors > 0 && <span className="aim-stage-chip" title={INTERIOR_REFERENCE_HINT}>
+                {interior.volumes > 0 ? 'Approx. blueprint props' : 'Blueprint outlines'} · partial coverage
+              </span>}
+              {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
+            </div>
+            {stageView === '3d' && <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} />}
+            {stageView === '3d' && <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />}
+            {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} />}
+          </div>
+          {cameras}
+          <Transport clock={clock} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
+        </div>
         <section className="aim-card aim-fight-brief" aria-labelledby="fight-brief">
           <p className="eyebrow">Review this moment</p>
           <h3 id="fight-brief">{playerDied(e) ? 'What happened before the loss?' : 'What shaped this fight?'}</h3>
           <dl>
+            {context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
+              {context.killer} was {context.peak.degrees >= 90 ? 'behind their recorded heading' : 'off their recorded heading'} at one sampled moment: <strong>{Math.round(context.peak.degrees)}° off</strong> · {Math.round(((killT ?? context.peak.time) - context.peak.time) * 1000)} ms before the replay anchor.
+              {' '}<button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(context.peak!.time); }}>Show heading sample</button>
+            </dd></div>}
+            {context?.nearest && <div><dt>{context.victim}’s nearest tracked teammate · ½ s before elimination</dt><dd>
+              {context.nearest.name} · {num(context.nearest.distance, 1, ' m')} ({context.tracked}/{context.eligible} teammates with positions){Math.abs(context.nearest.elevation) >= 1.5 ? ` · ${num(Math.abs(context.nearest.elevation), 1, ' m')} ${context.nearest.elevation > 0 ? 'higher' : 'lower'}` : ''}.
+            </dd></div>}
+            {context?.setupDistance != null && <div><dt>Defender distance from setup · ½ s before elimination</dt><dd>
+              {num(context.setupDistance, 1, ' m')} horizontally from the estimated preparation center · {context.roam ? 'beyond' : 'within'} the {context.setup?.roamDistanceM} m roam threshold. This describes position, not the player’s role or intent.
+            </dd></div>}
             <div><dt>Aim · {contactEstimated ? '2 s before elimination' : 'opening offset'}</dt><dd>{e.horizontalErrorDeg != null ? `${signedDeg(e.horizontalErrorDeg)} horizontally` : 'Horizontal aim not measured'}{e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} vertically (est.)` : ' · no vertical estimate'}</dd></div>
             <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
             {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Facing the opponent' : 'Looking away from the opponent'}</dd></div>}
@@ -368,64 +509,12 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
           </dl>
           {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
             <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(e.playerDeathT! - .5); }}>Replay ½ second before death</button>}
-          <p className="aim-footnote">Facing shows view direction; the replay does not establish what the player saw or knew, or why the shots missed.</p>
+          <p className="aim-footnote">Facing shows view direction. Visibility and shot outcomes before the recorded elimination are unavailable.</p>
         </section>
-        <div className="aim-theater-main">
-          <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Encounter display">
-            <button type="button" disabled={!webgl} aria-pressed={stageView === '3d'} onClick={() => setStageView('3d')}>3D encounter</button>
-            <button type="button" aria-pressed={stageView === 'tracks'} onClick={() => setStageView('tracks')}>Top-down tracks</button>
-            {!webgl && <span>3D unavailable in this browser</span>}
-          </div>
-          <div className="aim-stage" data-ready={ready ? 'true' : 'false'}>
-            {stageView === '3d' ? scene3d : <EncounterTracks clock={clock} detail={detail} map={mapUsable ? map : null} />}
-            <div className="aim-stage__chips">
-              {!mapUsable && mapStatus !== 'loading' ? (
-                <span className="aim-stage-chip aim-stage-chip--warn">{mapStatus === 'unregistered' ? 'Map not aligned · native floor grid' : 'No map geometry · native floor grid'}</span>
-              ) : mapStatus === 'approximate' ? (
-                <span className="aim-stage-chip" title={map?.registration.method}>Map alignment approximate</span>
-              ) : mapStatus === 'fitted' ? (
-                <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
-              ) : null}
-              {stageView === '3d' && <span className="aim-stage-chip" title="Stance is not decoded; eye height is assumed 1.6 m">Eye 1.6 m · assumed standing</span>}
-              {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
-            </div>
-            {stageView === '3d' && <div className="aim-stage__cams" role="toolbar" aria-label="Camera">
-              {PRESETS.map((p, i) => (
-                <button key={p.key} type="button" className={preset === p.key ? 'is-active' : ''} aria-pressed={preset === p.key}
-                  onClick={() => choosePreset(p.key)} title={`${p.hint}  (${i + 1})`}>
-                  <kbd>{i + 1}</kbd>{p.label}
-                </button>
-              ))}
-            </div>}
-            {stageView === '3d' && <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} />}
-            {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} duel={kind === 'duel'} />}
-          </div>
-
-          <Transport clock={clock} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
-
-          <details className="aim-card aim-fight-details"><summary>Aim and distance over time</summary>
-            <EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} />
-          </details>
-        </div>
-
         <aside className="aim-theater-side">
+          <ReplayEvents clock={clock} detail={detail} player={player} events={events} selected={selectedEvent} contexts={contexts} map={stageMap}
+            onSeek={(event) => { setSelectedEvent(event.id); setPresetNonce((n) => n + 1); clock.setPlaying(false); clock.seek(event.t); }} />
           <section className="aim-card">
-            <header className="aim-card__head">
-              <div>
-                <p className="eyebrow">This engagement</p>
-                <h3>Measurements</h3>
-              </div>
-              <InfoTip label="About these numbers">
-                {contactEstimated ? 'No contact was detected, so aim offset is estimated 2 s before the kill' : `Aim offset is measured at ${aimLabel}`} from decoded position and heading. Crosshair placement is where the view pointed, not where bullets went. No line of sight is decoded — proximity is not proof the players saw each other.
-              </InfoTip>
-            </header>
-            <details className="aim-fight-details"><summary>Show calculations and coverage</summary><FactGrid facts={facts} /></details>
-            <p className="aim-footnote">
-              {kind === 'duel' ? 'Kill-anchored duel.' : kind === 'contact' ? 'Proximity-only contact (no kill).' : 'Non-duel event; excluded from duel metrics.'}
-            </p>
-          </section>
-
-          {stageView === '3d' && <section className="aim-card">
             <header className="aim-card__head">
               <div>
                 <p className="eyebrow">View</p>
@@ -434,47 +523,140 @@ function Theater({ detail, match, map, browse, player, roundScope }: { detail: P
             </header>
             {mapUsable && map ? (
               <><div className="aim-floorsel" role="radiogroup" aria-label="Floors (F)">
-                {(['auto', 'all'] as FloorMode[]).concat(map.floors.map((_, i) => i)).map((m) => (
-                  <button key={String(m)} type="button" role="radio" aria-checked={floorMode === m} className={floorMode === m ? 'is-active' : ''}
-                    onClick={() => setFloorMode(m)} title={typeof m === 'number' && map.floors[m].zBand === null ? 'No decoded altitude band for this floor' : undefined}>
-                    {m === 'auto' ? 'Auto' : m === 'all' ? 'All' : `${map.floors[m].name}${map.floors[m].zBand === null ? ' · unbanded' : ''}`}
-                  </button>
+                 {(['auto', ...(stageView === '3d' && !isolateFloor ? ['all'] : [])] as FloorMode[]).concat(map.floors.map((_, i) => i)).map((m) => (
+                  <label key={m} className="aim-choice" title={typeof m === 'number' && map.floors[m].zBand === null ? 'No decoded altitude band for this floor' : undefined}>
+                     <input type="radio" name={floorGroup} value={m} checked={floorMode === m || (m === 'auto' && stageView === 'tracks' && floorMode === 'all')} onChange={() => setFloorMode(m)} />
+                    <span>{m === 'auto' ? 'Auto' : m === 'all' ? 'All' : `${map.floors[m].name}${map.floors[m].zBand === null ? ' · unbanded' : ''}`}</span>
+                  </label>
                 ))}
-              </div><FloorReadout clock={clock} map={map} detail={detail} playerActor={playerActor} /></>
+               </div>{!isolateFloor && <FloorReadout clock={clock} map={map} detail={detail}
+                 mode={floorMode} followEnemy={stageView === '3d' && preset === 'enemy'} eventAt={eventAt} />}</>
             ) : (
               <p className="aim-muted">Floor geometry unavailable — grids show the native floor levels.</p>
             )}
             <label className="aim-toggle">
               <input type="checkbox" checked={showOthers} onChange={(ev) => setShowOthers(ev.target.checked)} />
-              <span>Show the other {Math.max(0, detail.actors.length - 2)} players (dimmed)</span>
+              <span>Show other players on stage</span>
             </label>
+            {stageView === '3d' && interior.floors > 0 && <label className="aim-toggle" title={INTERIOR_REFERENCE_HINT}>
+              <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
+              <span>Show blueprint props and outlines</span>
+            </label>}
             <ul className="aim-actor-list">
-              {detail.actors.filter((a) => showOthers || a.role === 'player' || a.role === 'enemy').map((a) => (
-                <ActorRow key={a.name} actor={a} detail={detail} clock={clock} selected={selected === a.name} onSelect={() => setSelected(selected === a.name ? null : a.name)} />
+              {detail.actors.map((a) => (
+                <ActorRow key={a.name} actor={a} detail={detail} clock={clock} selected={selected === a.name || (a.role === 'enemy' && preset === 'enemy')}
+                  disabled={a.role === 'enemy' && !webgl} onSelect={() => selectActor(a)} />
               ))}
             </ul>
-          </section>}
+          </section>
 
-          <section className="aim-card aim-keys">
-            <p className="eyebrow">Shortcuts</p>
+          <details className="aim-card aim-fight-details">
+            <summary>Measurements, calculations and coverage</summary>
+            <p className="aim-footnote">
+              {kind === 'duel' ? 'Kill-anchored duel.' : kind === 'contact' ? 'Proximity-only contact (no kill).' : 'Non-duel event; excluded from duel metrics.'}{' '}
+              {contactEstimated ? 'Aim offset uses a fallback 2 s before elimination.' : `Aim offset is measured at ${aimLabel}.`}{' '}
+              The measurements use decoded positions and view angles; they don’t establish visibility or bullet paths.
+            </p>
+            <FactGrid facts={facts} />
+          </details>
+
+          <details className="aim-card aim-keys aim-fight-details">
+            <summary>{embedded ? 'Playback shortcuts (while focused on playback)' : 'Playback shortcuts'}</summary>
             <dl>
               <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
               <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step a sample (Shift = 1 s)</dd></div>
               <div><dt><kbd>C</kbd> <kbd>K</kbd></dt><dd>Jump to contact / kill</dd></div>
               <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Cameras</dd></div>
               <div><dt><kbd>F</kbd></dt><dd>Cycle floors</dd></div>
-              <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>
-              <div><dt>Double-click</dt><dd>Focus a player</dd></div>
+              {!embedded && <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>}
+              <div><dt>Double-click</dt><dd>Focus the reviewed player in 3D</dd></div>
             </dl>
-          </section>
+          </details>
         </aside>
+        <div className="aim-theater-analysis">
+          <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />
+          <details className="aim-card aim-fight-details" onToggle={(ev) => setShowSeries(ev.currentTarget.open)}><summary>Stored aim, movement and distance series</summary>
+            {showSeries && <EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} />}
+          </details>
+        </div>
       </div>
     </div>
   );
 }
 
 type Actor = EngagementDetail['actors'][number];
-type Marker = { t: number; kind: string; estimated?: boolean };
+type Marker = { t: number; kind: string; estimated?: boolean; label: string; source: string };
+
+function TeammateLookup({ teammate, detail, onOpen, onClose }: {
+  teammate: Actor; detail: PlayableEngagement; onOpen: (result: TeammateEncounter, chosen: boolean) => void; onClose: () => void;
+}) {
+  const player = teammate.profileId || teammate.name;
+  const [index, setIndex] = useState<{ match: AimMatch; rows: EngagementSummary[] } | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [status, setStatus] = useState('Checking the Aim index for an encounter at this moment…');
+  const [choice, setChoice] = useState('');
+  const [request, setRequest] = useState<EngagementSummary | null>(null);
+  const lookup = useRef<HTMLElement>(null);
+  useEffect(() => { lookup.current?.focus(); }, []);
+  useEffect(() => {
+    let live = true;
+    const check = async () => {
+      const match = await getMatch(detail.engagement.matchId, player);
+      if (!live) return;
+      const rows = teammateRows(match, detail.engagement, teammate);
+      const near = rows.filter((row) => isSameEncounterMoment(detail, row));
+      setIndex({ match, rows });
+      if (near.length === 1) {
+        const result = playableTeammate(await getEngagement(near[0].id), near[0], detail, teammate);
+        if (!live) return;
+        if (result) { onOpen({ detail: result, match, player }, false); return; }
+      }
+      setStatus(near.length > 1 ? 'More than one encounter fits this moment. Choose one to open.' : rows.length
+        ? 'No verified playable encounter matches this moment. You can choose a different indexed moment against this opponent.'
+        : 'No indexed encounters with this opponent for this teammate in this round.');
+      setBusy(false);
+    };
+    void check().catch(() => { if (live) { setStatus('Could not verify an encounter in the Aim index.'); setBusy(false); } });
+    return () => { live = false; };
+  }, [detail, onOpen, player, teammate]);
+
+  useEffect(() => {
+    if (!request || !index) return;
+    let live = true;
+    void getEngagement(request.id).then((data) => {
+      if (!live) return;
+      const result = playableTeammate(data, request, detail, teammate);
+      if (result) { onOpen({ detail: result, match: index.match, player }, true); return; }
+      setStatus('The chosen encounter could not be verified or has no playable position tracks.');
+      setBusy(false);
+      setRequest(null);
+    }).catch(() => {
+      if (!live) return;
+      setStatus('Could not load the chosen encounter.');
+      setBusy(false);
+      setRequest(null);
+    });
+    return () => { live = false; };
+  }, [detail, index, onOpen, player, request, teammate]);
+
+  return <section ref={lookup} tabIndex={-1} className="aim-card aim-teammate-lookup" aria-label="Teammate encounter lookup">
+    <strong>{teammate.name} vs {detail.engagement.enemy || 'unknown opponent'} · Round {detail.engagement.round}</strong>
+    <p role="status">{status}</p>
+    {index && index.rows.length > 0 && !busy && <div className="aim-teammate-lookup__actions">
+      <label className="aim-field">Encounter <select value={choice} onChange={(event) => setChoice(event.target.value)}>
+        <option value="">Choose a moment</option>
+        {index.rows.map((row) => <option key={row.id} value={row.id}>
+          {row.clock ?? 'Clock unknown'} · {row.t.toFixed(3)} s elapsed · {eventClass(row) === 'contact' ? 'contact' : row.outcome}
+        </option>)}
+      </select></label>
+      <button type="button" className="btn btn--primary" disabled={!choice} onClick={() => {
+        const row = index.rows.find((entry) => String(entry.id) === choice);
+        if (row) { setStatus('Checking the chosen encounter…'); setBusy(true); setRequest(row); }
+      }}>Open chosen encounter</button>
+    </div>}
+    <button type="button" className="btn btn--ghost" onClick={onClose}>{busy ? 'Cancel lookup' : 'Stay in this encounter'}</button>
+  </section>;
+}
 
 function useActorPose(clock: PlaybackClock, detail: PlayableEngagement, actor?: Actor) {
   const sampling = useMemo(() => actor && ({ death: deathTime(detail, actor), gap: gapThreshold(actor.track) }), [detail, actor]);
@@ -484,26 +666,64 @@ function useActorPose(clock: PlaybackClock, detail: PlayableEngagement, actor?: 
   } : null;
 }
 
-function FloorReadout({ clock, detail, playerActor, map }: { clock: PlaybackClock; detail: PlayableEngagement; playerActor?: Actor; map: Map3D }) {
-  useClock(clock);
-  // Same rule as the Auto floor view, so the two never disagree.
-  const floor = playerActor ? floorAt(map, playerActor.track, clock.t, deathTime(detail, playerActor), gapThreshold(playerActor.track)) : null;
-  return <p className="aim-muted aim-floor-readout">Player floor: {floor !== null ? map.floors[floor].name : 'Unavailable at this moment'}</p>;
+function encounterFloor(map: Map3D, detail: PlayableEngagement, t: number, mode: FloorMode, followEnemy: boolean, context: EventContext | null) {
+  const floorOf = (role: 'player' | 'enemy') => {
+    const actor = detail.actors.find((a) => a.role === role);
+    return actor ? floorAt(map, actor.track, t, deathTime(detail, actor), gapThreshold(actor.track)) : null;
+  };
+  const own = floorOf('player'), enemy = floorOf('enemy');
+  return activeFloor(mode, followEnemy ? enemy : own, followEnemy ? own : enemy, context?.ghosts.map((ghost) => ghost.floor) ?? []);
 }
 
-function ActorRow({ clock, detail, actor, selected, onSelect }: {
-  clock: PlaybackClock; detail: PlayableEngagement; actor: Actor; selected: boolean; onSelect: () => void;
+function FloorReadout({ clock, detail, map, mode, followEnemy, eventAt, isolated = false }: {
+  clock: PlaybackClock; detail: PlayableEngagement; map: Map3D; mode: FloorMode;
+  followEnemy: boolean; eventAt: (t: number) => EventContext | null; isolated?: boolean;
+}) {
+  useClock(clock);
+  const floor = encounterFloor(map, detail, clock.t, mode, followEnemy, eventAt(clock.t));
+  return <p className="aim-muted aim-floor-readout">{floor !== null ? `${isolated ? 'Isolated floor' : 'Active floor'}: ${map.floors[floor].name}`
+    : isolated ? 'Active floor unknown at this moment. Select a floor manually to isolate it.' : 'Active floor unavailable at this moment'}</p>;
+}
+
+function FighterFloors({ clock, detail, map, mode, preset }: {
+  clock: PlaybackClock; detail: PlayableEngagement; map: Map3D | null; mode: FloorMode; preset: CameraPreset | null;
+}) {
+  useClock(clock);
+  const followed = preset === 'enemy' ? 'enemy' : preset === 'pov' || preset === 'chase' ? 'player' : null;
+  const fighters = (['player', 'enemy'] as const).map(role => {
+    const actor = detail.actors.find(a => a.role === role);
+    const data = actor ? encounterActorFloor(detail, actor, map, clock.t) : null;
+    return { role, name: actor?.name ?? (role === 'player' ? detail.engagement.player : detail.engagement.enemy), data };
+  });
+  const [a, b] = fighters;
+  const different = a.data?.floor != null && b.data?.floor != null && a.data.floor !== b.data.floor;
+  return <section className="aim-fighter-floors" aria-label="Fighter floors at playhead">
+    {fighters.map(({ name, role, data }) => <div key={role} className={`aim-fighter-floor aim-fighter-floor--${role}${role === followed ? ' is-followed' : ''}`}>
+      <span>{role === 'player' ? 'Reviewed player' : 'Opponent'} · {name ?? 'Unknown'}</span>
+      <strong>{data?.floor != null && map ? map.floors[data.floor].name : 'Floor unknown'}</strong>
+      <small>{!data?.pose ? 'No supported position at this time' : data.floor === null ? 'No registered floor at this height' : data.eliminated ? 'Elimination position' : 'Tracked position'}{data?.pose && ` · ${data.pose.z.toFixed(1)} m elevation`}</small>
+      {role === followed && mode === 'auto' && <small className="aim-fighter-floor__follow">{data?.floor != null ? 'Camera floor isolated' : 'Camera floor unavailable'}</small>}
+    </div>)}
+    {different && <strong className="aim-fighter-floors__split">Different floors</strong>}
+  </section>;
+}
+
+function ActorRow({ clock, detail, actor, selected, disabled, onSelect }: {
+  clock: PlaybackClock; detail: PlayableEngagement; actor: Actor; selected: boolean; disabled: boolean; onSelect: () => void;
 }) {
   useClock(clock);
   const now = useActorPose(clock, detail, actor);
   return (
     <li>
       <button type="button" className={`aim-actor aim-actor--${actor.role}${selected ? ' is-selected' : ''}`}
-        onClick={onSelect} aria-pressed={selected}>
+        onClick={onSelect} aria-pressed={selected} disabled={disabled}>
         <i className={`aim-actor__mark aim-actor__mark--${actor.role}`} aria-hidden="true" />
         <OperatorIcon operator={actor.operator} size={20} />
         <span className="aim-actor__name">{actor.name}</span>
-        <span className="aim-actor__role">{now?.dead ? 'eliminated' : !now?.pose ? 'no position' : actor.role === 'player' ? 'player' : actor.role}</span>
+        <span className="aim-actor__role">
+          {actor.role === 'enemy' ? 'Enemy view (4)' : actor.role === 'teammate' ? 'Find encounter' : actor.role}
+          {now?.dead ? ' · eliminated' : !now?.pose ? ' · no position' : ''}
+        </span>
       </button>
     </li>
   );
@@ -524,15 +744,28 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
   return (
     <div className="aim-stage__telemetry">
       {who?.dead ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'} eliminated</span><strong>Aim ended</strong></div> :
-        !shooter ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'}</span><strong>No position</strong></div> :
+        !shooter ? <div className="aim-telemetry is-gap"><span>{enemyPov || preset === 'pov' || preset === 'chase' ? 'Neutral camera · tracked view unavailable' : 'Player position'}</span><strong>No position at this time</strong></div> :
         shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} horizontal aim · heading unknown</span><strong>—</strong></div> :
         <div className={`aim-telemetry${enemyPov ? ' is-enemy' : ''}${shooter.yawGap ? ' is-gap' : ''}`}>
-          <span>{enemyPov ? 'Enemy horizontal aim' : 'Player horizontal aim'}{shooter.yawGap ? ' · held' : ''}</span><strong>{err == null ? 'No target position' : signedDeg(err)}</strong>
-          {shooter.pitch == null || shooter.yawGap ? <span>Pitch unavailable · heading only</span> : <span>View pitch {verticalDeg(shooter.pitch)}</span>}
+          <span>{enemyPov ? 'Enemy horizontal aim' : 'Player horizontal aim'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? 'No target position' : signedDeg(err)}</strong>
+          {shooter.pitch == null || shooter.yawGap ? <span>Heading only</span> : <span>View pitch {verticalDeg(shooter.pitch)}{shooter.pitchEvidence === 'interpolated' ? ' · interpolated for camera' : ''}</span>}
         </div>}
     </div>
   );
 }
+
+function StageEvent({ clock, eventAt, detail, map, mode, isolate, followEnemy }: {
+  clock: PlaybackClock; eventAt: (t: number) => EventContext | null; detail: PlayableEngagement; map: Map3D | null;
+  mode: FloorMode; isolate: boolean; followEnemy: boolean;
+}) {
+  useClock(clock);
+  const context = eventAt(clock.t);
+  if (!context) return null;
+  const floor = map && isolate ? encounterFloor(map, detail, clock.t, mode, followEnemy, context) : null;
+  return <div className="aim-stage-event aim-stage-event--3d">{stageEventLabel(context, floor === null ? context.ghosts.length : context.ghosts.filter((ghost) => ghost.floor === floor).length)}</div>;
+}
+
+const stageEventLabel = (context: EventContext, count = context.ghosts.length) => `${context.event.label} · ${context.event.t.toFixed(3)} s · ${count ? 'event-time positions' : 'no spatial overlay'}`;
 
 const TrackFloorPlan = memo(function TrackFloorPlan({ floor, xy }: { floor: Map3DFloor; xy: (x: number, y: number) => Vec2 }) {
   let transform: string | undefined;
@@ -550,60 +783,146 @@ const TrackFloorPlan = memo(function TrackFloorPlan({ floor, xy }: { floor: Map3
   </g>;
 });
 
-function EncounterTracks({ clock, detail, map }: { clock: PlaybackClock; detail: PlayableEngagement; map: Map3D | null }) {
+function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, isolateFloor, showOthers, selected, onSelect }: {
+  clock: PlaybackClock; detail: PlayableEngagement; map: Map3D | null; eventAt: (t: number) => EventContext | null;
+  stageRoot: RefObject<HTMLDivElement>;
+  floorMode: FloorMode; isolateFloor: boolean; showOthers: boolean; selected: string | null; onSelect: (actor: Actor) => void;
+}) {
   useClock(clock);
-  const fighters = useMemo(() => detail.actors.filter((a) => a.role === 'player' || a.role === 'enemy')
-    .map((a) => ({ a, death: deathTime(detail, a), gap: gapThreshold(a.track) })), [detail]);
+  const context = eventAt(clock.t);
+  const actors = useMemo(() => detail.actors.map((a) => ({ a, death: deathTime(detail, a), gap: gapThreshold(a.track) })), [detail]);
+  const [view, setView] = useState(DEFAULT_TRACK_VIEW);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ id: number; start: Vec2; x: number; y: number; actorName: string | null; moved: boolean } | null>(null);
+  const stage = useRef<SVGSVGElement>(null);
+  const stageId = useId();
+  const projectPointer = (svg: SVGSVGElement, x: number, y: number): Vec2 => {
+    const screen = svg.getScreenCTM();
+    const p = screen && new DOMPoint(x, y).matrixTransform(screen.inverse());
+    return p ? [p.x, p.y] : TRACK_CENTER;
+  };
+  useEffect(() => {
+    const svg = stage.current, root = stageRoot.current;
+    if (!svg || !root) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (!event.deltaY) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? TRACK_HEIGHT : 1);
+      const at = projectPointer(svg, event.clientX, event.clientY);
+      setView((prev) => zoomTrack(prev, Math.exp(-Math.max(-360, Math.min(360, delta)) * 0.002), at));
+    };
+    root.addEventListener('wheel', wheel, { passive: false });
+    return () => root.removeEventListener('wheel', wheel);
+  }, [stageRoot]);
   const frame = useMemo(() => {
-    const all = fighters.flatMap(({ a }) => a.track.filter(hasPosition));
+    const all = actors.filter(({ a }) => a.role === 'player' || a.role === 'enemy')
+      .flatMap(({ a }) => a.track.filter(hasPosition).map((r): Vec2 => [r[1], r[2]]));
     if (!all.length) return { x: -5, y: 5, scale: 1 };
-    const xs = all.map((r) => r[1]);
-    const ys = all.map((r) => r[2]);
+    const xs = all.map((r) => r[0]);
+    const ys = all.map((r) => r[1]);
     const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
     const scale = Math.min(480 / Math.max(10, xmax - xmin + 6), 240 / Math.max(10, ymax - ymin + 6));
     return { x: (xmin + xmax) / 2, y: (ymin + ymax) / 2, scale };
-  }, [fighters]);
-  const xy = useCallback((x: number, y: number): Vec2 => [280 + (x - frame.x) * frame.scale, 150 - (y - frame.y) * frame.scale], [frame]);
-  const states = fighters.map(({ a, death, gap }) => {
+  }, [actors]);
+  const xy = useCallback((x: number, y: number): Vec2 => [TRACK_CENTER[0] + (x - frame.x) * frame.scale, TRACK_CENTER[1] - (y - frame.y) * frame.scale], [frame]);
+  const states = actors.filter(({ a }) => showOthers || a.role === 'player' || a.role === 'enemy').map(({ a, death, gap }) => {
     const pose = sampleLivePose(a.track, clock.t, death, gap);
     const floorIndex = map ? floorAt(map, a.track, clock.t, death, gap) : null;
-    const floor = floorIndex !== null ? map?.floors[floorIndex] : undefined;
-    return { a, death, pose, floor, color: a.role === 'enemy' ? 'aim-encounter-enemy' : 'aim-encounter-player' };
+    return { a, death, pose, floorIndex, color: `aim-encounter-${a.role}` };
   });
-  // Follow the reviewed player; use the opponent's floor if the player's is unknown.
-  const floor = states.find(({ a }) => a.role === 'player')?.floor ?? states.find(({ a }) => a.role === 'enemy')?.floor;
+  const floorIndex = activeFloor(floorMode, states.find(({ a }) => a.role === 'player')?.floorIndex ?? null,
+    states.find(({ a }) => a.role === 'enemy')?.floorIndex ?? null, context?.ghosts.map((ghost) => ghost.floor) ?? []);
+  const floor = floorIndex !== null ? map?.floors[floorIndex] : undefined;
   const floorPlan = floor && ((floor.image && floor.imageCorners) || floor.walls.length || floor.footprint.length >= 3) ? floor : undefined;
+  const isolate = Boolean(map && isolateFloor && floorIndex !== null);
+  const ghostPoints = context?.ghosts.filter((g) => !isolate || g.floor === floorIndex)
+    .map((g) => ({ ...g, xy: xy(g.position[0], g.position[1]), offFloor: Boolean(floorPlan && g.floor !== floorIndex) })) ?? [];
+  const zoomBy = (factor: number) => setView((prev) => zoomTrack(prev, factor, TRACK_CENTER));
   return <>
-    <svg className="aim-encounter-tracks" viewBox="0 0 560 300" role="img"
-      aria-label={`Top-down paths of the encounter participants${floorPlan ? ` over the ${floorPlan.name} floor plan` : ''}`}>
+    <svg ref={stage} id={stageId} className={`aim-encounter-tracks${dragging ? ' is-dragging' : ''}`}
+      viewBox={`0 0 ${TRACK_WIDTH} ${TRACK_HEIGHT}`} role="img" tabIndex={0}
+      aria-label={`Top-down encounter tracks${floorPlan ? ` over ${floorPlan.name}` : ''}. Drag or use the arrow keys to pan.`}
+      onKeyDown={(ev) => {
+        if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        const delta = { ArrowLeft: [35, 0], ArrowRight: [-35, 0], ArrowUp: [0, 35], ArrowDown: [0, -35] }[ev.key];
+        if (!delta) return;
+        ev.preventDefault();
+        setView((prev) => ({ ...prev, x: prev.x + delta[0], y: prev.y + delta[1] }));
+      }}
+      onPointerDown={(ev) => {
+        if (ev.button !== 0 || !ev.isPrimary) return;
+        const actorName = ev.target instanceof Element ? ev.target.closest('[data-track-actor]')?.getAttribute('data-track-actor') ?? null : null;
+        drag.current = { id: ev.pointerId, start: projectPointer(ev.currentTarget, ev.clientX, ev.clientY), x: view.x, y: view.y, actorName, moved: false };
+        ev.currentTarget.setPointerCapture(ev.pointerId);
+      }}
+      onPointerMove={(ev) => {
+        const start = drag.current;
+        if (start?.id !== ev.pointerId) return;
+        const [x, y] = projectPointer(ev.currentTarget, ev.clientX, ev.clientY);
+        const dx = x - start.start[0], dy = y - start.start[1];
+        if (!start.moved && Math.hypot(dx, dy) < 4) return;
+        start.moved = true;
+        setDragging(true);
+        setView((prev) => ({ ...prev, x: start.x + dx, y: start.y + dy }));
+      }}
+      onPointerUp={(ev) => {
+        const start = drag.current;
+        if (start?.id !== ev.pointerId) return;
+        drag.current = null;
+        setDragging(false);
+        if (!start.moved && start.actorName) {
+          const actor = actors.find(({ a }) => a.name === start.actorName);
+          if (actor) onSelect(actor.a);
+        }
+      }}
+       onLostPointerCapture={(ev) => { if (drag.current?.id === ev.pointerId) { drag.current = null; setDragging(false); } }}>
+    <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
     {floorPlan && <TrackFloorPlan floor={floorPlan} xy={xy} />}
-    {states.map(({ a, death, pose, color }) => {
+    {states.map(({ a, death, pose, color, floorIndex: actorFloor }) => {
+      const main = a.role === 'player' || a.role === 'enemy';
       const segments: string[] = [];
       let pen = false;
       let previous = -Infinity;
       for (const r of a.track) {
         if (r[0] > clock.t || (death !== null && r[0] >= death)) break;
         if (!hasPosition(r)) { pen = false; continue; }
+        if (isolate && map && floorIndexAt(map, r[3]) !== floorIndex) { pen = false; continue; }
         if (r[0] - previous > 0.5 + 1e-9) pen = false;
         segments.push(`${pen ? 'L' : 'M'}${xy(r[1], r[2]).join(',')}`);
         pen = true;
         previous = r[0];
       }
       const [x, y] = pose ? xy(pose.x, pose.y) : [0, 0];
-      return <g key={a.name} className={color}>
-        <path d={segments.join(' ')} fill="none" stroke="currentColor" strokeWidth={2.5} strokeOpacity={0.7} />
-        {pose && <>
-          <circle cx={x} cy={y} r={6} fill="currentColor" />
+      return <g key={a.name} className={color} opacity={main || selected === a.name ? 1 : 0.65}>
+        <path d={segments.join(' ')} fill="none" stroke="currentColor" strokeWidth={main ? 2.5 : 1.5} strokeOpacity={0.7} />
+        {pose && (!isolate || actorFloor === floorIndex) && <>
+          <circle className="aim-encounter-actor" data-track-actor={a.name} cx={x} cy={y} r={main ? 7 : 5} fill="currentColor" stroke={selected === a.name ? '#fff' : undefined}>
+            <title>{a.name}</title>
+          </circle>
           {pose.yaw != null && <path d="M 6 0 L 18 0" stroke="currentColor" strokeWidth={2} transform={`translate(${x} ${y}) rotate(${-pose.yaw})`} />}
         </>}
       </g>;
     })}
+    {ghostPoints.length === 2 && <polyline className="aim-event-connector" points={ghostPoints.map(({ xy }) => xy.join(',')).join(' ')} />}
+    {ghostPoints.map(({ name, xy: [x, y], role, offFloor }) => <g key={role} className="aim-event-ghost">
+      <circle cx={x} cy={y} r={10} strokeDasharray={offFloor ? '3 3' : undefined} />
+      <text x={x} y={y - 14} textAnchor="middle">{name}{offFloor ? ' · off floor' : ''}</text>
+    </g>)}
+    </g>
     </svg>
+    <div className="aim-track-tools" role="group" aria-label="Top-down track zoom controls">
+      <button type="button" className="btn btn--ghost" aria-label="Zoom in" aria-controls={stageId} disabled={view.scale >= TRACK_MAX_ZOOM} onClick={() => zoomBy(1.25)}>+</button>
+      <button type="button" className="btn btn--ghost" aria-label="Zoom out" aria-controls={stageId} disabled={view.scale <= TRACK_MIN_ZOOM} onClick={() => zoomBy(0.8)}>−</button>
+      <button type="button" className="btn btn--ghost" aria-label="Reset track pan and zoom" aria-controls={stageId} onClick={() => setView(DEFAULT_TRACK_VIEW)}>Reset</button>
+      <span className="aim-track-tools__hint">Drag to pan · Wheel to zoom</span>
+    </div>
     <ul className="aim-encounter-readouts" aria-label="Track elevations and status">
       {map && <li className="aim-muted">{floorPlan ? `Map floor: ${floorPlan.name}` : 'No floor plan at this moment'}</li>}
-      {states.map(({ a, death, pose, color, floor }) => <li key={a.name} className={color}>
-        {a.name} · {pose ? `${floor ? `${floor.name} · ` : ''}elevation ${pose.z.toFixed(1)} m` : death !== null && clock.t >= death ? 'eliminated' : 'no position'}
-      </li>)}
+      {context && <li className="aim-stage-event">{stageEventLabel(context, ghostPoints.length)}</li>}
+      {states.filter(({ a }) => a.role === 'player' || a.role === 'enemy').map(({ a, death, pose, color, floorIndex: actorFloor }) => {
+        const floorName = actorFloor !== null ? map?.floors[actorFloor].name : undefined;
+        return <li key={a.name} className={color}>{a.name} · {pose ? `${floorName ? `${floorName} · ` : ''}elevation ${pose.z.toFixed(1)} m` : death !== null && clock.t >= death ? 'eliminated' : 'no position'}</li>;
+      })}
     </ul>
   </>;
 }
@@ -621,8 +940,9 @@ function EngagementCharts({ clock, detail, markers, yaw }: {
     const cutoff = end <= t1 ? end : null;
     // Where the player's heading is unknown there is no aim error to draw.
     const unknown = yaw.filter((s) => s.state === 'unknown').map((s): [number, number] => [s.a, s.b]);
-    return { yaw: liveSeries(detail.series.yawError, [...breaks, ...unknown], cutoff), distance: liveSeries(detail.series.distance, breaks, cutoff),
-      pitch: liveSeries(detail.series.verticalError ?? [], breaks, cutoff) };
+    return { yaw: liveSeries(liveSeries(detail.series.yawError, breaks, cutoff), unknown, null, true), distance: liveSeries(detail.series.distance, breaks, cutoff),
+      pitch: liveSeries(detail.series.verticalError ?? [], breaks, cutoff),
+      speed: liveSeries(detail.series.speed, actors.filter((a) => a.role === 'player').flatMap((a) => positionGaps(a.track, t0, t1)), detail.engagement.playerDeathT ?? null) };
   }, [detail, t0, t1, yaw]);
   const gaps = useMemo(() => yaw.map((s): [number, number] => [s.a, s.b]), [yaw]);
   const seek = (t: number) => {
@@ -632,11 +952,13 @@ function EngagementCharts({ clock, detail, markers, yaw }: {
   return (
     <div className="aim-series-row">
       <SeriesChart title="Horizontal aim error (+ = right)" points={series.yaw} t0={t0} t1={t1} time={clock.t}
-        unit="degrees" symmetric signedAngle markers={markers} gaps={gaps} onSeek={seek} format={signedDeg} />
+        unit="degrees" symmetric signedAngle historyOnly markers={markers} gaps={gaps} onSeek={seek} format={signedDeg} />
       {series.pitch.some(([, value]) => value !== null) && <SeriesChart title="Estimated vertical aim error (+ = high)" points={series.pitch} t0={t0} t1={t1} time={clock.t}
-        unit="degrees" symmetric markers={markers} onSeek={seek} format={verticalDeg} />}
+        unit="degrees" symmetric historyOnly markers={markers} onSeek={seek} format={verticalDeg} />}
       <SeriesChart title={detail.engagement.distanceKind === 'planar' ? 'Planar separation' : 'Separation between players'} points={series.distance} t0={t0} t1={t1} time={clock.t}
-        unit="metres" markers={markers} onSeek={seek} format={(v) => `${v.toFixed(1)} m`} />
+        unit="metres" historyOnly markers={markers} onSeek={seek} format={(v) => `${v.toFixed(1)} m`} />
+      {series.speed.some(([, value]) => value !== null) && <SeriesChart title="Player movement speed" points={series.speed} t0={t0} t1={t1} time={clock.t}
+        unit="metres per second" historyOnly markers={markers} onSeek={seek} format={(v) => `${v.toFixed(1)} m/s`} />}
     </div>
   );
 }
@@ -650,14 +972,14 @@ function StageFallback({ reason }: { reason: string }) {
   );
 }
 
-function Legend({ enemyPov, duel }: { enemyPov: boolean; duel: boolean }) {
+function Legend({ enemyPov }: { enemyPov: boolean }) {
   return (
     <div className="aim-stage__legend" aria-label="Legend">
       <span><i className="lg lg--you" /> Player</span>
       <span><i className="lg lg--enemy" /> Enemy</span>
       <span title="The long line uses both heading and pitch. A short line shows heading only."><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> View direction</span>
       <span><i className="lg lg--gap" /> Yaw gap (held)</span>
-      {duel ? <span title="Connects the two recorded positions immediately before the elimination; does not show a bullet path"><i className="lg lg--kill" /> Position connector</span> : null}
+      <span title="Event-time track positions joined when both are available"><i className="lg lg--kill" /> Event positions</span>
       <span><i className="lg lg--breakable" /> Breakable wall</span>
     </div>
   );
@@ -687,6 +1009,7 @@ function Transport({
   contactEstimated: boolean;
 }) {
   useClock(clock);
+  const speedGroup = useId();
   const track = useRef<HTMLDivElement>(null);
   const pct = (t: number) => `${((t - t0) / (t1 - t0 || 1)) * 100}%`;
   const seekFromPointer = (clientX: number) => {
@@ -755,7 +1078,7 @@ function Transport({
         <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
         {markers.map((m) => (
           <span key={`${m.kind}${m.t}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
-            title={m.kind === 'contact' ? (m.estimated ? 'Estimated contact: none detected, placed 2 s before the kill' : 'Engagement contact anchor') : m.kind === 'kill' ? 'Elimination anchor (track or feed timing)' : `${m.estimated ? 'Estimated feed timing' : 'Kill-feed timestamp'}; may trail the elimination`} />
+            title={`${m.label} · ${m.source}`} />
         ))}
         <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />
         <div className="aim-scrub__labels" aria-hidden="true">
@@ -765,10 +1088,10 @@ function Transport({
       </div>
       <div className="aim-speed" role="radiogroup" aria-label="Playback speed">
         {SPEEDS.map((s) => (
-          <button key={s} type="button" role="radio" aria-checked={clock.speed === s} className={clock.speed === s ? 'is-active' : ''}
-            onClick={() => clock.setSpeed(s)}>
-            {s}×
-          </button>
+          <label key={s} className="aim-choice">
+            <input type="radio" name={speedGroup} value={s} checked={clock.speed === s} onChange={() => clock.setSpeed(s)} />
+            <span>{s}×</span>
+          </label>
         ))}
       </div>
     </div>

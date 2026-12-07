@@ -13,3 +13,13 @@
 .round-lab__moments { list-style: none; padding: 0; display: grid; gap: .35rem; }
 .round-lab__feedback article { border-top: 1px solid var(--line-strong); padding: .55rem 0; }
 @media (max-width: 570px) { .round-lab__teams { grid-template-columns: 1fr; } }
+.round-lab__moments .round-lab__moment { display: grid; grid-template-columns: minmax(3rem, auto) minmax(0, 1fr) minmax(8rem, auto); align-items: start; gap: .75rem; padding: .7rem; }
+.round-lab__moment small, .round-lab__moment strong { display: block; }
+.round-lab__clock { color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 650; }
+.round-lab__support { margin-block: .75rem; }
+.round-lab__support summary { cursor: pointer; font-weight: 650; }
+.round-lab__line--primary { stroke: var(--accent); }
+.round-lab__line--secondary { stroke: currentColor; stroke-dasharray: 6 4; }
+.round-lab__legend--primary::before, .round-lab__legend--secondary::before { content: ''; display: inline-block; width: 1.3em; margin-inline-end: .4em; vertical-align: .25em; border-top: .16em solid var(--accent); }
+.round-lab__legend--secondary::before { border-top: .16em dashed currentColor; }
+@media (max-width: 520px) { .round-lab__moments .round-lab__moment { grid-template-columns: auto minmax(0, 1fr); } .round-lab__moment > :last-child { grid-column: 2; } }

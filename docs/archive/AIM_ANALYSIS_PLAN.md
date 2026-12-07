@@ -1,5 +1,7 @@
 # 3D aim analysis plan
 
+> **Historical:** the original work packages and probe log are retained here. See [current status](../STATUS.md), [Aim walkthrough](../AIM_REVIEW.md), and [the current capture checklist](../CUSTOM_MATCH_CAPTURE.md).
+
 Goal: use the native 3D data inside `.rec` files to measure **how the user aims**, both for each round and match and across every match the user loads. Example questions:
 
 - Does the user hold the crosshair too high or too low?
@@ -81,7 +83,7 @@ Python stays standard-library only, as today (SQLite is in the standard library)
 Cheap models do the coding, but byte-level discovery needs judgment. This phase is the critical path for Tiers B–E.
 
 ### WP0.1 Aim and stance control recording (user, ~10 minutes)
-Extend `research/CONTROL_CAPTURE.md` with **Round 3: aim and stance**. Use a custom match on the current build, recording screen video with the HUD clock visible. Hold each step ≥3 s and note the displayed clock for each.
+Extend `docs/CUSTOM_MATCH_CAPTURE.md` with **Round 3: aim and stance**. Use a custom match on the current build, recording screen video with the HUD clock visible. Hold each step ≥3 s and note the displayed clock for each.
 
 1. Stand still facing a wall. Look **straight up**, then **level**, then **straight down**, then level.
 2. Look at a fixed point 45° up, then 45° down. Pick something with known geometry, such as a ceiling light directly above a floor mark.
@@ -128,7 +130,7 @@ Every accepted field gets a `FORMAT_SPEC.md` entry with its offset, type, conven
 - Acceptance: the FORMAT_SPEC §6 checks pass on all 6 sample rounds, and tests use a trimmed fixture (two frames plus one clock anchor plus one kill packet, a few KB) committed under `fixtures/`.
 
 ### WP1.2 Retire the stale claims (Opus)
-`research/FINDINGS.md` and `MOVEMENT.md` still say no position stream exists. Add a dated "superseded by native decoding" header and link `FORMAT_SPEC.md`. Move `FORMAT_SPEC.md` into `research/`.
+`docs/research/FINDINGS.md` and `docs/archive/MOVEMENT.md` still say no position stream exists. Add a dated "superseded by native decoding" header and link `FORMAT_SPEC.md`. Move `FORMAT_SPEC.md` into `research/`.
 
 ### WP1.3 Native-coordinate blueprint registration (DeepSeek, Opus review)
 The existing `blueprintRegistration.ts` fits imported pixel tracks. Add a registration from native metres to blueprint pixels per floor, using 3+ landmark pairs and a least-squares similarity transform. Acceptance: residual ≤0.75 m on held-out landmarks, and defender spawns land inside the building.
@@ -182,7 +184,7 @@ All functions are pure: engagement in, `{metric: value | None, reason}` out.
 
 ### WP3.2 Tier B–E metrics (DeepSeek, after each gate)
 - **B (pitch)**:
-  - Current implementation: vertical error = observed pitch − elevation angle to an equal-eye-height target computed from the tracked pawns. This cancels eye offsets only if both are equal; actual stance, eye/head height, and line of sight are unknown. See the [API contract](AIM_API.md#4-observed-view-pitch-and-3d-fight-distance-tiera5).
+   - Current implementation: vertical error = observed pitch − elevation angle to an equal-eye-height target computed from the tracked pawns. This cancels eye offsets only if both are equal; actual stance, eye/head height, and line of sight are unknown. See the [API contract](../AIM_API.md#4-observed-view-pitch-and-3d-fight-distance-tiera5).
   - Report in degrees and head-heights.
   - **Too high or too low** is the signed mean of this error at contact and at the first fire event.
   - Split by elevation relation, because aiming down stairs is the classic error.

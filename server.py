@@ -2,9 +2,10 @@
 """Local loopback API and static host for Siege Replay Lab.
 
 Reads saved Rainbow Six Siege replays from a configured root and never writes
-to it.  The JSON API follows the phase-one handoff contract in PLAN.md:
+to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
 
     GET  /api/matches
+    GET  /api/live-review          latest readable saved round
     POST /api/matches/{id}/decode   {"files": [...]?}
     GET  /api/matches/{id}/review?player=NAME
     GET  /api/matches/{id}/native?round=N
@@ -49,9 +50,11 @@ import math
 import mimetypes
 import os
 import re
+import struct
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -84,6 +87,14 @@ PARSER_TIMEOUT_SECONDS = 180
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
 SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
+LIVE_SETTLE_SECONDS = 5
+LIVE_RETRY_SECONDS = 10
+LIVE_CHECK_BUDGET_SECONDS = 5
+MAX_LIVE_DECODES_PER_CHECK = 12
+_REC_CHUNK = re.compile(rb"200VRPMC.{8}\x28\xb5\x2f\xfd", re.DOTALL)
+_REC_CHUNK_HEADER = 16  # tag + unpacked/packed sizes, before the zstd frame
+_REC_PRELUDE_SEPARATOR = b"\x01\x00\x00\x00"
+_REC_SECTION_BOUNDARY = 60
 _BLUEPRINT_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _CALIBRATION_SCHEMA = "blueprint-calibration/1"
 
@@ -134,6 +145,69 @@ def _file_stamp(path: Path) -> tuple[int, int]:
     return info.st_size, info.st_mtime_ns
 
 
+def _live_container_complete(path: Path, size: int, deadline: float) -> bool:
+    """Check the declared section span and chunk boundaries of Siege X saves.
+
+    The dissect header already contains the final score in truncated copies.
+    The container's separate 60-byte prelude/body boundary descriptor declares
+    the body offset (including a four-byte section type) and its length twice.
+    That span reaches EOF in the audited saves; merely ending on a complete zstd
+    frame is insufficient. See docs/research/native_audit.md, Container vs dump.
+    """
+    with path.open("rb") as replay:
+        if replay.read(8) != b"dissect\x00":
+            return False  # No verified section layout for legacy/unknown containers.
+        # Find the first framed chunk without loading the round into memory.
+        suffix = b""
+        while time.monotonic() < deadline:
+            block = replay.read(1 << 16)
+            if not block:
+                return False
+            search = suffix + block
+            first = _REC_CHUNK.search(search)
+            if first is not None:
+                replay.seek(replay.tell() - len(search) + first.start())
+                break
+            suffix = search[-(_REC_CHUNK_HEADER + 3):]  # possible split tag/header/magic
+        else:
+            return False
+
+        in_body = False
+        while time.monotonic() < deadline:
+            offset = replay.tell()
+            header = replay.read(_REC_CHUNK_HEADER + 4)
+            if _REC_CHUNK.fullmatch(header) is None:
+                return False
+            unpacked, packed = struct.unpack_from("<II", header, 8)
+            end = offset + _REC_CHUNK_HEADER + packed
+            if not unpacked or packed < 4 or end > size:
+                return False
+            if in_body and end == size:
+                return True
+            replay.seek(end)
+            if not in_body:
+                separator = replay.read(4)
+                if separator != _REC_PRELUDE_SEPARATOR:
+                    return False
+                next_tag = replay.read(8)
+                if next_tag == b"200VRPMC":
+                    replay.seek(-8, os.SEEK_CUR)
+                    continue
+                # The separator above is the first four bytes of this descriptor
+                # when it is followed by section metadata rather than a chunk.
+                lead = separator + next_tag
+                descriptor = lead + replay.read(_REC_SECTION_BOUNDARY - len(lead))
+                if len(descriptor) != _REC_SECTION_BOUNDARY:
+                    return False
+                start, length, repeated_length = struct.unpack_from("<QQQ", descriptor, 24)
+                if (start != end + _REC_SECTION_BOUNDARY - 4 or length != repeated_length
+                        or start + length != size
+                        or descriptor[-4:] != _REC_PRELUDE_SEPARATOR):
+                    return False
+                in_body = True
+        return False
+
+
 # ---------------------------------------------------------------------------
 # Replay inventory and decode results
 
@@ -168,6 +242,14 @@ class _Snapshot:
 class _CacheEntry:
     fingerprint: tuple[tuple[str, int, int], ...]
     snapshot: _Snapshot
+
+
+@dataclass
+class _LiveEntry:
+    file: ReplayFile
+    review: dict | None
+    state: str
+    checked_at: float
 
 
 # ---------------------------------------------------------------------------
@@ -342,6 +424,10 @@ class ReplayLibrary:
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
+        self._live_lock = threading.Lock()
+        self._live_cache: dict[tuple[str, str], _LiveEntry] = {}
+        self._live_result = {"state": "checking", "round": None}
+        self._live_order: tuple[int, str, int] | None = None
 
     # -- inventory --------------------------------------------------------
 
@@ -407,10 +493,16 @@ class ReplayLibrary:
         return matches
 
     def list_matches(self) -> list[dict]:
-        return [
-            {"id": match.id, "name": match.name, "files": [item.name for item in match.files]}
-            for match in self._scan()
-        ]
+        result = []
+        for match in self._scan():
+            played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
+            snapshot = self._last.get(match.id)
+            stale = set(self._stale_files(match, snapshot)) if snapshot else set()
+            result.append({"id": match.id, "name": match.name, "files": [item.name for item in match.files],
+                           "decodedFiles": [item.name for item in snapshot.files if item.name not in stale] if snapshot else [],
+                           "changedFiles": [item.name for item in match.files if item.name in stale],
+                           "playedAt": datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat() if played else None})
+        return result
 
     @staticmethod
     def _find(matches: Iterable[Match], match_id: str) -> Match:
@@ -460,7 +552,7 @@ class ReplayLibrary:
             sealed.append(ReplayFile(name=item.name, path=resolved, size=size, mtime_ns=mtime_ns))
         return sealed
 
-    def _parse(self, item: ReplayFile) -> dict:
+    def _parse(self, item: ReplayFile, *, timeout: float = PARSER_TIMEOUT_SECONDS) -> dict:
         if self.parser.suffix.lower() == ".py":
             command = [sys.executable, str(self.parser), str(item.path)]
         else:
@@ -470,7 +562,7 @@ class ReplayLibrary:
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=PARSER_TIMEOUT_SECONDS,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired:
             raise ApiError(504, f"parser timed out on {item.name}")
@@ -491,6 +583,172 @@ class ReplayLibrary:
     def matches(self) -> list[Match]:
         """Current inventory (fresh scan)."""
         return self._scan()
+
+    # -- live review ------------------------------------------------------
+
+    @staticmethod
+    def _live_match_time(match: Match) -> int:
+        # Native Siege folder names encode match start; touching/copying an
+        # older round must not make that match outrank a newer one. For custom
+        # folder names, last write is the available recency signal.
+        start = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
+        if start:
+            # Match folder names use the machine's wall time; file stamps are epoch time.
+            try:
+                return int(datetime.fromisoformat(start).timestamp()) * 10**9
+            except (OSError, OverflowError, ValueError):
+                pass
+        return max(item.mtime_ns for item in match.files)
+
+    @staticmethod
+    def _live_summary(match: Match, item: ReplayFile, raw: dict) -> dict | None:
+        number = raw.get("roundNumber")
+        teams = raw.get("teams")
+        if type(number) is not int or number < 0 or not isinstance(teams, list) or len(teams) != 2:
+            return None
+        if not raw.get("players") or not all(isinstance(team, dict) for team in teams):
+            return None
+        scores = [team.get("score") for team in teams]
+        starts = [team.get("startingScore") for team in teams]
+        # Container framing establishes completeness. The saved score delta is
+        # used only for the outcome; the parser's winner flags are heuristic.
+        if not all(type(score) is int and score >= 0 for score in (*starts, *scores)):
+            return None
+        gains = [score - start for score, start in zip(scores, starts, strict=True)]
+        if sorted(gains) != [0, 1]:
+            return None
+        lab = build_round_lab(raw)
+        recording = _find_recording_player([raw])
+        site = raw.get("site")
+        map_name = _map_name([raw])
+        map_slug = aim_engine.map_slug(map_name, [site])
+        game_match_id = raw.get("matchID")
+        return {
+            "key": f"{game_match_id or match.id}:{number + 1}",
+            "matchId": match.id,
+            "matchName": match.name,
+            "file": item.name,
+            "number": number + 1,
+            "map": aim_engine.map_display(map_name, map_slug),
+            "site": site,
+            "savedAt": datetime.fromtimestamp(item.mtime_ns / 10**9, timezone.utc).isoformat(),
+            "recordingPlayer": recording,
+            "winningTeam": gains.index(1),
+            "teams": [dict(team, score=scores[i]) for i, team in enumerate(lab["teams"])],
+            "moments": [moment for moment in lab["moments"] if moment["tags"]],
+            "players": lab["players"],
+        }
+
+    def _live_file(self, match: Match, item: ReplayFile, deadline: float) -> tuple[dict | None, str]:
+        # Seal using the inventoried path, then compare the original directory
+        # entry again after parsing to catch replacement as well as append.
+        sealed = self._seal(match, [item])[0]
+        if sealed != item or _real(match.directory / item.name) != item.path:
+            return None, "settling"
+        complete = _live_container_complete(sealed.path, sealed.size, deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, "checking"
+        if not complete:
+            return None, "retrying"
+        raw = self._parse(sealed, timeout=remaining)
+        if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
+            return None, "settling"
+        review = self._live_summary(match, item, raw)
+        return review, "ready" if review is not None else "retrying"
+
+    def live_review(self) -> dict:
+        # One Live Review decode across all tabs; the normal review and Aim
+        # stores are independent. A concurrent poll reads the previous result.
+        if not self._live_lock.acquire(blocking=False):
+            return {**self._live_result, "state": "checking"}
+        try:
+            if not self.root.is_dir():
+                raise ApiError(503, "The configured replay folder is unavailable.")
+            matches = self._scan()
+            previous = self._live_result["round"]
+            if not matches:
+                self._live_cache.clear()
+                self._live_result = {"state": "waiting", "round": previous}
+                return self._live_result
+
+            # Keep matching order as of publication, even if the directory no
+            # longer exists or a custom folder loses its newest file stamp.
+            latest = previous
+            published_order = latest_order = self._live_order
+
+            def match_order(match):
+                if published_order is not None and match.id == published_order[1]:
+                    return published_order[:2]
+                return self._live_match_time(match), match.id
+
+            def consider(order, review):
+                nonlocal latest, latest_order
+                if latest_order is None or order > latest_order or (
+                    order == latest_order and latest is not None and review["file"] == latest["file"]
+                ):
+                    latest, latest_order = review, order
+
+            inventory = {(match.id, item.name) for match in matches for item in match.files}
+            self._live_cache = {key: entry for key, entry in self._live_cache.items() if key in inventory}
+            cutoff = time.time_ns() - LIVE_SETTLE_SECONDS * 10**9
+            now = time.monotonic()
+            deadline = now + LIVE_CHECK_BUDGET_SECONDS
+            candidates = []
+            states = {}
+            for match in sorted(matches, key=match_order, reverse=True):
+                order = match_order(match)
+                if latest_order is not None and order < latest_order[:2]:
+                    break
+                for item in sorted(match.files, key=lambda f: f.mtime_ns, reverse=True):
+                    key = (match.id, item.name)
+                    entry = self._live_cache.get(key)
+                    if not item.size or item.mtime_ns > cutoff:
+                        states[key] = order, "settling"
+                    elif entry is not None and entry.file == item and entry.review is not None:
+                        consider((*order, entry.review["number"]), entry.review)
+                    elif (entry is not None and entry.file == item and entry.state == "retrying"
+                          and now < entry.checked_at + LIVE_RETRY_SECONDS):
+                        states[key] = order, entry.state
+                    else:
+                        states[key] = order, "checking"
+                        candidates.append((entry.checked_at if entry else -math.inf, order, match, item))
+
+            # Within the work cap, check untried files first, then the least
+            # recently attempted. Even unchanged, slow failures can't keep
+            # consuming the whole budget before other candidates get a turn.
+            attempts = 0
+            for _, order, match, item in sorted(candidates, key=lambda candidate: candidate[0]):
+                if latest_order is not None and order < latest_order[:2]:
+                    continue
+                if attempts >= MAX_LIVE_DECODES_PER_CHECK or time.monotonic() >= deadline:
+                    break
+                attempts += 1
+                try:
+                    review, state = self._live_file(match, item, deadline)
+                except (ApiError, OSError, KeyError, ValueError, TypeError, IndexError):
+                    review, state = None, "retrying"
+                key = (match.id, item.name)
+                self._live_cache[key] = _LiveEntry(item, review, state, time.monotonic())
+                if review is not None:
+                    del states[key]
+                    consider((*order, review["number"]), review)
+                else:
+                    states[key] = order, state
+
+            # An unreadable or still-writing file in the same or a newer match
+            # may be a newer round regardless of its filename or mtime.
+            priority = {"checking": 0, "retrying": 1, "settling": 2}
+            pending = max(
+                ((order, priority[state], state) for order, state in states.values()
+                 if latest_order is None or order >= latest_order[:2]),
+                default=None,
+            )
+            self._live_order = latest_order
+            self._live_result = {"state": pending[2] if pending else "ready", "round": latest}
+            return self._live_result
+        finally:
+            self._live_lock.release()
 
     def parse_match(self, match: Match) -> tuple[list[ReplayFile], tuple[dict, ...]]:
         """Seal and parse every file of a match with the same r6-dissect path as
@@ -513,7 +771,9 @@ class ReplayLibrary:
                 self._last[match.id] = entry.snapshot
                 return _with_cached(entry.snapshot.result, True)
 
-            raw_rounds = tuple(self._parse(item) for item in selected)
+            prior = self._last.get(match.id)
+            reusable = {item.fingerprint(): raw for item, raw in zip(prior.files, prior.raw_rounds, strict=True)} if prior else {}
+            raw_rounds = tuple(reusable[item.fingerprint()] if item.fingerprint() in reusable else self._parse(item) for item in selected)
             result = _build_decode(match, selected, raw_rounds)
             snapshot = _Snapshot(tuple(selected), raw_rounds, result)
             self._cache[key] = _CacheEntry(fingerprint, snapshot)
@@ -652,6 +912,8 @@ class ReplayLibrary:
                     )
                 except native_tracks.NativeDependencyError as exc:
                     raise ApiError(503, str(exc)) from exc
+                except native_tracks.UnsupportedRoundClock as exc:
+                    raise ApiError(422, str(exc)) from exc
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise ApiError(500, f"native decode failed: {exc}")
                 self._native[match.id] = (fingerprint, payload)
@@ -891,7 +1153,7 @@ class AimService:
                 except Exception as exc:  # never let one replay stop the import
                     if isinstance(exc, ApiError):
                         error = exc.message
-                    elif isinstance(exc, native_tracks.NativeDependencyError):
+                    elif isinstance(exc, (native_tracks.NativeDependencyError, native_tracks.UnsupportedRoundClock)):
                         error = str(exc)
                     else:
                         traceback.print_exc()
@@ -1252,6 +1514,10 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
             if segments[:2] == ["api", "matches"]:
                 self._api_matches(method, segments, query)
+            elif segments == ["api", "live-review"]:
+                if method not in ("GET", "HEAD"):
+                    raise ApiError(405, "method not allowed")
+                self._send_json(200, self.server.library.live_review())
             elif segments[:2] == ["api", "aim"]:
                 self._api_aim(method, segments, query)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
@@ -1274,7 +1540,15 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if len(segments) == 2:
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
-            self._send_json(200, {"matches": self.server.library.list_matches()})
+            matches = self.server.library.list_matches()
+            if self.server.aim is not None:
+                indexed = {match["match_id"]: match for match in self.server.aim.store.list_matches()}
+                pending = {entry["matchId"] for entry in self.server.aim.status().get("pending", [])}
+                for match in matches:
+                    if entry := indexed.get(match["id"]):
+                        match["mapName"] = entry.get("map_name")
+                        match["aimIndexed"] = match["id"] not in pending
+            self._send_json(200, {"matches": matches})
             return
 
         if len(segments) != 4:

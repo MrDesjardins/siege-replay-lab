@@ -109,9 +109,11 @@ timers/interpolation, not world coordinates.
    (e.g. quantised int16/int32 components split across separate scalar keys).
    The schema scan shows no float32 vector; it does not rule out integers.
 
-## What would settle it
+## Historical follow-up proposed at the time
 
-Follow the control design already in `MOVEMENT.md`: a stationary player through
+This scan predates the native snapshot tracks. See [recording coverage](../RECORDING_COVERAGE.md) for what now decodes and the [Custom Match checklist](../CUSTOM_MATCH_CAPTURE.md) for the current independent controls.
+
+Follow the control design already in `docs/archive/MOVEMENT.md`: a stationary player through
 two clock seconds, a known walk and floor change, and a gadget/drone placed away
 from the player. Run `research/scan_positions.py` on the controls first. If a
 candidate series exists, it must show zero displacement during the pause, match

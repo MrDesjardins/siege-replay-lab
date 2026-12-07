@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { NativeEvent, NativePayload, NativeRound } from '../types';
 import {
-  clockLabel, phaseLabel, plantTime, roundDuration, timelineMarkers,
+  clockLabel, fmtSeconds, phaseLabel, plantTime, roundDuration, timelineMarkers,
 } from '../lib/nativeTracks';
 import { matchMap } from '../lib/matchMap';
 import { TimelineMarkers } from './TimelineMarkers';
@@ -25,15 +25,9 @@ export interface MatchStripProps {
   active?: boolean;
 }
 
-export function MatchStrip({
-  native, round, rounds, roundIndex, time, playing, speed,
-  onSelectRound, onTime, onEvent, onPlaying, onSpeed, active = true,
-}: MatchStripProps) {
-  const duration = roundDuration(round);
-  const plantT = plantTime(round);
-  const phase = phaseLabel(time, plantT);
+export function MatchStrip(props: MatchStripProps) {
+  const { native, rounds, roundIndex, onSelectRound, active = true } = props;
   const score = native.match.finalScore;
-  const markers = useMemo(() => timelineMarkers(round, native.bounds.floors), [round, native.bounds.floors]);
   const map = matchMap(native);
 
   return (
@@ -67,12 +61,29 @@ export function MatchStrip({
         })}
       </div>
 
-      {active && <><div className="match-strip__clock">
+      {active && <ReplayTransport {...props} />}
+    </section>
+  );
+}
+
+export function ReplayTransport({ native, round, time, playing, speed, onTime, onEvent, onPlaying, onSpeed }:
+  Omit<MatchStripProps, 'rounds' | 'roundIndex' | 'onSelectRound' | 'active'>) {
+  const duration = roundDuration(round);
+  const plantT = plantTime(round);
+  const phase = phaseLabel(time, plantT);
+  const markers = useMemo(() => timelineMarkers(round, native.bounds.floors), [round, native.bounds.floors]);
+  const seek = (value: number) => {
+    onPlaying(false);
+    onTime(Math.max(0, Math.min(value, duration)));
+  };
+  return <section className="replay-transport" aria-label="Round playback">
+      <div className="match-strip__clock">
         <div className="match-strip__clock-time">{clockLabel(time, plantT)}</div>
         <div className="match-strip__clock-phase">{phase} · R{round.number}</div>
       </div>
 
       <div className="match-strip__transport">
+        <button type="button" className="btn btn--ghost" aria-label="Back 5 seconds" disabled={time <= 0} onClick={() => seek(time - 5)}>−5 s</button>
         <button
           type="button"
           className="btn btn--primary"
@@ -81,6 +92,7 @@ export function MatchStrip({
         >
           {playing ? 'Pause' : 'Play'}
         </button>
+        <button type="button" className="btn btn--ghost" aria-label="Forward 5 seconds" disabled={time >= duration} onClick={() => seek(time + 5)}>+5 s</button>
         <label className="strip-select">
           <span className="sr-only">Speed</span>
           <select value={speed} onChange={(event) => onSpeed(Number(event.target.value))} aria-label="Replay speed">
@@ -103,6 +115,7 @@ export function MatchStrip({
       </div>
 
       <div className="match-strip__scrub">
+        <div className="replay-transport__elapsed"><span>Round timeline</span><span>{fmtSeconds(time)} / {fmtSeconds(duration)} elapsed</span></div>
         <input
           type="range"
           min={0}
@@ -110,7 +123,8 @@ export function MatchStrip({
           step={0.05}
           value={Math.min(duration, Math.max(0, time))}
           aria-label="Scrub replay time"
-          onChange={(event) => { onTime(Number(event.target.value)); onPlaying(false); }}
+          aria-valuetext={`${fmtSeconds(time)} elapsed of ${fmtSeconds(duration)}`}
+          onChange={(event) => seek(Number(event.target.value))}
         />
         <TimelineMarkers
           markers={markers}
@@ -118,7 +132,6 @@ export function MatchStrip({
           plantT={plantT}
           onSeek={(_, event) => onEvent(event)}
         />
-      </div></>}
-    </section>
-  );
+      </div>
+    </section>;
 }

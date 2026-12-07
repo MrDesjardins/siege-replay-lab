@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 export type AimRoute =
   | { view: 'home'; player?: string | null }
   | { view: 'match'; matchId: string; round?: number; player?: string | null }
-  | { view: 'engagement'; id: number; browse?: 'contacts' | 'all'; player?: string | null; matchId?: string; round?: number }
+  | { view: 'engagement'; id: number; browse?: 'contacts' | 'all'; player?: string | null; matchId?: string; round?: number; from?: number; chosen?: boolean; at?: number; returnTo?: string }
   | { view: 'invalid' };
 
 export function isAimHash(hash = window.location.hash): boolean {
@@ -31,7 +31,14 @@ export function parseAimHash(hash = window.location.hash): AimRoute {
       if (parts[3] && !browse) return { view: 'invalid' };
       const r = params.get('round');
       const round = r && /^[1-9]\d*$/.test(r) && Number.isSafeInteger(Number(r)) ? Number(r) : undefined;
-      return { view: 'engagement', id: Number(parts[2]), browse, player, matchId: params.get('match') || undefined, round };
+      const source = params.get('from');
+      const from = source && /^[1-9]\d*$/.test(source) && Number.isSafeInteger(Number(source)) ? Number(source) : undefined;
+      const time = params.get('at');
+      const at = time && /^-?\d+(\.\d{1,3})?$/.test(time) && Number.isFinite(Number(time)) ? Number(time) : undefined;
+      const back = params.get('return');
+      const returnTo = from && back && back.length <= 4096 && new RegExp(`^#aim/engagement/${from}(?:/(?:all|contacts))?(?:\\?|$)`).test(back) ? back : undefined;
+      return { view: 'engagement', id: Number(parts[2]), browse, player, matchId: params.get('match') || undefined, round,
+        ...(from ? { from, chosen: params.get('chosen') === '1', at, ...(returnTo ? { returnTo } : {}) } : {}) };
     }
   } catch {
     // A hand-edited or truncated link should be recoverable in the Aim hub.
@@ -45,6 +52,12 @@ export function aimHref(route: AimRoute): string {
   if (route.player) query.set('player', route.player);
   if (route.view === 'engagement' && route.matchId) query.set('match', route.matchId);
   if (route.view === 'engagement' && route.round) query.set('round', String(route.round));
+  if (route.view === 'engagement' && route.from) {
+    query.set('from', String(route.from));
+    if (route.chosen) query.set('chosen', '1');
+    if (route.at !== undefined && Number.isFinite(route.at)) query.set('at', route.at.toFixed(3));
+    if (route.returnTo && route.returnTo.length <= 4096) query.set('return', route.returnTo);
+  }
   const suffix = query.size ? `?${query}` : '';
   if (route.view === 'match') {
     return `#aim/match/${encodeURIComponent(route.matchId)}${route.round ? `/r${route.round}` : ''}${suffix}`;

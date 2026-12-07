@@ -31,8 +31,8 @@ export async function getStatus(): Promise<AimStatus> {
     const { status, match } = await import('./fixtures');
     if (!FIXTURE_IMPORT) return status;
     if (simulatedImportStart === null) return { ...status, matchesStored: 0, players: [], pending: [{ ...match.match, reason: 'new' }] };
-    const done = Number(Date.now() - simulatedImportStart >= 850);
-    return { ...status, matchesStored: done, importing: !done, progress: { done, total: 1, current: done ? null : match.match.name } };
+    const done = Date.now() - simulatedImportStart >= 850 ? status.matchesStored : 0;
+    return { ...status, matchesStored: done, importing: !done, progress: { done, total: status.matchesStored, current: done ? null : match.match.name } };
   }
   return fetchAimStatus();
 }
@@ -47,17 +47,18 @@ export function importMatches(body: Parameters<typeof startAimImport>[0]): Promi
 
 export async function getOverview(filters: OverviewFilters): Promise<AimOverview> {
   if (import.meta.env.DEV && FIXTURE_MODE) {
-    const { overview } = await import('./fixtures');
+    const { fixtureOverview } = await import('./fixtures');
+    const overview = fixtureOverview(filters.player);
     const recent = overview.recent.filter((m) => (!filters.map || m.map === filters.map) && (!filters.since || m.playedAt >= filters.since));
-    return recent.length ? overview : { ...overview, recent, totals: { matches: 0, rounds: 0, engagements: 0, kills: 0, deaths: 0 }, kpis: [], breakdowns: [], focus: [] };
+    return recent.length ? { ...overview, recent } : { ...overview, recent, totals: { matches: 0, rounds: 0, engagements: 0, kills: 0, deaths: 0 }, kpis: [], breakdowns: [], focus: [] };
   }
   return fetchAimOverview(filters);
 }
 
 export async function getMatch(matchId: string, player?: string | null): Promise<AimMatch> {
   if (import.meta.env.DEV && FIXTURE_MODE) {
-    const { match } = await import('./fixtures');
-    if (matchId !== match.match.matchId) throw new ApiError('Demo match not found.', 404);
+    const match = (await import('./fixtures')).fixtureMatch(matchId, player);
+    if (!match) throw new ApiError('Demo match not found.', 404);
     return match;
   }
   return fetchAimMatch(matchId, player);
@@ -81,7 +82,7 @@ export function getMap3D(slug: string | null): Promise<Map3D | null> {
   const cached = mapCache.get(slug);
   if (cached) return cached;
   const load = async (): Promise<Map3D | null> => {
-    if (import.meta.env.DEV && FIXTURE_MODE) return (await import('./fixtures')).demoMap;
+    if (import.meta.env.DEV && FIXTURE_MODE) return slug === 'coastline' ? (await import('./fixtures')).demoMap : null;
     try {
       return await fetchMap3D(slug);
     } catch (error) {
@@ -92,7 +93,11 @@ export function getMap3D(slug: string | null): Promise<Map3D | null> {
   const promise = load();
   mapCache.set(slug, promise);
   const evict = () => { if (mapCache.get(slug) === promise) mapCache.delete(slug); };
-  void promise.then((map) => { if (!map) evict(); }, evict);
+  // An Aim import can generate geometry for a map that was unregistered when
+  // Match Review first opened it. Cache only usable registrations.
+  void promise.then((map) => {
+    if (map?.registration.status !== 'fitted' && map?.registration.status !== 'approximate') evict();
+  }, evict);
   return promise;
 }
 

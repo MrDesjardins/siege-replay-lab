@@ -42,11 +42,12 @@ or qualified rather than inferred.
   (file hashes + round-metadata hash). Results are cached under
   `out/native/` keyed by those hashes.
 
-The acceptance gate from [NATIVE_FORMAT_SPEC.md](../research/NATIVE_FORMAT_SPEC.md)
+The acceptance gate from [NATIVE_FORMAT_SPEC.md](research/NATIVE_FORMAT_SPEC.md)
 is met for `Match-2026-12-01_19-28-07-25504`: all six rounds report 10/10 pawns
-mapped, every victim stops within 2 s of the kill tick, every kill is under 45 m,
-and killer heading is within 30° for 83–100 % of valid kills. `python -m pytest
--q` includes a real-match smoke test that skips when the folder is absent.
+mapped. For eligible events, 45/45 victims stop within 2 s, 33/33 kill distances
+are under 45 m, and 30/32 killer headings are within 30° of the bearing to the
+victim. These are replay consistency checks. `python -m unittest test_native_tracks`
+includes a real-match smoke test that skips when the folder is absent.
 
 ## Metric definitions (exact)
 

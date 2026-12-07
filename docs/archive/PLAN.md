@@ -1,3 +1,5 @@
+> **Historical:** superseded by [the current status](../STATUS.md).
+
 # Siege Replay Lab — product and engineering plan
 
 ## Target

@@ -1,0 +1,528 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { getMap3D, getMatch } from '../aim/data';
+import { interiorCoverage, INTERIOR_REFERENCE_HINT } from '../aim/theater/interiorReference';
+import type { Map3D } from '../aim/types';
+import { matchMap } from '../lib/matchMap';
+import { clockLabel, fmtSeconds, sampleAt } from '../lib/nativeTracks';
+import { registeredReplayBands } from '../lib/replayFloorPlan';
+import { teamName } from '../lib/teamLabels';
+import type { DecodeRound, NativePayload, NativeRound } from '../types';
+import { captureRecap } from './clip';
+import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from './coachReel';
+import { buildRecapRound, recapChapters, recapFrame, recapPoses, recapTeamScore, type RecapEvent, type Team } from './model';
+import { hasRecapMap, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
+import './TeamRecap.css';
+
+interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
+interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string }
+const firstMoment: Moment = { time: 0, event: null, chapter: null };
+type Playback = 'round' | 'highlights';
+type ExportStatus = { message: string; error?: boolean };
+
+export default function TeamRecap({ decoded, native, round, mapLabel, match, matchId, recorder, loading, error, onRetry }: {
+  decoded: DecodeRound;
+  round: NativeRound | null;
+  native: NativePayload | null;
+  mapLabel?: string | null;
+  match: string;
+  matchId: string;
+  recorder: string | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  const model = useMemo(() => buildRecapRound(decoded, round), [decoded, round]);
+  const mapIdentity = useMemo(() => {
+    const label = round?.map ?? decoded.map ?? mapLabel;
+    const meta = native?.match;
+    return matchMap({ match: { map: label ?? meta?.map, map_guess: !label || label === meta?.map ? meta?.map_guess : null },
+      rounds: [{ site: round?.site ?? decoded.site }] });
+  }, [round, decoded.map, decoded.site, mapLabel, native]);
+  const [mapResult, setMapResult] = useState<{ slug: string; map: Map3D | null } | null>(null);
+  const slug = mapIdentity.slug;
+  useEffect(() => {
+    if (!slug) return;
+    let live = true;
+    getMap3D(slug).then(map => { if (live) setMapResult({ slug, map }); }, () => { if (live) setMapResult({ slug, map: null }); });
+    return () => { live = false; };
+  }, [slug]);
+  const fetched = mapResult?.slug === slug ? mapResult?.map ?? null : null;
+  const map = hasRecapMap(fetched) ? fetched : null;
+  const interior = useMemo(() => interiorCoverage(map), [map]);
+  const [showInterior, setShowInterior] = useState(true);
+  const mapLoading = Boolean(slug && mapResult?.slug !== slug);
+  const floors = useMemo(() => map ? registeredReplayBands(map) : native?.bounds.floors ?? [], [map, native]);
+  const hasSpatial = model.players.some(p => p.track.length) || model.eliminations.some(e => e.actorPosition || e.targetPosition);
+  const geometry = map ? map.registration.status === 'fitted' ? 'Registered map' : 'Approximate registration' : hasSpatial ? 'Native coordinate grid' : 'No map registration';
+  const propsLabel = showInterior && interior.floors > 0 ? (interior.volumes ? 'Approx. blueprint props' : 'Blueprint outlines') : null;
+  const geometryLabel = propsLabel ? `${geometry} · ${propsLabel}` : geometry;
+  const score = recapTeamScore(decoded.score, recorder ?? native?.match.recordingPlayer ?? null, model.players);
+  const sideOf = (team: Team) => model.players.find(p => p.team === team && p.side && p.side.toLowerCase() !== 'unknown')?.side ?? null;
+  const teamLabel = (team: 0 | 1) => [teamName(native, team) ?? `Team ${team + 1}`, sideOf(team)].filter(Boolean).join(' · ');
+  const meta: Meta = { match, map: mapIdentity.name, round: decoded.number, site: decoded.site ?? round?.site ?? null, teams: [teamLabel(0), teamLabel(1)], geometry: geometryLabel,
+    score: score.recorderRelative ? `Recorder score ${score.recorderRelative.map(n => n ?? '—').join('–')}`
+      : score.teams.some(n => n !== null) ? `Round score ${score.teams.map(n => n ?? '—').join('–')}` : 'Round score unavailable' };
+
+  const opening = model.eliminations.find(event => event.actorPosition || event.targetPosition);
+  const [moment, setMoment] = useState<Moment>(() => opening ? { time: opening.time, event: opening, chapter: null } : firstMoment);
+  const [playing, setPlaying] = useState<Playback | null>(null);
+  const [overview, setOverview] = useState(false);
+  const [floorChoice, setFloorChoice] = useState('auto');
+  const zoom = useRef(1);
+  const pan = useRef<[number, number]>([0, 0]);
+  const orbit = useRef(0);
+  const drag = useRef<{ id: number; x: number; y: number; rotate: boolean } | null>(null);
+  const stageRoot = useRef<HTMLDivElement>(null);
+  const [onlyEliminations, setOnlyEliminations] = useState(false);
+  const [stage, setStage] = useState<StageHandle | null>(null);
+  const [stageFailed, setStageFailed] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState<ExportStatus | null>(null);
+  const [shareFile, setShareFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState(0);
+  const current = useRef(moment);
+  const stageFrame = useRef<StageFrame>({ ...moment, overview: false });
+  const reelTime = useRef(0);
+  const recording = useRef<AbortController | null>(null);
+  const feed = useRef<HTMLOListElement>(null);
+  const chapters = useMemo(() => recapChapters(model.eliminations), [model]);
+  const lastChapter = chapters.at(-1);
+  const reelDuration = lastChapter ? lastChapter.offset + lastChapter.duration : 0;
+  const rosterTeam = model.players.find(p => p.name === (recorder ?? native?.match.recordingPlayer))?.team ?? null;
+  const baseCoach = useMemo(() => coachChapters(model, rosterTeam), [model, rosterTeam]);
+  const [aimCoach, setAimCoach] = useState<typeof baseCoach | null>(null);
+  useEffect(() => {
+    let active = true;
+    setAimCoach(null);
+    void Promise.all(baseCoach.map(chapter =>
+      getMatch(matchId, chapter.featured).then(match => withAimCaption(chapter, match, decoded.number), () => chapter)))
+      .then(chapters => { if (active) setAimCoach(chapters); });
+    return () => { active = false; };
+  }, [baseCoach, matchId, decoded.number]);
+  const teamReel = aimCoach ?? baseCoach;
+  const teamDuration = teamReel.length * TEAMMATE_SECONDS;
+  const events = onlyEliminations ? model.eliminations : model.events;
+  const handleFailure = useCallback(() => { setStageFailed(true); recording.current?.abort(new Error('The 3D stage stopped while recording.')); }, []);
+
+  const update = useCallback((next: Moment, refresh = true) => {
+    current.current = next;
+    stageFrame.current = { ...next, overview, floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice }, zoom: zoom.current, pan: pan.current, orbit: orbit.current };
+    stage?.paint();
+    if (refresh) setMoment(next);
+  }, [overview, stage, floorChoice]);
+
+  useEffect(() => {
+    const root = stageRoot.current;
+    if (!root || !stage || stageFailed) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || exporting || !event.deltaY) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
+      const nextZoom = Math.max(0.25, Math.min(32, zoom.current * Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003)));
+      const ratio = nextZoom / zoom.current;
+      if (ratio === 1) return;
+      const bounds = stage.canvas.getBoundingClientRect();
+      const x = event.clientX - (bounds.left + bounds.width / 2);
+      const y = event.clientY - (bounds.top + bounds.height / 2);
+      pan.current = [x + (pan.current[0] - x) * ratio, y + (pan.current[1] - y) * ratio];
+      zoom.current = nextZoom;
+      stageFrame.current = { ...stageFrame.current, zoom: nextZoom, pan: pan.current };
+      stage.paint();
+    };
+    root.addEventListener('wheel', wheel, { passive: false });
+    return () => root.removeEventListener('wheel', wheel);
+  }, [exporting, stage, stageFailed]);
+
+  useEffect(() => { update(current.current, false); }, [update, map, floors, model]);
+  useEffect(() => () => recording.current?.abort(), []);
+  useEffect(() => {
+    if (!playing || exporting) return;
+    let frame = 0;
+    const start = performance.now();
+    const from = playing === 'highlights' ? reelTime.current : current.current.time ?? 0;
+    let lastUi = -Infinity;
+    const tick = (now: number) => {
+      const duration = playing === 'highlights' ? reelDuration : model.duration;
+      const elapsed = Math.min(duration, from + (now - start) / 1000);
+      const refresh = now - lastUi >= 60 || elapsed === duration;
+      if (refresh) lastUi = now;
+      if (playing === 'round') update({ time: elapsed, event: null, chapter: null }, refresh);
+      else {
+        const next = recapFrame(chapters, elapsed);
+        reelTime.current = elapsed;
+        if (next) update({ time: next.time, event: next.event, chapter: next.index }, refresh || next.event !== current.current.event);
+      }
+      if (elapsed < duration) frame = requestAnimationFrame(tick);
+      else setPlaying(null);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, exporting, reelDuration, chapters, model.duration, update]);
+
+  const activeId = moment.event?.id;
+  useEffect(() => {
+    if (!activeId || (!playing && !exporting)) return;
+    const list = feed.current;
+    const row = list?.querySelector('[aria-current="true"]');
+    if (!list || !row) return;
+    const viewport = list.getBoundingClientRect();
+    const selected = row.getBoundingClientRect();
+    if (selected.top < viewport.top) list.scrollTop -= viewport.top - selected.top + 4;
+    else if (selected.bottom > viewport.bottom) list.scrollTop += selected.bottom - viewport.bottom + 4;
+  }, [activeId, playing, exporting]);
+
+  const seek = (time: number) => {
+    setPlaying(null);
+    update({ time: Math.min(model.duration, Math.max(0, time)), event: null, chapter: null });
+  };
+  const selectEvent = (event: RecapEvent) => {
+    setPlaying(null);
+    setOverview(false);
+    reelTime.current = 0;
+    update({ time: event.time, event, chapter: null });
+  };
+  const selectAdjacent = (offset: number) => {
+    if (!events.length) return;
+    const index = events.findIndex(e => e.id === activeId);
+    const next = events[index < 0 ? offset < 0 ? events.length - 1 : 0 : Math.min(events.length - 1, Math.max(0, index + offset))];
+    if (next) selectEvent(next);
+  };
+  const toggleRound = () => {
+    if (playing === 'round') { setPlaying(null); setMoment(current.current); return; }
+    if (!hasSpatial || stageFailed) return;
+    if (current.current.time === null || current.current.time >= model.duration) seek(0);
+    setPlaying('round');
+  };
+  const toggleHighlights = () => {
+    if (playing === 'highlights') { setPlaying(null); setMoment(current.current); return; }
+    if (!chapters.length) return;
+    setOverview(false);
+    if (current.current.chapter === null || reelTime.current >= reelDuration) reelTime.current = 0;
+    const next = recapFrame(chapters, reelTime.current);
+    if (next) update({ time: next.time, event: next.event, chapter: next.index });
+    setPlaying('highlights');
+  };
+  const keyboard = (event: KeyboardEvent<HTMLElement>) => {
+    if (exporting || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('input, button, a, select')) return;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      seek((current.current.time ?? 0) + (event.shiftKey ? 5 : 1) * (event.key === 'ArrowRight' ? 1 : -1));
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      if (playing === 'highlights' || (playing === null && current.current.chapter !== null)) toggleHighlights();
+      else toggleRound();
+    }
+  };
+
+  const download = async () => {
+    const duration = teamDuration || reelDuration;
+    if (!stage || !duration || recording.current || stageFailed || mapLoading) return;
+    const controller = new AbortController();
+    recording.current = controller;
+    const previous = current.current;
+    const visibleFrame = { ...firstMoment };
+    let lastUi = -Infinity;
+    setPlaying(null);
+    setExporting(true);
+    setProgress(0);
+    setExportStatus(null);
+    try {
+      const { blob, extension } = await captureRecap({ canvas: stage.canvas, durationMs: duration * 1000, signal: controller.signal,
+        beforeFrame: elapsed => {
+          const featured = coachFrame(teamReel, elapsed / 1000);
+          const next = featured ?? recapFrame(chapters, elapsed / 1000);
+          if (!next) return;
+          const viewpoint = featured?.view === 'killer' ? featured.event?.actor : featured?.view === 'victim' ? featured.event?.target : null;
+          const pose = viewpoint && next.time !== null ? sampleAt(model.players.find(p => p.name === viewpoint)?.track, next.time, []) : null;
+          const pov = pose && pose.heading !== null && pose.headingSource === 'observed'
+            && (model.deaths.get(viewpoint!) ?? Infinity) > (next.time ?? Infinity)
+            ? { point: [pose.x, pose.y, pose.z] as [number, number, number], yaw: pose.heading * Math.PI / 180, pitch: 0, name: viewpoint! } : undefined;
+          const cameraLabel = !featured ? undefined : featured.view === 'context' ? 'ROOM CONTEXT' : pov
+            ? `${featured.view === 'killer' ? 'KILLER' : 'VICTIM'} VIEW · ${viewpoint} · HEADING ONLY`
+            : `${featured.view === 'killer' ? 'KILLER' : 'VICTIM'} VIEW UNAVAILABLE · ROOM CONTEXT`;
+          const refresh = elapsed - lastUi >= 100 || visibleFrame.chapter !== next.index;
+          Object.assign(visibleFrame, { time: next.time, event: next.event, chapter: next.index, featured: featured?.featured, caption: featured?.caption, takeaway: featured?.takeaway, opponent: featured?.opponent, aim: featured?.aim, cameraLabel });
+          stageFrame.current = { ...visibleFrame, overview: false, cinematic: featured ? { progress: featured.view === 'context' ? featured.local * 0.68 : 0.58, featured: featured.featured, opponent: featured.opponent, pov } : undefined };
+          stage.paint({ width: 1280, height: 720 });
+          if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
+        },
+        renderHud: (ctx, width, height) => drawHud(ctx, width, height, meta, visibleFrame, model.plantTime, teamReel.length || chapters.length, model.duration, model.eliminations),
+      });
+      controller.signal.throwIfAborted();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `siege-${meta.map.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'replay'}-r${meta.round}-team-recap.${extension}`;
+      setShareFile(new File([blob], link.download, { type: blob.type }));
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setExportStatus({ message: `${extension.toUpperCase()} downloaded. Use Share for Discord or drag the file from Downloads.` });
+    } catch (reason) {
+      const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
+      setExportStatus({ message: cancelled ? 'Recording cancelled.' : reason instanceof Error ? reason.message : 'Could not record the recap.', error: !cancelled });
+    } finally {
+      recording.current = null;
+      if (stage.canvas.isConnected) update(previous);
+      setExporting(false);
+    }
+  };
+
+  const copyForDiscord = async () => {
+    if (!shareFile) return;
+    try {
+      if (typeof ClipboardItem !== 'undefined' && ClipboardItem.supports?.(shareFile.type)) {
+        await navigator.clipboard.write([new ClipboardItem({ [shareFile.type]: shareFile })]);
+        setExportStatus({ message: 'Video copied. Paste it into Discord.' });
+        return;
+      }
+      if (navigator.canShare?.({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile], title: `${meta.map} · Round ${meta.round}` });
+        return;
+      }
+    } catch (reason) {
+      if (reason instanceof DOMException && reason.name === 'AbortError') return;
+    }
+    setExportStatus({ message: `This browser can’t copy video files. Drag ${shareFile.name} from Downloads into Discord.` });
+  };
+
+  const detail = moment.event ? describe(moment.event) : null;
+  const participantCount = moment.event ? Number(Boolean(moment.event.actorPosition)) + Number(Boolean(moment.event.targetPosition)) : null;
+  const noPoses = hasSpatial && recapPoses(model, moment.time, moment.event).length === 0;
+  const timedCount = model.eliminations.filter(e => e.time !== null).length;
+  const stageClock = moment.time === null ? 'Time unknown' : clockLabel(moment.time, model.plantTime);
+  const stageMode = exporting ? 'Recording reel' : moment.chapter !== null ? `Highlight ${moment.chapter + 1} / ${chapters.length}` : moment.event ? 'Selected event' : 'Round overview';
+
+  return <section className="team-recap" aria-label={`Round ${meta.round} 3D Team Recap`} data-encounter-shortcuts onKeyDown={keyboard}>
+    <header className="recap-header">
+      <div><p className="recap-kicker">Match Review <span /> Round {meta.round}</p>
+        <h2>3D Team Recap</h2>
+        <p className="recap-subtitle">Drag to pan · Right-drag or Shift-drag to orbit · Wheel to zoom</p>
+      </div>
+      <div className="recap-export">
+        {exporting ? <button className="recap-button" type="button" onClick={() => recording.current?.abort()}>Cancel recording</button>
+          : <button className="recap-button" type="button" onClick={() => void download()} disabled={!stage || stageFailed || !teamDuration || mapLoading || loading || !aimCoach}>
+            <DownloadIcon /> Download team coaching reel
+          </button>}
+        {!exporting && shareFile && <button className="recap-button" type="button" onClick={() => void copyForDiscord()}>Share for Discord</button>}
+        {exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
+          : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
+            : <span>{teamDuration ? `${teamDuration}s · ${teamReel.length} teammates · Saved locally` : 'Team roster unavailable for export'}</span>}
+      </div>
+    </header>
+
+    {(loading || error) && <div className="recap-source" role={error ? 'alert' : 'status'}>
+      {loading ? 'Loading native tracks…' : 'Native tracks could not be loaded. Decoded events are still available.'}
+      {error && <button type="button" className="recap-button" onClick={onRetry} disabled={exporting}>Retry native decode</button>}
+    </div>}
+
+    <div className="recap-desk">
+      <div className="recap-screen">
+        <div ref={stageRoot} className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Drag to pan, Shift-drag to orbit, wheel to zoom."
+          onContextMenu={event => { if (stage) event.preventDefault(); }}
+          onPointerDown={event => {
+            if (!stage || exporting || !event.isPrimary || (event.button !== 0 && event.button !== 2) || (event.target as Element).closest('button,a,input')) return;
+            drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, rotate: event.shiftKey || event.button === 2 };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            const previous = drag.current;
+            if (!stage || exporting || previous?.id !== event.pointerId) return;
+            const dx = event.clientX - previous.x, dy = event.clientY - previous.y;
+            previous.x = event.clientX; previous.y = event.clientY;
+            if (previous.rotate) orbit.current -= dx * 0.008;
+            else pan.current = [pan.current[0] + dx, pan.current[1] + dy];
+            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current };
+            stage.paint();
+          }} onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
+          {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} /></div>}
+          <div className="recap-stage__top">
+            <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{meta.site && <small>{meta.site}</small>}</div>
+            <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
+          </div>
+          {stageFailed && <p className="recap-stage__notice">3D rendering unavailable. Use the event feed to review this round.</p>}
+          {!stageFailed && !hasSpatial && <p className="recap-stage__notice">{loading ? 'Loading player positions…' : 'No player positions available for this round.'}</p>}
+          {noPoses && !stageFailed && <p className="recap-stage__notice">{moment.time === null ? 'No verified time. No player positions shown.' : 'No player positions available at this time.'}</p>}
+          <div className="recap-stage__bottom">
+            <div className="recap-stage__event">
+              {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
+                 <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
+                : <><strong>{moment.time === null ? 'No verified round time' : `${fmtSeconds(moment.time)} elapsed`}</strong><small>{stageFailed ? 'Event feed available' : mapLoading ? 'Checking map registration…' : geometryLabel}</small></>}
+            </div>
+            {hasSpatial && !stageFailed && <button type="button" className="recap-button recap-view-toggle" disabled={exporting || !participantCount} aria-pressed={overview} onClick={() => setOverview(v => !v)}>
+              {overview ? 'Frame event' : 'Map overview'}
+            </button>}
+          </div>
+        </div>
+
+        <div className="recap-transport">
+          <div className="recap-scrubber">
+            <label className="sr-only" htmlFor="recap-time">Seek round elapsed time</label>
+            <input id="recap-time" type="range" min={0} max={model.duration} step={0.01} value={moment.time ?? 0} disabled={exporting}
+              aria-valuetext={moment.time === null ? 'Current event has no verified time' : `${fmtSeconds(moment.time)} elapsed`} onChange={e => seek(Number(e.currentTarget.value))} />
+            <div className="recap-ticks" aria-hidden="true">{model.eliminations.map(e => e.time === null ? null : <i key={e.id}
+              style={{ left: `${(e.time / model.duration) * 100}%`, background: recapColor(e.actorTeam ?? e.targetTeam) }} />)}</div>
+            <div className="recap-scrubber__ends"><span>0:00</span><span>{fmtSeconds(model.duration)} elapsed</span></div>
+          </div>
+          <div className="recap-controls">
+            <button type="button" className="recap-button recap-button--primary" disabled={exporting || !chapters.length} onClick={toggleHighlights}>
+              <TransportIcon playing={playing === 'highlights'} />{playing === 'highlights' ? 'Pause highlights' : 'Play highlights'}
+            </button>
+            <button type="button" className="recap-button" disabled={exporting || !hasSpatial || stageFailed} onClick={toggleRound}>
+              <TransportIcon playing={playing === 'round'} />{playing === 'round' ? 'Pause round' : 'Play full round'}
+            </button>
+            {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
+              disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
+            {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
+              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => setFloorChoice(event.target.value)}>
+                <option value="auto">Auto</option><option value="all">All floors</option>
+                {(map?.floors ?? floors).map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
+              </select>
+            </label> : null}
+            {stage && <button type="button" className="recap-button" disabled={exporting} onClick={() => {
+              zoom.current = 1;
+              pan.current = [0, 0]; orbit.current = 0;
+              update(current.current);
+            }}>Reset camera</button>}
+            <span className="recap-controls__spacer" />
+            <button type="button" className="recap-button recap-step" title="Previous event" aria-label="Previous event" disabled={exporting || !events.length || activeId === events[0]?.id} onClick={() => selectAdjacent(-1)}>‹</button>
+            <button type="button" className="recap-button recap-step" title="Next event" aria-label="Next event" disabled={exporting || !events.length || activeId === events.at(-1)?.id} onClick={() => selectAdjacent(1)}>›</button>
+          </div>
+        </div>
+        <div className="recap-legend" aria-label="Teams">
+          {([0, 1] as const).map(team => <span key={team} style={{ '--recap-team': recapColor(team) } as CSSProperties}>
+            <i /> {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}
+          </span>)}
+          <span style={{ '--recap-team': recapColor(null) } as CSSProperties}><i /> Unknown team</span>
+          {round?.winner != null && (round.winner === 0 || round.winner === 1) && <strong>Round won by {teamName(native, round.winner) ?? `Team ${round.winner + 1}`}</strong>}
+        </div>
+      </div>
+
+      <aside className="recap-feed" aria-label="Round event feed"><div className="recap-feed__inner">
+        <div className="recap-feed__header"><p className="recap-kicker">All players</p><h3>Round event feed</h3>
+          <p>{model.eliminations.length} eliminations <span>·</span> {model.eliminations.length - timedCount} without verified time</p>
+          <div className="recap-filters" role="group" aria-label="Filter event feed">
+            <button type="button" aria-pressed={!onlyEliminations} onClick={() => setOnlyEliminations(false)}>All <b>{model.events.length}</b></button>
+            <button type="button" aria-pressed={onlyEliminations} onClick={() => setOnlyEliminations(true)}>Eliminations <b>{model.eliminations.length}</b></button>
+          </div>
+        </div>
+        {events.length ? <ol ref={feed} className="recap-feed__list" aria-label="Timed events followed by events without verified time">
+          {events.map(event => <EventRow key={event.id} event={event} active={event.id === activeId} disabled={exporting} plantTime={model.plantTime} onClick={() => selectEvent(event)} />)}
+        </ol> : <p className="recap-feed__empty">{onlyEliminations ? 'No eliminations were decoded.' : 'No events were decoded for this round.'}</p>}
+        <div className="recap-feed__foot">Timed events are ordered by replay time. Events without verified time follow in feed order.</div>
+      </div></aside>
+    </div>
+  </section>;
+}
+
+function describe(event: RecapEvent) {
+  if (event.result === 'kill') return { lead: event.actor ?? 'Unknown attacker', verb: 'eliminated', subject: event.target ?? 'Unknown victim' };
+  if (event.result === 'death') return { lead: null, verb: '', subject: `${event.target ?? 'Unknown victim'} died` };
+  const label = event.kind.replace(/([a-z])([A-Z])/g, '$1 $2');
+  return { lead: event.actor, verb: '·', subject: event.target ? `${label} · ${event.target}` : label };
+}
+
+function eventEvidence(event: RecapEvent, count: number) {
+  if (event.time === null) return 'Time unverified';
+  if (!event.result) return 'Feed event';
+  if (count === 0) return 'No participant positions';
+  return count === 1 ? 'One participant located' : 'Both participants located';
+}
+
+function EventRow({ event, active, disabled, plantTime, onClick }: { event: RecapEvent; active: boolean; disabled: boolean; plantTime: number | null; onClick: () => void }) {
+  const detail = describe(event);
+  return <li>
+    <button type="button" className="recap-row" aria-current={active ? 'true' : undefined} disabled={disabled} onClick={onClick}
+      style={{ '--recap-team': recapColor(event.actorTeam ?? event.targetTeam) } as CSSProperties}>
+      <span className="recap-row__time"><b>{event.clock ?? (event.time === null ? '—' : clockLabel(event.time, plantTime))}</b><small>{event.time === null ? 'Unverified' : `${fmtSeconds(event.time)} elapsed`}</small></span>
+      <span className="recap-row__detail"><span className="recap-row__names">
+        {detail.lead && <><span style={{ color: recapColor(event.actorTeam) }}>{detail.lead}</span><em aria-label={detail.verb}>{event.result ? '→' : '·'}</em></>}
+        <span style={{ color: event.result ? recapColor(event.targetTeam) : undefined }}>{detail.subject}</span>
+      </span><small>{event.result ? eventEvidence(event, Number(Boolean(event.actorPosition)) + Number(Boolean(event.targetPosition))) : 'Round event'}</small></span>
+    </button>
+  </li>;
+}
+
+function TransportIcon({ playing }: { playing: boolean }) {
+  return <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d={playing ? 'M4 3h3v10H4zm5 0h3v10H9z' : 'M5 2.7v10.6L13 8z'} /></svg>;
+}
+
+function DownloadIcon() {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" /></svg>;
+}
+
+function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, meta: Meta, moment: Moment, plantTime: number | null, chapters: number, duration: number, events: RecapEvent[]) {
+  const margin = 27;
+  const background = (x: number, y: number, w: number, h: number) => {
+    ctx.fillStyle = 'rgba(5, 12, 24, 0.94)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill();
+    ctx.strokeStyle = '#364960'; ctx.lineWidth = 1; ctx.stroke();
+  };
+  const text = (value: string, x: number, y: number, size: number, color: string, max: number, weight = 600) => {
+    ctx.font = `${weight} ${size}px system-ui, sans-serif`; ctx.fillStyle = color; ctx.fillText(value, x, y, max);
+  };
+  background(margin, margin, 614, 99);
+  text(`SIEGE MATCH REVIEW  /  ROUND ${meta.round}  /  HIGHLIGHT ${(moment.chapter ?? 0) + 1} OF ${chapters}`, 45, 53, 15, '#77d8f4', 571, 800);
+  text(`${meta.map}${meta.site ? ` · ${meta.site}` : ''}`, 45, 82, 25, '#f0f7ff', 571, 750);
+  text(`${meta.match} · ${meta.geometry}`, 45, 107, 17, '#b6c8dc', 571);
+  background(width - margin - 273, margin, 273, 99);
+  text('REPLAY CLOCK', width - 283, 53, 15, '#a9bfd7', 240, 800);
+  text(moment.time === null ? 'Time unknown' : clockLabel(moment.time, plantTime), width - 283, 84, 26, '#fff', 240, 750);
+  text(meta.score, width - 283, 108, 17, '#bfd3e7', 240);
+  if (moment.cameraLabel) {
+    background(margin, 134, 590, 34);
+    text(moment.cameraLabel, 45, 157, 16, '#fff', 550, 800);
+  }
+  if (moment.cameraLabel?.endsWith('HEADING ONLY')) {
+    const x = width / 2, y = height / 2;
+    const reticle = new Path2D();
+    reticle.moveTo(x - 14, y); reticle.lineTo(x - 5, y); reticle.moveTo(x + 5, y); reticle.lineTo(x + 14, y);
+    reticle.moveTo(x, y - 14); reticle.lineTo(x, y - 5); reticle.moveTo(x, y + 5); reticle.lineTo(x, y + 14);
+    ctx.strokeStyle = '#0a1522'; ctx.lineWidth = 5; ctx.stroke(reticle);
+    ctx.strokeStyle = '#ffe16a'; ctx.lineWidth = 2; ctx.stroke(reticle);
+    text('Heading only · visibility not reconstructed', x + 20, y - 12, 14, '#ffe16a', 320, 750);
+  }
+  const timelineX = 45, timelineW = width - 90, timelineY = height - 36;
+  const timeline = (t: number) => timelineX + Math.max(0, Math.min(1, t / Math.max(1, duration))) * timelineW;
+  ctx.fillStyle = '#0c1829'; ctx.fillRect(27, timelineY - 18, width - 54, 44);
+  ctx.fillStyle = '#658098'; ctx.fillRect(timelineX, timelineY, timelineW, 2);
+  for (const entry of events) if (entry.time != null) {
+    ctx.fillStyle = recapColor(entry.actorTeam ?? entry.targetTeam);
+    ctx.fillRect(timeline(entry.time) - 1, timelineY - 4, 2, 10);
+  }
+  if (moment.time !== null) { ctx.fillStyle = '#ffe16a'; ctx.fillRect(timeline(moment.time) - 2, timelineY - 9, 4, 20); }
+  text('0:00 · ROUND ELAPSED', timelineX, timelineY + 19, 13, '#cedbed', 260);
+  text(fmtSeconds(duration), width - 96, timelineY + 19, 13, '#cedbed', 50);
+  const event = moment.event;
+  if (moment.featured && moment.caption) {
+    const y = height - 192;
+    background(margin, y, width - margin * 2, 130);
+    text(`TEAMMATE ${String((moment.chapter ?? 0) + 1).padStart(2, '0')} / ${chapters}`, 45, y + 25, 15, '#77d8f4', width - 90, 800);
+    text('COLOR = HEADING  /  WHITE = PLAYER-TO-PLAYER BEARING', width - 545, y + 25, 14, '#b6c8dc', 495, 750);
+    text(`${moment.featured}${moment.opponent ? `  ·  vs ${moment.opponent}` : ''}`, 45, y + 59, 32, '#fff', width - 90, 800);
+    const stat = (v: number | null, axis: 'x' | 'y') => v == null ? '—' : `${Math.abs(v).toFixed(1)}° ${axis === 'x' ? v < 0 ? 'L' : 'R' : v < 0 ? 'low' : 'high'}`;
+    if (moment.aim) {
+      const { x, y: vertical, distance } = moment.aim;
+      background(width - 325, 141, 298, 65);
+      text(`X ${stat(x, 'x')}   ·   Y ${stat(vertical, 'y')}`, width - 306, 167, 19, '#f8faff', 259, 750);
+      text(`${distance == null ? 'Range —' : `Range ${distance.toFixed(1)} m`} · replay estimate`, width - 306, 191, 15, '#b6c8dc', 259);
+    }
+    text(moment.caption, 45, y + 92, 21, '#dae9fb', width - 90, 650);
+    if (moment.takeaway) text(`TRY: ${moment.takeaway}`, 45, y + 119, 19, '#ffe16a', width - 90, 750);
+    return;
+  }
+  if (!event) return;
+  const { lead, verb, subject } = describe(event);
+  const y = height - margin - 96;
+  background(margin, y, width - margin * 2, 96);
+  const first = lead ? `${lead} ${verb} ` : '';
+  ctx.font = '700 26px system-ui, sans-serif';
+  const firstWidth = Math.min(495, ctx.measureText(first).width);
+  if (first) text(first, 45, y + 39, 26, recapColor(event.actorTeam), 495, 700);
+  text(subject, 45 + firstWidth, y + 39, 26, recapColor(event.targetTeam), 940 - firstWidth, 700);
+  const evidence = moment.time !== null && event.time !== null && moment.time < event.time ? 'Replay lead-in' :
+    eventEvidence(event, Number(Boolean(event.actorPosition)) + Number(Boolean(event.targetPosition)));
+  text(`${evidence} · ${event.time === null ? event.clock ? `Feed clock ${event.clock}` : 'Feed order' : `${fmtSeconds(moment.time ?? event.time)} elapsed`} · ${meta.geometry}`, 45, y + 69, 17, '#b6c8dc', width - 562);
+  text(meta.teams[0], width - 494, y + 70, 16, recapColor(0), 220);
+  text(meta.teams[1], width - 261, y + 70, 16, recapColor(1), 210);
+}

@@ -1,0 +1,27 @@
+# Current status and priorities
+
+**2026-12-06 · Scope:** This ledger describes the current checkout, including existing local work. “Implemented” means the feature is in the checkout; it does not imply a release. Automated checks, saved-match observations, and independently labeled in-game footage are distinct evidence.
+
+## Implemented — retire these from the build queue
+
+- **Original P0: core review.** Match Briefing, player/team and opponent stats, source-linked timeline and filters, and a local practice notebook with bookmarks, tags and export exist. See the [app overview](../README.md#screenshots) and [match review walkthrough](MATCH_REVIEW.md).
+- **Original P1: import and playback.** `siege-encounter/1` validates source-event identity, explicit clock segments and track evidence; browser-local POV uses those anchors for seeks. Calibrated floor overlays and coverage gaps are supported. A guided in-app manifest authoring flow and held-out footage validation remain open. See [encounter import](ENCOUNTER_IMPORT.md).
+- **Original P1: native replay and coaching.** Native tracks, floor bands, playback and coverage-gated coaching are integrated. The six-round Coastline reference mapped 10/10 each round. The wider 86-round build `10050079` audit mapped 852/857 listed players and passed the per-round gate in 72/86 rounds. That is saved-match evidence, not independent footage validation. See [recording coverage](RECORDING_COVERAGE.md) and [coaching](COACHING.md).
+- **Aim review and part of original P2.** Local Aim indexing and trends, selected-match/round encounters, side-by-side placement and reference alignment, and seekable events with separate timing provenance are implemented. The 2D and 3D views share encounter time. General habit trends and tracking deliberate-practice goals across sessions are still backlog. See [Aim API](AIM_API.md) and [Aim walkthrough](AIM_REVIEW.md#how-to-test).
+- **Saved-round workflows.** Live Review polls for complete saved rounds. Team Recap works without an Aim index and includes a local clip export flow. Automated tests cover polling, event ordering, and pose handling; a new in-game save-to-dashboard check and browser clip playback check are still open. See [Live Review](LIVE_REVIEW.md) and [Team Recap](ROUND_RECAP.md).
+- **Replay library.** Selected-round Decode controls are separated from the scrolling day-grouped inventory; **Index all saved matches** starts the existing local Aim job from Match Review. Verified with the frontend suite (67 tests) and production build; a browser layout pass and a fresh full-library run were not performed for this change. See [Match Review](MATCH_REVIEW.md#match-context-and-views).
+- **Map reference work.** Registered floor plans and selective Lair/Calypso prop outlines are available. A saved Lair encounter is documented for inspection. Geometry is schematic; an unregistered map falls back to a grid. See [props](BLUEPRINT_PROPS.md) and the [Lair walkthrough](LAIR_ENCOUNTER_REVIEW.md).
+
+## Do next, in order
+
+1. **Separate firing from destruction:** four Lair Custom rounds have been structurally compared. The hard-wall control reproduced the candidate type and length seen at openings, so those markers cannot identify a break. Next compare payload fields and independent tail/world-state candidates in the existing files. See the [hard-wall results](WALL_STATE_RESEARCH.md#hard-wall-and-paper-control--record-presence-is-not-destruction) and [capture checklist](CUSTOM_MATCH_CAPTURE.md).
+2. **Calibrate the Custom clock:** frame selection now recovers all three [Lair controls](research/LAIR_MOVEMENT_CONTROL.md#decoder-follow-up), including the floor transition, pitch sequence and separate pawn/gadget motion. Extended Custom countdowns are explicitly unavailable for playback and Aim indexing. Exact timing, pitch accuracy, stance, and broader drone class/ownership validation remain open.
+3. **Finish manual app checks:** observe a fresh saved round in Live Review, verify the exact-round link, then open and play a downloaded Team Recap clip in a supported browser. Use existing saved matches to check sparse or cross-floor Aim events, timeline filters, notebook reload/export, and narrow-layout navigation. The [last independent UX score](SCORECARD.md) predates subsequent fixes and did not meet the overall 8/10 target; rerun the rubric before claiming it does.
+4. **Continue research from the evidence:** catalog fields and tail records; isolate plant/defuse and shot/reload in separate later captures. Leave unverified entities, world state, and first-person context out of production claims. See [recording coverage](RECORDING_COVERAGE.md#next-work-in-order) and [known issues](KNOWN_ISSUES.md).
+
+## Verification
+
+- `python -m unittest discover`: 367 run, 1 skipped (Windows symlink permissions), no failures. Includes the saved Coastline smoke test and Lair Live Review fixture.
+- `npm.cmd --prefix ui test`: 67 passed. `node --experimental-strip-types --test ui/scripts/test-recap-camera.mjs`: 3 passed separately. `npm.cmd --prefix ui run build`: passed with Vite's large-chunk warning.
+- Verified all three locally saved Custom controls with the raw-tick probe and confirmed the extended-clock guard using their real parser headers. Their labels come from the player; there was no independent footage or new browser check.
+- Checked local Markdown paths and heading anchors, plus historical file citations: 175 across 36 files, no missing targets.

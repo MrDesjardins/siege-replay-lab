@@ -46,11 +46,12 @@ from datetime import datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 import aim_stats
+import coaching
 import map3d as _map3d
 from native_tracks import MAX_AIM_POSITION_GAP_SECONDS, floor_for_z, validation_summary
 
-ENGINE_VERSION = "aim_engine/5"
-METRIC_VERSION = "tierA/5"
+ENGINE_VERSION = "aim_engine/7"
+METRIC_VERSION = "tierA/6"
 
 # WP2.1 engagement builder
 CONTACT_DIST_M = 30.0
@@ -454,7 +455,7 @@ class Track:
         lo = bisect.bisect_left(self.t, t0 - 1e-9)
         hi = bisect.bisect_right(self.t, t1 + 1e-9)
         rows = [(list(s[:4]) + [wrap_deg(s[4]) if len(s) >= 5 and s[4] is not None else None,
-                               s[7] if len(s) > 7 else None],
+                                s[7] if len(s) > 7 else None, self._observed_position(s)],
                   s[5] if len(s) >= 6 else None) for s in self.samples[lo:hi] if self.pos(s[0]) is not None]
         breaks = self.break_times(t0, t1)
         if breaks:
@@ -468,8 +469,12 @@ class Track:
     def yaw_sources(self, t0: float, t1: float) -> list[str | None]:
         return [source for _, source in self._window(t0, t1)]
 
+    @staticmethod
+    def _observed_position(sample):
+        return sample[6] if len(sample) > 6 else None
+
     def thinned(self, t0: float, t1: float, step: float = OTHERS_STEP_S) -> list[list[Any]]:
-        """~5 Hz view: interpolated position, last yaw within 2 s (as native 5 Hz)."""
+        """~5 Hz view with position provenance and the observed death endpoint, if any."""
         if not self.t:
             return []
         start, end = max(t0, self.t[0]), min(t1, self.t[-1])
@@ -477,14 +482,30 @@ class Track:
         k = 0
         while start + k * step <= end + 1e-9:
             t = start + k * step
+            i = _nearest_index(self.t, t, 1e-9)
+            if i is not None:
+                t = self.t[i]
+                i = bisect.bisect_right(self.t, t) - 1  # same row as pos() at a duplicate timestamp
             p = self.pos(t, 0.0)
             yaw = None
             j = bisect.bisect_right(self.yt, t) - 1
             if j >= 0 and t - self.yt[j] <= 2.0 and not self.crosses_gap(self.yt[j], t):
                 yaw = wrap_deg(round(self.yv[j], 1))
             if p is not None:
-                out.append([round(t, 2), round(p[0], 2), round(p[1], 2), round(p[2], 2), yaw, None])
+                observed = self._observed_position(self.samples[i]) if i is not None else False
+                out.append([round(t, 3), round(p[0], 2), round(p[1], 2), round(p[2], 2), yaw, None, observed])
             k += 1
+        if self.death_t is not None and t0 <= self.death_t <= t1 + 1e-9:
+            lo = bisect.bisect_left(self.t, self.death_t - 1e-9)
+            hi = bisect.bisect_right(self.t, self.death_t + 1e-9)
+            # Use the actual XYZ row. The thinned grid can miss it or hit the same rounded tick.
+            candidates = [s for s in self.samples[lo:hi] if len(s) < 7 or s[6] is True]
+            if candidates and self.pos_observed(self.death_t) is not None:
+                s = next((s for s in reversed(candidates) if self._observed_position(s) is True), candidates[-1])
+                t = round(self.death_t, 3)
+                out = [row for row in out if row[0] < t]
+                yaw = wrap_deg(s[4]) if len(s) >= 5 and s[4] is not None else None
+                out.append([t, *s[1:4], yaw, None, self._observed_position(s)])
         out.extend([t, None, None, None, None, None] for t in self.break_times(t0, t1))
         return sorted(out, key=lambda row: row[0])
 
@@ -848,13 +869,16 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
     # The scatter pairs this with horizontalErrorHead. A separately sampled
     # vertical estimate does not establish a 2D placement point at the yaw tick.
     plot = None
-    if yaw_t is not None and yaw_t <= end_t + 1e-9 and m["horizontal_error_head"] is not None:
+    if (yaw_t is not None and yaw_t <= end_t + 1e-9 and m["horizontal_error_head"] is not None
+            and not any(track.crosses_gap(min(contact_t, yaw_t), max(contact_t, yaw_t))
+                        for track in (player, enemy))):
         j = bisect.bisect_left(player.pt, yaw_t)
         if j < len(player.pt) and player.pt[j] == yaw_t:
             estimate = vertical_error(*pos_pair(yaw_t), player.pv[j])
             if estimate is not None:
                 plot = head_widths(*estimate)
     m["plot_vertical_error_head"] = _r(plot)
+    m["paired_contact_gap_checked"] = True
     if plot is None:
         reasons["plotVerticalErrorHead"] = "no paired horizontal and vertical placement at the same yaw sample"
 
@@ -1043,13 +1067,20 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
     order = {"player": 0, "enemy": 1, "teammate": 2, "opponent": 3}
     actors.sort(key=lambda a: (order[a["role"]], a["name"]))
     events = []
+    for death in ctx["death_records"].values():
+        anchor = death["anchor"]
+        if t0 <= anchor <= t1 + 1e-9 or t0 <= death["packetT"] <= t1 + 1e-9:
+            ev, timing = death["event"], death["timingEvent"]
+            events.append({"t": round(anchor, 3), "type": ev.get("type"), "killer": death["killer"],
+                           "victim": death["victim"], "headshot": ev.get("headshot"),
+                           "timestampSource": timing.get("timestampSource"), "packetT": death["packetT"],
+                           "packetBracketed": timing.get("packetBracketed"), "anchorMethod": death["anchorMethod"]})
     for ev in ctx["events"]:
-        death = ctx["death_records"].get(ev.get("victim"))
-        anchor = death["anchor"] if death and death["event"] is ev else ev.get("t")
-        if anchor is not None and t0 <= anchor <= t1 + 1e-9:
-            events.append({"t": round(anchor, 3), "type": ev.get("type"), "killer": ev.get("killer"),
+        t = ev.get("t")
+        if ev.get("type") not in ("kill", "death") and t is not None and t0 <= t <= t1 + 1e-9:
+            events.append({"t": round(t, 3), "type": ev.get("type"), "killer": ev.get("killer"),
                            "victim": ev.get("victim"), "headshot": ev.get("headshot"),
-                           "timestampSource": ev.get("timestampSource"), "packetT": ev.get("t"),
+                           "timestampSource": ev.get("timestampSource"), "packetT": t,
                            "packetBracketed": ev.get("packetBracketed")})
     events.sort(key=lambda ev: ev["t"])
     enemy_track = ctx["tracks"].get(enemy_name)
@@ -1059,7 +1090,8 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
     return {"window": {"t0": round(t0, 3), "t1": round(t1, 3),
                        "contactT": None if contact_t is None else round(contact_t, 3),
                        "killT": None if kill_t is None else round(kill_t, 3)},
-            "actors": actors, "events": events, "series": series}
+             "actors": actors, "events": events, "series": series,
+             **({"defensiveSetup": ctx["defensiveSetup"]} if "defensiveSetup" in ctx else {})}
 
 
 def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_t, *,
@@ -1175,6 +1207,9 @@ def build_round_engagements(rnd: Mapping[str, Any], payload: Mapping[str, Any] |
     payload = payload or {}
     ctx = _round_context(rnd)
     players = ctx["players"]
+    setup = coaching.setup_geometry(rnd, (payload.get("bounds") or {}).get("floors") or [], players)
+    if setup["objective"] is not None:
+        ctx["defensiveSetup"] = {**setup["objective"], "source": setup["source"], "roamDistanceM": coaching.ROAM_DISTANCE}
     wanted = set(players) if player is None else {player} & set(players)
     contact_wanted = wanted if contacts_for is None else wanted & set(contacts_for)
     out: list[dict] = []
@@ -1735,6 +1770,7 @@ def engagement_detail(store, engagement_id: int) -> dict[str, Any] | None:
         "window": blob.get("window"),
         "actors": actors,
         "events": blob.get("events", []),
+        "defensiveSetup": blob.get("defensiveSetup"),
         "series": {"yawError": [], "verticalError": [], "distance": [], "speed": [], **(blob.get("series") or {})},
     }
 
@@ -1892,7 +1928,24 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
         "n": bv["n"],
         "reason": (bv.get("reason") or "") + f"; head-width units at contact, duels within "
                   f"{BIAS_MAX_ABS_DEG:.0f}° of the target; left/right assumes a right-handed native frame "
-                  "(unverified)"}}
+                   "(unverified)"}}
+
+    # Compare both axes at one tick, on detected contacts where the player
+    # was looking toward the target. Fallback anchors and pitch-only samples
+    # still appear in engagement review but do not estimate a placement bias.
+    vertical_pool = [m for r in duels
+                     if (m := r["metrics"]).get("contact_source") in ("detected", "contact")
+                     and m.get("horizontal_error_deg") is not None
+                     and abs(m["horizontal_error_deg"]) <= BIAS_MAX_ABS_DEG]
+    vertical_vals = [m["plot_vertical_error_head"] for m in vertical_pool
+                     if m.get("paired_contact_gap_checked") is True and m.get("plot_vertical_error_head") is not None]
+    vb = aim_stats.bias_verdict(vertical_vals, axis="vertical", min_n=BIAS_MIN_N)
+    bias["vertical"] = {
+        "verdict": vb["verdict"], "median": _r(vb["median"]), "lo": _r(vb["lo"]), "hi": _r(vb["hi"]),
+        "n": vb["n"], "eligible": len(vertical_pool),
+        "reason": vb["reason"] + f"; paired samples at detected contacts within {BIAS_MAX_ABS_DEG:.0f}° horizontally; "
+                  "equal eye heights assumed",
+    }
 
     breakdowns = []
     for key, label in _GROUPS:

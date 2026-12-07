@@ -19,7 +19,7 @@ This is evidence collection, not a position decoder. It:
     regions are real and ordered.
 
 Every result is written to research/scan_output.json and a compact table is
-printed. Read research/FINDINGS.md for interpretation; do not treat a count as a
+printed. Read docs/research/FINDINGS.md for interpretation; do not treat a count as a
 verified trajectory.
 
 Usage:

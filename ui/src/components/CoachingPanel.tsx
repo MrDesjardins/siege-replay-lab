@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { RoundLabData, SpatialRoundData } from '../types';
 import { countdownSeconds, operatorKey, positionAt, roleChecks } from '../lib/coaching';
+import { OperatorIcon } from './OperatorIcon';
+import './CoverageCards.css';
 
 export function CoachingPanel({ data, subject, spatial, time, onJump }: {
   data: RoundLabData; subject?: string; spatial?: SpatialRoundData | null; time?: number | null;
@@ -23,6 +25,7 @@ export function CoachingPanel({ data, subject, spatial, time, onJump }: {
   const subjectTeam = data.teams.find(t => subject && t.players.includes(subject));
   const teammates = positions.filter(p => p.name !== subject && subjectTeam?.players.includes(p.name));
   const sameFloor = point ? teammates.filter(p => p.floor === point.floor) : [];
+  const roles = siteRoles.map(role => ({ ...role, picks: lineup.filter(p => role.operators.some(name => operatorKey(name) === operatorKey(p.operator))) }));
   return <section className="coaching-panel" aria-label="Coaching checklist">
     <h3>What to review</h3>
     <details open><summary>Execution tempo</summary>
@@ -35,24 +38,23 @@ export function CoachingPanel({ data, subject, spatial, time, onJump }: {
       {plant ? <button type="button" onClick={() => onJump(plant.index)}>Plant recorded · {plant.clock ?? 'clock unknown'}</button> : <span>No plant in decoded feed.</span>}
       <p>These are displayed event clocks. They don’t time entry, droning, breach, or the start of the execute. A late kill or missing plant alone does not mean you played too slowly.</p>
     </details>
-    <details><summary>Operator pick coverage</summary>
+    <details><summary>Operator pick coverage {roles.length > 0 && <small>· {roles.filter(r => r.picks.length).length}/{roles.length} roles represented</small>}</summary>
       <label>Lineup <select value={activeTeam} onChange={e => setTeamIndex(Number(e.target.value))}>
         {data.teams.map((t, i) => <option key={i} value={i}>{t.side ?? `Team ${i + 1}`}</option>)}
       </select></label>
-      <p>Selected signature gadgets only. No listed pick means check the plan; secondary gadgets, bans, and actual utility use aren’t verified.</p>
-      <ul>{siteRoles.map(role => {
-        const names = new Set(role.operators.map(operatorKey));
-        const picks = lineup.filter(p => names.has(operatorKey(p.operator)));
-        return <li key={role.name}><strong>{role.name}:</strong> {picks.length ? picks.map(p => `${p.operator} (${p.name})`).join(', ') : 'No listed pick'}
-          <p>{role.question}</p></li>;
-      })}</ul>
+      <ul className="coverage-cards">{roles.map(role => <li key={role.name}>
+        <strong>{role.name}</strong><small>{role.picks.length ? `${role.picks.length} matching ${role.picks.length === 1 ? 'pick' : 'picks'}` : 'No listed pick'}</small>
+        <div className="coverage-cards__picks">{role.picks.map(p => <span key={p.name} title={p.name}><OperatorIcon operator={p.operator} size={22} />{p.operator}</span>)}</div>
+        {!role.picks.length && <small>{role.question}</small>}
+      </li>)}</ul>
+      <p>Based on signature gadgets. Picks indicate possible capabilities; secondary gadgets and actual utility use aren’t verified.</p>
       {!siteRoles.length && <p>Team side is not identified.</p>}
     </details>
     <details><summary>Player &amp; team positions</summary>
-      {!point ? <p>No supported sample for {subject ?? 'the selected player'} at the current playhead. Import calibrated tracks to review spacing; the event feed contains no verified positions.</p> : <>
-        <p><strong>{subject}</strong> · floor {point.floor} · XY {point.x.toFixed(1)}, {point.y.toFixed(1)} · {point.interpolated ? 'Interpolated' : 'Observed'}</p>
+      {!point ? <p>No imported position for {subject ?? 'the selected player'} at this playhead. Open <strong>Coaching → Player &amp; team positions</strong> for native replay spacing and isolation evidence.</p> : <>
+        <p><strong>{subject}</strong> · {point.floor} · {point.interpolated ? 'Interpolated' : 'Observed'} imported position</p>
         <p>{teammates.length} / {Math.max(0, (subjectTeam?.players.length ?? 1) - 1)} teammates represented at this moment; {sameFloor.length} on the same floor.</p>
-        <ul>{teammates.map(p => <li key={p.name}>{p.name} · floor {p.floor} · XY {p.x.toFixed(1)}, {p.y.toFixed(1)}{p.interpolated ? ' · interpolated' : ''}</li>)}</ul>
+        <ul className="coverage-cards">{teammates.map(p => <li key={p.name}><strong>{p.name}</strong><small>{p.floor === point.floor ? 'Same floor' : `Other floor · ${p.floor}`}{p.interpolated ? ' · interpolated' : ''}</small></li>)}</ul>
         <p>Use the registered blueprint and POV to check who could cover the first fight. Same floor does not prove line of sight or a trade window.</p>
       </>}
     </details>

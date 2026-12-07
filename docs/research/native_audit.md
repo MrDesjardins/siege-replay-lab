@@ -116,7 +116,9 @@ Handle join:
   not per-tick. It does not establish that no join exists; the baseline entity
   graph has not been decoded.
 
-## Prioritized next experiments
+## Historical experiments proposed after this audit
+
+These were the priorities at the time. See [recording coverage](../RECORDING_COVERAGE.md) for the current decoder and the [Custom Match checklist](../CUSTOM_MATCH_CAPTURE.md) for the active capture request.
 
 1. **Control capture, then re-run the audit.** Highest priority. Use the
    checklist below. A candidate must pass stationary, walk, stairs, drone and
@@ -139,7 +141,7 @@ Handle join:
    see whether the descriptor layout and tick handle are stable before
    generalising.
 
-## Control-capture checklist
+## Historical control-capture checklist
 
 This is the operator-side capture protocol. It is not something this audit
 performs. Keep the original `.rec`, the same-match video and player notes under
@@ -202,6 +204,6 @@ ignored `out/`.
 - `research/native_audit.py` — runnable independent audit (container parse,
   frame validation, dump comparison, clock coverage, candidate/handle scan).
 - `out/native_audit.json` — generated per-round evidence (Git-ignored).
-- `research/CONTROL_CAPTURE.md` — original control-capture protocol.
-- `research/FINDINGS.md` — prior dump-only position scan; this audit refines its
+- `docs/CUSTOM_MATCH_CAPTURE.md` — original control-capture protocol.
+- `docs/research/FINDINGS.md` — prior dump-only position scan; this audit refines its
   scope (payload completeness, container loss, isolated handle hits).

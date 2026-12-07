@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall } from '../types';
+import { interiorReference } from './interiorReference';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 
@@ -132,7 +133,7 @@ function WallSet({
 
   if (list.length === 0 || state === 'hidden') return null;
   return (
-    <instancedMesh ref={body} args={[undefined, undefined, list.length]} renderOrder={ghost ? 2 : breakable ? 1 : 0}>
+    <instancedMesh ref={body} args={[undefined, undefined, list.length]} renderOrder={ghost ? 2 : breakable ? 1 : 0} userData={{ recapRoomSurface: !breakable, recapWall: true }}>
       <boxGeometry />
       <meshStandardMaterial key={`${kind}-${cutaway}`} color={breakable ? HAZARD : '#435970'}
         roughness={0.76} metalness={0.12} transparent={ghost || below || breakable}
@@ -168,7 +169,7 @@ function holoTint(shader: { fragmentShader: string }) {
       'diffuseColor *= sampledDiffuseColor;',
       `float lum = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
       vec3 holo = mix(vec3(lum), vec3(lum * 0.78, lum * 0.92, lum * 1.12), 0.6);
-      sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, holo, 0.62);
+       sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, holo, 0.28);
       diffuseColor *= sampledDiffuseColor;`,
     ),
   );
@@ -193,8 +194,8 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
   const ghost = state === 'ghost';
   if (geometry && texture) {
     return (
-      <mesh geometry={geometry} receiveShadow renderOrder={ghost ? 2 : 0}>
-        <meshStandardMaterial map={texture} color={ghost ? '#7b95af' : state === 'below' ? '#697b91' : '#91a9be'} roughness={1}
+      <mesh geometry={geometry} receiveShadow renderOrder={ghost ? 2 : 0} userData={{ recapRoomSurface: true }}>
+        <meshStandardMaterial map={texture} color={ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6'} roughness={1}
           transparent={ghost || state === 'below'} opacity={ghost ? 0.12 : state === 'below' ? 0.5 : 1} depthWrite={!ghost}
           side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} onBeforeCompile={holoTint} />
       </mesh>
@@ -207,7 +208,7 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
   const d = b[3] - b[1] + pad * 2;
   return (
     <group position={[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, floor.zBase]}>
-      <mesh receiveShadow position={[0, 0, -0.08]}>
+      <mesh receiveShadow position={[0, 0, -0.08]} userData={{ recapRoomSurface: true }}>
         <boxGeometry args={[w, d, 0.16]} />
         <meshStandardMaterial color="#121b26" roughness={0.95} transparent={ghost || state === 'below'}
           opacity={ghost ? 0.08 : state === 'below' ? 0.5 : 1} depthWrite={!ghost} />
@@ -250,19 +251,75 @@ function Footprint({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
   return <Line points={pts} color={CAP} lineWidth={state === 'active' ? 2.4 : 1.2} toneMapped={false} transparent opacity={state === 'active' ? 0.9 : 0.35} />;
 }
 
-export function MapModel({ map, floorStates, cutaway }: { map: Map3D; floorStates: FloorState[]; cutaway: boolean }) {
+/** Fixed blueprint openings, not a change to the recorded wall state. */
+function WindowFrames({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
+  if (state === 'hidden' || state === 'ghost' || !floor.windows?.length) return null;
+  return <group>
+    {floor.windows.map(({ a, b }, i) => {
+      const z = floor.zBase;
+      const sill = z + Math.min(0.85, Math.max(0.2, floor.height - 0.05));
+      const lintel = z + Math.min(2, Math.max(0.2, floor.height - 0.05));
+      if (lintel - sill < 0.2) return null;
+      return <Line key={i} points={[[...a, sill], [...b, sill], [...b, lintel], [...a, lintel], [...a, sill]]}
+        color="#a3d6df" lineWidth={state === 'active' ? 1.5 : 1} transparent opacity={state === 'active' ? 0.65 : 0.4} depthWrite={false} toneMapped={false} />;
+    })}
+  </group>;
+}
+
+const noReferenceRaycast = () => undefined;
+
+function ReferenceObject({ reference, faded }: { reference: ReturnType<typeof interiorReference>[number]; faded: boolean }) {
+  const { label, source, confidence, outline, heightM, profile, color = '#8bb1b5' } = reference;
+  const [position, shape, support, edge] = useMemo(() => {
+    const center = outline.reduce(([a, b], [x, y]) => [a + x / outline.length, b + y / outline.length], [0, 0]);
+    const points = outline.map(([x, y]) => new THREE.Vector2(x - center[0], y - center[1]));
+    const shape = new THREE.Shape(points);
+    const support = profile === 'table' ? new THREE.Shape(points.map(p => p.clone().multiplyScalar(0.55))) : null;
+    const edge = [...points, points[0]].map(({ x, y }): [number, number, number] => [x, y, heightM + 0.004]);
+    return [[center[0], center[1], 0] as const, shape, support, edge] as const;
+  }, [outline, profile, heightM]);
+  const raise = support ? heightM * 0.81 : 0;
+  const opacity = faded ? 0.57 : 0.8;
+  return <group position={position} name={label} userData={{ blueprintReference: { source, confidence } }}>
+    {support && <mesh raycast={noReferenceRaycast} renderOrder={1}>
+      <extrudeGeometry args={[support, { depth: raise, bevelEnabled: false }]} />
+      <meshStandardMaterial color="#494353" transparent opacity={opacity} depthWrite={false} />
+    </mesh>}
+    {heightM > 0 && <mesh position={[0, 0, raise]} raycast={noReferenceRaycast} renderOrder={1}>
+      <extrudeGeometry args={[shape, { depth: heightM - raise, bevelEnabled: false }]} />
+      <meshStandardMaterial color={color} roughness={0.85} transparent opacity={opacity} depthWrite={false} />
+    </mesh>}
+    <Line points={edge} raycast={noReferenceRaycast} color={heightM > 0 ? color : '#b7d0cd'} lineWidth={heightM > 0 ? 1.35 : 1}
+      dashed={heightM === 0} dashSize={0.18} gapSize={0.11} transparent opacity={faded ? 0.55 : 0.9} depthWrite={false} renderOrder={1} />
+  </group>;
+}
+
+function InteriorReference({ map, floor, state }: { map: string; floor: Map3DFloor; state: FloorState }) {
+  const references = useMemo(() => interiorReference(map, floor), [map, floor]);
+  if (!references.length || state === 'ghost' || state === 'hidden') return null;
+  // Schematic dressing stays translucent and out of all camera/event ray tests.
+  return <group position={[0, 0, floor.zBase + 0.025]}>
+    {references.map(reference => <ReferenceObject key={reference.id} reference={reference} faded={state === 'below'} />)}
+  </group>;
+}
+
+export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true }: {
+  map: Map3D; floorStates: FloorState[]; cutaway: boolean; geometryRef: RefObject<THREE.Group>; showInterior?: boolean;
+}) {
   return (
-    <group>
+    <group ref={geometryRef}>
       {map.floors.map((floor, i) => {
         const state = floorStates[i] ?? 'active';
         // Cutaway: walls stop at 2.1 m so fighters stay visible from above (tactical holo-map style).
-        const height = Math.min(cutaway ? 2.35 : 1.65, Math.max(1.2, floor.height - 0.05));
+        const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
           <group key={floor.name}>
             <BlueprintSlab floor={floor} state={state} />
+            {showInterior && <InteriorReference map={map.map} floor={floor} state={state} />}
             <WallSet walls={floor.walls} windows={floor.windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
             <WallSet walls={floor.walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />
             <Hatches floor={floor} state={state} />
+            <WindowFrames floor={floor} state={state} />
             <Footprint floor={floor} state={state} />
           </group>
         );

@@ -14,6 +14,14 @@ except ImportError:  # pragma: no cover
 
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 REC_MAGIC = bytes.fromhex("607385fe")
+# Other first-record tags observed at snapshot frame boundaries. These are
+# structural evidence only; scan_records still decodes only REC_MAGIC.
+FRAME_RECORD_TAGS = tuple(bytes((tag,)) + REC_MAGIC[1:] for tag in range(0x60, 0x64))
+FRAME_TAG_PATTERN = re.compile(rb"[\x60-\x63]\x73\x85\xfe")
+FRAME_HEADER = struct.Struct("<IIIH")
+RECORD_HEADER = struct.Struct("<III")
+FRAME_START_MAX_SIZE = 200_000
+FRAME_CONFIRMATION_WINDOW = 8
 CLOCK_MAGIC = bytes.fromhex("1f07efc904")
 ANCHOR_MAGIC = bytes.fromhex("b6f474a304")
 FEED_MAGIC = bytes.fromhex("5934e58b04")
@@ -45,6 +53,10 @@ FIVE_V_FIVE_MODES = frozenset({"bomb", "securearea", "hostage"})
 
 class NativeDependencyError(ImportError):
     """Native replay decompression is unavailable."""
+
+
+class UnsupportedRoundClock(ValueError):
+    """The replay's clock cannot be put on the standard playback timebase."""
 
 
 # ---------------------------------------------------------------- container
@@ -82,30 +94,76 @@ def load_stream(path):
     return bytes(out)
 
 
-def find_frames(stream):
-    """Locate the snapshot frame chain: [(offset, tick, size), ...]."""
-    first = stream.find(REC_MAGIC) - 12
-    if first < 12:
-        return []
-    start = None
-    for q in range(max(0, first - 300), first):
-        if q + 26 > len(stream):
-            break
-        t, sz, z, _c = struct.unpack_from("<IIIH", stream, q)
-        if z == 0 and t < 50 and 14 < sz < 200000 and q + 12 + sz + 14 <= len(stream):
-            t2, _sz2, z2, _ = struct.unpack_from("<IIIH", stream, q + 12 + sz)
-            if z2 == 0 and t2 >= t:
-                start = q
-                break
+def _snapshot_chain(stream, start):
     frames = []
     p = start
-    while p is not None and p + 14 <= len(stream):
-        t, sz, z, _c = struct.unpack_from("<IIIH", stream, p)
-        if z != 0 or sz < 14 or p + 12 + sz > len(stream):
+    previous_tick = -1
+    supporting_frames = []
+    while p + 30 <= len(stream):
+        tick, size, zero, count = FRAME_HEADER.unpack_from(stream, p)
+        end = p + 12 + size
+        if zero or size < 18 or end > len(stream) or tick <= previous_tick or not count:
             break
-        frames.append((p, t, sz))
-        p += 12 + sz
-    return frames
+        _, record_field, length = RECORD_HEADER.unpack_from(stream, p + 14)
+        # 14 bytes inside size for the count and first envelope; each later
+        # record requires at least a 12-byte envelope and a 4-byte tag.
+        remaining = size - 14 - length
+        if (length < 4 or remaining < 16 * (count - 1) or (count == 1 and remaining)
+                or not stream.startswith(FRAME_RECORD_TAGS, p + 26)):
+            break
+        # Corroborate the start across distinct frames using the same known
+        # envelope constraints as scan_records. Some early snapshots instead
+        # begin with alternate tags or nonzero envelope fields.
+        if (len(frames) < FRAME_CONFIRMATION_WINDOW and record_field == 0 and length >= 18
+                and stream.startswith(REC_MAGIC, p + 26)):
+            supporting_frames.append(len(frames))
+        frames.append((p, tick, size))
+        if len(frames) == FRAME_CONFIRMATION_WINDOW and len(supporting_frames) < 2:
+            return []
+        previous_tick = tick
+        p = end
+    # The final frame determines where tail event parsing starts. Do not let a
+    # plausible first envelope absorb a tail packet masquerading as a later record.
+    while frames and not _complete_frame_records(stream, frames[-1]):
+        frames.pop()
+    return frames if sum(index < len(frames) for index in supporting_frames) >= 2 else []
+
+
+def _complete_frame_records(stream, frame):
+    off, _, size = frame
+    count = FRAME_HEADER.unpack_from(stream, off)[3]
+    p, end = off + 14, off + 12 + size
+    for _ in range(count):
+        if p + 16 > end or not stream.startswith(FRAME_RECORD_TAGS, p + 12):
+            return False
+        length = RECORD_HEADER.unpack_from(stream, p)[2]
+        if length < 4 or p + 12 + length > end:
+            return False
+        p += 12 + length
+    return p == end
+
+
+def find_frames(stream):
+    """Locate one contiguous, record-supported snapshot frame chain."""
+    magic = stream.find(REC_MAGIC)
+    if magic == -1:
+        return []
+    best = []
+    skip_until = 0
+    for match in FRAME_TAG_PATTERN.finditer(stream, max(0, magic - FRAME_START_MAX_SIZE),
+                                          magic + FRAME_START_MAX_SIZE):
+        p = match.start() - 26
+        if p < skip_until:
+            continue
+        if p >= 0:
+            tick, size, _, _ = FRAME_HEADER.unpack_from(stream, p)
+            if tick < 50 and size < FRAME_START_MAX_SIZE:
+                frames = _snapshot_chain(stream, p)
+                if frames:
+                    skip_until = frame_end(stream, frames)
+                    if len(frames) > len(best):
+                        best = frames
+    return best
 
 
 def frame_end(stream, frames):
@@ -123,12 +181,41 @@ def parse_anchors(stream):
     occ = find_all(stream, ANCHOR_MAGIC)
     out = []
     for off in find_all(stream, CLOCK_MAGIC):
+        if off + 9 > len(stream):
+            continue
         k = bisect.bisect_right(occ, off) - 1
         if k >= 0 and off - occ[k] == 64:
             tick = struct.unpack_from("<I", stream, occ[k] + 21)[0]
             secs = struct.unpack_from("<I", stream, off + 5)[0]
             out.append((off, tick, secs))
     return out
+
+
+def has_extended_custom_clock(stream, round_json, anchors=()):
+    """Recognize the extended Custom countdown without assigning snapshot times.
+
+    Require a structurally paired timer field or two descending values on
+    the same timer object with an extended maximum.
+    Unlike parse_anchors, this does not require a nearby snapshot tick tag.
+    """
+    match_type = round_json.get("matchType")
+    name = match_type.get("name") if isinstance(match_type, dict) else match_type
+    if name not in {"CustomGameLocal", "CustomGameOnline"}:
+        return False
+    if any(ROUND_SECONDS < seconds <= 3600 for _, _, seconds in anchors):
+        return True
+    previous = {}
+    for off in find_all(stream, CLOCK_MAGIC):
+        if off < 9 or off + 9 > len(stream) or stream[off - 9] != 0x23:
+            continue
+        handle = stream[off - 8:off - 4]
+        seconds = struct.unpack_from("<I", stream, off + 5)[0]
+        prior = previous.get(handle, 0)
+        if (ROUND_SECONDS < seconds <= 3600 and stream.startswith(b"\x22\x18\x37\x46\x6c\x04", off + 9)
+                and off + 19 <= len(stream)) or (ROUND_SECONDS < prior <= 3600 and 0 < prior - seconds <= 5):
+            return True
+        previous[handle] = seconds
+    return False
 
 
 def clock_fit(anchors):
@@ -665,11 +752,13 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     """Decode one round.  ``full=True`` keeps every pose sample (see ``full_rate``)
     instead of the default 5 Hz resample; everything else is identical."""
     stream = load_stream(rec_path)
+    anchors = parse_anchors(stream)
+    if has_extended_custom_clock(stream, round_json, anchors):
+        raise UnsupportedRoundClock(f"Round {round_number}: extended Custom Match countdown is not calibrated for native playback.")
     frames = find_frames(stream)
     if not frames:
         raise RuntimeError("no snapshot frames in %s" % rec_path)
 
-    anchors = parse_anchors(stream)
     fit = clock_fit(anchors)
     a, b, tps = fit["a"], fit["b"], fit["tps"]
     to_sec = lambda tick: a * tick + b
@@ -704,10 +793,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     # plant timing
     feedback = round_json.get("matchFeedback") or []
     plant_tick = plant_tick_from_reset(fit)
+    plant_timestamp_source = "clock_reset" if plant_tick is not None else None
     if plant_tick is None:
         fallback_plant_t = plant_elapsed_from_feedback(feedback)
         if fallback_plant_t is not None:
             plant_tick = (fallback_plant_t - b) / a
+            plant_timestamp_source = "feed_clock"
     plant_t = to_sec(plant_tick) if plant_tick is not None else None
 
     # classify anchor phases relative to the plant tick (for clock strings)
@@ -786,6 +877,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             "phase": phase if t is not None else None,
             "type": "plant",
             "label": nm,
+            "timestampSource": plant_timestamp_source,
             "killer": planter,
             "victim": None,
             "headshot": None,

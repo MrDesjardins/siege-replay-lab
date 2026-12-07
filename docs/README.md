@@ -1,0 +1,29 @@
+# Siege Replay Lab documentation
+
+## Start here
+
+- [Run the app and rebuild the parser](../README.md)
+- [Current status and priorities](STATUS.md) — what exists, what has been checked, and what still needs evidence
+- [Siege Custom Match checklist](CUSTOM_MATCH_CAPTURE.md) — exactly what to capture and send back
+- [Decisions](DECISIONS.md) and [known issues](KNOWN_ISSUES.md) — rationale, limitations, and reopen criteria
+
+## Use and verify the app
+
+- [Match Review walkthrough](MATCH_REVIEW.md), [coaching formulas](COACHING.md), and [review scorecard](SCORECARD.md)
+- [Aim reconstruction and test walkthrough](AIM_REVIEW.md), [Aim API](AIM_API.md), and [Lair encounter example](LAIR_ENCOUNTER_REVIEW.md)
+- [Live Review](LIVE_REVIEW.md) and [3D Team Recap and clips](ROUND_RECAP.md)
+- [Import annotated encounters and anchored POV](ENCOUNTER_IMPORT.md)
+
+## Research and reference
+
+- [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
+- [Container audit](research/native_audit.md), [earlier raw-byte findings](research/FINDINGS.md), and [earlier corpus audit](research/CORPUS.md)
+- [3D map generation](research/MAP3D.md), [blueprint prop evidence](BLUEPRINT_PROPS.md), and [wall-state experiments](WALL_STATE_RESEARCH.md)
+
+## Historical context
+
+- Original [engineering plan](archive/PLAN.md), [product roadmap](archive/PRODUCT_ROADMAP.md), [spatial integration plan](archive/NEXT.md), and [movement probe notes](archive/MOVEMENT.md)
+- [Earlier Aim plan and probe log](archive/AIM_ANALYSIS_PLAN.md)
+- [UX audit](UX_REVIEW.md) and review notes [1](reviews/review-1.md), [2](reviews/review-2.md), [3](reviews/review-3.md), [4](reviews/review-4.md)
+
+Update the linked topic page first when a finding or behavior changes, then summarize the status in the ledger. See [project instructions](../AGENTS.md).

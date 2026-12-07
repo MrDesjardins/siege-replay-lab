@@ -222,17 +222,19 @@ class ApiTest(ServerTestBase):
         self.assertEqual(status, 200)
         self.assertTrue(cached["cached"])
         self.assertEqual(self._call_count(), 1, "a repeated identical decode must not rerun the parser")
+        self.assertEqual(self._matches()["Match-A"]["decodedFiles"], ["R01.rec"])
 
         status, _, whole = self._json("POST", route, {})
         self.assertEqual(status, 200)
         self.assertFalse(whole["cached"])
         self.assertEqual([round_data["number"] for round_data in whole["rounds"]], [1, 2])
-        self.assertEqual(self._call_count(), 3)
+        self.assertEqual(self._call_count(), 2, "only the additional round needs parsing")
+        self.assertEqual(self._matches()["Match-A"]["decodedFiles"], ["R01.rec", "R02.rec"])
 
         status, _, again = self._json("POST", route)
         self.assertEqual(status, 200)
         self.assertTrue(again["cached"])
-        self.assertEqual(self._call_count(), 3)
+        self.assertEqual(self._call_count(), 2)
 
     def test_decode_rejects_stale_unknown_and_escaping_files(self):
         match_id = self._matches()["Match-A"]["id"]
@@ -547,6 +549,19 @@ class NativeApiTest(ServerTestBase):
                 "GET", f"/api/matches/{match_id}/native?round=9"
             )
             self.assertEqual(status, 404)
+
+    def test_unsupported_custom_clock_leaves_feed_review_available(self):
+        match_id = self._decode()
+        with mock.patch.object(
+            server.native_tracks, "build_payload",
+            side_effect=server.native_tracks.UnsupportedRoundClock("Custom countdown is not calibrated"),
+        ):
+            for route in ("native", "coaching"):
+                status, _, payload = self._json("GET", f"/api/matches/{match_id}/{route}")
+                self.assertEqual(status, 422)
+                self.assertIn("not calibrated", payload["error"])
+            status, _, _ = self._json("GET", f"/api/matches/{match_id}/review?player=Alice")
+            self.assertEqual(status, 200)
 
     def test_coaching_validates_player_and_selects_round(self):
         match_id = self._decode()

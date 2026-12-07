@@ -476,21 +476,21 @@ export function floorBounds(
   payload: NativePayload,
   round: NativeRound | null,
   floor: string | null,
+  bands = payload.bounds.floors ?? [],
 ): { x: [number, number]; y: [number, number] } {
   if (!floor) return payload.bounds;
   const xs: number[] = [];
   const ys: number[] = [];
-  for (const cell of payload.footprint ?? []) {
+  for (const cell of bands === payload.bounds.floors ? payload.footprint ?? [] : []) {
     if (cell.floor === floor) {
       xs.push(cell.x);
       ys.push(cell.y);
     }
   }
   if (round) {
-    const floors = payload.bounds.floors ?? [];
     for (const track of Object.values(round.tracks ?? {})) {
       for (const sample of track) {
-        if (floorForZ(sample[3], floors) !== floor) continue;
+        if (floorForZ(sample[3], bands) !== floor) continue;
         xs.push(sample[1]);
         ys.push(sample[2]);
       }
@@ -538,8 +538,8 @@ export function teamColor(team: number | null): string {
 export function deathTimes(round: NativeRound): Map<string, number> {
   const map = new Map<string, number>();
   for (const event of round.events ?? []) {
-    if (event.type === 'kill' && event.victim && typeof event.t === 'number') {
-      map.set(event.victim, event.t);
+    if ((event.type === 'kill' || event.type === 'death') && event.victim && Number.isFinite(event.t)) {
+      map.set(event.victim, Math.min(event.t, map.get(event.victim) ?? Infinity));
     }
   }
   return map;

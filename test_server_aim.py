@@ -185,6 +185,16 @@ class AimServerTests(unittest.TestCase):
         with AimStore(self.db) as reopened:
             self.assertEqual(reopened.last_errors()[0]["matchId"], first.id)
 
+    def test_prior_aim_snapshot_version_is_pending_and_reimported_without_force(self):
+        with mock.patch.object(self.aim.engine, "ENGINE_VERSION", "aim_engine/5"), \
+                mock.patch.object(self.aim.engine, "METRIC_VERSION", "tierA/5"):
+            self.import_all()
+        self.assertEqual([item["reason"] for item in self.aim.status()["pending"]], ["changed", "changed"])
+        self.import_all()
+        status = self.aim.status()
+        self.assertEqual(status["pending"], [])
+        self.assertEqual(len(status["progress"]["imported"]), 2)
+
     def test_fingerprint_follows_the_sealed_files_actually_parsed(self):
         queued = self.library.matches()[0]          # inventory snapshot taken when queued
         queued.files[0].path.write_bytes(b"R6REC R01 rewritten while queued")
@@ -333,8 +343,9 @@ class AimServerTests(unittest.TestCase):
         self.assertEqual(detail["engagement"]["id"], eng["id"])
         self.assertEqual(set(detail) >= {"engagement", "map", "window", "actors", "events", "series"}, True)
         self.assertEqual(detail["actors"][0]["role"], "player")
-        self.assertEqual(len(detail["actors"][0]["track"][0]), 6)
-        self.assertIsNone(detail["actors"][0]["track"][0][5])
+        self.assertEqual(detail["actors"][0]["track"][0][5:], [None, None])  # no pitch or XYZ provenance in the fixture
+        self.assertEqual(next(ev for ev in detail["events"] if ev["t"] == detail["window"]["killT"])["anchorMethod"],
+                         "victim_last_sample")
         self.assertIsNone(detail["engagement"]["verticalErrorDeg"])
         self.assertIn("verticalError", detail["series"])
 

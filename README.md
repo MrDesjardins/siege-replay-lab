@@ -2,6 +2,8 @@
 
 A local project for understanding decisions and movement in Rainbow Six Siege X match replays. It reads saved `.rec` files with `r6-dissect` and writes everything under `out/` by default.
 
+Start with the [documentation index](docs/README.md) for workflows and research, the [current status](docs/STATUS.md) for what is done, or the [Siege Custom Match checklist](docs/CUSTOM_MATCH_CAPTURE.md) to collect the next test recordings.
+
 ## Screenshots
 
 These screenshots use a synthetic match with fictional players. The movement view uses imported sample coordinates.
@@ -49,13 +51,15 @@ npm.cmd --prefix ui ci
 npm.cmd --prefix ui run build
 ```
 
-The optional blueprint installer downloads Ubisoft’s official reference sheets for Coastline, Bank, Clubhouse, Chalet, Kanal, Oregon, and Lair. The assets stay local. **Replay** opens on the validated native tracks; use **Coaching** for the recorder’s do-well/fix list, tempo cards, spacing and heatmaps, **Analysis** for player and team metrics, **Notes & evidence** for bookmarks, and **Tracks** inside Replay for imported paths and POV clips. A [landmark registration](docs/ENCOUNTER_IMPORT.md#place-imported-tracks-on-the-official-blueprint) can project imported paths onto the corresponding blueprint. Native tracks can also sit under a manually calibrated Ubisoft sheet (saved under `out/calibrations/`); the overlay never aligns itself. See the [UX audit](docs/UX_REVIEW.md) for the design rationale.
+The optional blueprint installer downloads Ubisoft’s official reference sheets. The assets stay local. **Replay** shows native tracks when available and reports coverage and consistency checks. Use **Coaching** for the recorder’s do-well/fix list, tempo cards, spacing and heatmaps, **Analysis** for player and team metrics, **Notes & evidence** for bookmarks, and **Tracks** inside Replay for imported paths and POV clips. A [landmark registration](docs/ENCOUNTER_IMPORT.md#place-imported-tracks-on-the-official-blueprint) can project imported paths onto the corresponding blueprint. See the [UX audit](docs/UX_REVIEW.md) for the design rationale.
 
 Every decoded round includes a turning-point list and selectable feedback for both rosters. Opening picks, equalizers, objective events, and last-opponent eliminations link back to the feed. **Play tracks** animates an imported encounter window; the marker disappears outside supported samples, and dashed markers indicate interpolation.
 
 ## Native replay and coaching
 
 See the [recording coverage audit](docs/RECORDING_COVERAGE.md) for what the decoder reads, what the app uses, and what remains unknown.
+The [replay data and metric inventory](docs/REPLAY_METRIC_INVENTORY.md) lists available signals, derived metrics, and feature ideas the current data can support.
+See the [Aim walkthrough](docs/AIM_REVIEW.md) for the signal inventory and synthetic or saved-replay checks.
 
 After a decode, the service validates the snapshot stream and reports how many
 player tracks it mapped. **Replay → Native** animates those tracks on a
@@ -63,8 +67,9 @@ data-derived floor footprint with play/pause, 0.5/1/2/4× speed, a scrubber with
 floor selector that follows the selected player, heading wedges, team colours,
 attacker triangles / defender circles, death X marks, killer→victim flashes and
 5 s trails. Hover or tap a player for operator, floor, speed and nearest
-teammate. The Ubisoft blueprint is an optional overlay that requires a saved
-manual two-point calibration.
+teammate. **Native** and **Blueprint** use an available registered floor plan;
+without one they show a grid. **Tracks** stays on a grid. The optional manual
+two-point overlay in **Coaching** is separate and saves to `out/calibrations/`.
 
 **Coaching** shows the same map beside deterministic findings, so a click on an
 item seeks the replay and highlights the players without leaving the view. It
@@ -109,7 +114,7 @@ Open `http://127.0.0.1:8765`, pick a match and its round files, then select a pl
 python smoke_api.py "<match-folder-name>" --expect-rounds 6 --expect-players 10
 ```
 
-Use **Replay → Native** for full-round playback. **Blueprint** shows the floor plan, **Tracks** focuses on the available track evidence, and **3D** opens an indexed encounter for the selected round and player. Use **Team analysis** to compare openings, trades, and round conversion, then jump back to the replay evidence.
+Use **Replay → Native** for full-round playback. **Blueprint** shows the floor plan, **Tracks** focuses on the available track evidence, and **3D & aim** opens an indexed encounter for the selected round and player. Use **Team analysis** to compare openings, trades, and round conversion, then jump back to the replay evidence. **Live Review** follows readable saved rounds, and **Team Recap** has a local clip export. See [Live Review](docs/LIVE_REVIEW.md) and [Team Recap](docs/ROUND_RECAP.md).
 
 To review a loss, open **Aim → Browse matches → Lost fights**. The encounter starts with aim offset, separation and elevation, facing before death, and nearest teammate evidence when covered. The aim plot uses head-widths (about 25 cm at the opponent's distance); the vertical estimate assumes equal eye heights. After upgrading from a horizontal-only build, use **Update matches** in Aim to index the newly decoded pitch and 3D range.
 
@@ -133,11 +138,15 @@ The default player is the recording player. Use `--player 'ExactUsername'` to ch
 
 The encounter panel supports [importing calibrated annotations and explicit clock anchors](docs/ENCOUNTER_IMPORT.md) for a selected fight. You can also attach local POV footage for anchored seeking. The footage stays in your browser; imported annotations are separate from native replay positions.
 
-The native decoder now produces a reliable series of **player → clock →
-position** samples for every actor in a real match (see the gate status in
-[NEXT.md](NEXT.md)); imported annotations and POV clips remain a separate
-alternate channel. [Movement findings](MOVEMENT.md) records the earlier
-candidate-byte research and the controls used to validate it.
+The native decoder mapped all ten players in each round of a six-round Coastline match. That saved-match check does not establish frame-level accuracy against footage. See [recording coverage](docs/RECORDING_COVERAGE.md) for broader validation and gaps, or [the original movement findings](docs/archive/MOVEMENT.md) for the earlier candidate-byte research.
+
+The [three Lair Custom controls](docs/research/LAIR_MOVEMENT_CONTROL.md) exposed false snapshot starts. The player annotated a floor transition, a pitch sweep and separate drone movement. For local inspection without a playback clock, run:
+
+```powershell
+python -m research.native.pose_probe "C:\path\to\round.rec" --build 10050079
+```
+
+The probe reports raw ticks, pawn elevation ranges, observed pitch and separate gadget candidates. Recognized extended Custom countdowns are unavailable for native playback and new Aim imports; feed review remains available. An older Aim index can retain results from a previous import attempt. Gadget class, ownership and exact switch times remain unverified.
 
 ## Rebuild the parser
 
