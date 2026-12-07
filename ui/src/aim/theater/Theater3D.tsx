@@ -517,9 +517,10 @@ function Figure({
             metres; this badge is a fixed CSS-pixel overlay anchored just above its head. */}
         {(main || showLabel) && !firstPerson ? (
           <Html position={[0, 0, IDENTITY_HEIGHT]} center zIndexRange={[20, 1]} style={{ pointerEvents: 'none' }}>
-            <div ref={identity} className={`aim-3d-identity aim-3d-identity--${role}`} aria-hidden="true">
-              <span className="aim-3d-identity__badge"><OperatorIcon operator={actor.operator} size={16} /></span>
-              {showLabel && label && <div className={`aim-3d-label aim-3d-label--${role}`}>
+              <div ref={identity} className={`aim-3d-identity aim-3d-identity--${role}${tactical ? ' aim-3d-identity--tracked' : ''}`} aria-hidden="true">
+                <span className="aim-3d-identity__badge"><OperatorIcon operator={actor.operator} size={16} /></span>
+               {tactical && <span className="aim-3d-identity__name">{actor.name}</span>}
+               {showLabel && label && !tactical && <div className={`aim-3d-label aim-3d-label--${role}`}>
                 <strong>{actor.name}</strong>
                 <span>{actor.operator ?? 'Unknown operator'}
                   {label.yaw !== null ? ` · heading ${Math.round(((label.yaw % 360) + 360) % 360)}°` : ''}</span>

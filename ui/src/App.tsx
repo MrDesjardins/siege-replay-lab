@@ -128,7 +128,6 @@ export default function App() {
   const [timelineRevision, setTimelineRevision] = useState(0);
   const [reviewMode, setReviewMode] = useState<ReviewMode>('Replay');
   const [mapView, setMapView] = useState<MapView>('Native');
-  const [mapFocus, setMapFocus] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<number | null>(null);
   const [override, setOverride] = useState<EventDetailOverride | null>(null);
 
@@ -495,7 +494,6 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
   }, [nativePlaying, nativeSpeed, nativeRound, nativeVisible]);
 
-  useEffect(() => { setMapFocus(null); }, [decode?.id, roundNumber, player]);
   const playerAbsentInRound = Boolean(decodeRound && review && !reviewRound);
 
   const events = decodeRound?.events ?? EMPTY_EVENTS;
@@ -1497,13 +1495,13 @@ export default function App() {
                     {mapView === 'Blueprint' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:blueprint`} start={windowStart} end={windowEnd}
                       time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
                     <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
-                      site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT} player={mapFocus ?? player} />
+                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT} player={nativeFocus ?? player} />
                   </details>
                    <details className="replay-reference" hidden={mapView !== 'Tracks'} open={!replayHasTracks || undefined}>
                     <summary>Decoded tracks and imported annotations</summary>
                     {mapView === 'Tracks' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:tracks`} start={windowStart} end={windowEnd}
                       time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
-                    <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={mapFocus ?? player}
+                     <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
                       roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
                     <EncounterPanel
                       matchId={selectedMatch?.id ?? null}
@@ -1517,7 +1515,7 @@ export default function App() {
                   </details>
                   </div>
                   {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
-                     selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={name => { setMapFocus(name); handleFocusOnMap(name); }} onJump={index => jumpToEvidence(roundIndex, index)} />}
+                     selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)} />}
                 </div>
                 <div className="workbench__column review-focus" role="region" aria-label="Round event evidence" id="round-evidence" tabIndex={-1}>
                    <div className="replay-evidence-tabs" role="group" aria-label="Round evidence views">

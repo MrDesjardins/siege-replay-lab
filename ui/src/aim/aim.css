@@ -2135,6 +2135,8 @@
   transform: translateY(-45%);
 }
 .aim-3d-identity > .aim-3d-label { position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); }
+.aim-3d-identity--tracked .aim-3d-identity__badge { border: 2px solid currentColor; }
+.aim-3d-identity__name { position: absolute; left: 50%; top: calc(100% + 4px); transform: translateX(-50%); padding: 2px 6px; border: 1px solid currentColor; border-radius: 5px; background: #0b1420; white-space: nowrap; font-size: 11px; font-weight: 700; }
 
 .aim-theater-side {
   grid-area: sidebar;

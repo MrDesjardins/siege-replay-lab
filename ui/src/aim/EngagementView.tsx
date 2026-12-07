@@ -460,7 +460,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <span>Isolate active floor</span>
             </label>
           </div>
-          <FighterFloors clock={clock} detail={detail} map={stageMap} mode={floorMode} preset={stageView === '3d' ? preset : null} />
+           <FighterFloors clock={clock} detail={detail} map={stageMap} mode={floorMode} preset={stageView === '3d' ? preset : null} />
           {teammate && <TeammateLookup key={teammate.name} teammate={teammate} detail={detail} onOpen={openTeammate}
             onClose={() => { setTeammate(null); setSelected(null); }} />}
           <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
@@ -690,15 +690,20 @@ function FighterFloors({ clock, detail, map, mode, preset }: {
   const fighters = (['player', 'enemy'] as const).map(role => {
     const actor = detail.actors.find(a => a.role === role);
     const data = actor ? encounterActorFloor(detail, actor, map, clock.t) : null;
-    return { role, name: actor?.name ?? (role === 'player' ? detail.engagement.player : detail.engagement.enemy), data };
+    const death = actor ? deathTime(detail, actor) : null;
+    const next = !data?.pose && !data?.eliminated ? actor?.track.find(row => hasPosition(row) && row[0] > clock.t && (death == null || row[0] < death))?.[0] : undefined;
+    return { role, name: actor?.name ?? (role === 'player' ? detail.engagement.player : detail.engagement.enemy), data, next };
   });
   const [a, b] = fighters;
   const different = a.data?.floor != null && b.data?.floor != null && a.data.floor !== b.data.floor;
   return <section className="aim-fighter-floors" aria-label="Fighter floors at playhead">
-    {fighters.map(({ name, role, data }) => <div key={role} className={`aim-fighter-floor aim-fighter-floor--${role}${role === followed ? ' is-followed' : ''}`}>
+    {fighters.map(({ name, role, data, next }) => <div key={role} className={`aim-fighter-floor aim-fighter-floor--${role}${role === followed ? ' is-followed' : ''}`}>
       <span>{role === 'player' ? 'Reviewed player' : 'Opponent'} · {name ?? 'Unknown'}</span>
       <strong>{data?.floor != null && map ? map.floors[data.floor].name : 'Floor unknown'}</strong>
-      <small>{!data?.pose ? 'No supported position at this time' : data.floor === null ? 'No registered floor at this height' : data.eliminated ? 'Elimination position' : 'Tracked position'}{data?.pose && ` · ${data.pose.z.toFixed(1)} m elevation`}</small>
+      <small>{!data?.pose ? 'Position unavailable at this time' : data.floor === null ? 'No registered floor at this height' : data.eliminated ? 'Elimination position' : 'Tracked position'}{data?.pose && ` · ${data.pose.z.toFixed(1)} m elevation`}</small>
+      {next !== undefined && <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(next); }}>
+        Jump to {name ?? 'player'}’s next position · +{(next - clock.t).toFixed(2)} s
+      </button>}
       {role === followed && mode === 'auto' && <small className="aim-fighter-floor__follow">{data?.floor != null ? 'Camera floor isolated' : 'Camera floor unavailable'}</small>}
     </div>)}
     {different && <strong className="aim-fighter-floors__split">Different floors</strong>}
@@ -745,7 +750,7 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
         shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} horizontal aim · heading unknown</span><strong>—</strong></div> :
         <div className={`aim-telemetry${enemyPov ? ' is-enemy' : ''}${shooter.yawGap ? ' is-gap' : ''}`}>
           <span>{enemyPov ? 'Enemy horizontal aim' : 'Player horizontal aim'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? 'No target position' : signedDeg(err)}</strong>
-          {shooter.pitch == null || shooter.yawGap ? <span>Heading only</span> : <span>View pitch {verticalDeg(shooter.pitch)}{shooter.pitchEvidence === 'interpolated' ? ' · interpolated for camera' : ''}</span>}
+           {shooter.pitch == null || shooter.yawGap ? <span>Heading only · aim height unknown</span> : <span>View pitch {verticalDeg(shooter.pitch)}{shooter.pitchEvidence === 'interpolated' ? ' · interpolated for camera' : ''}</span>}
         </div>}
     </div>
   );

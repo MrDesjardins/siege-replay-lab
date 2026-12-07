@@ -152,8 +152,7 @@ function Inspector({ data, matchId, revision }: { data: Inspection; matchId: str
     setText(''); setCoords(EMPTY_COORDS); setPick(false);
   }
 
-  return <>
-    <div className="custom-inspect__scrub">
+  const transport = <div className="custom-inspect__scrub">
       <label htmlFor={`${id}-seek`}>Raw tick <output htmlFor={`${id}-seek`}>{tick.toLocaleString()}</output></label>
       <input id={`${id}-seek`} type="range" min={first} max={last} value={tick} disabled={first === last}
         onChange={event => setTick(event.currentTarget.valueAsNumber)} />
@@ -169,7 +168,8 @@ function Inspector({ data, matchId, revision }: { data: Inspection; matchId: str
             if (Number.isSafeInteger(value)) { setTick(Math.max(first, Math.min(last, value))); event.currentTarget.value = ''; }
           }} /></label>
       </div>
-    </div>
+    </div>;
+  return <>
     <div className="custom-inspect__scene-tools">
       <div className="custom-inspect__actions" role="group" aria-label="Show observations">
         {(['operator', 'gadget'] as const).map(type => <label key={type} className={`custom-inspect__${type}`}>
@@ -189,8 +189,9 @@ function Inspector({ data, matchId, revision }: { data: Inspection; matchId: str
     <div className="custom-inspect__view" data-picking={pick && allowPick}>
       {sceneStatus === 'failed' ? <p className="custom-inspect__fallback" role="status">WebGL unavailable. Scrub raw samples, inspect pitch, or type landmark coordinates below.</p>
         : <CustomScene map={map} actors={data.actors} visible={visible} positions={positions} floorIndex={floorIndex} tick={tick}
-          notes={notes} reset={reset} onPick={pick && allowPick ? onPick : null} onFailure={onFailure} onReady={onReady} />}
+           notes={notes} reset={reset} onPick={pick && allowPick ? onPick : null} onFailure={onFailure} onReady={onReady} />}
     </div>
+    {transport}
     <p className="custom-inspect__caption">
       {mapLoading ? 'Loading the registered map reference…' : map ? 'Static blueprint reference only. Floor selection affects the reference, not the samples.'
         : 'Grid only · no aligned map reference available.'}

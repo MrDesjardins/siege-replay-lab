@@ -45,6 +45,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
   const [member, setMember] = useState('');
   const [stack, setStack] = useState<string[]>([]);
   const [opponentOperator, setOpponentOperator] = useState('');
+  const [analysis, setAnalysis] = useState<'openings' | 'trades' | 'compare'>('openings');
 
   const sides = [...new Set(review.rounds.map((round) => round.side).filter(Boolean))].sort();
   const sites = [...new Set(review.rounds.map((round) => round.site).filter((value): value is string => !!value))].sort();
@@ -108,7 +109,12 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
       <span>{cohort.length} of {review.rounds.length} rounds in view</span>
     </div>
 
-    <section className="team-briefing__section" aria-labelledby="team-opening-title">
+    <div className="replay-evidence-tabs" role="group" aria-label="Team analysis views">
+      {([['openings', 'Openings'], ['trades', 'Trades & spacing'], ['compare', 'Round comparison']] as const).map(([key, label]) =>
+        <button key={key} type="button" className="btn btn--ghost" aria-pressed={analysis === key} onClick={() => setAnalysis(key)}>{label}</button>)}
+    </div>
+
+    <section hidden={analysis !== 'openings'} className="team-briefing__section" aria-labelledby="team-opening-title">
       <h3 id="team-opening-title">1. What happened after the first pick?</h3>
       <dl className="team-briefing__metrics">
         <div><dt>Our picks / first deaths</dt><dd>{ourPicks.length} / {theirPicks.length}</dd></div>
@@ -129,7 +135,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
       </div>}
     </section>
 
-    <section className="team-briefing__section" aria-labelledby="team-trade-title">
+    <section hidden={analysis !== 'trades'} className="team-briefing__section" aria-labelledby="team-trade-title">
       <h3 id="team-trade-title">2. Who was there to trade?</h3>
       {ourStats.length ? <>
         <div className="team-briefing__metrics">
@@ -150,7 +156,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
       </> : <p>{cohort.length === 0 ? 'No rounds match the analysis scope.' : coachingStatus}</p>}
     </section>
 
-    <section className="team-briefing__section" aria-labelledby="team-compare-title">
+    <section hidden={analysis !== 'compare'} className="team-briefing__section" aria-labelledby="team-compare-title">
       <h3 id="team-compare-title">3. Compare rounds and opponent picks</h3>
       <div className="team-briefing__metrics">
         <div><span>Your team · round wins</span><strong>{record(cohort, true)}</strong></div>
