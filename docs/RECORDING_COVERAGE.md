@@ -1,5 +1,7 @@
 # Rainbow Six Siege X recording coverage
 
+**Structural ledger follow-up:** `python -m research.recording_coverage <replay-root> --json` emits reconciled aggregate counters and family sizes without replay names. The expanded local scan (23 matches, 93 files including seven local Custom controls) found 473,298 snapshot frames and no missing frame chain. It accounted for 5,494,966,851 decompressed bytes, including 751,456,905 bytes after snapshot chains and 13,804,895 snapshot payload bytes outside candidate record envelopes. These are structural spans, not semantic classifications; the following 86-round baseline retains its original scope.
+
 **Audit date:** 2026-12-06 · **Scope:** 16 local matches, 86 `.rec` round files, all build `10050079` (`Y11S4_Alpha05`).
 
 **Bottom line:** Across 86 rounds, **85.63% of the decompressed stream** falls inside recognizable snapshot record spans. We map pawns to **99.07% of nominal roster slots**, but only **68.80% of emitted full-rate track rows have yaw** and **43.91% have pitch**. There is no defensible overall percentage for fields decoded or used: a record boundary tells us where to look, but most layouts have no complete field map and the tail has no complete event grammar.

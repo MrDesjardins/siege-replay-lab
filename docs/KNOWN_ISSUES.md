@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Practice cue comparison is limited to the loaded match
+
+- **Expected:** A saved cue can be revisited against compatible later evidence from another session.
+- **Observed:** A cue keeps its exact match/round/event/time, player, map, site and side, and the app lists compatible decoded findings only for the match currently loaded. Saved cues from other matches appear in the list, but opening them requires loading that match first. The app does not load every saved match at once.
+- **Impact:** Cross-session comparison is available when the later match is opened, not as a global query. Missing comparisons are labelled unavailable rather than guessed.
+- **Next check:** Load a match with a saved cue, open **Notes & evidence**, and verify both the same-match compatible finding and the other-session cue listing at phone and desktop widths.
+
 ## Native actor and pose coverage is uneven
 
 - **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](RECORDING_COVERAGE.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
@@ -28,9 +35,16 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 ## Live Review and clip export depend on the local environment
 
-- **Observed:** A round appears only after Siege writes a readable replay. Unknown container formats can stay in retry. Clip download or sharing requires compatible browser capabilities. See [Live Review](LIVE_REVIEW.md) and [Team Recap](ROUND_RECAP.md).
-- **Impact:** The last readable review can remain on screen after a round finishes, and export/share behavior can vary by browser.
-- **Next check:** Verify a fresh save and exact-round link, then open the downloaded clip and check the moving scene and first/final events.
+- **Observed:** A round appears only after Siege writes a readable replay. Unknown container formats can stay in retry. The header now distinguishes waiting from a displayed round whose source file was removed or changed after it was read, disables links for that source, and binds each readable link to the server's file revision so a changed file is rejected rather than opened. A fresh in-game save was not available for the 2026-12-07 fixture pass. Clip download or sharing still requires compatible browser capabilities, but the chapter-selection summary now probes the browser's actual H.264 encoder support and falls back to MediaRecorder or "Unavailable" before promising a container. See [Live Review](LIVE_REVIEW.md) and [Team Recap](ROUND_RECAP.md).
+- **Impact:** The last readable review can remain on screen after a round finishes; its stale/removed source is named, but the new-save transition is not independently observed. Export/share behavior can vary by browser.
+- **Next check:** Verify a fresh save and exact-round link, then open a downloaded clip made from a chapter subset and check the moving scene and selected first/final chapters.
+
+## Guided encounter authoring and map catalogue need a browser pass
+
+- **Expected:** Author a manifest from a selected event, validate it, import it through the service, and browse every bundled map sheet with correct floor labels and source links.
+- **Observed:** Unit tests cover manifest structure, rejection of unsafe/ambiguous values, route round-tripping and the 27-map catalogue. The browser flow, downloaded `siege-event-evidence/1` file and plan-texture rendering were built but not checked in a browser; authoring was exercised with the synthetic fixture only, not independently labeled footage.
+- **Impact:** The flow may still have layout or focus issues on phone/desktop, and manual coordinates remain author assertions rather than verified positions.
+- **Next check:** In **Replay → Tracks**, author from one real selected event, import it, then verify citations and POV mapping. Browse Bank, Stadium and an unavailable map; toggle **Plan texture** and confirm sheet naming. Continue with independently labeled footage before promoting the authoring claims.
 
 ## End-to-end review usability has not been re-scored
 

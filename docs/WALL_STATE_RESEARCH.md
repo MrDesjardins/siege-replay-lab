@@ -37,6 +37,12 @@ Aim and Team Recap render a registered static floor plan. Scheme-drawn furniture
 - The nearby `3001` family changed 42 times in each three-shot round, in three bursts of 14. Neither the repeated `3801` lengths nor the `3001` burst count distinguishes structural damage. The four equal-length cross-run comparisons between the two likely hatch records and the last two control records differed by 40–41 payload bytes each. A raw difference count does not identify a state field.
 - **Negative result:** A hard-wall shot with no reported break produced the same `3801` type and length as the wall-opening shot, and another hard-wall shot produced the same type and length as the hatch-opening shot. Do not use presence, length or the adjacent burst count to mark destruction. The next decoder step is to align payload fields and investigate independent tail/world-state candidates across the four existing captures. No new capture is needed for that pass.
 
+### Equal-length payload and tail comparison
+
+Compared `3801` payload bytes after the six-byte record tag/type in all four build `10050079` controls above. The two likely hatch records and the latter two hard-wall/paper records have 224-byte payloads: 182 offsets are identical across all four; 11 are constant within each capture group but differ between groups. That pattern could be capture or target context and **does not separate minor hatch damage from an opening**. The 256-byte group has two reported openings and only one hard-wall reference; its six group-constant offsets are not independently replicated. The intact run has no `3801` sample of either length. This comparison does not identify a destruction-state field.
+
+There were no snapshot record magic occurrences in the post-snapshot regions in these four files. They still contain separate tail encodings: the structural scan found 29, 29, 28 and 18 countdown tag candidates respectively (opening, intact, wall/hatch, hard-wall/paper). Counts are not a complete tail catalog or evidence that the tail lacks world state.
+
 ## Ground truth needed to promote a candidate
 
 **First pair received; no wall signal verified yet.** Use the [player-facing wall control and action checklist](CUSTOM_MATCH_CAPTURE.md#1-wall-control-and-action--do-this-first) for follow-up. Keep the original `.rec` files, live HUD footage and in-game replay footage distinguishable.

@@ -11,6 +11,7 @@ import { dateLabel, deg, elevationLabel, fightRange, mapLabel, motionLabel, num,
 import { AIM_FALLBACK_LABEL, Breadcrumbs, ExcludedChip, FactGrid, OutcomePill, combineTrades, estimatedContact, eventClass, isContact, isFight, isMutualTrade, playerDied, type EngagementBrowse } from './parts';
 import { aimHref, navigateAim } from './route';
 import { fightContext } from './theater/fightContext';
+import { bestAlignmentSample, coverageBands } from './theater/evidence';
 import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
 import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
@@ -307,6 +308,16 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     return closest ? { ...closest, coverage: `${observed.length}/${teammates.length} teammates with no earlier timed death had positions` } : null;
   }, [detail, e, playerActor, t0, t1]);
 
+  const aimEvidence = useMemo(() => {
+    if (!isFight(e) || e.excluded) return null;
+    const end = detail.window.killT;
+    if (end == null) return null;
+    const fighters = detail.actors.filter(a => a.role === 'player' || a.role === 'enemy');
+    const usable = detail.series.yawError.filter(([t, value]) => value != null && t < end && fighters.length === 2 &&
+      fighters.every(a => sampleLivePose(a.track, t, deathTime(detail, a), gapThreshold(a.track))));
+    return { best: bestAlignmentSample(usable, end, detail.window.t0) };
+  }, [detail, e]);
+
   const aimFacts = [
     {
       label: aimFactLabel,
@@ -319,7 +330,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     ...(e.pitchDeg != null ? [{ label: 'Recorded pitch from level', value: verticalDeg(e.pitchDeg) }] : []),
     ...(e.verticalErrorKillDeg != null && killT !== null ? [{ label: 'Vertical offset at elimination · estimated', value: verticalDeg(e.verticalErrorKillDeg) }] : []),
     { label: 'In head-widths', value: e.horizontalErrorHead === null ? 'n/a' : `${Math.abs(e.horizontalErrorHead).toFixed(1)}`, hint: e.reasons?.horizontalErrorHead },
-    { label: 'Best in last 2 s', value: deg(e.minAbsError2sDeg), hint: 'Smallest horizontal error in the 2 s before the kill' },
+     { label: 'Best in last 2 s · engine summary', value: deg(e.minAbsError2sDeg), hint: 'Stored minimum horizontal error. The seekable sample below uses a separate live-pose filter and can differ.' },
     {
       label: 'Time to align',
       value: e.timeToAlignMs === null ? 'n/a' : `${e.timeToAlignMs} ms`,
@@ -330,6 +341,25 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       ? [{ label: 'Facing killer · 0.5 s before death', value: deathRow.facingKiller == null ? deathRow.reasons?.facingKiller ?? 'Not measured' : deathRow.facingKiller ? 'Yes' : 'No — looking away', hint: 'Within 30° horizontally of the killer, 0.5 seconds before death.', tone: deathRow.facingKiller === false ? 'bad' : deathRow.facingKiller ? 'good' : 'na' }]
       : []),
     { label: 'Longest yaw gap', value: e.maxYawGapMs === null ? 'n/a' : `${e.maxYawGapMs} ms`, hint: 'Longest time between heading samples in the window' },
+    ...(isFight(e) ? [
+      { label: `Pre-aim mean · 1 s before ${contactEstimated ? 'assumed start' : 'contact'}`,
+        value: e.preAimMeanAbsDeg == null ? e.reasons?.preAimMeanAbsDeg ?? 'n/a' : deg(e.preAimMeanAbsDeg),
+        hint: 'Mean absolute horizontal error across heading samples in the 1 s before contact. Fallback rows measure from an assumed start.' },
+      { label: 'Peak heading turn',
+        value: e.peakYawSpeedDegS != null ? `${Math.round(e.peakYawSpeedDegS)}°/s`
+           : e.reasons?.peakYawSpeedDegS ?? 'Not measured',
+        hint: e.peakYawSpeedDegS != null ? 'Largest observed heading-sample change in the engine scope. View movement, not recoil.'
+           : 'No validated turn rate was stored for this engagement.' },
+      { label: 'Heading overshoot',
+        value: e.overshoot == null ? e.reasons?.overshoot ?? 'n/a'
+           : e.overshoot === false ? 'Did not exceed threshold'
+             : 'Recorded',
+        hint: 'Heading response past the target after contact. Not recoil and not a missed shot.',
+        tone: e.overshoot == null ? 'na' : undefined },
+      { label: `Heading coverage · ${contactEstimated ? 'assumed start' : 'contact'} to anchor`,
+        value: e.yawCoverage == null ? 'n/a' : `${Math.round(e.yawCoverage * 100)}%`,
+        hint: 'Share of 36 ms slots containing a heading sample in the measured scope.' },
+    ] : []),
   ];
   const facts = [
     { label: kind === 'contact' ? 'Separation at contact' : 'Separation near elimination', value: fightRange(e),
@@ -486,13 +516,28 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />}
           </div>
           {cameras}
-          <Transport clock={clock} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
+          <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
         </div>
         <section className="aim-card aim-fight-brief" aria-labelledby="fight-brief">
           <p className="eyebrow">Review this moment</p>
           <h3 id="fight-brief">{playerDied(e) ? 'What happened before the loss?' : 'What shaped this fight?'}</h3>
           <dl>
-            {context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
+            {context?.samples.length ? <div><dt>{context.victim}’s heading samples before elimination</dt><dd>
+              <ul className="aim-fight-samples">
+                {context.samples.map((sample) => <li key={sample.time} className={sample.peak ? 'is-peak' : undefined}>
+                  <span className="aim-fight-samples__time">−{sample.secondsBeforeAnchor.toFixed(2)} s</span>
+                  <span>{signedDeg(sample.signedDegrees)} · opponent {sample.absDegrees >= 90 ? 'behind' : 'off'} the recorded heading</span>
+                  <span>{sample.height == null ? 'height unavailable' : Math.abs(sample.height) < 0.15 ? 'same height' : `${num(Math.abs(sample.height), 1, ' m')} ${sample.height > 0 ? 'higher' : 'lower'}`}</span>
+                  <span>{sample.support ? `nearest ${sample.support.name} ${num(sample.support.distance, 1, ' m')} (${sample.supportTracked}/${sample.supportEligible} tracked)` : `no tracked teammate position (0/${sample.supportEligible})`}</span>
+                   {sample.setupDistance != null && <span>{num(sample.setupDistance, 1, ' m')} horizontally from estimated setup</span>}
+                   <small>Position evidence: {sample.positionSources.join(' / ')}{sample.support && ` · teammate ${sample.support.source}`}</small>
+                  <button className="btn btn--ghost aim-fight-samples__seek" type="button"
+                    aria-label={`Show heading sample at ${sample.time.toFixed(3)} s`}
+                    onClick={() => { clock.setPlaying(false); clock.seek(sample.time); }}>Show</button>
+                </li>)}
+              </ul>
+              <small className="aim-muted">Observed heading rows with paired tracked positions. R = crosshair right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
+            </dd></div> : context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
               {context.killer} was {context.peak.degrees >= 90 ? 'behind their recorded heading' : 'off their recorded heading'} at one sampled moment: <strong>{Math.round(context.peak.degrees)}° off</strong> · {Math.round(((killT ?? context.peak.time) - context.peak.time) * 1000)} ms before the replay anchor.
               {' '}<button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(context.peak!.time); }}>Show heading sample</button>
             </dd></div>}
@@ -572,9 +617,24 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
            <div hidden={analysisView !== 'placement'}><PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} /></div>
            {analysisView === 'series' && <section className="aim-card" aria-label="Aim and movement charts"><EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} /></section>}
            {analysisView === 'measurements' && <section className="aim-card" aria-label="Measurements and coverage">
-             <p className="aim-footnote">{contactEstimated ? 'Opening aim uses the fallback 2 seconds before elimination.' : `Opening aim is measured at ${aimLabel}.`} Measurements use decoded positions and view angles; visibility and bullet paths are not available.</p>
-             <FactGrid facts={facts} />
-           </section>}
+              <p className="aim-footnote">{contactEstimated ? 'Opening aim uses the fallback 2 seconds before elimination.' : `Opening aim is measured at ${aimLabel}.`} Measurements use decoded positions and view angles; visibility and bullet paths are not available.</p>
+              <FactGrid facts={facts} />
+              {aimEvidence && <div className="aim-evidence">
+                <h4>Sample-level evidence · same replay clock</h4>
+                <ul>
+                  {aimEvidence.best ? <li>
+                     <span>Best live paired sample · {aimEvidence.best.from.toFixed(3)}–{aimEvidence.best.to.toFixed(3)} s ({aimEvidence.best.n} heading samples)</span>
+                    <strong>{signedDeg(aimEvidence.best.signedDeg)} at {aimEvidence.best.time.toFixed(3)} s</strong>
+                    <button className="btn btn--ghost aim-evidence__seek" type="button" aria-label={`Seek to best alignment at ${aimEvidence.best.time.toFixed(3)} s`}
+                      onClick={() => { clock.setPlaying(false); clock.seek(aimEvidence.best!.time); }}>Seek</button>
+                  </li> : <li>
+                    <span>Best alignment · last 2 s before the elimination anchor</span>
+                    <strong>No stored signed heading sample</strong>
+                  </li>}
+                </ul>
+                <p className="aim-footnote">Derived from the stored signed heading series. Scopes are bounded to this engagement; seek uses the same replay clock. Heading response is not recoil, a shot, or proof of visibility.</p>
+              </div>}
+            </section>}
         </div>
       </div>
     </div>
@@ -987,8 +1047,54 @@ function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }
   );
 }
 
+const CoverageStrip = memo(function CoverageStrip({ detail, t0, t1 }: {
+  detail: PlayableEngagement; t0: number; t1: number;
+}) {
+  const pct = (t: number) => `${((t - t0) / (t1 - t0 || 1)) * 100}%`;
+  const fighters = useMemo(() => (['player', 'enemy'] as const).flatMap((role) => {
+    const actor = detail.actors.find((a) => a.role === role);
+    if (!actor) return [];
+    const death = deathTime(detail, actor);
+    return [{ role, actor, coverage: coverageBands(actor.track, t0, t1, death) }];
+  }), [detail, t0, t1]);
+  if (!fighters.length) return null;
+  return <div className="aim-coverage" aria-label="Per-fighter evidence coverage on the shared timeline">
+    <div className="aim-coverage__legend" aria-hidden="true">Lanes top to bottom: position · heading · pitch</div>
+    {fighters.map(({ role, actor, coverage }) => {
+      return <div key={role} className={`aim-coverage__fighter aim-coverage__fighter--${role}`}>
+        <span className="aim-coverage__name">{actor.name}</span>
+        <div className="aim-coverage__lanes">
+          <div className="aim-coverage__lane aim-coverage__lane--position">
+            {coverage.position.map((span) => <span key={`${span.a}-${span.kind}`}
+              className={`aim-coverage__seg is-${span.kind}`} style={{ left: pct(span.a), width: `calc(${pct(span.b)} - ${pct(span.a)})` }}
+              title={`${span.kind === 'unknown' ? 'Position provenance unknown' : span.kind === 'observed' ? 'Observed endpoint rows' : 'Interpolated or resampled positions'} · ${span.a.toFixed(3)}–${span.b.toFixed(3)} s`} />)}
+            {coverage.positionTicks.map((t, i) => <span key={`${t}-${i}`} className="aim-coverage__tick" style={{ left: pct(t) }} />)}
+            {coverage.gaps.map(([a, b]) => <span key={`gap-${a}`} className="aim-coverage__seg is-gap"
+              style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} title={`Position gap ${a.toFixed(3)}–${b.toFixed(3)} s`} />)}
+          </div>
+          <div className="aim-coverage__lane aim-coverage__lane--yaw">
+            {coverage.yawLive.map((span) => <span key={`live-${span.a}`} className="aim-coverage__seg is-live"
+              style={{ left: pct(span.a), width: `calc(${pct(span.b)} - ${pct(span.a)})` }}
+              title={`Heading sampled or interpolated ${span.a.toFixed(3)}–${span.b.toFixed(3)} s`} />)}
+            {coverage.yaw.map((span) => <span key={`${span.a}-${span.state}`} className={`aim-coverage__seg is-${span.state}`}
+              style={{ left: pct(span.a), width: `calc(${pct(span.b)} - ${pct(span.a)})` }}
+              title={span.state === 'held' ? `Heading held ${span.a.toFixed(3)}–${span.b.toFixed(3)} s` : `Heading unknown ${span.a.toFixed(3)}–${span.b.toFixed(3)} s`} />)}
+          </div>
+          <div className="aim-coverage__lane aim-coverage__lane--pitch">
+            {coverage.pitchTicks.map((t, i) => <span key={`${t}-${i}`} className="aim-coverage__pitch" style={{ left: pct(t) }} title={`Observed pitch row ${t.toFixed(3)} s`} />)}
+          </div>
+          {coverage.cutoff != null && coverage.cutoff < t1 && <span className="aim-coverage__cut"
+            style={{ left: pct(coverage.cutoff), width: `calc(${pct(t1)} - ${pct(coverage.cutoff)})` }} title="Telemetry cutoff at elimination" />}
+        </div>
+      </div>;
+    })}
+    <p className="aim-coverage__note">Position bands link supported rows, with interpolation between ticks. Striped provenance marks legacy rows or gaps; use the scrubber for the exact current reading. Pitch marks only show supported live rows.</p>
+  </div>;
+});
+
 function Transport({
   clock,
+  detail,
   t0,
   t1,
   markers,
@@ -1000,6 +1106,7 @@ function Transport({
   contactEstimated,
 }: {
   clock: PlaybackClock;
+  detail: PlayableEngagement;
   t0: number;
   t1: number;
   markers: Marker[];
@@ -1020,6 +1127,13 @@ function Transport({
     clock.seek(t0 + ((clientX - box.left) / box.width) * (t1 - t0));
   };
   const r = rel(clock.t);
+  const coverageNow = detail.actors.filter(a => a.role === 'player' || a.role === 'enemy').map(actor => {
+    const death = deathTime(detail, actor);
+    if (death !== null && clock.t >= death) return `${actor.name}: eliminated`;
+    const pose = sampleLivePose(actor.track, clock.t, death, gapThreshold(actor.track));
+    if (!pose) return `${actor.name}: position unavailable`;
+    return `${actor.name}: position ${pose.positionEvidence}, heading ${pose.yawEvidence ?? 'unavailable'}, pitch ${pose.pitchEvidence ?? 'unavailable'}`;
+  }).join('. ');
   return (
     <div className="aim-transport">
       <div className="aim-transport__btns">
@@ -1051,7 +1165,7 @@ function Transport({
         aria-valuemin={0}
         aria-valuemax={Number((t1 - t0).toFixed(2))}
         aria-valuenow={Number((clock.t - t0).toFixed(2))}
-        aria-valuetext={killT === null ? `${Math.max(0, r).toFixed(1)} seconds from start` : `${r >= 0 ? 'plus' : 'minus'} ${Math.abs(r).toFixed(1)} seconds from elimination`}
+        aria-valuetext={`${killT === null ? `${Math.max(0, r).toFixed(1)} seconds from start` : `${r >= 0 ? 'plus' : 'minus'} ${Math.abs(r).toFixed(1)} seconds from elimination`}. ${coverageNow}`}
         onPointerDown={(ev) => {
           ev.currentTarget.setPointerCapture(ev.pointerId);
           clock.setPlaying(false);
@@ -1096,6 +1210,7 @@ function Transport({
           </label>
         ))}
       </div>
+      <CoverageStrip detail={detail} t0={t0} t1={t1} />
     </div>
   );
 }

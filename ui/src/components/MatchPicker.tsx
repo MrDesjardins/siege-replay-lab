@@ -1,7 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { MatchSummary } from '../types';
 import { fileNameLabel } from '../lib/format';
 import { groupMatches, matchDisplay } from '../lib/matchLibrary';
+import {
+  EMPTY_LIBRARY_FILTERS,
+  filterMatches,
+  libraryFacets,
+  matchCoverage,
+  type LibraryFilters,
+} from '../lib/matchFilters';
 import { ChevronRightIcon, FileIcon } from './Icons';
 import { ErrorBanner, SkeletonLines } from './Feedback';
 import { LibraryIndex } from './LibraryIndex';
@@ -20,6 +27,7 @@ export interface MatchPickerProps {
   onToggleFile: (file: string) => void;
   onAllFiles: (selected: boolean) => void;
   onDecode: () => void;
+  onIndexed?: () => void;
 }
 
 export function MatchPicker({
@@ -36,9 +44,17 @@ export function MatchPicker({
   onToggleFile,
   onAllFiles,
   onDecode,
+  onIndexed,
 }: MatchPickerProps) {
   const [showMatchList, setShowMatchList] = useState(!hasDecoded);
   const [showFileList, setShowFileList] = useState(!hasDecoded);
+  const [filters, setFilters] = useState<LibraryFilters>(EMPTY_LIBRARY_FILTERS);
+  const filtered = useMemo(() => filterMatches(matches ?? [], filters), [matches, filters]);
+  const facets = useMemo(() => libraryFacets(matches ?? []), [matches]);
+  const filterActive = filters.text !== '' || filters.map !== '' || filters.mode !== 'all'
+    || filters.from !== '' || filters.to !== '' || filters.player !== ''
+    || filters.indexed !== 'all' || filters.coverage !== 'all';
+  const update = (patch: Partial<LibraryFilters>) => setFilters((previous) => ({ ...previous, ...patch }));
 
   useEffect(() => {
     setShowMatchList(!hasDecoded);
@@ -62,9 +78,69 @@ export function MatchPicker({
           <p className="eyebrow">Source</p>
           <h2 id="replays-heading">Replay library</h2>
         </div>
-        {matches ? <span className="count-chip">{matches.length}</span> : null}
+        {matches ? <span className="count-chip">
+          {filterActive ? `${filtered.length} / ${matches.length}` : matches.length}
+        </span> : null}
       </header>
-      {matches && matches.length > 0 && <LibraryIndex matches={matches.length} rounds={matches.reduce((n, match) => n + match.files.length, 0)} />}
+      {matches && matches.length > 0 && <LibraryIndex matches={matches.length} rounds={matches.reduce((n, match) => n + match.files.length, 0)} onIndexed={onIndexed} />}
+      {matches && matches.length > 0 ? <div className="library-filters" role="group" aria-label="Filter saved matches">
+        <label>Search
+          <input type="search" value={filters.text} placeholder="Match, player or map"
+            onChange={(event) => update({ text: event.target.value })} />
+        </label>
+        <label>Map
+          <select value={filters.map} onChange={(event) => update({ map: event.target.value })}>
+            <option value="">Any map</option>
+            {facets.unknownMap ? <option value="unknown">Map unknown</option> : null}
+            {facets.maps.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label>Mode
+          <select value={filters.mode} onChange={(event) => update({ mode: event.target.value as LibraryFilters['mode'] })}>
+            <option value="all">Any mode</option>
+            <option value="standard">Standard</option>
+            <option value="custom">Custom</option>
+            <option value="unknown">Mode unknown</option>
+          </select>
+        </label>
+        <label>Player
+          <select value={filters.player} onChange={(event) => update({ player: event.target.value })}>
+            <option value="">Any player</option>
+            {facets.players.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label>From
+          <input type="date" value={filters.from} onChange={(event) => update({ from: event.target.value })} />
+        </label>
+        <label>To
+          <input type="date" value={filters.to} onChange={(event) => update({ to: event.target.value })} />
+        </label>
+        <label>Index
+          <select value={filters.indexed} onChange={(event) => update({ indexed: event.target.value as LibraryFilters['indexed'] })}>
+            <option value="all">Any index state</option>
+            <option value="indexed">Aim indexed</option>
+            <option value="pending">Aim update pending</option>
+            <option value="unindexed">Not Aim indexed</option>
+          </select>
+        </label>
+        <label>Coverage
+          <select value={filters.coverage} onChange={(event) => update({ coverage: event.target.value as LibraryFilters['coverage'] })}>
+            <option value="all">Any coverage</option>
+            <option value="reviewed">Review decoded</option>
+            <option value="partial">Partly decoded</option>
+            <option value="none">Not decoded</option>
+            <option value="aim-validated">Aim round validated</option>
+            <option value="aim-excluded">Aim round excluded</option>
+          </select>
+        </label>
+        {filterActive ? <button type="button" className="link-btn" onClick={() => setFilters(EMPTY_LIBRARY_FILTERS)}>
+          Clear filters
+        </button> : null}
+        <p className="library-filters__note" role="status">
+          {filtered.length} of {matches.length} matches. Map and mode come from a current decode or the Aim index;
+          {' '}dates and coverage missing from this checkout stay unknown, not guessed.
+        </p>
+      </div> : null}
 
       <div className="replay-library__columns">
       <div className="replay-library__matches" tabIndex={0} aria-label="Saved matches by date">
@@ -99,7 +175,10 @@ export function MatchPicker({
         </div>
       ) : (
         <>
-          {groupMatches(matches ?? []).map(([day, entries]) => <section className="match-library-day" key={day}>
+          {filtered.length === 0 ? <p className="panel__muted">
+            No saved match matches these filters. {matches?.length ? 'Clear or widen the filters to see the library.' : ''}
+          </p> : null}
+          {groupMatches(filtered).map(([day, entries]) => <section className="match-library-day" key={day}>
           <h3>{day} <small>· {entries.length} {entries.length === 1 ? 'match' : 'matches'}</small></h3>
           <ul className="match-list">
             {entries.map((match) => {
@@ -117,8 +196,12 @@ export function MatchPicker({
                       <span className="match-item__name" title={match.name}>{matchDisplay(match)}</span>
                       <span className="match-item__meta">
                         {match.files.length} saved {match.files.length === 1 ? 'round' : 'rounds'}
-                        {' · '}{match.decodedFiles?.length ?? 0}/{match.files.length} review ready
-                        {match.aimIndexed ? ' · Aim ready' : match.aimIndexed === false ? ' · Aim update needed' : ''}
+                        {' · '}{matchCoverage(match).review}
+                        {' · '}{matchCoverage(match).aim}
+                        {match.mode ? ` · ${match.mode === 'custom' ? 'Custom' : 'Standard'}` : ' · mode unknown'}
+                        {match.aimValidation?.excludedRounds
+                          ? ` · ${match.aimValidation.excludedRounds} Aim round(s) excluded`
+                          : ''}
                       </span>
                     </span>
                     <ChevronRightIcon className="match-item__chevron" />

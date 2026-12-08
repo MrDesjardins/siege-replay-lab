@@ -215,6 +215,17 @@ export interface EngagementSummary {
   timeToAlignMs: number | null;
   facingKiller: boolean | null;
   maxYawGapMs: number | null;
+  /** Additive summary fields from the engine (absent on older indexes). */
+  contactT?: number | null;
+  endT?: number | null;
+  horizontalErrorKillDeg?: number | null;
+  peakYawSpeedDegS?: number | null;
+  preAimMeanAbsDeg?: number | null;
+  /** Nullable heading overshoot verdict; magnitude is derived from the stored series. */
+  overshoot?: boolean | null;
+  yawCoverage?: number | null;
+  facingKillerErrorDeg?: number | null;
+  opening?: boolean;
   reasons?: Record<string, string>;
 }
 

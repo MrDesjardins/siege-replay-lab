@@ -5,6 +5,39 @@ const FORMATS = [
   { mimeType: 'video/webm', extension: 'webm' },
 ] as const;
 
+const H264_CONFIG: VideoEncoderConfig = {
+  codec: 'avc1.42001f', width: 1280, height: 720, bitrate: 2_500_000, framerate: 30, avc: { format: 'avc' },
+};
+
+async function h264EncoderSupported(): Promise<boolean> {
+  if (typeof VideoEncoder === 'undefined') return false;
+  try {
+    const support = await VideoEncoder.isConfigSupported(H264_CONFIG);
+    return Boolean(support.supported);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Label for the container a recording attempt would prefer in this browser.
+ * `VideoEncoder` presence alone is not enough: Chrome can expose it while
+ * refusing this H.264 profile, so ask the async support check before promising
+ * MP4 in the export summary.
+ */
+export async function recapFormatLabel(): Promise<'MP4' | 'WebM' | 'Unavailable'> {
+  if (await h264EncoderSupported()) return 'MP4';
+  if (typeof MediaRecorder !== 'undefined') {
+    if (FORMATS.some(entry => entry.extension === 'mp4' && MediaRecorder.isTypeSupported(entry.mimeType))) {
+      return 'MP4';
+    }
+    if (FORMATS.some(entry => entry.extension === 'webm' && MediaRecorder.isTypeSupported(entry.mimeType))) {
+      return 'WebM';
+    }
+  }
+  return 'Unavailable';
+}
+
 export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud, signal }: {
   canvas: HTMLCanvasElement;
   durationMs: number;

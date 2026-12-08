@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import type { RoundLabData, SpatialRoundData } from '../types';
+import type { CoachingFinding, CoachingStoryItem, RoundLabData, SpatialRoundData } from '../types';
+import { findingFromStory } from '../lib/storyFinding';
 import './RoundLab.css';
 import { OperatorIcon } from './OperatorIcon';
 import { CoachingPanel } from './CoachingPanel';
 
-export function RoundLab({ data, selected, onJump, onFocus, spatial, time }: {
+export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story, onJumpFinding }: {
   data: RoundLabData; selected: string | null; onJump: (index: number) => void; onFocus: (name: string) => void;
   spatial?: SpatialRoundData | null; time?: number | null;
+  story?: CoachingStoryItem[] | null; onJumpFinding?: (finding: CoachingFinding) => void;
 }) {
   const [subject, setSubject] = useState('');
   const [all, setAll] = useState(false);
@@ -34,10 +36,23 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time }: {
       </button>
     </li>)}</ol>
     {!points.length && <p>No tagged turning points in the decoded feed.</p>}
+    {story?.length ? <section className="round-lab__story" aria-labelledby="round-lab-story-title">
+      <h3 id="round-lab-story-title">Spatial turning points</h3>
+      <p className="round-lab__legend">Ranked from supported positions and measured spread changes; the full feed stays above.</p>
+      <ol className="round-lab__moments">{story.map((item, index) => <li key={`${item.category}:${item.t}:${index}`}>
+        {onJumpFinding ? <button type="button" className="round-lab__moment" onClick={() => onJumpFinding(findingFromStory(item, item.jump?.round ?? 1))}>
+          <span className="round-lab__clock">{item.clock ?? 'No clock'}</span>
+          <span><strong>{item.kind === 'spacing' ? 'Spacing change' : item.category.replace(/_/g, ' ')}</strong>
+            <small>{item.title}</small></span>
+          <span><small>{item.players.length ? item.players.join(', ') : 'Team-level observation'}</small>
+            <small>Impact {item.impact}</small></span>
+        </button> : <span>{item.title}</span>}
+      </li>)}</ol>
+    </section> : null}
     {data.moments.length > 0 && <button type="button" aria-expanded={all} onClick={() => setAll(v => !v)}>{all ? 'Show only key moments' : `Show all ${data.moments.length} recorded events`}</button>}
     <details className="round-lab__support"><summary>Player counts by event</summary>
     <svg viewBox={`0 0 ${Math.max(2, data.moments.length + 1) * 36} 83`} role="img"
-      aria-label="Player count by recorded event. Horizontal spacing is event order, not time." className="round-lab__counts">
+      aria-label="Player count by recorded event. Horizontal spacing is feed order, not time; untimed events are included in feed order." className="round-lab__counts">
       {[0, 1, 2, 3, 4, 5].filter(n => n <= Math.max(1, ...data.teams.map(team => team.players.length))).map(n => {
         const y = 65 - n * 52 / Math.max(1, ...data.teams.map(team => team.players.length));
         return <g key={n}><text x={4} y={y + 3} fontSize={8} fill="currentColor">{n}</text>

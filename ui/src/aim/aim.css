@@ -1815,6 +1815,42 @@
 .aim-fight-brief dl { display: grid; gap: .6rem; margin: .5rem 0; }
 .aim-fight-brief dt { color: var(--muted); font-size: .8rem; }
 .aim-fight-brief dd { margin: .12rem 0 0; font-weight: 600; }
+.aim-fight-samples { list-style: none; margin: .4rem 0 0; padding: 0; display: grid; gap: .35rem; }
+.aim-fight-samples li { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-weight: 500; }
+.aim-fight-samples li.is-peak { color: #ffd174; }
+.aim-fight-samples__time { font-family: var(--mono); color: var(--muted); min-width: 4.6em; }
+.aim-fight-samples__seek { min-height: 0; padding: .12rem .5rem; font-size: 11px; }
+.aim-evidence { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+.aim-evidence h4 { margin: .1rem 0 .5rem; }
+.aim-evidence ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.aim-evidence li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; }
+.aim-evidence li span { color: var(--muted); font-size: 12px; }
+.aim-evidence__seek { min-height: 0; padding: .12rem .5rem; font-size: 11px; }
+.aim-coverage { grid-column: 1 / -1; display: grid; gap: 3px; margin: -6px 0 0; padding: 6px 0 5px; }
+.aim-transport .aim-scrub { grid-column: 1 / -1; grid-row: 2; }
+.aim-transport .aim-speed { grid-row: 1; grid-column: 4; }
+.aim-coverage__legend { color: var(--faint); font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }
+.aim-coverage__fighter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; align-items: center; }
+.aim-coverage__name { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.aim-coverage__lanes { position: relative; display: grid; grid-template-rows: repeat(3, 4px); gap: 1px; }
+.aim-coverage__lane { position: relative; overflow: hidden; border-radius: 2px; background: var(--panel-3); }
+.aim-coverage__seg { position: absolute; top: 0; bottom: 0; }
+.aim-coverage__seg.is-live { background: var(--cyan); opacity: .28; }
+.aim-coverage__seg.is-observed { background: var(--cyan); opacity: .9; }
+.aim-coverage__seg.is-interpolated { background: var(--cyan); opacity: .32; }
+.aim-coverage__seg.is-gap { background: repeating-linear-gradient(-45deg, var(--warning) 0 2px, transparent 2px 4px); opacity: .5; }
+.aim-coverage__seg.is-held { background: repeating-linear-gradient(-45deg, #ffb02e 0 6px, transparent 6px 12px); opacity: .9; }
+.aim-coverage__seg.is-unknown { background: repeating-linear-gradient(-45deg, #ff6b6b 0 1px, transparent 1px 4px); opacity: .55; }
+.aim-coverage__tick { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: #0d1520; opacity: .55; }
+.aim-coverage__pitch { position: absolute; top: 1px; bottom: 1px; width: 1px; margin-left: -.5px; background: var(--text); opacity: .8; }
+.aim-coverage__cut { position: absolute; top: 0; bottom: 0; background: rgba(8, 12, 18, .55); box-shadow: inset 1px 0 0 var(--faint); }
+.aim-coverage__note { grid-column: 1 / -1; margin: 2px 0 0; color: var(--faint); font-size: 10px; line-height: 1.35; }
+.aim-reference-filters { border: 0; margin: 8px 0 0; padding: 0; }
+.aim-reference-filters legend { color: var(--muted); font-size: 12px; }
+.aim-reference-filters__options { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
+.aim-reference-filters .aim-choice span { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; }
+.aim-reference-filters .aim-choice input:checked + span { border-color: var(--cyan); background: rgba(76, 201, 240, .12); color: var(--text); }
+.aim-reference-counts { margin: 6px 0 0; font-size: 12px; }
 .aim-fight-details summary { cursor: pointer; font-weight: 600; }
 .aim-fight-details[open] summary { margin-bottom: .8rem; }
 .aim-encounter-tracks { position: absolute; inset: 0; width: 100%; height: 100%; background-color: #101925; background-image: radial-gradient(#3b4c62 1px, transparent 1px); background-size: 18px 18px; touch-action: none; cursor: grab; user-select: none; }
@@ -2945,6 +2981,7 @@
   .aim-speed {
     grid-column: 1 / -1;
   }
+  .aim-transport .aim-speed { grid-column: 1 / -1; grid-row: 3; }
   .aim-stage {
     height: 56vh;
     min-height: 340px;

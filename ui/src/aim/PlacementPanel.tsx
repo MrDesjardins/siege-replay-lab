@@ -5,6 +5,7 @@ import { dateLabel, mapLabel, signedDeg, verticalDeg } from './format';
 import { aimHref } from './route';
 import { useClock, type PlaybackClock } from './theater/clock';
 import { alignMoment, anchorTime, comparisonMoment, createPlacementModel, offsetLabel, PLACEMENT_RANGE, withinWindow, type AlignmentAnchor, type PlacementReading } from './theater/placement';
+import { candidateSubject, classifyReference, REFERENCE_CRITERIA, referenceSubject, type ReferenceCriterion } from './theater/evidence';
 import { POSITION_EVIDENCE_LABEL } from './theater/sample';
 import type { AimMatch, AimStatus, PlayableEngagement, RecentMatch } from './types';
 
@@ -41,6 +42,7 @@ function PlacementMoments({ clock, detail, reference, anchor, comparison }: {
   const [historyOpen, setHistoryOpen] = useState(false);
   const model = useMemo(() => createPlacementModel(detail), [detail]);
   const refModel = useMemo(() => reference && createPlacementModel(reference), [reference]);
+  const compatibility = useMemo(() => reference ? classifyReference(referenceSubject(detail), referenceSubject(reference)) : null, [detail, reference]);
   const time = comparisonMoment(model, refModel, t, anchor);
   const aligned = reference ? alignMoment(detail.window, reference.window, time, anchor) : null;
   const offset = anchorTime(detail.window, anchor);
@@ -65,6 +67,10 @@ function PlacementMoments({ clock, detail, reference, anchor, comparison }: {
           <div>
             <p className="eyebrow">Reference engagement</p>
             <strong>{mapLabel(reference.map, reference.mapName)} · Round {reference.engagement.round}</strong>
+            {compatibility && <span className={`chip aim-validation aim-validation--${compatibility.compatible ? 'validated' : 'partial'}`}
+              title={compatibility.notes.length ? compatibility.notes.join(' · ') : 'Same side, map, elevation, distance band and contact type'}>
+              {compatibility.compatible ? 'Like-for-like' : 'Differs from this fight'}
+            </span>}
           </div>
           <a href={aimHref({ view: 'engagement', id: reference.engagement.id, matchId: reference.engagement.matchId,
             round: reference.engagement.round, player: reference.engagement.playerProfileId ?? reference.engagement.player ?? refModel.actors.player?.name, browse: 'all' })}>Open reference ↗</a>
@@ -170,6 +176,8 @@ function ReferencePicker({ detail, player, players, anchor, onAnchor, onReferenc
   const [matches, setMatches] = useState<Load<RecentMatch[]>>({ state: 'loading' });
   const [match, setMatch] = useState<Load<AimMatch>>({ state: 'loading' });
   const [referenceStatus, setReferenceStatus] = useState<Load<null> | null>(null);
+  const [filters, setFilters] = useState<Record<ReferenceCriterion, boolean>>({ side: true, map: true, elevation: true, distance: true, contact: true });
+  const currentSubject = useMemo(() => referenceSubject(detail), [detail]);
   const options = players.map((p) => ({ id: p.profileId || p.name, name: p.name }));
   if (selectedPlayer && !options.some((p) => p.id === selectedPlayer)) options.unshift({ id: selectedPlayer, name: detail.engagement.player ?? selectedPlayer });
 
@@ -210,8 +218,24 @@ function ReferencePicker({ detail, player, players, anchor, onAnchor, onReferenc
   }, [id, onReference]);
 
   const clearReference = () => { setId(''); onReference(null); setReferenceStatus(null); };
-  const entries = match.state === 'ready' && matches.state === 'ready' && match.data.match.matchId === matchId
-    ? match.data.rounds.flatMap((r) => r.engagements).filter((e) => e.id !== detail.engagement.id) : [];
+  const candidates = match.state === 'ready' && matches.state === 'ready' && match.data.match.matchId === matchId
+    ? match.data.rounds.flatMap((r) => r.engagements.filter((row) => row.id !== detail.engagement.id).map((row) => ({
+      row, round: r.round, side: r.side,
+      compatibility: classifyReference(currentSubject, candidateSubject(row, r.side, match.data.match.map, match.data.match.mapName)),
+    }))) : [];
+  const activeFilters = REFERENCE_CRITERIA.filter(({ key }) => filters[key]);
+  const visible = candidates.filter((candidate) => activeFilters.every(({ key }) => candidate.compatibility.flags[key]));
+  const allCompatible = candidates.filter((candidate) => REFERENCE_CRITERIA.every(({ key }) => candidate.compatibility.flags[key])).length;
+  const criterionCount = (key: ReferenceCriterion) => candidates.filter((candidate) => candidate.compatibility.flags[key]).length;
+
+  useEffect(() => {
+    if (!id) return;
+    if (!visible.some((candidate) => String(candidate.row.id) === id)) {
+      setId('');
+      onReference(null);
+      setReferenceStatus(null);
+    }
+  }, [id, onReference, visible]);
 
   return <details className="aim-fight-details aim-reference-picker" onToggle={(ev) => { if (ev.currentTarget.open) setOpen(true); }}>
     <summary>Compare with a reference engagement</summary>
@@ -225,15 +249,34 @@ function ReferencePicker({ detail, player, players, anchor, onAnchor, onReferenc
         {matches.state === 'ready' ? matches.data.length ? matches.data.map((m) => <option value={m.matchId} key={m.matchId}>{mapLabel(m.map, m.mapName)} · {dateLabel(m.playedAt, true)} · {m.name}</option>)
           : <option value="">No matches</option> : <option value={matchId}>{matches.state === 'error' ? 'Matches unavailable' : 'Loading matches…'}</option>}
       </select></label>
-      <label className="aim-field"><span>Reference engagement</span><select value={id} disabled={!entries.length} onChange={(ev) => {
+      <label className="aim-field"><span>Reference engagement</span><select value={id} disabled={!visible.length} onChange={(ev) => {
         clearReference(); setId(ev.target.value);
-      }}><option value="">{match.state === 'loading' && matches.state !== 'error' && matchId ? 'Loading engagements…' : entries.length ? 'Choose engagement' : 'No other engagements'}</option>
-        {entries.map((e) => <option value={e.id} key={e.id}>R{e.round} · {e.clock ?? currentTime(e.t)} · vs {e.enemy} · {e.confidence === 'proximity_only' ? 'Contact' : e.outcome}{e.excluded ? ' · excluded from stats' : ''}</option>)}
+      }}><option value="">{match.state === 'loading' && matches.state !== 'error' && matchId ? 'Loading engagements…'
+        : visible.length ? 'Choose engagement' : candidates.length ? 'No fights match these filters' : 'No other engagements'}</option>
+        {visible.map(({ row, round, side, compatibility }) => <option value={row.id} key={row.id}>
+          R{round}{side ? ` · ${side}` : ''} · {row.clock ?? currentTime(row.t)} · vs {row.enemy} · {row.confidence === 'proximity_only' ? 'Contact' : row.outcome}
+          {' · '}{compatibility.compatible ? 'compatible' : compatibility.notes.join('; ')}
+        </option>)}
       </select></label>
       <label className="aim-field"><span>Align by</span><select value={anchor} onChange={(ev) => onAnchor(ev.target.value as AlignmentAnchor)}>
         <option value="elimination">Elimination anchor</option><option value="contact">Contact anchor</option>
       </select></label>
     </div>
+    <fieldset className="aim-reference-filters">
+      <legend>Like-for-like filters</legend>
+      <div className="aim-reference-filters__options">
+        {REFERENCE_CRITERIA.map(({ key, label }) => <label key={key} className="aim-choice">
+          <input type="checkbox" checked={filters[key]} onChange={(ev) => setFilters((prev) => ({ ...prev, [key]: ev.target.checked }))} />
+          <span>{label}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    <p className="aim-muted aim-reference-counts" role="status">
+      {candidates.length
+        ? <>{allCompatible} of {candidates.length} other fights match all five · showing {visible.length} with the selected filters.</>
+        : match.state === 'loading' && matches.state !== 'error' && matchId ? 'Loading engagements…' : 'No other indexed fights in this match.'}
+      {candidates.length ? <><br /><small>Side {criterionCount('side')}/{candidates.length} · Map {criterionCount('map')}/{candidates.length} · Elevation {criterionCount('elevation')}/{candidates.length} · Distance {criterionCount('distance')}/{candidates.length} · Contact {criterionCount('contact')}/{candidates.length}</small></> : null}
+    </p>
     {(matches.state === 'error' || match.state === 'error' || referenceStatus?.state === 'error') && <p className="aim-muted" role="status">
       {matches.state === 'error' ? matches.message : match.state === 'error' ? match.message : referenceStatus?.state === 'error' ? referenceStatus.message : ''}
     </p>}

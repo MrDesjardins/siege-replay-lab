@@ -10,6 +10,7 @@ import { clockLabel, fmtSeconds, teamColor } from '../lib/nativeTracks';
 import { elapsedAxis } from '../lib/chartAxis';
 import { evidenceRows } from '../lib/findingsFormat';
 import { recorderTeam, relativeFindingTitle, teamLabel, teamRelation } from '../lib/teamLabels';
+import type { PracticeCue, PracticeCueContext, PracticeCuesStore } from '../lib/practiceCues';
 import './NativeCoaching.css';
 import './CoverageCards.css';
 import { OperatorIcon } from './OperatorIcon';
@@ -28,6 +29,9 @@ export interface NativeCoachingProps {
   onFocusPlayer: (name: string) => void;
   selectedFinding: string | null;
   onSelectFinding: (finding: CoachingFinding) => void;
+  cueStore?: PracticeCuesStore;
+  cueContext?: PracticeCueContext;
+  onOpenCue?: (cue: PracticeCue) => void;
 }
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, positive: 3, info: 4 };
@@ -111,15 +115,24 @@ function FindingCard({
 }
 
 function FindingDetail({
-  item, round, onJump, payload,
+  item, round, onJump, payload, cueStore, cueContext,
 }: {
   item: CoachingFinding;
   round: CoachingRound;
   onJump: NativeCoachingProps['onJump'];
   payload: NativePayload;
+  cueStore?: PracticeCuesStore;
+  cueContext?: PracticeCueContext;
 }) {
   const rows = evidenceRows(item, payload);
   const title = relativeFindingTitle(item.title, payload);
+  const [cueStatus, setCueStatus] = useState<string | null>(null);
+  const existingCue = cueStore?.cueFor(item, cueContext) ?? null;
+  const saveCue = () => {
+    if (!cueStore || !cueContext) return;
+    const result = cueStore.saveCue(item, cueContext);
+    setCueStatus(result.ok ? 'Practice cue saved with this exact source.' : result.reason);
+  };
   return (
     <article className={`coach-detail coach-detail--${item.severity}`} aria-live="polite">
       <div className="coach-detail__top">
@@ -143,13 +156,28 @@ function FindingDetail({
       ) : <p className="coach-empty">No numeric evidence for this finding.</p>}
       <p className="coach-detail__line"><strong>Limit:</strong> {item.limit ?? 'Positions and feed order only.'}</p>
       <p className="coach-detail__line"><strong>Method:</strong> {item.method ?? 'Deterministic native-track pass.'}</p>
-      <button
-        type="button"
-        className="btn btn--primary"
-        onClick={() => onJump(item)}
-      >
-        Show on map {item.clock ? `· ${item.clock}` : ''}
-      </button>
+      <p className="coach-detail__line">
+        <strong>Response rule:</strong>{' '}
+        {item.category === 'trade' || item.category === 'untraded_death'
+          ? 'Coaching counts a reply only from the kill feed within 5 s. Aim reconciles duels within 3 s; a 3–5 s reply is a Coaching trade but not an Aim trade.'
+          : 'Feed order and decoded positions only. Proximity never creates a reply.'}
+      </p>
+      <div className="coach-detail__actions">
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => onJump(item)}
+        >
+          Show on map {item.clock ? `· ${item.clock}` : ''}
+        </button>
+        {cueStore && cueContext ? (
+          <button type="button" className="btn btn--ghost" onClick={saveCue}>
+            {existingCue ? 'Refresh practice cue' : 'Save practice cue'}
+          </button>
+        ) : null}
+        {existingCue ? <span className="coach-cue-flag">Saved cue</span> : null}
+        {cueStatus ? <span className="coach-cue-status" role="status">{cueStatus}</span> : null}
+      </div>
     </article>
   );
 }
@@ -282,7 +310,8 @@ function SpacingChart({ round, payload, time, onSeek }: { round: CoachingRound; 
     let lastT: number | null = null;
     for (const sample of series) {
       const entry = sample.teams.find((item) => item.team === team);
-      if (!entry || entry.spread === null) {
+      if (!entry || entry.spread === null
+        || (typeof entry.rosterCount === 'number' && entry.count < entry.rosterCount)) {
         if (current.length > 1) segments.push(current);
         current = [];
         lastT = null;
@@ -349,12 +378,68 @@ function SpacingChart({ round, payload, time, onSeek }: { round: CoachingRound; 
 }
 
 function Heatmap({ payload, round, player }: { payload: NativePayload; round: CoachingRound; player: string }) {
-  const cells = round.heatmaps[player] ?? [];
-  const floors = [...new Set(cells.map((cell) => cell.floor))];
+  const [mode, setMode] = useState<'player' | 'team'>('player');
+  const [phase, setPhase] = useState<'all' | 'prep' | 'action' | 'postplant'>('all');
   const [floor, setFloor] = useState<string | null>(null);
+  const team = round.playerStats[player]?.team ?? null;
+  const sourceNames = useMemo(() => mode !== 'team' || team === null
+    ? [player]
+    : (round.teamStats.find((entry) => entry.team === team)?.players ?? [player]), [mode, player, round.teamStats, team]);
+  const hasPhaseData = phase === 'all' || sourceNames.some(name => round.positions[name]?.heatmapsByPhase?.[phase] !== undefined);
+  const cells = useMemo(() => {
+    const merged = new Map<string, { floor: string; cx: number; cy: number; x: number; y: number; count: number; dwellS: number }>();
+    for (const name of sourceNames) {
+      const list = phase === 'all'
+        ? (round.heatmaps[name] ?? [])
+        : (round.positions[name]?.heatmapsByPhase?.[phase] ?? []);
+      for (const cell of list) {
+        const key = `${cell.floor}:${cell.cx}:${cell.cy}`;
+        const entry = merged.get(key);
+        if (entry) {
+          entry.count += cell.count;
+          entry.dwellS += cell.dwellS;
+        } else {
+          merged.set(key, { ...cell });
+        }
+      }
+    }
+    return [...merged.values()];
+  }, [phase, round, sourceNames]);
+  const floors = [...new Set(cells.map((cell) => cell.floor))];
   const active = floor !== null && floors.includes(floor) ? floor : (floors[0] ?? null);
   const floorCells = cells.filter((cell) => cell.floor === active);
   const max = Math.max(1, ...floorCells.map((cell) => cell.count));
+  const label = mode === 'team'
+    ? `Team ${(team ?? 0) + 1} (${sourceNames.length} players)`
+    : player;
+  const phaseLabel = phase === 'all' ? 'all phases' : phase === 'postplant' ? 'post-plant' : phase;
+  const occupancyDenominator = (() => {
+    if (!round.occupancy) return null;
+    if (mode === 'team') {
+      const teamOccupancy = round.occupancy.teams.find((entry) => entry.team === team);
+      if (!teamOccupancy) return null;
+      const phases = phase === 'all'
+        ? Object.values(teamOccupancy.phases)
+        : [teamOccupancy.phases[phase]].filter(Boolean);
+      if (!phases.length) return null;
+      return {
+        tracked: phases.reduce((sum, entry) => sum + entry.trackedSeconds, 0),
+        denominator: phases.reduce((sum, entry) => sum + entry.denominatorS, 0),
+        basis: 'phase seconds x roster',
+      };
+    }
+    const playerOccupancy = round.occupancy.players[player];
+    if (!playerOccupancy) return null;
+    const phases = phase === 'all'
+      ? Object.values(playerOccupancy.phases)
+      : [playerOccupancy.phases[phase]].filter(Boolean);
+    if (!phases.length) return null;
+    return {
+      tracked: phases.reduce((sum, entry) => sum + entry.trackedSeconds, 0),
+      denominator: phases.reduce((sum, entry) => sum + entry.phaseSeconds, 0),
+      basis: 'phase seconds',
+    };
+  })();
   const bounds = payload.bounds;
   const wrapRef = useRef<HTMLDivElement>(null);
   // Match the viewBox to the rendered width so the floor plan reads at full
@@ -382,17 +467,30 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
   return (
     <div className="coach-heatmap" ref={wrapRef}>
       <div className="coach-heatmap__head">
-        <strong>{player}</strong>
+        <strong>{label}</strong>
+        <select value={mode} onChange={(event) => setMode(event.target.value as 'player' | 'team')} aria-label="Heatmap scope">
+          <option value="player">Selected player</option>
+          <option value="team">Team</option>
+        </select>
+        <select value={phase} onChange={(event) => setPhase(event.target.value as typeof phase)} aria-label="Heatmap phase">
+          <option value="all">All phases</option>
+          <option value="prep">Prep</option>
+          <option value="action">Action</option>
+          <option value="postplant">Post-plant</option>
+        </select>
         {floors.length > 1 ? (
           <select value={active ?? ''} onChange={(event) => setFloor(event.target.value)} aria-label="Heatmap floor">
             {floors.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         ) : <span>{active ?? 'no floor samples'}</span>}
         <span className="coach-heatmap__dwell">
-          {floorCells.reduce((sum, cell) => sum + cell.dwellS, 0).toFixed(0)} s sampled
+          {phaseLabel} · {floorCells.reduce((sum, cell) => sum + cell.dwellS, 0).toFixed(0)} s sampled
+          {occupancyDenominator
+            ? ` · ${occupancyDenominator.tracked.toFixed(0)} s tracked of ${occupancyDenominator.denominator.toFixed(0)} s possible (${occupancyDenominator.basis})`
+            : ' · occupancy denominator unavailable'}
         </span>
       </div>
-      <svg viewBox={`0 0 ${chartWidth} ${height}`} role="img" aria-label={`${player} heatmap on ${active ?? 'no floor'}`}>
+      {!hasPhaseData ? <p className="coach-note">Phase coverage is unavailable for this decode.</p> : <svg viewBox={`0 0 ${chartWidth} ${height}`} role="img" aria-label={`${label} heatmap on ${active ?? 'no floor'} for ${phaseLabel}`}>
         <rect x={0} y={0} width={chartWidth} height={height} className="coach-heatmap__bg" />
         {floorCells.map((cell) => {
           const x = offsetX + (cell.x - bounds.x[0] - 1) * scale;
@@ -405,7 +503,8 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
               stroke="rgba(76,201,240,0.12)" />
           );
         })}
-      </svg>
+      </svg>}
+      {hasPhaseData && <p className="coach-note">Color is relative to the most sampled cell in this view; intensity is not comparable across filters.</p>}
     </div>
   );
 }
@@ -413,6 +512,7 @@ function Heatmap({ payload, round, player }: { payload: NativePayload; round: Co
 export function NativeCoaching({
   payload, coaching, round, player, time, onSelectRound, onJump, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
+  cueStore, cueContext,
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
   const focus = focusPlayer ?? player;
@@ -479,7 +579,8 @@ export function NativeCoaching({
           </button>
         </div>
 
-        {selected ? <FindingDetail item={selected} round={round} onJump={onJump} payload={payload} /> : (
+        {selected ? <FindingDetail item={selected} round={round} onJump={onJump} payload={payload}
+          cueStore={cueStore} cueContext={cueContext} /> : (
           <p className="coach-empty">No finding for this player in this decode.</p>
         )}
 
@@ -514,7 +615,46 @@ export function NativeCoaching({
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-rounds"
         aria-labelledby="coach-tab-rounds" hidden={tab !== 'rounds'}>
+        {round.story?.length ? (
+          <section className="coach-story" aria-labelledby="coach-story-title">
+            <h3 className="coach-section-title" id="coach-story-title">Round story</h3>
+            <p className="coach-note">{coaching.storyCriteria ?? 'Supported spatial findings and measured spread changes; the full feed stays available separately.'}</p>
+            <ol className="coach-story__list">
+              {round.story.map((item) => (
+                <li key={`${item.kind}:${item.category}:${item.t}`}>
+                  <button type="button" className="coach-story__item" onClick={() => onJump({
+                    id: `story:${item.category}:${item.t}`,
+                    category: item.category,
+                    severity: item.severity,
+                    impact: item.impact,
+                    title: item.title,
+                    whyItMatters: item.kind === 'spacing'
+                      ? 'A measured spread change is a moment to review, not proof that a player was exposed.'
+                      : '',
+                    round: item.jump?.round ?? round.number,
+                    t: item.t,
+                    clock: item.clock,
+                    players: item.players,
+                    evidence: item.evidence,
+                    jump: { ...item.jump, round: item.jump?.round ?? round.number },
+                  })}>
+                    <span className="coach-badge coach-badge--info">{item.kind === 'spacing' ? 'spacing' : item.category.replace(/_/g, ' ')}</span>
+                    <span>{item.title}</span>
+                    <small>{item.clock ?? 'no verified clock'}</small>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
         <h3 className="coach-section-title">Round cards</h3>
+        {round.feed ? (
+          <p className="coach-note">
+            Feed order: {round.feed.kills} kills and {round.feed.deaths} deaths recorded;
+            {' '}{round.feed.timed} timed, {round.feed.untimed} untimed. Untimed results are
+            counted here and kept off the elapsed-time axis.
+          </p>
+        ) : null}
         <div className="coach-rounds">
           {coaching.rounds.map((entry) => (
             <RoundCard key={entry.number} round={entry} player={player}
@@ -533,7 +673,7 @@ export function NativeCoaching({
           carry their HUD clock in a tooltip. {teamRelation(payload, solidTeam)} is
           solid, {teamRelation(payload, dashedTeam)} is dashed. Vertical marks are deaths; red
           marks are isolated deaths. Lines break where a team has no sampled position; no gap is
-           bridged. Click the chart to seek, or use the round playback slider. Each point uses the available player tracks, so partial coverage can change the measured spread. Spacing is horizontal geometry, not visibility.
+           bridged. A point is drawn only when every living roster member has a supported sample, so incomplete roster coverage breaks the line. Click the chart to seek, or use the round playback slider. Spacing is horizontal geometry, not visibility.
         </p>
       </div>
 
@@ -554,7 +694,9 @@ export function NativeCoaching({
         <Heatmap payload={payload} round={round} player={focus} />
         <p className="coach-note">
           2 m cells per floor. Dwell is estimated from the 5 Hz sample spacing, not from a
-          continuous occupancy model.
+          continuous occupancy model. Empty cells mean no supported occupancy in the selected
+          phase and evidence, not that a room was unsecured. Team cells sum only the members the
+          decode tracks.
         </p>
       </div>
 

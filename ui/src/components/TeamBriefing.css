@@ -90,3 +90,19 @@
 }
 .team-briefing__lineups ul { list-style: none; padding: 0; margin: 4px 0 0; }
 .team-briefing__lineups li { margin-bottom: 4px; overflow-wrap: anywhere; }
+
+.team-briefing__rotation-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.team-briefing__rotation-list li {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.team-briefing__rotation-list small { color: var(--muted); }

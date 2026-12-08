@@ -43,3 +43,27 @@ Record consequential choices with a date, rationale, and what would change the d
 **Why:** The [binary probe](WALL_STATE_RESEARCH.md) found changing non-pawn families on two maps. It did not establish wall identity, state or timing.
 
 **Revisit if:** The candidate follows the changed panel on the repeat, stays quiet on unchanged references, and matches the independent replay footage. Timestamp claims require their own check.
+
+## 2026-12-07 - Make review links explicit and live-source states truthful
+
+**Decision:** The review hash carries match, round, player, exact `.rec` file, workspace, map view, stable feed `event_index`, and either elapsed seconds `t` or a separate Custom raw `tick`. Live Review opens that exact file and event. The live watcher reports a displayed round whose match/file was removed or whose file changed after it was read as a distinct source state; it is not shown as "waiting". The library filter treats missing map/mode/roster as unknown, never inferred from folder names.
+
+**Why:** Array positions and “the newest file” are not stable evidence links. A stale or removed save can otherwise look like an ordinary wait, and filling an unknown map or roster from a name would fabricate match context. Separating `t` from Custom ticks keeps two timebases from being silently converted.
+
+**Revisit if:** Native match identity can prove two folders are the same match without false merges, or every route view gains a stable identity that makes some fields redundant. Keep the source-state distinction even if the UI wording changes.
+
+## 2026-12-07 - Keep the two reply windows and untimed results separate
+
+**Decision:** Name the Coaching kill-feed rule as `5.0 s` and the Aim duel rule as `3.0 s` wherever a reply is shown. A 3-5 s reply is a Coaching trade and not an Aim trade. Feed results without a verified round time stay counted in feed order and never receive an elapsed time or enter a timed window. Practice cues store the exact match, round, source event or verified time, player, map, site and side, and compare only with decoded rounds the current match actually has.
+
+**Why:** The two pipelines use different reconciliation windows. Mixing them would turn a valid Coaching trade into a false Aim claim, and assigning a time to an untimed feed result would fabricate an event placement. Cue comparison also has to distinguish "not loaded" from "not compatible".
+
+**Revisit if:** Aim and Coaching share one verified timing source for a build, or the app can load and compare many saved matches with identity-safe match keys and measured coverage.
+
+## 2026-12-07 - Bind live links to the file revision and preview the exported camera
+
+**Decision:** A Live Review link adds the server's opaque revision for the exact replay file, and decode rejects a mismatch. A changed or removed source disables its links instead of opening whichever file now occupies the name. The link omits a seek time for an untimed feed moment. An internally generated review hash is marked as already opened so it does not trigger a second all-file decode, and a round-only link keeps the current file selection. Team Recap preview and export use one cinematic frame builder with separate highlight and selected-reel cursors. Aim index metadata fills the library only while its fingerprint is fresh, and the validated filter requires a validated status.
+
+**Why:** A file name is not a stable identity across saves, a feed countdown is not an elapsed time, and previewing a different camera from the recorded reel makes the exported result unverifiable. Reusing a single frame builder and cursor rules keeps "what I saw" and "what was downloaded" aligned. Reusing an old Aim header after a file change would mislabel the current recording.
+
+**Revisit if:** Native match identity can replace the file stamp/revision, or the encoder and preview share a rendered video pipeline that removes the canvas/camera duplication entirely.

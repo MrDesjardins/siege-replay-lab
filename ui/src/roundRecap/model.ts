@@ -8,6 +8,8 @@ type Result = 'kill' | 'death';
 export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[] }
 export interface RecapEvent {
   id: string;
+  /** Stable decoded `event_index` when the feed published one. */
+  sourceIndex: number | null;
   kind: string;
   result: Result | null;
   actor: string | null;
@@ -158,7 +160,8 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
       if (event.target && !players.has(event.target)) addPlayer(event.target);
     }
     if (event.result && event.target && time !== null) deaths.set(event.target, time);
-    events.push({ id, kind: event.kind, result: event.result, actor: event.actor, target: event.target,
+    events.push({ id, sourceIndex: event.index ?? timed?.index ?? null,
+      kind: event.kind, result: event.result, actor: event.actor, target: event.target,
       actorTeam: players.get(event.actor ?? '')?.team ?? null, targetTeam: players.get(event.target ?? '')?.team ?? null,
       time, clock: timed?.clock ?? event.clock, actorPosition, targetPosition: actualTarget?.targetPosition ?? null,
       order: Math.min(...list.map(e => e.order)) });
@@ -258,4 +261,20 @@ export function recapFrame(chapters: Chapter[], seconds: number) {
   const lead = chapter.start === null ? 0 : Math.min(chapter.lead, Math.max(0, seconds - chapter.offset));
   return { index: index < 0 ? chapters.length - 1 : index, event: chapter.event,
     time: chapter.start === null ? null : lead === chapter.lead ? chapter.event.time : chapter.start + lead };
+}
+
+/** Initial selection for a deep-linked Team Recap: stable event first, then an
+ * elapsed playhead, otherwise the first evidenced elimination. */
+export function recapInitialSelection(
+  round: RecapRound, eventIndex?: number | null, elapsed?: number | null,
+): { event: RecapEvent | null; time: number | null } {
+  const event = eventIndex !== null && eventIndex !== undefined
+    ? round.events.find(entry => entry.sourceIndex === eventIndex) ?? null
+    : null;
+  const linkedTime = elapsed !== null && elapsed !== undefined && Number.isFinite(elapsed)
+    ? Math.min(round.duration, Math.max(0, elapsed)) : null;
+  if (event) return { event, time: linkedTime ?? event.time };
+  if (linkedTime !== null) return { event: null, time: linkedTime };
+  const opening = round.eliminations.find(entry => entry.actorPosition || entry.targetPosition) ?? null;
+  return { event: opening, time: opening?.time ?? null };
 }

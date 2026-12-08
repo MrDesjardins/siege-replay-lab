@@ -25,6 +25,7 @@ export interface EventDetailProps {
   noteContext?: PracticeNoteContext | null;
   notebook?: PracticeNotesStore | null;
   mapLocation?: { label: string; floor: string | null; onShow: () => void };
+  onOpenSourceIndex?: (sourceIndex: number) => void;
   onPrev: () => void;
   onNext: () => void;
 }
@@ -66,6 +67,7 @@ export function EventDetail({
   noteContext = null,
   notebook = null,
   mapLocation,
+  onOpenSourceIndex,
   onPrev,
   onNext,
 }: EventDetailProps) {
@@ -244,9 +246,20 @@ export function EventDetail({
               <div>
                 <dt>Answered by</dt>
                 <dd>
-                  {personal.answered_by
-                    ? `${personal.answered_by.player} at ${clockLabel(personal.answered_by.clock, null)}`
-                    : 'No later feed answer'}
+                  {personal.answered_by ? (
+                    <>
+                      {personal.answered_by.player} at {clockLabel(personal.answered_by.clock, null)}
+                      {personal.answered_by.event_index != null && onOpenSourceIndex ? (
+                        <button type="button" className="link-btn"
+                          onClick={() => onOpenSourceIndex(personal.answered_by!.event_index!)}>
+                          Open exact reply
+                        </button>
+                      ) : null}
+                      <small className="event-feed-rule">
+                        {personal.answered_by.rule ?? 'Feed order; no elapsed-time window.'}
+                      </small>
+                    </>
+                  ) : 'No later feed answer'}
                 </dd>
               </div>
               <div>

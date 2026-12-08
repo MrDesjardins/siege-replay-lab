@@ -51,8 +51,15 @@ def round_review(round_data, name):
         if opponents and roster[killer]['teamIndex'] == own and clock is not None:
             last_enemy_kill = clock
         if death is not None and 'answered_by' not in death and opponents and victim == death['killer'] and death is not event:
-            # Report the later kill and clock, not a spatial trade claim.
-            death['answered_by'] = {'player': killer, 'clock': e.get('time')}
+            # Report the later kill and clock, not a spatial trade claim. This is
+            # feed order, not a timed trade: the Coaching rule is 5 s and Aim's
+            # duel rule is 3 s, and neither is applied here.
+            death['answered_by'] = {
+                'player': killer,
+                'clock': e.get('time'),
+                'event_index': event_index,
+                'rule': 'feed order; no elapsed-time window',
+            }
         if victim == name and last_enemy_kill is not None and clock is not None:
             gap = last_enemy_kill - clock
             if 0 <= gap <= 10:

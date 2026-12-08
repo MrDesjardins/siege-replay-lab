@@ -720,3 +720,37 @@
   color: var(--muted);
   margin-left: 2px;
 }
+
+.coach-detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.coach-cue-flag {
+  padding: 2px 8px;
+  border: 1px solid var(--success);
+  border-radius: 999px;
+  color: var(--success);
+  font-size: 12px;
+}
+.coach-cue-status { color: var(--muted); font-size: 13px; }
+.coach-story { display: grid; gap: 8px; }
+.coach-story__list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.coach-story__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.coach-story__item small { margin-left: auto; color: var(--muted); }
+.coach-story__item:hover,
+.coach-story__item:focus-visible { border-color: var(--accent); }

@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import type { EncounterCitation, EncounterResponse } from '../types';
+import type { DecodeEvent, EncounterCitation, EncounterResponse } from '../types';
 import { ErrorBanner, EmptyNote } from './Feedback';
 import { FileIcon } from './Icons';
+import { EncounterAuthor } from './EncounterAuthor';
 
 export const MAX_ENCOUNTER_JSON_BYTES = 512 * 1024;
 
 export interface EncounterPanelProps {
   matchId: string | null;
+  round: number | null;
+  event: DecodeEvent | null;
+  decodedMap: string | null;
+  sourceIdentity?: string;
+  ambiguousRound?: boolean;
+  decodedBuild: string | null;
+  defaultActor: string | null;
   encounter: EncounterResponse | null;
   loading: boolean;
   error: string | null;
@@ -53,6 +61,13 @@ function citationSources(citation: EncounterCitation): string[] {
 
 export function EncounterPanel({
   matchId,
+  round,
+  event,
+  decodedMap,
+  sourceIdentity,
+  ambiguousRound,
+  decodedBuild,
+  defaultActor,
   encounter,
   loading,
   error,
@@ -183,6 +198,18 @@ export function EncounterPanel({
         </label>
       </div>
 
+      {ambiguousRound && <p className="panel__muted">This round number is ambiguous. Decode the exact round file before authoring annotations.</p>}
+      {matchId && round !== null && !ambiguousRound ? <EncounterAuthor
+        key={`${matchId}:${sourceIdentity ?? ''}:${round}:${event?.event_index ?? 'none'}:${decodedMap ?? ''}:${decodedBuild ?? ''}`}
+        matchId={matchId}
+        map={decodedMap ?? ''}
+        build={decodedBuild ?? ''}
+        round={round}
+        event={event}
+        defaultActor={defaultActor}
+        disabled={busy}
+        onImport={onImport}
+      /> : null}
       {!matchId ? <p className="panel__muted">Decode a match before importing an encounter.</p> : null}
 
       {localError || error ? (

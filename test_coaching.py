@@ -281,6 +281,182 @@ class SpacingTest(unittest.TestCase):
         self.assertEqual(attack["minPair"], 10.0)
         self.assertEqual(attack["sameFloor"], 2)
 
+    def test_spacing_reports_roster_coverage_and_splits_floor_distances(self):
+        players = [
+            player("A0", 0, "Attack"), player("A1", 0, "Attack"),
+            player("A2", 0, "Attack"),
+            player("D0", 1, "Defense", "Bandit"), player("D1", 1, "Defense", "Bandit"),
+        ]
+        tracks = {
+            "A0": static(46, 240, 0, 0, z=2.0),
+            "A1": static(46, 240, 4, 0, z=2.0),
+            # A2 has no track, so team coverage cannot be assumed complete.
+            "D0": static(0, 240, 0, 0, z=2.0),
+            "D1": static(0, 240, 3, 0, z=6.0),
+        }
+        round_record = make_round(players, tracks, [])
+        roster = coaching.roster_of(round_record)
+        series = coaching.spacing_series(round_record, FLOORS, roster, [], step=10)
+        sample = next(item for item in series if item["t"] == 60.0)
+        attack = next(team for team in sample["teams"] if team["team"] == 0)
+        defense = next(team for team in sample["teams"] if team["team"] == 1)
+        self.assertEqual(attack["rosterCount"], 3)
+        self.assertEqual(attack["trackedCount"], 2)
+        self.assertEqual(attack["untracked"], ["A2"])
+        self.assertEqual(attack["coverage"], 0.667)
+        self.assertEqual(attack["sameFloorMinPair"], 4.0)
+        self.assertIsNone(attack["crossFloorMinPair"])
+        self.assertEqual(defense["crossFloorMinPair"], 3.0)
+        self.assertEqual(defense["crossFloorPairs"], 1)
+        self.assertEqual(
+            {group["floor"] for group in defense["floorGroups"]}, {"1F", "2F"}
+        )
+
+    def test_same_floor_and_cross_floor_pairs_are_not_mixed(self):
+        players = [
+            player("A0", 0, "Attack"), player("A1", 0, "Attack"),
+            player("D0", 1, "Defense", "Bandit"), player("D1", 1, "Defense", "Bandit"),
+        ]
+        tracks = {
+            "A0": static(46, 240, 0, 0), "A1": static(46, 240, 10, 0),
+            "D0": static(0, 240, 0, 0, z=2.0),
+            "D1": static(0, 240, 1, 0, z=6.0),  # close in XY but on another floor
+        }
+        round_record = make_round(players, tracks, [])
+        roster = coaching.roster_of(round_record)
+        sample = next(
+            item for item in coaching.spacing_series(round_record, FLOORS, roster, [], step=10)
+            if item["t"] == 60.0
+        )
+        defense = next(team for team in sample["teams"] if team["team"] == 1)
+        self.assertIsNone(defense["sameFloorMinPair"])
+        self.assertEqual(defense["crossFloorMinPair"], 1.0)
+        self.assertEqual(defense["crossFloorPairs"], 1)
+
+    def test_untimed_death_stays_in_feed_order_without_elapsed_time(self):
+        players = [player("A0", 0, "Attack"), player("D0", 1, "Defense", "Bandit")]
+        events = [
+            {"type": "death", "victim": "D0", "t": None, "clock": None, "feedIndex": 3},
+            {"type": "kill", "killer": "A0", "victim": "D0", "t": 50.0,
+             "clock": "2:55", "feedIndex": 4},
+        ]
+        round_record = make_round(players, {}, events)
+        roster = coaching.roster_of(round_record)
+        feed = coaching.feed_summary(round_record, roster)
+        self.assertEqual(feed["kills"], 1)
+        self.assertEqual(feed["deaths"], 1)
+        self.assertEqual(feed["timed"], 1)
+        self.assertEqual(feed["untimed"], 1)
+        untimed = feed["untimedRecords"][0]
+        self.assertEqual(untimed["feedIndex"], 3)
+        self.assertNotIn("t", untimed)
+        self.assertEqual(untimed["victim"], "D0")
+
+    def test_three_to_five_second_reply_is_coaching_trade_not_aim_trade(self):
+        players = [
+            player("A0", 0, "Attack"), player("A1", 0, "Attack"),
+            player("D0", 1, "Defense", "Bandit"), player("D1", 1, "Defense", "Bandit"),
+        ]
+        events = [kill(100, "A0", "D0"), kill(103.5, "D1", "A0")]
+        round_record = make_round(players, {}, events)
+        roster = coaching.roster_of(round_record)
+        kills = coaching.kill_list(round_record, roster)
+        trades = coaching.analyze_trades(kills, roster)
+        record = trades["D0"]["deathTrades"][0]
+        self.assertEqual(record["avenger"], "D1")
+        self.assertEqual(record["replyAgeS"], 3.5)
+        self.assertEqual(record["replyWindowS"], 5.0)
+        self.assertEqual(record["responseRule"], "coaching")
+        self.assertTrue(record["avengerEventId"].startswith("kill:103.5:D1:A0"))
+        self.assertEqual(record["tradedAtClock"], "2:02")
+        # The Aim rule is 3 s; the same reply is outside it.
+        self.assertGreater(record["replyAgeS"], coaching.RESPONSE_RULES["aim"]["windowS"])
+        self.assertLessEqual(record["replyAgeS"], coaching.RESPONSE_RULES["coaching"]["windowS"])
+
+    def test_occupancy_denominators_and_phase_floors(self):
+        players = [
+            player("A0", 0, "Attack"), player("A1", 0, "Attack"),
+            player("D0", 1, "Defense", "Bandit"),
+        ]
+        tracks = {
+            "A0": static(46, 200, 20, 20, z=2.0),
+            "A1": static(46, 200, 30, 20, z=6.0),
+            "D0": static(0, 200, 2, 2, z=2.0),
+        }
+        round_record = make_round(players, tracks, [], duration=200)
+        roster = coaching.roster_of(round_record)
+        occupancy = coaching.occupancy_breakdown(round_record, FLOORS, roster, None, 200)
+        attack = next(team for team in occupancy["teams"] if team["team"] == 0)
+        prep = attack["phases"]["prep"]
+        action = attack["phases"]["action"]
+        self.assertEqual(prep["trackedSeconds"], 0.0)
+        self.assertEqual(prep["denominatorS"], 45.0 * 2)
+        self.assertEqual(prep["coverage"], 0.0)
+        self.assertGreater(action["trackedSeconds"], 0)
+        self.assertEqual(
+            {floor["floor"] for floor in action["floors"]}, {"1F", "2F"}
+        )
+        self.assertLess(action["coverage"], 1.0)
+
+    def test_plant_splits_postplant_occupancy_and_roam_checkpoint(self):
+        players = [
+            player("A0", 0, "Attack"),
+            player("D0", 1, "Defense", "Bandit"),
+            player("D1", 1, "Defense", "Bandit"),
+        ]
+        tracks = {
+            "A0": static(46, 200, 20, 20),
+            "D0": static(0, 200, 2, 2),
+            "D1": static(0, 200, 60, 60),
+        }
+        events = [plant(120, "A0")]
+        round_record = make_round(players, tracks, events, duration=200)
+        roster = coaching.roster_of(round_record)
+        occupancy = coaching.occupancy_breakdown(round_record, FLOORS, roster, 120.0, 200)
+        self.assertEqual(
+            [phase["name"] for phase in occupancy["phases"]],
+            ["prep", "action", "postplant"],
+        )
+        attack = next(team for team in occupancy["teams"] if team["team"] == 0)
+        self.assertEqual(attack["phases"]["postplant"]["phaseSeconds"], 80.0)
+        self.assertEqual(attack["phases"]["action"]["phaseSeconds"], 75.0)
+        prep = coaching.defender_prep(round_record, FLOORS, roster)
+        roam = coaching.roam_metrics(round_record, FLOORS, roster,
+                                     coaching.kill_list(round_record, roster),
+                                     120.0, prep["objective"])
+        self.assertTrue(any(rotation["reason"] == "plant completed"
+                            and rotation["player"] == "D1"
+                            for rotation in roam["lateRotations"]))
+
+    def test_route_bins_omit_missing_samples_and_attacker_prep(self):
+        players = [player("A0", 0, "Attack"), player("D0", 1, "Defense", "Bandit")]
+        tracks = {
+            "A0": static(46, 120, 10, 10),
+            "D0": [[0, 0, 0, 2, 0], [15, 1, 0, 2, 0], [60, 2, 0, 2, 0]],
+        }
+        round_record = make_round(players, tracks, [], duration=120)
+        roster = coaching.roster_of(round_record)
+        routes = coaching.route_series(round_record, FLOORS, roster, None, 120, step=15)
+        attack_times = [bin["t"] for bin in routes["A0"]["bins"]]
+        self.assertTrue(all(t >= 46 for t in attack_times))
+        defense_times = [bin["t"] for bin in routes["D0"]["bins"]]
+        self.assertIn(0.0, defense_times)
+        self.assertNotIn(30.0, defense_times)  # inside a 45 s observed gap
+        self.assertIn(60.0, defense_times)
+
+    def test_round_story_ranks_supported_spatial_findings_and_spacing_changes(self):
+        players = [player("A0", 0, "Attack"), player("A1", 0, "Attack")]
+        tracks = {"A0": static(46, 100, 0, 0), "A1": static(46, 100, 0, 0)}
+        # A1 jumps away in one sampled second, so the spread change is large.
+        tracks["A1"] = static(46, 70, 0, 0) + static(71, 100, 60, 0)
+        round_record = make_round(players, tracks, [], duration=100)
+        roster = coaching.roster_of(round_record)
+        built = coaching.build_round(round_record, FLOORS)
+        self.assertTrue(built["spacingChanges"])
+        self.assertTrue(built["story"])
+        self.assertEqual(built["story"][0]["kind"], "spacing")
+        self.assertEqual(built["story"][0]["jump"]["round"], 1)
+
 
 class TempoAndRoamTest(unittest.TestCase):
     def _defense_site(self):
@@ -338,7 +514,27 @@ class TempoAndRoamTest(unittest.TestCase):
         roam = coaching.roam_metrics(round_record, FLOORS, roster, kills, None, prep["objective"])
         d1 = next(item for item in roam["deaths"] if item["player"] == "D1")
         self.assertTrue(d1["roamDeath"])
-        self.assertTrue(any(item["player"] == "D1" for item in roam["lateRotations"]))
+        rotation = next(item for item in roam["lateRotations"] if item["player"] == "D1")
+        self.assertEqual(rotation["nearestSupport"], "D2")
+        self.assertEqual(rotation["nearestSupportDistance"], 38.0)
+        self.assertTrue(rotation["supportSameFloor"])
+
+    def test_roam_records_supported_floor_transitions(self):
+        players = [player("D0", 1, "Defense", "Bandit"),
+                   player("D1", 1, "Defense", "Bandit")]
+        tracks = {
+            "D0": static(0, 60, 2, 0, z=2.0) + static(61, 120, 2, 0, z=6.0),
+            "D1": static(0, 120, 2, 0),
+        }
+        round_record = make_round(players, tracks, [], duration=120,
+                                  sides={"team0": "Attack", "team1": "Defense"})
+        roster = coaching.roster_of(round_record)
+        prep = coaching.defender_prep(round_record, FLOORS, roster)
+        roam = coaching.roam_metrics(round_record, FLOORS, roster, [], None, prep["objective"])
+        defender = next(item for item in roam["defenders"] if item["name"] == "D0")
+        self.assertEqual(defender["floorTransitions"][0]["from"], "1F")
+        self.assertEqual(defender["floorTransitions"][0]["to"], "2F")
+        self.assertEqual(defender["floorTransitions"][0]["t"], 61.0)
 
     def test_operator_gaps(self):
         players = [

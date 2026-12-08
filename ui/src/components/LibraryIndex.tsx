@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchAimStatus, startAimImport } from '../api';
 import type { AimStatus } from '../aim/types';
 
-export function LibraryIndex({ matches, rounds }: { matches: number; rounds: number }) {
+export function LibraryIndex({ matches, rounds, onIndexed }: {
+  matches: number;
+  rounds: number;
+  onIndexed?: () => void;
+}) {
   const [status, setStatus] = useState<AimStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [requested, setRequested] = useState(false);
   const importing = status?.importing ?? false;
+  const watchedImporting = useRef(false);
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
@@ -16,15 +21,21 @@ export function LibraryIndex({ matches, rounds }: { matches: number; rounds: num
         const next = await fetchAimStatus();
         if (!active) return;
         setStatus(next);
+        if (watchedImporting.current && !next.importing) {
+          watchedImporting.current = false;
+          onIndexed?.();
+        }
         if (next.importing) timer = window.setTimeout(() => void refresh(), 1500);
       } catch {
         if (active && importing) timer = window.setTimeout(() => void refresh(), 2500);
       }
     };
-    if (importing) timer = window.setTimeout(() => void refresh(), 1500);
-    else void refresh();
+    if (importing) {
+      watchedImporting.current = true;
+      timer = window.setTimeout(() => void refresh(), 1500);
+    } else void refresh();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [matches, rounds, importing]);
+  }, [matches, rounds, importing, onIndexed]);
 
   const start = async () => {
     setStarting(true);

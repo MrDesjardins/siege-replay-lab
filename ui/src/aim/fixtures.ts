@@ -52,7 +52,7 @@ export const match: AimMatch = {
 const referenceMirror: EngagementSummary = { ...duel, id: 5, matchId: referenceMatchId, t: 112, clock: '1:53', enemyDeathT: 112, contactSource: 'fallback',
   pitchDeg: null, verticalErrorDeg: null, verticalErrorHead: null, verticalErrorKillDeg: null };
 const matchFor = (info: AimMatch['match'], row: EngagementSummary): AimMatch => ({
-  ...match, player: row.player!, match: info, rounds: [{ ...match.rounds[0], operator: row.playerOp, engagements: [row] }], feedback: [],
+  ...match, player: row.player!, match: info, rounds: [{ ...match.rounds[0], side: row.player === enemy ? 'Defense' : 'Attack', operator: row.playerOp, engagements: [row] }], feedback: [],
   summary: { ...match.summary, kills: Number(Boolean(row.playerKilled)), deaths: Number(Boolean(row.playerDied)) },
 });
 

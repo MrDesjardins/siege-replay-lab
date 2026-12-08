@@ -36,6 +36,19 @@ These numbers are examples, not actual Coastline calibration. Switch to **Tracks
 Example: [`fixtures/encounter.synthetic.json`](../fixtures/encounter.synthetic.json).
 It is synthetic and media-free; no real capture is used by the tests.
 
+### Author from a selected event
+
+In **Replay → Tracks**, select a decoded feed event, then open **Author from the selected event**. The form builds the manifest locally from that event's source index and provides:
+
+- phase (`action`, `prep`, `post_plant`) and clock direction;
+- at least two source → canonical anchor pairs with provenance and an explicit uncertainty (a blank uncertainty fails local validation);
+- a required manual spatial sample (actor, X, Y, integer floor and window) — no coordinate is inferred from the replay;
+- an optional local POV clip segment declared by non-negative, increasing clip and canonical times. The chosen video file is never uploaded or named in the manifest.
+
+Raw decode labels resolve through the bundled blueprint catalogue (`CoastlineY10` → `Coastline`) so the manifest's map and the registration identity agree; the importer compares aliases the same way. Drafts reset when the source match, round, event, map or build changes, so anchors, coordinates and a declared clip never carry across identities.
+
+**Validate draft** runs the same structural checks as the local builder. **Download validated manifest** writes the locally checked `siege-encounter/1` document; the service still revalidates it. **Import authored manifest** posts it to the normal endpoint. **Download event evidence** writes a compact `siege-event-evidence/1` JSON record of the event facts, anchors, manual annotation and caveats; it is not an encounter import. Annotations stay author-supplied and separate from native replay data, and the 2026-12-07 pass used fixtures rather than independently labeled footage.
+
 ## Requirements
 
 - The match must already have a successful decode. The manifest applies to the

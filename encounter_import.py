@@ -34,6 +34,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import map3d
 from clock_sync import (
     Anchor,
     CLIP,
@@ -238,6 +239,17 @@ def _parse_clock(raw: object, event_phase: str) -> ClockSync:
 # Spatial annotation parsing
 
 
+def _canonical_map(label: str) -> str:
+    """Map a raw r6-dissect label or blueprint title to one display name."""
+    slug = map3d.slug_for_native(label)
+    if slug:
+        return map3d.MAPS[slug]["title"]
+    for spec in map3d.MAPS.values():
+        if spec["title"].casefold() == label.casefold():
+            return spec["title"]
+    return label
+
+
 def _parse_calibration(raw: object, match_map: str, match_build: str) -> MetricCalibration:
     item = _object(raw, "spatial.calibration", _CALIBRATION_KEYS)
     for required in ("units", "coordinateSystem", "mapName", "build"):
@@ -253,7 +265,7 @@ def _parse_calibration(raw: object, match_map: str, match_build: str) -> MetricC
         calibration.scale_to_metres()
     except CalibrationError as exc:
         raise EncounterImportError(f"spatial.calibration: {exc}") from exc
-    if calibration.map_name.casefold() != match_map.casefold():
+    if _canonical_map(calibration.map_name).casefold() != _canonical_map(match_map).casefold():
         raise EncounterImportError(
             "spatial.calibration.mapName must match match.map"
         )
@@ -816,7 +828,7 @@ def load_encounter(
         "Calibrated annotations only; these are not native replay positions and do not establish POV visibility.",
         "No visibility, camera orientation or line-of-sight channel is imported.",
     ]
-    if decoded_map and decoded_map.casefold() != match_map.casefold():
+    if decoded_map and _canonical_map(decoded_map).casefold() != _canonical_map(match_map).casefold():
         notes.append(
             f"The decoded map label {decoded_map!r} differs from the annotated map "
             f"{match_map!r}; confirm the calibration before trusting distances."

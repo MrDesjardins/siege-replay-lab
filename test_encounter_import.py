@@ -114,6 +114,15 @@ class SyntheticImportTest(unittest.TestCase):
         self.assertEqual(result["decodedMap"], "Test Map")
         self.assertEqual(result["decodedBuild"], "test-build")
 
+    def test_raw_map_alias_and_blueprint_title_agree_during_registration(self):
+        document = fixture()
+        document["match"]["map"] = "Coastline"
+        document["spatial"]["calibration"]["mapName"] = "Coastline"
+        result = import_fixture(document, decoded_map="CoastlineY10")
+        self.assertFalse(any("differs from the annotated map" in note
+                             for note in result["coverage"]["notes"]))
+        self.assertEqual(result["decodedMap"], "CoastlineY10")
+
     def test_ordinal_link_survives_unknown_canonical_time(self):
         document = fixture()
         document["event"]["sourceIndex"] = 1

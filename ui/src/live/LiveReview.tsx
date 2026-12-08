@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { fetchLiveReview } from '../api';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
-import type { LiveReviewResponse, LiveReviewRound } from '../types';
+import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource } from '../types';
 import { createLivePoller } from './poller';
-import { reviewRoundHref } from './reviewLink';
+import { reviewHref } from './reviewLink';
 import './live.css';
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
@@ -23,12 +23,14 @@ function useLiveReview() {
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<LiveReviewResponse['state']>('checking');
   const [round, setRound] = useState<LiveReviewRound | null>(null);
+  const [source, setSource] = useState<LiveReviewSource | null>(null);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [poller] = useState(() => createLivePoller(async () => {
     setBusy(true);
     try {
       const result = await fetchLiveReview();
       setState(result.state);
+      setSource(result.source ?? null);
       if (result.round) setRound(result.round);
       setError(null);
     } catch (failure) {
@@ -44,13 +46,26 @@ function useLiveReview() {
     return () => poller.setWatching(false);
   }, [paused, poller]);
 
-  return { busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round };
+  return { busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
-function SavedRound({ round, selectedPlayer, onPlayer }: {
+function ReviewLink({ href, disabled, className, children }: {
+  href: string;
+  disabled: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  if (disabled) {
+    return <button type="button" className={className} disabled title="The displayed round's source file changed or was removed.">{children}</button>;
+  }
+  return <a className={className} href={href}>{children}</a>;
+}
+
+function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
   round: LiveReviewRound;
   selectedPlayer: string | null;
   onPlayer: (name: string | null) => void;
+  linksDisabled: boolean;
 }) {
   const player = round.players.find(({ name }) => name === (selectedPlayer ?? round.recordingPlayer));
   const teamIndex = player ? round.teams.findIndex((team) => team.players.includes(player.name)) : -1;
@@ -69,13 +84,15 @@ function SavedRound({ round, selectedPlayer, onPlayer }: {
           <h2 id="live-round-title">{round.map} <span>· Round {round.number}</span></h2>
           <p className="live-hero__site">{round.site || 'Site not reported'}</p>
           <p className="live-hero__match" title={round.file}>{round.matchName}</p>
-          <a className="btn btn--primary" href={reviewRoundHref(round.matchId, round.number, player?.name, round.file)}>
+          <ReviewLink className="btn btn--primary" disabled={linksDisabled}
+            href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision })}>
             Open Round {round.number} in Match Review
-          </a>
+          </ReviewLink>
           {' '}
-          <a className="btn btn--ghost" href={reviewRoundHref(round.matchId, round.number, player?.name, round.file, true)}>
+          <ReviewLink className="btn btn--ghost" disabled={linksDisabled}
+            href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision, recap: true })}>
             Share team recap
-          </a>
+          </ReviewLink>
         </div>
         <div className="live-hero__result">
           <span className={`live-outcome live-outcome--${resultTone(outcome)}`}>
@@ -92,6 +109,13 @@ function SavedRound({ round, selectedPlayer, onPlayer }: {
         </div>
       </section>
 
+      {Boolean(round.story?.length) && <section className="live-card" aria-label="Spatial review cues">
+        <h2>Spatial review cues</h2>
+        <ul>{round.story?.map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
+          <ReviewLink className="btn btn--ghost" disabled={linksDisabled} href={reviewHref({ matchId: round.matchId, round: round.number, file: round.file,
+            player: player?.name, revision: round.fileRevision, t: cue.jump.t })}>{cue.title}</ReviewLink>
+        </li>)}</ul>
+      </section>}
       <div className="live-review__grid">
         <section className="live-card" aria-labelledby="live-moments-title">
           <h2 id="live-moments-title">Turning points</h2>
@@ -109,6 +133,14 @@ function SavedRound({ round, selectedPlayer, onPlayer }: {
                     {moment.before[ownFirst]}v{moment.before[opponent]} → {moment.after[ownFirst]}v{moment.after[opponent]}
                   </span>
                 )}
+                <ReviewLink className="link-btn" disabled={linksDisabled}
+                  href={reviewHref({
+                    matchId: round.matchId, round: round.number, player: player?.name,
+                    file: round.file, revision: round.fileRevision, eventIndex: moment.index,
+                    t: typeof moment.t === 'number' && Number.isFinite(moment.t) ? moment.t : null,
+                  })}>
+                  Open this moment
+                </ReviewLink>
               </li>
             ))}
           </ol> : <p className="live-card__empty">No turning points were identified in the saved feed.</p>}
@@ -139,6 +171,16 @@ function SavedRound({ round, selectedPlayer, onPlayer }: {
               <h3>{mainInsight.label}</h3>
               <p>{mainInsight.fact}</p>
               <p className="live-insight__question">{mainInsight.review_question}</p>
+              {typeof mainInsight.event_index === 'number' ? (
+                <ReviewLink className="link-btn" disabled={linksDisabled}
+                  href={reviewHref({
+                    matchId: round.matchId, round: round.number, player: player?.name,
+                    file: round.file, revision: round.fileRevision, eventIndex: mainInsight.event_index,
+                    t: round.moments.find((moment) => moment.index === mainInsight.event_index)?.t ?? null,
+                  })}>
+                  Open this finding in Match Review
+                </ReviewLink>
+              ) : null}
             </article> : <p className="live-card__empty">No personal eliminations or deaths were recorded for this player.</p>}
           </> : <p className="live-card__empty">{selectedPlayer ? `${selectedPlayer} was absent from this round.` : 'Recording player not identified. Choose a player to see their feedback.'}</p>}
         </section>
@@ -148,11 +190,16 @@ function SavedRound({ round, selectedPlayer, onPlayer }: {
 }
 
 export function LiveReview() {
-  const { busy, checkNow, checkedAt, error, paused, setPaused, state, round } = useLiveReview();
+  const { busy, checkNow, checkedAt, error, paused, setPaused, state, round, source } = useLiveReview();
   const [player, setPlayer] = useState<string | null>(null);
-  const status = paused ? 'Paused' : error ? 'Service unavailable' : statuses[state];
-  const statusTone = paused ? 'quiet' : error || state === 'retrying' || state === 'settling' ? 'warn' : 'watch';
-  const showingLast = round && (error || state !== 'ready');
+  const sourceState = !error && source?.state === 'removed' ? 'The last round’s source was removed'
+    : !error && source?.state === 'changed' ? 'The last round’s file changed on disk' : null;
+  const status = paused ? 'Paused' : error ? 'Service unavailable'
+    : sourceState ?? statuses[state];
+  const statusTone = paused ? 'quiet'
+    : error || sourceState || state === 'retrying' || state === 'settling' ? 'warn' : 'watch';
+  const showingLast = Boolean(round && (error || sourceState || state !== 'ready'));
+  const linksDisabled = Boolean(source && source.state !== 'current');
 
   return (
     <main className="main live-review" id="main">
@@ -172,18 +219,20 @@ export function LiveReview() {
           <strong>{status}</strong>
           {showingLast && <span>· Showing the last readable round</span>}
           {round && !showingLast && <span>· {round.map}, Round {round.number} loaded</span>}
+          {sourceState && source?.detail ? <span className="live-watch__error">{source.detail}.</span> : null}
           {error && <span className="live-watch__error">{error}</span>}
         </div>
         {checkedAt !== null && <span className="live-watch__checked">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{clock.format(checkedAt)}</time></span>}
       </div>
-      {round ? <SavedRound round={round} selectedPlayer={player} onPlayer={setPlayer} /> : (
+      {round ? <SavedRound round={round} selectedPlayer={player} onPlayer={setPlayer} linksDisabled={linksDisabled} /> : (
         <section className="live-card live-review__empty">
           <p className="eyebrow">Saved replay feed</p>
           <h2>No completed round to show yet</h2>
           <p>Enable Match Replay in Siege and keep the local service pointed at its replay folder. A round appears here once its save is readable.</p>
         </section>
       )}
-      <p className="live-review__note">Read-only · Uses saved replay evidence only. In-progress rounds aren’t shown.</p>
+      <p className="live-review__note">Read-only · After-save review of completed replay files, not live gameplay analysis.
+        {' '}Waiting for a new save is different from a source file that was removed or changed on disk.</p>
     </main>
   );
 }

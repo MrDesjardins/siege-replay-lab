@@ -18,6 +18,12 @@ class RoundLabTest(unittest.TestCase):
         self.assertEqual(lab['moments'][3]['tags'], ['Last opponent eliminated'])
         self.assertEqual([i['event_index'] for i in lab['players'][0]['insights']], [0, 3])
 
+    def test_moments_convert_the_countdown_and_plant_reset_to_elapsed_time(self):
+        plant = {'type': {'name': 'DefuserPlantComplete'}, 'username': 'X', 'time': '2:15', 'timeInSeconds': 135}
+        raw = round_fixture([event('A', 'X', 150), plant, event('A', 'Y', 30)])
+        lab = build_round_lab(raw)
+        self.assertEqual([m.get('t') for m in lab['moments']], [75.0, 90.0, 105.0])
+
     def test_missing_starting_score_keeps_summary_but_result_unknown(self):
         raw = round_fixture([event('A', 'X', 120)])
         del raw['teams'][0]['startingScore']

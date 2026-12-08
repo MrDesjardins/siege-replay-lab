@@ -9,6 +9,8 @@
 .blueprint__canvas { overflow: auto; max-height: min(62vh, 720px); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: .5rem; }
 .blueprint__canvas img { display: block; max-width: none; height: auto; }
 .blueprint__image { position: relative; }
+.blueprint__image.is-plan img { filter: grayscale(.72) contrast(1.28) brightness(1.04); }
+.blueprint__image.is-plan { image-rendering: auto; }
 .blueprint__marker { position: absolute; transform: translate(-50%, -50%); background: var(--panel); color: var(--marker); border: 2px solid var(--marker); border-radius: .35rem; padding: 1px; }
 .blueprint__marker.is-interpolated { border-style: dashed; }
 .blueprint__marker.is-subject { box-shadow: 0 0 0 2px var(--text); }

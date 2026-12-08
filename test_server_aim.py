@@ -121,6 +121,23 @@ class AimServerTests(unittest.TestCase):
         self.assertEqual(len(body["progress"]["imported"]), 2)
         self.assertEqual(len(self.builder_calls), 4)
 
+    def test_library_metadata_requires_a_fresh_index(self):
+        self.map_name = "BankY10"
+        self.import_all()
+        _, body = self.request("GET", "/api/matches")
+        item = next(row for row in body["matches"] if row["id"] == self.library.list_matches()[0]["id"])
+        self.assertEqual(item["mapName"], "Bank")
+        self.assertTrue(item["aimIndexed"])
+        self.assertIn("aimValidation", item)
+        self.assertFalse(item["aimValidation"]["unverified"])
+
+        (self.root / item["name"] / "R01.rec").write_bytes(b"R6REC R01 replaced")
+        _, body = self.request("GET", "/api/matches")
+        stale = next(row for row in body["matches"] if row["id"] == item["id"])
+        self.assertFalse(stale["aimIndexed"])
+        self.assertIsNone(stale["mapName"], "a stale index must not supply gallery headers")
+        self.assertNotIn("aimValidation", stale)
+
     def test_import_selected_and_errors_are_recorded(self):
         matches = self.library.list_matches()
         self.fail_for = {matches[1]["name"]}

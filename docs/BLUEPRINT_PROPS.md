@@ -8,6 +8,10 @@ Aim, Match Review’s 3D encounter, and the live and exported 3D Team Recap shar
 - **Lair basement:** two compact blue fixtures and the three existing flat marks. **1F:** one shallow green fixture. **2F:** two ambiguous pale marks, drawn flat. The roof has no annotations.
 - **Other maps:** no furnished floors in this pass. The checkout contains 27 map geometry files with 103 modeled sheets. Ten maps (41 sheets) were registered at inspection time, including the two annotated maps. The other 17 had standalone geometry only; replay views use a grid until they have a usable registration.
 
+## Two-dimensional reference catalogue and texture
+
+The **Blueprint** view is a separate static reference layer. It now offers every bundled local map (27 catalogues, matching `map3d.MAPS`) rather than seven. Sheet buttons carry the catalogue floor name (`B`, `1F`, `2F`, `Roof`, …), including Bank and Stadium sheets that are not numbered bottom-up and archives whose blank sheet is omitted. **Plan texture** desaturates and raises contrast; **Sheet image** opens the exact local JPEG, and                                                             the credit links to Ubisoft's map page using the official     page slug from `research/fetch_blueprints.py` (for example     `calypso-casino`, `hereford-base` and `presidential-plane`,     not the local short slug). These local sheets are the only artwork used. No map without a bundled sheet is offered, and no new prop geometry was added in this pass beyond the existing Lair and Calypso traces.
+
 ## How the annotations were checked
 
 The traces in `ui/src/aim/theater/interiorReference.ts` are pinned to a map slug, sheet number, floor name, and source image. They use the same image-corner triangulation as the 3D slab. Each trace documents the distinguishing image cue. For example, the green rectangle on Calypso `calypso-3.jpg` has a straight contrasting rail around a distinct green inset. The much larger blue patch does not exhibit that outline and stays flat.

@@ -183,6 +183,26 @@ class ApiTest(ServerTestBase):
         self.assertEqual(matches["Match-B"]["files"], ["R01.rec"])
         self.assertRegex(matches["Match-A"]["id"], r"^[0-9a-f]{16}$")
 
+    def test_match_list_adds_decoded_metadata_and_leaves_unknowns_explicit(self):
+        before = self._matches()["Match-A"]
+        self.assertIsNone(before["mapName"])
+        self.assertIsNone(before["mode"])
+        self.assertIsNone(before["players"])
+        self.assertEqual(before["reviewRounds"], 0)
+
+        meta = self._write_match("Custom-Meta", {
+            "R01": {**round_payload(1, site="1F Meta"), "matchType": {"name": "CustomGameLocal"}},
+        })
+        match_id = self._matches()[meta.name]["id"]
+        status, _, _ = self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]})
+        self.assertEqual(status, 200)
+        after = self._matches()[meta.name]
+        self.assertEqual(after["mapName"], "Test Map")
+        self.assertEqual(after["mode"], "custom")
+        self.assertEqual(after["players"], ["Alice", "Bob", "Cara", "Dan"])
+        self.assertEqual(after["reviewRounds"], 1)
+        self.assertEqual(after["decodedFiles"], ["R01.rec"])
+
     def test_decode_subset_is_cached_and_all_files_are_selectable(self):
         match_id = self._matches()["Match-A"]["id"]
         route = f"/api/matches/{match_id}/decode"
@@ -237,6 +257,36 @@ class ApiTest(ServerTestBase):
         self.assertEqual(status, 200)
         self.assertTrue(again["cached"])
         self.assertEqual(self._call_count(), 2)
+
+    def test_decode_revision_binds_the_exact_file(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/decode"
+        match = next(item for item in self.srv.library._scan() if item.id == match_id)
+        item = next(file for file in match.files if file.name == "R01.rec")
+        revision = server._inspection_revision(item)
+
+        status, _, payload = self._json(
+            "POST", route, {"files": ["R01.rec"], "revision": revision}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["files"], ["R01.rec"])
+
+        status, _, payload = self._json(
+            "POST", route, {"files": ["R01.rec"], "revision": "0" * 64}
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("changed", payload["error"])
+
+        status, _, payload = self._json("POST", route, {"revision": revision})
+        self.assertEqual(status, 400)
+        self.assertIn("exactly one", payload["error"])
+
+        (self.match_a / "R01.rec").write_bytes(b"R6REC R01 replaced")
+        status, _, payload = self._json(
+            "POST", route, {"files": ["R01.rec"], "revision": revision}
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("changed", payload["error"])
 
     def test_decode_rejects_stale_unknown_and_escaping_files(self):
         match_id = self._matches()["Match-A"]["id"]
@@ -313,7 +363,11 @@ class ApiTest(ServerTestBase):
         self.assertEqual(review["kills"], 1)
         self.assertEqual(review["deaths"], 1)
         self.assertEqual([event["event_index"] for event in review["personal"]], [0, 1])
-        self.assertEqual(review["personal"][1]["answered_by"], {"player": "Bob", "clock": "0:50"})
+        self.assertEqual(
+            review["personal"][1]["answered_by"],
+            {"player": "Bob", "clock": "0:50", "event_index": 2,
+             "rule": "feed order; no elapsed-time window"},
+        )
         self.assertEqual(
             [insight["event_index"] for insight in review["insights"]], [0, 1]
         )

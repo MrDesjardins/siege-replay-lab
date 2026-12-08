@@ -67,6 +67,17 @@ STATIONARY_SPEED = 0.5
 # tolerance is a clamp, not an interpolated bridge; longer gaps stay unknown.
 DEATH_POSITION_TOLERANCE = 3.0
 MAX_SPACING_SAMPLES = 400
+# Named response windows. Coaching counts a traded death only from the kill
+# feed inside 5 s; Aim's duel reconciliation uses 3 s. They are deliberately
+# different rules and must be labelled with their source, never mixed.
+RESPONSE_RULES = {
+    "coaching": {"windowS": TRADE_WINDOW, "source": "kill feed", "method": "teammate kills the killer"},
+    "aim": {"windowS": 3.0, "source": "Aim duel reconciliation", "method": "mutual duel reply"},
+}
+SPACING_CHANGE_MIN_M = 4.0
+ROUTE_STEP_SECONDS = 15.0
+STORY_LIMIT = 3
+HEATMAP_PHASES = ("prep", "action", "postplant")
 
 # The same signature-gadget role checks the UI has used.  It is not a complete
 # gadget catalog and it never claims that a listed operator used the gadget.
@@ -417,18 +428,43 @@ def floor_timeline(track: Sequence[Mapping[str, Any]],
     return runs
 
 
+def floor_transitions(track: Sequence[Mapping[str, Any]],
+                     floors: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Observed floor changes with the time the new floor first appears.
+
+    A run split by a gap is not a transition. Only a change from one observed
+    floor to another observed floor is returned.
+    """
+    out: list[dict[str, Any]] = []
+    for previous, current in zip(track, track[1:]):
+        a, b = (floor_for_z(p["z"], floors) for p in (previous, current))
+        if a is None or b is None or a == b or not 0 < current["t"] - previous["t"] <= 1.0:
+            continue
+        out.append({
+            "from": a,
+            "to": b,
+            "t": round(current["t"], 2),
+        })
+    return out
+
+
 def heatmap(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, Any]],
-            size: float = CELL_SIZE) -> list[dict[str, Any]]:
-    """2 m occupancy cells per floor, with dwell estimated from sample spacing."""
+            size: float = CELL_SIZE, *, plant_t: float | None = None,
+            phase: str | None = None) -> list[dict[str, Any]]:
+    """2 m occupancy cells per floor, with dwell estimated from sample spacing.
+
+    ``phase`` restricts the cells to the part of each supported interval in
+    one decoded phase. No dwell is assigned across a missing interval.
+    """
     cells: dict[tuple[str, int, int], dict[str, Any]] = {}
-    previous_t: float | None = None
-    for sample in track:
+    bounds = next(((start, stop) for name, start, stop in phase_bounds(plant_t, track[-1]["t"]) if name == phase), None) if track and phase else None
+    for index, sample in enumerate(track):
+        dt = covered_interval(track[index - 1]["t"], sample["t"], bounds) if index else 0.0
+        if phase is not None and (bounds is None or (not dt and phase_at(sample["t"], plant_t) != phase)):
+            continue
         floor = floor_for_z(sample["z"], floors)
         if floor is None:
-            previous_t = sample["t"]
             continue
-        dt = 0.2 if previous_t is None else min(1.0, max(0.0, sample["t"] - previous_t))
-        previous_t = sample["t"]
         cx, cy = cell_of(sample["x"], sample["y"], size)
         key = (floor, cx, cy)
         cell = cells.get(key)
@@ -442,6 +478,12 @@ def heatmap(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, An
     return sorted(cells.values(), key=lambda item: (-item["count"], item["floor"], item["cx"], item["cy"]))
 
 
+def covered_interval(a: float, b: float, bounds: tuple[float, float] | None = None) -> float:
+    if not 0 < b - a <= 1.0:
+        return 0.0
+    return max(0.0, min(b, bounds[1]) - max(a, bounds[0])) if bounds else b - a
+
+
 def track_metrics(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, Any]],
                   plant_t: float | None, duration: float) -> dict[str, Any]:
     samples = clean_track(track)
@@ -449,7 +491,9 @@ def track_metrics(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[s
         return {
             "samples": 0, "firstT": None, "lastT": None,
             "distanceM": None, "distance2D": None, "stationaryS": None,
-            "avgSpeed": None, "speedByPhase": {}, "floorTimeline": [], "heatmap": [],
+            "avgSpeed": None, "speedByPhase": {}, "floorTimeline": [],
+            "floorTransitions": [], "heatmap": [],
+            "heatmapsByPhase": {phase: [] for phase in HEATMAP_PHASES},
         }
     distance = 0.0
     distance_2d = 0.0
@@ -493,7 +537,12 @@ def track_metrics(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[s
         "avgSpeed": round(distance / covered_seconds, 2) if covered_seconds > 0 else None,
         "speedByPhase": speed_by_phase,
         "floorTimeline": floor_timeline(samples, floors),
+        "floorTransitions": floor_transitions(samples, floors),
         "heatmap": heatmap(samples, floors),
+        "heatmapsByPhase": {
+            phase: heatmap(samples, floors, plant_t=plant_t, phase=phase)
+            for phase in HEATMAP_PHASES
+        },
     }
 def speed_at(track: Sequence[Mapping[str, Any]], t: float | None, window: float = 0.4) -> float | None:
     if t is None or not math.isfinite(t) or len(track) < 2 or not track[0]["t"] <= t <= track[-1]["t"]:
@@ -562,6 +611,7 @@ def kill_list(round_record: Mapping[str, Any],
             "victimTeam": roster[victim]["team"],
             "killerPos": event.get("killerPos"),
             "victimPos": event.get("victimPos"),
+            "feedIndex": event.get("feedIndex"),
             "eventId": f"kill:{round(t, 3)}:{killer}:{victim}",
         })
     # Stable sort on time only: same-tick packets keep their feed order. Sorting
@@ -570,12 +620,76 @@ def kill_list(round_record: Mapping[str, Any],
     return kills
 
 
+def roster_deaths(round_record: Mapping[str, Any], roster: Mapping[str, Mapping[str, Any]]) -> dict[str, float | None]:
+    """One death per roster member; untimed evidence applies only at round end."""
+    deaths: dict[str, float | None] = {}
+    for event in round_record.get("events") or []:
+        kind = event.get("type")
+        if kind not in ("kill", "death"):
+            continue
+        victim = event.get("victim") or (event.get("killer") if kind == "death" else None)
+        if victim not in roster:
+            continue
+        t = _num(event.get("t"))
+        prior = deaths.get(victim)
+        if victim not in deaths or (t is not None and (prior is None or t < prior)):
+            deaths[victim] = t
+    return deaths
+
+
 def opening_event(kills: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     enemy = [kill for kill in kills if kill["killerTeam"] != kill["victimTeam"]]
     return enemy[0] if enemy else None
 
 
-def analyze_trades(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapping[str, Any]]) -> dict:
+def feed_summary(round_record: Mapping[str, Any],
+                 roster: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Feed-order kill/death counts, including untimed standalone deaths.
+
+    Untimed events keep their feed index and clock label only. They are never
+    given a round-local time, so they cannot move onto the elapsed-time axis or
+    into a trade window that needs elapsed seconds.
+    """
+    kills = deaths = timed = 0
+    untimed: list[dict[str, Any]] = []
+    for position, event in enumerate(round_record.get("events") or []):
+        kind = event.get("type")
+        if kind not in ("kill", "death"):
+            continue
+        if kind == "kill":
+            kills += 1
+        else:
+            deaths += 1
+        t = _num(event.get("t"))
+        if t is not None:
+            timed += 1
+            continue
+        killer = event.get("killer") if kind == "kill" else None
+        victim = event.get("victim") if kind == "kill" else event.get("victim") or event.get("killer")
+        if victim is not None and victim not in roster:
+            # A feed event for a player outside the decoded roster is still a
+            # feed fact; keep the name as reported but do not link it.
+            victim = victim
+        untimed.append({
+            "feedIndex": event.get("feedIndex"),
+            "eventPosition": position,
+            "kind": kind,
+            "clock": event.get("clock"),
+            "killer": killer,
+            "victim": victim,
+            "reason": "no verified round time",
+        })
+    return {
+        "kills": kills,
+        "deaths": deaths,
+        "timed": timed,
+        "untimed": len(untimed),
+        "untimedRecords": untimed,
+        "order": "decoded feed order",
+    }
+
+
+def analyze_trades(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapping[str, Any]], plant_t: float | None = None) -> dict:
     """A death is traded when a teammate kills the killer within 5 s."""
     per_player = {
         name: {"tradeKills": 0, "deathTrades": [], "untradedDeaths": [],
@@ -583,6 +697,8 @@ def analyze_trades(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapp
         for name in roster
     }
     used_avengers: set[int] = set()
+    if all(type(kill.get("feedIndex")) is int for kill in kills):
+        kills = sorted(kills, key=lambda kill: kill["feedIndex"])
     for index, kill in enumerate(kills):
         if kill["killerTeam"] == kill["victimTeam"]:
             continue
@@ -595,8 +711,11 @@ def analyze_trades(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapp
         avenger_index = None
         for later_index in range(index + 1, len(kills)):
             later = kills[later_index]
-            if later["t"] - kill["t"] > TRADE_WINDOW:
-                break
+            age = later["t"] - kill["t"]
+            if age > TRADE_WINDOW:
+                continue
+            if age <= 0 or (type(later.get("feedIndex")) is int and type(kill.get("feedIndex")) is int and later["feedIndex"] <= kill["feedIndex"]):
+                continue
             if later_index in used_avengers:
                 continue
             if later["killer"] in teammates and later["victim"] == kill["killer"]:
@@ -609,8 +728,13 @@ def analyze_trades(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapp
             "killer": kill["killer"],
             "victim": kill["victim"],
             "eventId": kill.get("eventId"),
+            "replyWindowS": TRADE_WINDOW,
+            "responseRule": "coaching",
             "avenger": avenger["killer"] if avenger else None,
             "tradedAt": round(avenger["t"], 2) if avenger else None,
+            "tradedAtClock": clock_label(avenger["t"], plant_t) if avenger else None,
+            "avengerEventId": avenger.get("eventId") if avenger else None,
+            "replyAgeS": round(avenger["t"] - kill["t"], 2) if avenger else None,
         }
         if avenger is None:
             per_player[kill["victim"]]["untradedDeaths"].append(record)
@@ -773,9 +897,16 @@ def simulate_round(round_record: Mapping[str, Any], kills: Sequence[Mapping[str,
                     record["peak"] = dict(state)
                 record["final"] = dict(state)
 
+    recorded_deaths = roster_deaths(round_record, roster)
     for team, clutch in list(open_clutches.items()):
+        if clutch["player"] in recorded_deaths and clutch["player"] in alive[team]:
+            close_clutch(team, duration, None, "death recorded outside timed kill simulation")
+            continue
         won = None if winner is None else winner == team
         close_clutch(team, duration, won, "round ended")
+
+    for name in recorded_deaths:
+        alive.get(roster[name]["team"], set()).discard(name)
 
     teams = []
     for team in (0, 1):
@@ -801,11 +932,12 @@ def _kost(round_record: Mapping[str, Any], roster: Mapping[str, Mapping[str, Any
           kills: Sequence[Mapping[str, Any]], trades: Mapping[str, Mapping[str, Any]],
           plant_events: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
+    recorded_deaths = roster_deaths(round_record, roster)
     for name in roster:
         kill_credit = any(kill["killer"] == name and kill["killerTeam"] != kill["victimTeam"]
                           for kill in kills)
         objective = any(event.get("killer") == name for event in plant_events)
-        survived = not any(kill["victim"] == name for kill in kills)
+        survived = name not in recorded_deaths and not any(kill["victim"] == name for kill in kills)
         traded = trades[name]["tradedDeaths"] > 0
         # Plant attribution is unverified on this build: keep the reported
         # actor as provenance, but it never earns confirmed KOST by itself.
@@ -854,9 +986,13 @@ def spacing_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str
         step = max(step, (end - start) / (MAX_SPACING_SAMPLES - 1))
         count = MAX_SPACING_SAMPLES
     series = []
+    timed_deaths = roster_deaths(round_record, roster)
     for index in range(count):
         t = start + index * step
         alive = alive_at(kills, roster, t)
+        for name, death in timed_deaths.items():
+            if death is not None and death <= t:
+                alive[name] = False
         teams = []
         for team in (0, 1):
             members = [name for name, player in roster.items()
@@ -870,11 +1006,20 @@ def spacing_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str
                 "team": team,
                 "side": team_side(round_record, team),
                 "count": len(positions),
+                "rosterCount": len(members),
+                "livingPlayers": sorted(members),
+                "trackedCount": len(positions),
+                "untracked": [name for name in members
+                              if not any(name == item[0] for item in positions)],
                 "centroid": None,
                 "spread": None,
                 "sameFloor": 0,
                 "floor": None,
+                "floorGroups": [],
                 "minPair": None,
+                "sameFloorMinPair": None,
+                "crossFloorMinPair": None,
+                "crossFloorPairs": 0,
             }
             if positions:
                 cx = sum(point["x"] for _name, point in positions) / len(positions)
@@ -887,20 +1032,316 @@ def spacing_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str
                     floor_counts[floor] = floor_counts.get(floor, 0) + 1
                 dominant = max(floor_counts.items(), key=lambda item: (item[1], item[0]))[0] \
                     if floor_counts else None
-                pairs = [
-                    horizontal_distance(a[1], b[1])
-                    for i, a in enumerate(positions) for b in positions[i + 1:]
-                ]
+                groups: dict[str, list[str]] = {}
+                for name, point in positions:
+                    if point["floor"]:
+                        groups.setdefault(point["floor"], []).append(name)
+                same_floor_distances: list[float] = []
+                cross_floor_distances: list[float] = []
+                all_distances: list[float] = []
+                for i, a in enumerate(positions):
+                    for b in positions[i + 1:]:
+                        distance = horizontal_distance(a[1], b[1])
+                        all_distances.append(distance)
+                        if a[1]["floor"] is None or b[1]["floor"] is None:
+                            continue
+                        if a[1]["floor"] == b[1]["floor"]:
+                            same_floor_distances.append(distance)
+                        else:
+                            cross_floor_distances.append(distance)
                 entry.update({
                     "centroid": [round(cx, 2), round(cy, 2)],
                     "spread": round(spread, 2),
                     "sameFloor": floor_counts.get(dominant, 0) if dominant else 0,
                     "floor": dominant,
-                    "minPair": round(min(pairs), 2) if pairs else None,
+                    "floorGroups": [
+                        {"floor": floor, "count": len(names), "names": sorted(names)}
+                        for floor, names in sorted(groups.items())
+                    ],
+                    "minPair": round(min(all_distances), 2) if all_distances else None,
+                    "sameFloorMinPair": (
+                        round(min(same_floor_distances), 2) if same_floor_distances else None
+                    ),
+                    "crossFloorMinPair": (
+                        round(min(cross_floor_distances), 2) if cross_floor_distances else None
+                    ),
+                    "crossFloorPairs": len(cross_floor_distances),
                 })
+            entry["coverage"] = (
+                round(len(positions) / len(members), 3) if members else None
+            )
             teams.append(entry)
         series.append({"t": round(t, 2), "teams": teams})
     return series
+
+
+def spacing_changes(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, Any]],
+                    roster: Mapping[str, Mapping[str, Any]],
+                    spacing: Sequence[Mapping[str, Any]],
+                    plant_t: float | None = None,
+                    limit: int = STORY_LIMIT) -> list[dict[str, Any]]:
+    """Supported spread changes between consecutive one-second samples.
+
+    A change is only reported between two measured team spreads no more than
+    two samples apart. Missing intervals stay missing, so a break is never
+    turned into a large change.
+    """
+    out: list[dict[str, Any]] = []
+    for team in (0, 1):
+        previous: dict[str, Any] | None = None
+        for dot in spacing:
+            entry = next((item for item in dot["teams"] if item["team"] == team), None)
+            if entry is None or entry.get("spread") is None or entry.get("count", 0) < 2 or entry.get("count") != entry.get("rosterCount"):
+                previous = None
+                continue
+            current = {"t": dot["t"], "spread": entry["spread"], "count": entry.get("count"),
+                       "rosterCount": entry.get("rosterCount"), "livingPlayers": entry.get("livingPlayers")}
+            if previous is not None and current["livingPlayers"] is not None and current["livingPlayers"] == previous["livingPlayers"]:
+                gap = current["t"] - previous["t"]
+                if 0 < gap <= 2.5 and current["t"] >= PREP_SECONDS:
+                    delta = current["spread"] - previous["spread"]
+                    if abs(delta) >= SPACING_CHANGE_MIN_M:
+                        out.append({
+                            "team": team,
+                            "side": team_side(round_record, team),
+                            "t": round(current["t"], 2),
+                            "clock": clock_label(current["t"], plant_t),
+                            "from": round(previous["spread"], 2),
+                            "to": round(current["spread"], 2),
+                            "delta": round(delta, 2),
+                            "windowS": round(gap, 2),
+                             "players": current["livingPlayers"],
+                            "tracked": current.get("count"),
+                            "rosterCount": current.get("rosterCount"),
+                        })
+            previous = current
+    out.sort(key=lambda item: -abs(item["delta"]))
+    return out[:limit]
+
+
+def occupancy_breakdown(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, Any]],
+                        roster: Mapping[str, Mapping[str, Any]],
+                        plant_t: float | None, duration: float) -> dict[str, Any]:
+    """Team and player floor occupancy per phase, with explicit denominators.
+
+    Dwell is the sum of covered sample intervals (``dt <= 1 s``) whose right
+    sample carries the floor, clipped at each phase boundary. The denominator is the phase duration times the
+    number of roster members, i.e. the maximum possible if every member were
+    tracked for the whole phase. It is not an expected-position model.
+    """
+    deaths = roster_deaths(round_record, roster)
+    tracks = {name: [row for row in clean_track(round_record.get("tracks", {}).get(name))
+                     if deaths.get(name) is None or row["t"] <= deaths[name]] for name in roster}
+    bounds = phase_bounds(plant_t, duration)
+    team_denominator = {
+        team: {
+            phase: round(stop - start, 2) * max(
+                1, sum(1 for player in roster.values() if player["team"] == team)
+            )
+            for phase, start, stop in bounds
+        }
+        for team in (0, 1)
+    }
+    def bucket() -> dict[str, Any]:
+        return {"trackedSeconds": 0.0, "floors": {}}
+
+    players: dict[str, dict[str, Any]] = {}
+    teams: dict[int, dict[str, Any]] = {0: {}, 1: {}}
+    for name, player in roster.items():
+        player_phases: dict[str, Any] = {}
+        for phase, start, stop in bounds:
+            phase_seconds = stop - start
+            buckets = bucket()
+            previous: Mapping[str, Any] | None = None
+            for sample in tracks[name]:
+                if previous is not None:
+                    dt = covered_interval(previous["t"], sample["t"], (start, stop))
+                    if dt > 0:
+                        floor = floor_for_z(sample["z"], floors)
+                        buckets["trackedSeconds"] += dt
+                        if floor is not None:
+                            floor_entry = buckets["floors"].setdefault(
+                                floor, {"seconds": 0.0, "samples": 0}
+                            )
+                            floor_entry["seconds"] += dt
+                            floor_entry["samples"] += 1
+                previous = sample
+            tracked = round(buckets["trackedSeconds"], 2)
+            floors_out = [
+                {"floor": floor, "seconds": round(value["seconds"], 2),
+                 "samples": value["samples"],
+                 "share": round(value["seconds"] / tracked, 3) if tracked > 0 else None}
+                for floor, value in sorted(buckets["floors"].items())
+            ]
+            player_phases[phase] = {
+                "phaseSeconds": round(phase_seconds, 2),
+                "trackedSeconds": tracked,
+                "coverage": round(tracked / phase_seconds, 3) if phase_seconds > 0 else None,
+                "floors": floors_out,
+            }
+            team = player["team"]
+            if team in teams:
+                team_bucket = teams[team].setdefault(phase, {
+                    "phaseSeconds": round(phase_seconds, 2),
+                    "trackedSeconds": 0.0,
+                    "floors": {},
+                    "trackedMembers": set(),
+                })
+                team_bucket["trackedSeconds"] += buckets["trackedSeconds"]
+                for floor, value in buckets["floors"].items():
+                    floor_entry = team_bucket["floors"].setdefault(
+                        floor, {"seconds": 0.0, "samples": 0, "members": set()}
+                    )
+                    floor_entry["seconds"] += value["seconds"]
+                    floor_entry["samples"] += value["samples"]
+                    if value["seconds"] > 0:
+                        floor_entry["members"].add(name)
+                if buckets["trackedSeconds"] > 0:
+                    team_bucket["trackedMembers"].add(name)
+        players[name] = {
+            "name": name,
+            "team": player["team"],
+            "side": player["side"],
+            "phases": player_phases,
+        }
+
+    team_out = []
+    for team in (0, 1):
+        phases = {}
+        for phase, _start, _stop in bounds:
+            entry = teams[team].get(phase)
+            if entry is None:
+                continue
+            tracked = round(entry["trackedSeconds"], 2)
+            denominator = team_denominator[team][phase]
+            floors_out = [
+                {"floor": floor, "seconds": round(value["seconds"], 2),
+                 "samples": value["samples"],
+                 "share": round(value["seconds"] / tracked, 3) if tracked > 0 else None,
+                 "members": sorted(value["members"])}
+                for floor, value in sorted(entry["floors"].items())
+            ]
+            phases[phase] = {
+                "phaseSeconds": entry["phaseSeconds"],
+                "denominatorS": round(denominator, 2),
+                "trackedSeconds": tracked,
+                "coverage": round(tracked / denominator, 3) if denominator > 0 else None,
+                "trackedMembers": sorted(entry["trackedMembers"]),
+                "floors": floors_out,
+            }
+        team_out.append({
+            "team": team,
+            "side": team_side(round_record, team),
+            "rosterCount": sum(1 for player in roster.values() if player["team"] == team),
+            "phases": phases,
+        })
+    return {
+        "source": "5 Hz native tracks, supported intervals clipped to phase boundaries",
+        "denominator": "phase seconds x roster size (maximum if every member were tracked)",
+        "phases": [{"name": phase, "start": round(start, 2), "end": round(stop, 2)}
+                   for phase, start, stop in bounds],
+        "teams": team_out,
+        "players": players,
+    }
+
+
+def route_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, Any]],
+                 roster: Mapping[str, Mapping[str, Any]],
+                 plant_t: float | None, duration: float,
+                 step: float = ROUTE_STEP_SECONDS) -> dict[str, Any]:
+    """Comparable route bins per player, sampled from the native tracks.
+
+    A bin is emitted only when interpolation is strictly inside one observed
+    segment. Missing bins are absent rather than filled, and an attacker's
+    preparation window stays empty because those pawns are not replicated.
+    """
+    routes: dict[str, Any] = {}
+    deaths = roster_deaths(round_record, roster)
+    for name, player in roster.items():
+        death = deaths.get(name)
+        track = [row for row in clean_track(round_record.get("tracks", {}).get(name)) if death is None or row["t"] <= death]
+        if not track:
+            continue
+        bins = []
+        t = 0.0
+        while t <= max(duration, track[-1]["t"]) + 1e-9 and (death is None or t < death):
+            point = interp(track, t, floors)
+            if point is not None:
+                bins.append({
+                    "t": round(t, 2),
+                    "phase": phase_at(t, plant_t),
+                    "x": round(point["x"], 2),
+                    "y": round(point["y"], 2),
+                    "z": round(point["z"], 2),
+                    "floor": point["floor"],
+                    "source": point["source"],
+                })
+            t += step
+        routes[name] = {
+            "name": name,
+            "team": player["team"],
+            "side": player["side"],
+            "stepSeconds": step,
+            "bins": bins,
+        }
+    return routes
+
+
+def round_story(findings: Sequence[Mapping[str, Any]],
+                changes: Sequence[Mapping[str, Any]],
+                limit: int = STORY_LIMIT) -> list[dict[str, Any]]:
+    """Rank a short round story from supported spatial findings and spread changes.
+
+    Only categories whose method uses decoded positions or the kill feed are
+    eligible. A spread change is included as its own kind, never disguised as
+    an event. The full feed is not replaced by this list.
+    """
+    spatial_categories = {
+        "untraded_death", "trade", "isolated_death", "roam_death", "late_rotation",
+    }
+    items: list[dict[str, Any]] = []
+    for item in findings:
+        if item.get("category") not in spatial_categories:
+            continue
+        items.append({
+            "kind": "finding",
+            "category": item.get("category"),
+            "severity": item.get("severity"),
+            "impact": item.get("impact", 0),
+            "title": item.get("title"),
+            "t": item.get("t"),
+            "clock": item.get("clock"),
+            "players": item.get("players", []),
+            "evidence": item.get("evidence", {}),
+            "jump": item.get("jump", {}),
+        })
+    for change in changes:
+        items.append({
+            "kind": "spacing",
+            "category": "spacing_change",
+            "severity": "info",
+            "impact": int(abs(change.get("delta", 0)) * 8),
+            "title": (
+                f"Team {change['team']} ({change.get('side') or 'side unknown'}) spread "
+                f"{'grew' if change['delta'] > 0 else 'shrank'} from "
+                f"{change['from']} m to {change['to']} m in {change['windowS']} s"
+            ),
+            "t": change.get("t"),
+            "clock": change.get("clock"),
+            "players": change.get("players", []),
+            "evidence": change,
+            "jump": {
+                "round": None,
+                "t": change.get("t"),
+                "clock": change.get("clock"),
+                "players": change.get("players", []),
+                "eventId": None,
+                "floor": None,
+            },
+        })
+    items.sort(key=lambda item: (-int(item.get("impact", 0)),
+                                 item.get("t") if item.get("t") is not None else 0))
+    return items[:limit]
 
 
 def _event_point(value: Any, floors: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -954,7 +1395,7 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
     poses are preferred; a held pose exposes its age.
     """
     tracks = {name: clean_track(round_record.get("tracks", {}).get(name)) for name in roster}
-    death_times: dict[str, float] = {}
+    death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items() if t is not None}
     for kill in kills:
         death_times.setdefault(kill["victim"], kill["t"])
 
@@ -1332,7 +1773,7 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
         return out
     tracks = {player["name"]: clean_track(round_record.get("tracks", {}).get(player["name"]))
               for player in defenders}
-    death_times: dict[str, float] = {}
+    death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items() if t is not None}
     for kill in kills:
         death_times.setdefault(kill["victim"], kill["t"])
     for player in defenders:
@@ -1347,6 +1788,10 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
             "maxDistance": round(maximum, 2),
             "maxDistanceT": round(maximum_t, 2) if maximum_t is not None else None,
             "maxDistanceClock": clock_label(maximum_t, plant_t) if maximum_t is not None else None,
+            "floorTransitions": [
+                {**transition, "clock": clock_label(transition["t"], plant_t)}
+                for transition in floor_transitions(tracks[name], floors)
+            ],
         })
 
     for kill in kills:
@@ -1390,7 +1835,7 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
             death = death_times.get(player["name"])
             if death is not None and t >= death - 1e-9:
                 continue
-            point = interp_clamped(tracks[player["name"]], t, floors)
+            point = interp(tracks[player["name"]], t, floors)
             if point is None:
                 continue
             distance = horizontal_distance(point, objective)
@@ -1400,6 +1845,23 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
             if key in seen:
                 continue
             seen.add(key)
+            support_name = None
+            support_distance = None
+            support_floor = None
+            for other in defenders:
+                if other["name"] == player["name"]:
+                    continue
+                other_death = death_times.get(other["name"])
+                if other_death is not None and t >= other_death - 1e-9:
+                    continue
+                other_point = interp(tracks[other["name"]], t, floors)
+                if other_point is None:
+                    continue
+                distance_to_other = horizontal_distance(point, other_point)
+                if support_distance is None or distance_to_other < support_distance:
+                    support_name = other["name"]
+                    support_distance = distance_to_other
+                    support_floor = other_point.get("floor")
             out["lateRotations"].append({
                 "player": player["name"],
                 "t": round(t, 2),
@@ -1409,6 +1871,15 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
                 "position": _point(point),
                 "floor": point.get("floor"),
                 "objectiveFloor": objective.get("floor"),
+                "nearestSupport": support_name,
+                "nearestSupportDistance": (
+                    round(support_distance, 2) if support_distance is not None else None
+                ),
+                "nearestSupportFloor": support_floor,
+                "supportSameFloor": (
+                    support_floor == point.get("floor")
+                    if support_floor is not None and point.get("floor") is not None else None
+                ),
             })
     return out
 
@@ -1849,13 +2320,16 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
                     and _is_objective_event(event)]
     plant_t = next((_num(event.get("t")) for event in round_record.get("events") or []
                     if event.get("type") == "plant"), None)
-    trades = analyze_trades(kills, roster)
+    trades = analyze_trades(kills, roster, plant_t)
     multikills = analyze_multikills(kills, roster)
     opening = analyze_opening(kills)
     simulation = simulate_round(round_record, kills, roster)
     kost = _kost(round_record, roster, kills, trades, plant_events)
     spacing = spacing_series(round_record, floors, roster, kills)
     deaths_spacing = deaths_with_spacing(round_record, floors, roster, kills)
+    feed = feed_summary(round_record, roster)
+    occupancy = occupancy_breakdown(round_record, floors, roster, plant_t, duration)
+    routes = route_series(round_record, floors, roster, plant_t, duration)
     setup = setup_geometry(round_record, floors, roster)
     # Site pressure and roam are only meaningful on the round's own site floor.
     # When that floor cannot be resolved, keep the match-wide footprint for
@@ -1882,10 +2356,11 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
 
     deaths_by_victim = {death["victim"]: death for death in deaths_spacing}
     kill_counts = {name: 0 for name in roster}
-    death_counts = {name: 0 for name in roster}
+    recorded_deaths = roster_deaths(round_record, roster)
+    death_counts = {name: int(name in recorded_deaths) for name in roster}
     for kill in kills:
         kill_counts[kill["killer"]] += 1
-        death_counts[kill["victim"]] += 1
+        death_counts[kill["victim"]] = 1
 
     player_stats = {}
     for name, player in roster.items():
@@ -1922,7 +2397,7 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
     for team in (0, 1):
         members = [name for name, player in roster.items() if player["team"] == team]
         team_kills = sum(1 for kill in kills if kill["killerTeam"] == team)
-        team_deaths = sum(1 for kill in kills if kill["victimTeam"] == team)
+        team_deaths = sum(death_counts[name] for name in members)
         team_eligible_deaths = sum(
             1 for kill in kills if kill["victimTeam"] == team and kill["killerTeam"] != team
         )
@@ -1957,6 +2432,11 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
         simulation["clutches"], simulation, deaths_spacing, tempo, roam, gaps,
         plant_t=plant_t,
     )
+    changes = spacing_changes(round_record, floors, roster, spacing, plant_t)
+    story = round_story(findings, changes)
+    for item in story:
+        if item.get("jump", {}).get("round") is None:
+            item["jump"]["round"] = number
 
     return {
         "number": number,
@@ -1979,6 +2459,11 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
         "positions": player_positions,
         "heatmaps": heatmaps,
         "spacing": spacing,
+        "spacingChanges": changes,
+        "feed": feed,
+        "occupancy": occupancy,
+        "routes": routes,
+        "story": story,
         "tempo": tempo,
         "roam": roam,
         "setup": {key: setup.get(key) for key in ("siteFloor", "objective", "source")},
@@ -2196,6 +2681,13 @@ def build_coaching(native: Mapping[str, Any], player: str | None = None) -> dict
         },
         "limits": list(LIMITS),
         "roleChecks": ROLE_CHECKS,
+        "responseRules": RESPONSE_RULES,
+        "storyCriteria": (
+            "Top " + str(STORY_LIMIT)
+            + " supported spatial findings and spread changes (>= "
+            + str(SPACING_CHANGE_MIN_M) + " m between consecutive measured samples); "
+            "the full feed stays available separately."
+        ),
     }
 
 
@@ -2213,18 +2705,24 @@ __all__ = [
     "clean_track",
     "defender_prep",
     "deaths_with_spacing",
+    "feed_summary",
     "finding",
     "floor_timeline",
+    "floor_transitions",
     "heatmap",
     "interp",
     "kill_list",
     "match_footprint",
     "match_objective",
+    "occupancy_breakdown",
     "operator_gaps",
     "phase_at",
     "roam_metrics",
     "roster_of",
+    "round_story",
+    "route_series",
     "simulate_round",
+    "spacing_changes",
     "spacing_series",
     "speed_at",
     "team_side",

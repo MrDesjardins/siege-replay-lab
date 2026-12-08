@@ -8,7 +8,7 @@ import {
 } from './observations';
 import './CustomInspector.css';
 
-interface Props { matchId: string; round: number; revision: string }
+interface Props { matchId: string; round: number; revision: string; initialTick?: number | null }
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, '') ?? '';
 const EMPTY_COORDS: [string, string, string] = ['', '', ''];
 const axes = ['X', 'Y', 'Z'] as const;
@@ -29,10 +29,10 @@ async function requestInspection({ matchId, round, revision }: Props, signal: Ab
 export default function CustomInspector(props: Props) {
   // Explicit remount resets the selected tick, scene and notes before the next
   // round's request completes; never render a prior round while loading.
-  return <InspectionLoader key={JSON.stringify([props.matchId, props.round, props.revision])} {...props} />;
+  return <InspectionLoader key={JSON.stringify([props.matchId, props.round, props.revision, props.initialTick ?? null])} {...props} />;
 }
 
-function InspectionLoader({ matchId, round, revision }: Props) {
+function InspectionLoader({ matchId, round, revision, initialTick }: Props) {
   const [data, setData] = useState<Inspection | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -51,7 +51,7 @@ function InspectionLoader({ matchId, round, revision }: Props) {
       <h2>Custom 3D</h2>
       <p>Round {round} · raw snapshot ticks · no HUD or elapsed-time alignment.</p>
     </header>
-    {data ? <Inspector data={data} matchId={matchId} revision={revision} /> : error
+    {data ? <Inspector data={data} matchId={matchId} revision={revision} initialTick={initialTick} /> : error
       ? <div className="custom-inspect__unavailable"><p role="alert">{error}</p>
         <button type="button" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</button></div>
       : <p role="status">Reading raw tick observations…</p>}
@@ -70,10 +70,10 @@ function loadNotes(key: string): Landmark[] {
   }
 }
 
-function Inspector({ data, matchId, revision }: { data: Inspection; matchId: string; revision: string }) {
+function Inspector({ data, matchId, revision, initialTick }: { data: Inspection; matchId: string; revision: string; initialTick?: number | null }) {
   const id = useId();
   const [first, last] = data.ticks;
-  const [tick, setTick] = useState(first);
+  const [tick, setTick] = useState(() => typeof initialTick === 'number' && Number.isSafeInteger(initialTick) ? Math.max(first, Math.min(last, initialTick)) : first);
   const [map, setMap] = useState<Map3D | null>(null);
   const [mapLoading, setMapLoading] = useState(Boolean(data.floorMap));
   const [floorIndex, setFloorIndex] = useState<number | null>(null);

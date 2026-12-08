@@ -303,3 +303,15 @@
     justify-content: flex-start;
   }
 }
+
+.practice-note--cue { border-left: 3px solid var(--accent); }
+.practice-note__later {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.practice-note__later ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.practice-note__later small { display: block; color: var(--muted); }
+.practice-cues .practice-notebook__head-actions { flex-wrap: wrap; }

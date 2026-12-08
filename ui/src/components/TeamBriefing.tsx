@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import type { CoachingDeath, CoachingResponse, CoachingRound, CoachingTradeRecord, TeamReview, TeamReviewRound } from '../types';
+import type { CoachingDeath, CoachingFinding, CoachingResponse, CoachingRound, CoachingTradeRecord, TeamReview, TeamReviewRound } from '../types';
 import { OperatorIcon } from './OperatorIcon';
 import './TeamBriefing.css';
 
 type Perspective = 'own' | 'enemy';
 type OpenEvidence = (round: number, eventIndex?: number) => void;
 type OpenDeath = (round: number, death: CoachingDeath) => void;
+type OpenFinding = (finding: CoachingFinding) => void;
 
 function record(rounds: TeamReviewRound[], won: boolean) {
   const known = rounds.filter((round) => round.won === true || round.won === false);
@@ -29,7 +30,7 @@ function tradeFor(round: CoachingRound, death: CoachingDeath): CoachingTradeReco
     .find((trade) => trade.killer === death.killer && Math.abs(trade.t - death.t) <= 0.01);
 }
 
-export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, player, onSelectRound, onJump, onDeath }: {
+export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, player, onSelectRound, onJump, onDeath, onSeekFinding }: {
   review: TeamReview;
   coaching: CoachingResponse | undefined;
   coachingStatus: string;
@@ -38,6 +39,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
   onSelectRound: (round: number) => void;
   onJump: OpenEvidence;
   onDeath: OpenDeath;
+  onSeekFinding?: OpenFinding;
 }) {
   const [side, setSide] = useState('');
   const [site, setSite] = useState('');
@@ -87,6 +89,18 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
   });
   const deathsInSelectedRound = deathRounds.filter((entry) => entry.number === selectedRound);
   const selectedDeaths = deathsInSelectedRound.length ? deathsInSelectedRound : deathRounds;
+  const rotationRows = cohort.flatMap((round) => {
+    const native = coachingByRound.get(round.number);
+    const team = native && actualTeam(round, native, 'own');
+    return native && team
+      ? native.roam.lateRotations
+        .filter((rotation) => team.players.includes(rotation.player))
+        .map((rotation) => ({ number: round.number, rotation, native }))
+      : [];
+  });
+  const selectedRotations = rotationRows.filter((entry) => entry.number === selectedRound);
+  const focusedRotations = selectedRotations.length ? selectedRotations : rotationRows;
+  const feedNote = coachingByRound.get(selectedRound)?.feed;
   const tradePriority = selectedDeaths.find((entry) => entry.death.isolated === true && entry.trade && !entry.trade.avenger)
     ?? selectedDeaths.find((entry) => entry.trade && !entry.trade.avenger)
     ?? selectedDeaths.find((entry) => entry.trade?.avenger)
@@ -143,16 +157,67 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
           <TradeMetrics label="Opponents" stats={theirStats} />
           <div><span>Same-floor spacing measured</span><strong>{deathRounds.filter(({ death }) => typeof death.isolated === 'boolean').length} / {deathRounds.length}</strong></div>
         </div>
-        <p className="team-briefing__limit">Native team stats cover {ourStats.length} of {cohort.length} rounds for your team. A trade means a teammate eliminated the killer within 5 seconds. Nearest living same-floor teammate measures spacing; it does not establish sightline or tradeability.</p>
+        <p className="team-briefing__limit">Native team stats cover {ourStats.length} of {cohort.length} rounds for your team. A Coaching trade means a teammate eliminated the killer within 5 seconds, counted only from the kill feed. Aim reconciles duels within 3 seconds, so a reply between 3 and 5 seconds is a Coaching trade and not an Aim trade. Nearest living same-floor teammate measures spacing; it does not establish sightline or tradeability.</p>
+        {feedNote ? <p className="team-briefing__limit">R{selectedRound} feed order: {feedNote.kills} kills and {feedNote.deaths} deaths recorded; {feedNote.timed} timed, {feedNote.untimed} untimed. Untimed results are counted here and never placed on an elapsed-time axis.</p> : null}
         {tradePriority && <div className="team-briefing__cue">
           <strong>{tradePriority.trade?.avenger ? 'Review a recorded trade' : tradePriority.trade ? 'Review an unanswered death' : 'Check teammate spacing'} · Round {tradePriority.number}</strong>
           <p>{tradePriority.death.victim} died to {tradePriority.death.killer}{tradePriority.death.clock ? ` at ${tradePriority.death.clock}` : ''}.{' '}
-            {tradePriority.trade?.avenger ? `${tradePriority.trade.avenger} answered the kill. ` : ''}
+            {tradePriority.trade?.avenger ? `${tradePriority.trade.avenger} answered the kill${tradePriority.trade.replyAgeS != null ? ` after ${tradePriority.trade.replyAgeS}s` : ''}. ` : ''}
             {tradePriority.death.nearestSameFloorDistance != null
               ? `Nearest sampled teammate on the same floor: ${tradePriority.death.nearestSameFloorTeammate ?? 'unknown player'} (${tradePriority.death.nearestSameFloorDistance.toFixed(1)} m).`
               : `Same-floor spacing unavailable${tradePriority.death.unknownReason ? `: ${tradePriority.death.unknownReason}` : ''}.`}</p>
-          <button type="button" className="btn btn--primary" onClick={() => onDeath(tradePriority.number, tradePriority.death)}>Review death on native map</button>
+          <div className="team-briefing__controls">
+            <button type="button" className="btn btn--primary" onClick={() => onDeath(tradePriority.number, tradePriority.death)}>Review death on native map</button>
+             {tradePriority.trade?.avenger && tradePriority.trade.avengerEventId && onSeekFinding ? <button type="button" className="btn btn--ghost" onClick={() => onSeekFinding({
+              id: `trade:${tradePriority.number}:${tradePriority.trade!.t}`,
+              category: 'trade',
+              severity: 'positive',
+              impact: 55,
+              title: `${tradePriority.trade!.avenger} replied to ${tradePriority.trade!.killer} within the 5 s Coaching window`,
+              whyItMatters: '',
+              round: tradePriority.number,
+              t: tradePriority.trade!.tradedAt,
+              clock: tradePriority.trade!.tradedAtClock ?? null,
+              players: [tradePriority.trade!.avenger!, tradePriority.trade!.killer],
+              subject: tradePriority.trade!.avenger,
+              evidence: { victim: tradePriority.death.victim, replyAgeS: tradePriority.trade!.replyAgeS },
+              jump: { round: tradePriority.number, t: tradePriority.trade!.tradedAt,
+                clock: tradePriority.trade!.tradedAtClock ?? null,
+                players: [tradePriority.trade!.avenger!, tradePriority.trade!.killer],
+                eventId: tradePriority.trade!.avengerEventId ?? null },
+            })}>Review the exact reply · 5 s Coaching rule</button> : null}
+            {tradePriority.trade?.avenger ? <span className="team-briefing__limit">Aim would count this only inside 3 s; use the Aim duel view for that rule.</span> : null}
+          </div>
         </div>}
+        {focusedRotations.length ? <div className="team-briefing__cue">
+          <strong>Defender rotations at a site checkpoint</strong>
+          <ul className="team-briefing__rotation-list">
+            {focusedRotations.slice(0, 4).map(({ number, rotation }) => (
+              <li key={`${number}:${rotation.player}:${rotation.t}`}>
+                {onSeekFinding ? <button type="button" className="link-btn" onClick={() => onSeekFinding({
+                  id: `rotation:${number}:${rotation.player}:${rotation.t}`,
+                  category: 'late_rotation',
+                  severity: 'medium',
+                  impact: 65,
+                  title: `${rotation.player} was ${rotation.distance.toFixed(1)} m from the setup proxy at ${rotation.clock ?? 'the checkpoint'}`,
+                  whyItMatters: '',
+                  round: number,
+                  t: rotation.t,
+                  clock: rotation.clock,
+                  players: [rotation.player, ...(rotation.nearestSupport ? [rotation.nearestSupport] : [])],
+                  subject: rotation.player,
+                  evidence: { ...rotation },
+                  jump: { round: number, t: rotation.t, clock: rotation.clock, players: [rotation.player,
+                    ...(rotation.nearestSupport ? [rotation.nearestSupport] : [])], eventId: null, floor: rotation.floor ?? null },
+                })}>R{number} · {rotation.clock ?? '—'} · {rotation.player}
+                </button> : <span>R{number} · {rotation.clock ?? '—'} · {rotation.player}</span>}
+                <small>{rotation.reason}. {rotation.nearestSupportDistance == null
+                  ? 'No living support sample at the checkpoint.'
+                  : `Nearest support ${rotation.nearestSupport} ${rotation.nearestSupportDistance.toFixed(1)} m${rotation.supportSameFloor === true ? ' on the same floor' : rotation.supportSameFloor === false ? ' (another floor)' : ' (floor unknown)'}.`} Floor changes are sampled transitions; the setup proxy is a preparation centroid, not bomb coordinates.</small>
+              </li>
+            ))}
+          </ul>
+        </div> : null}
       </> : <p>{cohort.length === 0 ? 'No rounds match the analysis scope.' : coachingStatus}</p>}
     </section>
 
@@ -179,6 +244,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
           </button>)}
         </div>
         {focusedRound && <RoundComparison round={focusedRound} native={coachingByRound.get(focusedRound.number)} onJump={onJump} />}
+        {focusedRound && <RouteComparison player={player} round={focusedRound} cohort={cohort} coachingByRound={coachingByRound} />}
       </>}
       <details>
         <summary>More filters · stack and opener participants</summary>
@@ -231,5 +297,55 @@ function RoundComparison({ round, native, onJump }: { round: TeamReviewRound; na
         </li>)}</ul>
       </div>)}</div>
     </details>
+  </article>;
+}
+
+function RouteComparison({ player, round, cohort, coachingByRound }: {
+  player: string | null;
+  round: TeamReviewRound;
+  cohort: TeamReviewRound[];
+  coachingByRound: Map<number, CoachingRound>;
+}) {
+  if (!player) return <p className="team-briefing__limit">Select a player to compare repeated routes.</p>;
+  const base = coachingByRound.get(round.number)?.routes?.[player];
+  if (!base || base.bins.length === 0) {
+    return <p className="team-briefing__limit">No sampled route for {player} in R{round.number}; nothing is filled in.</p>;
+  }
+  const baseByTime = new Map(base.bins.map((bin) => [bin.t, bin]));
+  const candidates = cohort.flatMap((other) => {
+    if (other.number === round.number) return [];
+    if (!round.site || other.site !== round.site) return [];
+    const native = coachingByRound.get(other.number);
+    const route = native?.routes?.[player];
+    if (!route || !base.side || route.side !== base.side) return [];
+    let shared = 0;
+    let sum = 0;
+    let max = 0;
+    let otherFloors = 0;
+    for (const bin of route.bins) {
+      const match = baseByTime.get(bin.t);
+      if (!match || match.phase !== bin.phase) continue;
+      if (!bin.floor || !match.floor) continue;
+      if (bin.floor !== match.floor) { otherFloors += 1; continue; }
+      const distance = Math.hypot(bin.x - match.x, bin.y - match.y);
+      shared += 1;
+      sum += distance;
+      max = Math.max(max, distance);
+    }
+    const eligible = Math.min(base.bins.length, route.bins.length);
+    if (shared < 2 || shared < eligible / 3) return [];
+    return [{ number: other.number, shared, eligible, otherFloors, mean: sum / shared, max }];
+  }).sort((a, b) => b.shared / b.eligible - a.shared / a.eligible || a.mean - b.mean).slice(0, 3);
+  return <article className="team-briefing__round">
+    <h4>Repeated route � {player}</h4>
+    {candidates.length === 0 ? <p className="team-briefing__limit">No other round with a compatible sampled route. Missing bins are not filled, and attacker preparation has no replicated track.</p> : <>
+      <ul className="team-briefing__rotation-list">
+        {candidates.map((candidate) => <li key={candidate.number}>
+          <strong>R{candidate.number}</strong>
+          <small>{candidate.shared}/{candidate.eligible} comparable {base.stepSeconds}s bins · mean {candidate.mean.toFixed(1)} m · max {candidate.max.toFixed(1)} m apart{candidate.otherFloors ? ` · ${candidate.otherFloors} different-floor bins excluded` : ''}. Only matching phases and known floors are compared.</small>
+        </li>)}
+      </ul>
+      <p className="team-briefing__limit">Route bins come from supported 5 Hz samples at the same elapsed times. They compare path shape, not intent, sightline, or the attacker&apos;s missing preparation.</p>
+    </>}
   </article>;
 }

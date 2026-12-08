@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import json
 from pathlib import Path
 import re
 import struct
@@ -165,6 +166,7 @@ def report(totals, types, type_bytes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=LIMITS)
     parser.add_argument("replay_root", type=Path, help="directory containing match subfolders with .rec files")
+    parser.add_argument("--json", action="store_true", help="Print reconciled byte and record-family totals without replay names")
     args = parser.parse_args()
     if not args.replay_root.is_dir():
         parser.error("Replay root must be a directory")
@@ -172,7 +174,12 @@ def main():
         result = audit(args.replay_root)
     except (OSError, ValueError, extract.NativeDependencyError) as exc:
         parser.error(str(exc))
-    report(*result)
+    if args.json:
+        totals, types, type_bytes = result
+        print(json.dumps({"totals": totals, "recordFamilies": {kind: {"count": count, "envelopeBytesBeforeOverlapRemoval": type_bytes[kind]}
+                          for kind, count in types.items()}, "limitations": LIMITS}, sort_keys=True))
+    else:
+        report(*result)
 
 
 if __name__ == "__main__":

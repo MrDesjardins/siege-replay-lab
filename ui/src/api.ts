@@ -88,8 +88,11 @@ export async function fetchLiveReview(): Promise<LiveReviewResponse> {
   }
 }
 
-export function decodeMatch(id: string, files?: string[]): Promise<DecodeResponse> {
-  const body = files ? JSON.stringify({ files }) : '{}';
+export function decodeMatch(id: string, files?: string[], revision?: string | null): Promise<DecodeResponse> {
+  const body = JSON.stringify({
+    ...(files ? { files } : {}),
+    ...(revision ? { revision } : {}),
+  });
   return request<DecodeResponse>(`/api/matches/${encodeURIComponent(id)}/decode`, {
     method: 'POST',
     body,

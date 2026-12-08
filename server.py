@@ -307,10 +307,23 @@ def _build_label(raw_rounds: Sequence[dict]) -> str | None:
     return None
 
 
-def _is_custom_round(raw: dict) -> bool:
+def _match_type_name(raw: dict) -> str | None:
     match_type = raw.get("matchType")
     name = match_type.get("name") if isinstance(match_type, dict) else match_type
-    return name in ("CustomGameLocal", "CustomGameOnline")
+    return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+def _is_custom_round(raw: dict) -> bool:
+    return _match_type_name(raw) in ("CustomGameLocal", "CustomGameOnline")
+
+
+def _mode_label(raw_rounds: Sequence[dict]) -> str | None:
+    """Custom vs. standard from the decoded header, or ``None`` when unknown."""
+    for raw in raw_rounds:
+        name = _match_type_name(raw)
+        if name is not None:
+            return "custom" if name in ("CustomGameLocal", "CustomGameOnline") else "standard"
+    return None
 
 
 def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dict]:
@@ -442,10 +455,14 @@ class ReplayLibrary:
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
+        self._live_spatial_story: tuple[object, list] | None = None
         self._live_lock = threading.Lock()
         self._live_cache: dict[tuple[str, str], _LiveEntry] = {}
         self._live_result = {"state": "checking", "round": None}
         self._live_order: tuple[int, str, int] | None = None
+        # Fingerprint of the file that produced the displayed round, kept
+        # separately from the retry cache (which records the latest attempt).
+        self._live_source_file: ReplayFile | None = None
 
     # -- inventory --------------------------------------------------------
 
@@ -516,10 +533,23 @@ class ReplayLibrary:
             played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
             snapshot = self._last.get(match.id)
             stale = set(self._stale_files(match, snapshot)) if snapshot else set()
-            result.append({"id": match.id, "name": match.name, "files": [item.name for item in match.files],
-                           "decodedFiles": [item.name for item in snapshot.files if item.name not in stale] if snapshot else [],
-                           "changedFiles": [item.name for item in match.files if item.name in stale],
-                           "playedAt": datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat() if played else None})
+            decoded = [item.name for item in snapshot.files if item.name not in stale] if snapshot else []
+            raw_rounds = tuple(raw for item, raw in zip(snapshot.files, snapshot.raw_rounds, strict=True) if item.name not in stale) if snapshot else ()
+            result.append({
+                "id": match.id,
+                "name": match.name,
+                "files": [item.name for item in match.files],
+                "decodedFiles": decoded,
+                "changedFiles": [item.name for item in match.files if item.name in stale],
+                "playedAt": datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat() if played else None,
+                # These come only from the in-memory decode snapshot. Without a
+                # decode they stay null and the library says "unknown" rather
+                # than inferring a mode or roster from the folder name.
+                "mapName": _map_name(raw_rounds) if raw_rounds else None,
+                "mode": _mode_label(raw_rounds) if raw_rounds else None,
+                "players": _roster_names(raw_rounds) if raw_rounds else None,
+                "reviewRounds": len(decoded),
+            })
         return result
 
     @staticmethod
@@ -651,6 +681,7 @@ class ReplayLibrary:
             "site": site,
             "savedAt": datetime.fromtimestamp(item.mtime_ns / 10**9, timezone.utc).isoformat(),
             "recordingPlayer": recording,
+            "fileRevision": _inspection_revision(item),
             "winningTeam": gains.index(1),
             "teams": [dict(team, score=scores[i]) for i, team in enumerate(lab["teams"])],
             "moments": [moment for moment in lab["moments"] if moment["tags"]],
@@ -675,6 +706,60 @@ class ReplayLibrary:
         review = self._live_summary(match, item, raw)
         return review, "ready" if review is not None else "retrying"
 
+    def _live_source(self, latest: dict, matches: Sequence[Match]) -> dict:
+        """How the displayed round's source file stands right now.
+
+        ``removed`` means the match folder or its replay file is gone;
+        ``changed`` means the file on disk no longer matches the read that
+        produced the displayed round. Both are distinct from "waiting" for a
+        new save and from an unreadable file that is still being written.
+        """
+        match = next((entry for entry in matches if entry.id == latest.get("matchId")), None)
+        if match is None:
+            return {"state": "removed", "matchId": latest.get("matchId"), "file": latest.get("file"),
+                    "detail": "the match folder is no longer in the replay root"}
+        item = next((entry for entry in match.files
+                     if entry.name.casefold() == str(latest.get("file") or "").casefold()), None)
+        if item is None:
+            return {"state": "removed", "matchId": match.id, "file": latest.get("file"),
+                    "detail": "the replay file was removed from the match folder"}
+        displayed = self._live_source_file
+        if displayed is not None and displayed != item:
+            return {"state": "changed", "matchId": match.id, "file": item.name,
+                    "detail": "the replay file changed after the displayed round was read"}
+        return {"state": "current", "matchId": match.id, "file": item.name, "detail": None}
+
+    def _live_result_with_source(self, state: str, latest: dict | None, matches: Sequence[Match]) -> dict:
+        result = {"state": state, "round": latest}
+        if latest is not None:
+            source = self._live_source(latest, matches)
+            if source["state"] != "current":
+                result["source"] = source
+            else:
+                # Live polling stays feed-first. Reuse spatial analysis only if an
+                # already loaded native snapshot includes this exact source file.
+                cached = None
+                if self._lock.acquire(blocking=False):
+                    try:
+                        cached = self._native.get(latest.get("matchId"))
+                    finally:
+                        self._lock.release()
+                displayed = self._live_source_file
+                if cached and displayed and displayed.fingerprint() in cached[0]:
+                    payload = cached[1]
+                    native_round = next((r for r in payload.get("rounds", []) if r.get("number") == latest.get("number")), None)
+                    if native_round:
+                        key = (latest.get("matchId"), displayed.fingerprint(), payload.get("cacheKey"))
+                        if self._live_spatial_story is None or self._live_spatial_story[0] != key:
+                            try:
+                                spatial = build_coaching({**payload, "rounds": [native_round]})["rounds"]
+                            except (KeyError, TypeError, ValueError):
+                                spatial = []
+                            self._live_spatial_story = (key, spatial[0].get("story", [])[:3] if spatial else [])
+                        if story := self._live_spatial_story[1]:
+                            result["round"] = {**latest, "story": story}
+        return result
+
     def live_review(self) -> dict:
         # One Live Review decode across all tabs; the normal review and Aim
         # stores are independent. A concurrent poll reads the previous result.
@@ -687,7 +772,7 @@ class ReplayLibrary:
             previous = self._live_result["round"]
             if not matches:
                 self._live_cache.clear()
-                self._live_result = {"state": "waiting", "round": previous}
+                self._live_result = self._live_result_with_source("waiting", previous, matches)
                 return self._live_result
 
             # Keep matching order as of publication, even if the directory no
@@ -700,12 +785,14 @@ class ReplayLibrary:
                     return published_order[:2]
                 return self._live_match_time(match), match.id
 
-            def consider(order, review):
+            def consider(order, review, source: ReplayFile | None = None):
                 nonlocal latest, latest_order
                 if latest_order is None or order > latest_order or (
                     order == latest_order and latest is not None and review["file"] == latest["file"]
                 ):
                     latest, latest_order = review, order
+                    if source is not None:
+                        self._live_source_file = source
 
             inventory = {(match.id, item.name) for match in matches for item in match.files}
             self._live_cache = {key: entry for key, entry in self._live_cache.items() if key in inventory}
@@ -724,7 +811,7 @@ class ReplayLibrary:
                     if not item.size or item.mtime_ns > cutoff:
                         states[key] = order, "settling"
                     elif entry is not None and entry.file == item and entry.review is not None:
-                        consider((*order, entry.review["number"]), entry.review)
+                        consider((*order, entry.review["number"]), entry.review, entry.file)
                     elif (entry is not None and entry.file == item and entry.state == "retrying"
                           and now < entry.checked_at + LIVE_RETRY_SECONDS):
                         states[key] = order, entry.state
@@ -750,7 +837,7 @@ class ReplayLibrary:
                 self._live_cache[key] = _LiveEntry(item, review, state, time.monotonic())
                 if review is not None:
                     del states[key]
-                    consider((*order, review["number"]), review)
+                    consider((*order, review["number"]), review, item)
                 else:
                     states[key] = order, state
 
@@ -763,7 +850,8 @@ class ReplayLibrary:
                 default=None,
             )
             self._live_order = latest_order
-            self._live_result = {"state": pending[2] if pending else "ready", "round": latest}
+            self._live_result = self._live_result_with_source(
+                pending[2] if pending else "ready", latest, matches)
             return self._live_result
         finally:
             self._live_lock.release()
@@ -775,11 +863,19 @@ class ReplayLibrary:
         selected = self._seal(match, list(match.files))
         return selected, tuple(self._parse(item) for item in selected)
 
-    def decode(self, match_id: str, files=None) -> dict:
+    def decode(self, match_id: str, files=None, revision: str | None = None) -> dict:
         with self._lock:
             matches = self._scan()
             match = self._find(matches, match_id)
             selected = self._seal(match, self._select(match, files))
+            if revision is not None:
+                if not isinstance(revision, str) or len(selected) != 1:
+                    raise ApiError(400, "revision requires exactly one replay file")
+                if _inspection_revision(selected[0]) != revision:
+                    raise ApiError(
+                        409,
+                        "the replay file changed since this link was created; reopen the round",
+                    )
             fingerprint = tuple(item.fingerprint() for item in selected)
             key = (match.id, tuple(item.name for item in selected))
 
@@ -1596,10 +1692,38 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             if self.server.aim is not None:
                 indexed = {match["match_id"]: match for match in self.server.aim.store.list_matches()}
                 pending = {entry["matchId"] for entry in self.server.aim.status().get("pending", [])}
+                by_id = {match.id: match for match in self.server.library.matches()}
                 for match in matches:
-                    if entry := indexed.get(match["id"]):
-                        match["mapName"] = entry.get("map_name")
-                        match["aimIndexed"] = match["id"] not in pending
+                    entry = indexed.get(match["id"])
+                    if entry is None:
+                        continue
+                    # A stored Aim row is metadata from an earlier decode. Only
+                    # fill gallery fields from it while its fingerprint still
+                    # matches the files on disk; otherwise the map name, roster
+                    # and validation belong to a replaced recording.
+                    live = by_id.get(match["id"])
+                    fresh = live is not None and entry.get("fingerprint") == self.server.aim._fingerprint(live)
+                    match["aimIndexed"] = fresh and match["id"] not in pending
+                    if not fresh:
+                        continue
+                    match["mapName"] = match.get("mapName") or entry.get("map_name")
+                    meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
+                    validation = meta.get("validation") if isinstance(meta.get("validation"), dict) else None
+                    rounds = meta.get("rounds")
+                    excluded = validation.get("excludedRounds") if validation else None
+                    match["aimValidation"] = {
+                        "status": validation.get("status") if validation else None,
+                        "rounds": rounds if isinstance(rounds, int) and not isinstance(rounds, bool) else None,
+                        "excludedRounds": len(excluded) if isinstance(excluded, list) else None,
+                        "unverified": bool(entry.get("extractor_unverified")),
+                    }
+                    if not match.get("players"):
+                        try:
+                            names = {row["player"] for row in
+                                     self.server.aim.store.round_players(match["id"])}
+                            match["players"] = sorted(names)
+                        except (AttributeError, KeyError, TypeError, ValueError):
+                            pass
             self._send_json(200, {"matches": matches})
             return
 
@@ -1611,7 +1735,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "method not allowed")
             body = self._read_json()
-            result = self.server.library.decode(match_id, body.get("files"))
+            result = self.server.library.decode(
+                match_id, body.get("files"), body.get("revision")
+            )
             self._send_json(200, result)
         elif action == "encounters":
             if method != "POST":

@@ -6,15 +6,30 @@
  * the contract are optional here, and the UI never invents missing data.
  */
 
+export interface AimValidationSummary {
+  status: string | null;
+  rounds: number | null;
+  excludedRounds: number | null;
+  unverified: boolean;
+}
+
 export interface MatchSummary {
   id: string;
   name: string;
   files: string[];
   playedAt?: string | null;
+  /** From the current decode or the persistent Aim index; null means unknown. */
   mapName?: string | null;
+  /** Custom vs. standard from the decoded header. Unknown before a decode. */
+  mode?: 'custom' | 'standard' | null;
+  /** Roster seen by the current decode or the Aim index, when one exists. */
+  players?: string[] | null;
   decodedFiles?: string[];
   changedFiles?: string[];
+  /** Review rounds decoded from the current files, not the Aim index. */
+  reviewRounds?: number;
   aimIndexed?: boolean;
+  aimValidation?: AimValidationSummary | null;
 }
 
 export interface MatchesResponse {
@@ -65,12 +80,13 @@ export interface DecodeRound {
 
 export interface RoundLabData {
   teams: { side: string | null; won: boolean | null; players: string[] }[];
-  moments: { index: number; clock: string | null; tags: string[]; actor: string | null; victim: string | null;
+  moments: { index: number; clock: string | null; t?: number | null; tags: string[]; actor: string | null; victim: string | null;
     before: number[]; after: number[] }[];
   players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
 }
 
 export interface LiveReviewRound {
+  story?: CoachingStoryItem[];
   key: string;
   matchId: string;
   matchName: string;
@@ -80,15 +96,26 @@ export interface LiveReviewRound {
   site: string | null;
   savedAt: string;
   recordingPlayer: string | null;
+  /** Server fingerprint for the exact replay file this round was read from. */
+  fileRevision: string;
   winningTeam: number;
   teams: (RoundLabData['teams'][number] & { score: number })[];
   moments: RoundLabData['moments'];
   players: RoundLabData['players'];
 }
 
+export interface LiveReviewSource {
+  state: 'current' | 'changed' | 'removed';
+  matchId: string | null;
+  file: string | null;
+  detail: string | null;
+}
+
 export interface LiveReviewResponse {
   state: 'checking' | 'ready' | 'waiting' | 'settling' | 'retrying';
   round: LiveReviewRound | null;
+  /** Present only when the displayed round's source is changed or removed. */
+  source?: LiveReviewSource;
 }
 
 export interface Coverage {
@@ -97,6 +124,7 @@ export interface Coverage {
 }
 
 export interface DecodeResponse {
+  files?: string[];
   id: string;
   name: string;
   players: string[];
@@ -114,7 +142,7 @@ export interface PersonalEvent {
   victim?: string | null;
   alive_before: [number, number];
   seconds_since_team_kill?: number;
-  answered_by?: { player: string; clock?: string | null };
+  answered_by?: { player: string; clock?: string | null; event_index?: number; rule?: string };
 }
 
 export interface Insight {
@@ -644,6 +672,13 @@ export interface CoachingSpeedPhase {
   avgSpeed: number | null;
 }
 
+export interface CoachingFloorTransition {
+  from: string;
+  to: string;
+  t: number;
+  clock?: string | null;
+}
+
 export interface CoachingPosition {
   samples: number;
   firstT: number | null;
@@ -655,17 +690,33 @@ export interface CoachingPosition {
   avgSpeed: number | null;
   speedByPhase: Record<string, CoachingSpeedPhase>;
   floorTimeline: CoachingFloorRun[];
+  floorTransitions?: CoachingFloorTransition[];
+  heatmapsByPhase?: Record<string, CoachingHeatCell[]>;
+}
+
+export interface CoachingSpacingFloorGroup {
+  floor: string;
+  count: number;
+  names: string[];
 }
 
 export interface CoachingSpacingTeam {
   team: number;
   side: string | null;
   count: number;
+  rosterCount?: number;
+  trackedCount?: number;
+  untracked?: string[];
+  coverage?: number | null;
   centroid: [number, number] | null;
   spread: number | null;
   sameFloor: number;
   floor: string | null;
+  floorGroups?: CoachingSpacingFloorGroup[];
   minPair: number | null;
+  sameFloorMinPair?: number | null;
+  crossFloorMinPair?: number | null;
+  crossFloorPairs?: number;
 }
 
 export interface CoachingSpacingSample {
@@ -698,6 +749,7 @@ export interface CoachingRoamDefender {
   maxDistance: number;
   maxDistanceT: number | null;
   maxDistanceClock: string | null;
+  floorTransitions?: CoachingFloorTransition[];
 }
 
 export interface CoachingRoamDeath {
@@ -717,6 +769,12 @@ export interface CoachingLateRotation {
   distance: number;
   reason: string;
   position: { x: number; y: number; z: number; floor: string | null } | null;
+  floor?: string | null;
+  objectiveFloor?: string | null;
+  nearestSupport?: string | null;
+  nearestSupportDistance?: number | null;
+  nearestSupportFloor?: string | null;
+  supportSameFloor?: boolean | null;
 }
 
 export interface CoachingRoam {
@@ -848,8 +906,14 @@ export interface CoachingTradeRecord {
   clock: string | null;
   killer: string;
   victim: string;
+  eventId?: string | null;
+  replyWindowS?: number;
+  responseRule?: string;
   avenger: string | null;
   tradedAt: number | null;
+  tradedAtClock?: string | null;
+  avengerEventId?: string | null;
+  replyAgeS?: number | null;
 }
 
 export interface CoachingPlayerTrades {
@@ -896,6 +960,118 @@ export interface CoachingOpening {
   headshot: boolean | null;
 }
 
+export interface CoachingFeedUntimedRecord {
+  feedIndex?: number | null;
+  eventPosition: number;
+  kind: string;
+  clock: string | null;
+  killer: string | null;
+  victim: string | null;
+  reason: string;
+}
+
+export interface CoachingFeedSummary {
+  kills: number;
+  deaths: number;
+  timed: number;
+  untimed: number;
+  untimedRecords: CoachingFeedUntimedRecord[];
+  order: string;
+}
+
+export interface CoachingOccupancyFloor {
+  floor: string;
+  seconds: number;
+  samples: number;
+  share: number | null;
+  members?: string[];
+}
+
+export interface CoachingOccupancyPhase {
+  phaseSeconds: number;
+  denominatorS: number;
+  trackedSeconds: number;
+  coverage: number | null;
+  trackedMembers: string[];
+  floors: CoachingOccupancyFloor[];
+}
+
+export interface CoachingPlayerOccupancyPhase {
+  phaseSeconds: number;
+  trackedSeconds: number;
+  coverage: number | null;
+  floors: CoachingOccupancyFloor[];
+}
+
+export interface CoachingOccupancy {
+  source: string;
+  denominator: string;
+  phases: { name: string; start: number; end: number }[];
+  teams: {
+    team: number;
+    side: string | null;
+    rosterCount: number;
+    phases: Record<string, CoachingOccupancyPhase>;
+  }[];
+  players: Record<string, {
+    name: string;
+    team: number | null;
+    side: string | null;
+    phases: Record<string, CoachingPlayerOccupancyPhase>;
+  }>;
+}
+
+export interface CoachingRouteBin {
+  t: number;
+  phase: string;
+  x: number;
+  y: number;
+  z: number;
+  floor: string | null;
+  source: string;
+}
+
+export interface CoachingRoute {
+  name: string;
+  team: number | null;
+  side: string | null;
+  stepSeconds: number;
+  bins: CoachingRouteBin[];
+}
+
+export interface CoachingStoryItem {
+  kind: 'finding' | 'spacing';
+  category: string;
+  severity: string;
+  impact: number;
+  title: string;
+  t: number | null;
+  clock: string | null;
+  players: string[];
+  evidence: Record<string, unknown>;
+  jump: CoachingJump;
+}
+
+export interface CoachingSpacingChange {
+  team: number;
+  side: string | null;
+  t: number;
+  clock: string | null;
+  from: number;
+  to: number;
+  delta: number;
+  windowS: number;
+  players: string[];
+  tracked?: number | null;
+  rosterCount?: number | null;
+}
+
+export interface CoachingResponseRule {
+  windowS: number;
+  source: string;
+  method: string;
+}
+
 export interface CoachingRound {
   number: number;
   site: string | null;
@@ -924,8 +1100,18 @@ export interface CoachingRound {
   positions: Record<string, CoachingPosition>;
   heatmaps: Record<string, CoachingHeatCell[]>;
   spacing: CoachingSpacingSample[];
+  spacingChanges?: CoachingSpacingChange[];
+  feed?: CoachingFeedSummary;
+  occupancy?: CoachingOccupancy;
+  routes?: Record<string, CoachingRoute>;
+  story?: CoachingStoryItem[];
   tempo: CoachingTempo;
   roam: CoachingRoam;
+  setup?: {
+    siteFloor: string | null;
+    objective: { x: number; y: number; z: number; floor: string | null } | null;
+    source: string;
+  };
   operatorGaps: CoachingOperatorGap[];
   findings: CoachingFinding[];
   validation: NativeRoundValidation | null;
@@ -999,5 +1185,7 @@ export interface CoachingResponse {
   };
   limits: string[];
   roleChecks: Record<string, { name: string; operators: string[]; question: string }[]>;
+  responseRules?: Record<string, CoachingResponseRule>;
+  storyCriteria?: string;
   activeRound?: number;
 }

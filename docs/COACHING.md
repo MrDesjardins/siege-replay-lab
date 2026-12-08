@@ -140,7 +140,14 @@ Sampled once per second while any member has a sample:
 - **Centroid** — mean x/y of living members with a sample at that second.
 - **Spread** — mean horizontal distance from the centroid.
 - **Same-floor** — largest count of members on one floor (and that floor).
-- **Nearest pair** — minimum horizontal teammate distance.
+- **Roster coverage** — `rosterCount` living members, `trackedCount` with a
+  supported sample, and `coverage = trackedCount / rosterCount`. Missing names
+  are listed in `untracked`; the gap is never filled from another player.
+- **Floor groups** — per-floor names and counts at that second.
+- **Nearest pair** — `minPair` over all supported pairs. `sameFloorMinPair` and
+  `crossFloorMinPair` are separate, so a close horizontal pair on different
+  floors is never presented as a same-floor distance. `crossFloorPairs` gives the
+  denominator.
 
 The spacing chart draws one line per team and **breaks** the line wherever that
 team has no sampled position; it never connects two samples across a missing
@@ -162,6 +169,42 @@ pose that the playback clock last showed is reported separately as the track
 sample age, and a held track pose reports its own hold age. Evidence labels the
 two ages distinctly so a `2.8 s` stale playback sample is never presented as the
 age of the event-anchored distance.
+
+### Team occupancy and route bins
+
+- **Occupancy** (`occupancy`) groups supported dwell by phase and floor, per
+  team and per player. `trackedSeconds` sums covered intervals (`dt ≤ 1 s`)
+  whose right sample carries the floor. The team `denominatorS` is phase seconds
+  times roster size: the maximum if every member were tracked for the whole
+  phase. It is not an expected-position model, and a low number is not proof
+  that a room was empty.
+- **Route bins** (`routes`) sample each player at `15 s` elapsed intervals. A bin
+  exists only when interpolation is strictly inside one observed segment, so a
+  gap stays missing. Attacker bins before the action phase are absent because
+  those pawns are not replicated. Route comparison uses only bins present in
+  both rounds and does not fill the attacker's preparation.
+
+### Response windows
+
+Two named rules are kept separate and must not be mixed:
+
+- **Coaching trade** — a teammate kills the killer within `5.0 s`, counted only
+  from the kill feed. This is `RESPONSE_RULES.coaching`.
+- **Aim duel trade** — a mutual reply inside `3.0 s`, reconciled by Aim.
+  This is `RESPONSE_RULES.aim`.
+
+A reply between 3 and 5 seconds is a Coaching trade but not an Aim trade. A
+death that is untimed in the feed is counted in feed order (`feed.untimed`) and
+never assigned an elapsed time, so it cannot enter either window. Proximity
+never creates a trade.
+
+### Round story
+
+`story` ranks at most three supported spatial observations for a round: isolated,
+roam or late-rotation deaths, documented trades, other spatial findings, and
+measured spread changes of at least `4 m` between consecutive one-second
+samples. A spread change is a review cue, not proof that a player was exposed.
+The full feed, including untimed results, stays available separately.
 
 ### Attacker tempo
 
@@ -246,13 +289,23 @@ round, `t`, clock and players, so the UI can seek and highlight.
    as held, not interpolated.
 8. **Tempo checkpoints are review targets**, not pro benchmarks. Contact can
    begin before the first kill.
+9. **Occupancy denominators are maxima.** Team coverage divides by phase seconds
+   times roster size; deaths and missing tracks lower the observed dwell rather
+   than proving an area was empty. A floor group is only the current supported
+   sample set.
+10. **Route bins are sampled comparisons.** They use supported 15 s bins only;
+    missing bins and the attacker's unreplicated preparation are never filled.
+11. **The round story is a shortlist.** It ranks supported spatial findings and
+    measured spread changes; it does not replace the full feed or rank intent.
 
 ## API
 
 - `GET /api/matches/<id>/native?round=N` — full native payload (all rounds stay
   present for the all-round footprint) plus `activeRound`/`active`.
 - `GET /api/matches/<id>/coaching?player=NAME&round=N` — all round reports,
-  player/team aggregates and the recorder focus lists.
+  player/team aggregates, the recorder focus lists, named response rules, and
+  the per-round `feed`, `occupancy`, `routes`, `spacingChanges` and `story`
+  fields. The full feed stays present.
 - `GET|POST /api/matches/<id>/calibration?map=coastline&build=...&sheet=1` —
   read or save a manual two-point blueprint calibration under
   `out/calibrations/`. The overlay is never auto-aligned; it is drawn only from

@@ -60,6 +60,8 @@ class LiveReviewTest(ServerTestBase):
         self.assertEqual(reviewed["winningTeam"], 1)
         self.assertEqual(reviewed["recordingPlayer"], "Alice")
         self.assertEqual(reviewed["moments"][0]["tags"], ["First pick"])
+        self.assertEqual(reviewed["moments"][0]["t"], 135.0)
+        self.assertRegex(reviewed["fileRevision"], r"^[0-9a-f]{64}$")
         self.assertEqual(reviewed["players"][0]["kills"], 1)
 
         calls = self._call_count()
@@ -137,7 +139,9 @@ class LiveReviewTest(ServerTestBase):
                 release.set()
                 worker.join(5)
 
-        self.assertEqual(responses, [{"state": "settling", "round": last}])
+        self.assertEqual(len(responses), 1)
+        self.assertEqual((responses[0]["state"], responses[0]["round"]), ("settling", last))
+        self.assertEqual(responses[0]["source"]["state"], "changed")
         self.assertEqual(self._check()["state"], "ready")
 
     def test_empty_inventory_and_missing_replay_root(self):
@@ -166,14 +170,38 @@ class LiveReviewTest(ServerTestBase):
         self.assertEqual((previous["matchName"], previous["number"]), (recent.name, 4))
 
         (recent / "R04.rec").unlink()
-        self.assertEqual(self._check(), {"state": "ready", "round": previous})
+        removed = self._check()
+        self.assertEqual((removed["state"], removed["round"]), ("ready", previous))
+        self.assertEqual(removed["source"]["state"], "removed")
+        self.assertIn("removed", removed["source"]["detail"])
         recent.rename(self.temp / recent.name)
-        self.assertEqual(self._check(), {"state": "ready", "round": previous})
+        removed_match = self._check()
+        self.assertEqual((removed_match["state"], removed_match["round"]), ("ready", previous))
+        self.assertEqual(removed_match["source"]["state"], "removed")
+        self.assertIn("match folder", removed_match["source"]["detail"])
+
+        (self.temp / recent.name).rename(self.root / recent.name)
+        recent = self.root / recent.name
+        changed_file = recent / "R04.rec"
+        changed_file.write_bytes(b"R6REC R04")
+        self._stamp(changed_file, age=120)
+        self.assertEqual(self._check()["round"]["number"], 4)
+        changed_file.write_bytes(changed_file.read_bytes() + b"appended")
+        self._stamp(changed_file, age=120)
+        with mock.patch.object(self.srv.library, "_parse",
+                               side_effect=server.ApiError(502, "unreadable while checking")):
+            changed = self._check()
+        self.assertEqual(changed["state"], "retrying")
+        self.assertEqual((changed["round"]["matchId"], changed["round"]["file"], changed["round"]["number"]),
+                         (previous["matchId"], previous["file"], previous["number"]))
+        self.assertEqual(changed["source"]["state"], "changed")
+        self.assertIn("changed", changed["source"]["detail"])
 
         newer = self._write_match("Match-2026-12-01_21-30-00-10", {
             "R01": round_payload(1, site="Newer match"),
         })
-        self.assertEqual(self._check(), {"state": "settling", "round": previous})
+        settling = self._check()
+        self.assertEqual((settling["state"], settling["round"]["number"]), ("settling", 4))
         self._stamp(newer / "R01.rec", age=120)
         self.assertEqual(self._check()["round"]["matchName"], newer.name)
 
@@ -189,7 +217,9 @@ class LiveReviewTest(ServerTestBase):
         latest.with_suffix(".json").unlink()
         self._stamp(latest, age=120)
         self._stamp(earlier, age=30)
-        self.assertEqual(self._check(), {"state": "retrying", "round": previous})
+        result = self._check()
+        self.assertEqual((result["state"], result["round"]), ("retrying", previous))
+        self.assertEqual(result["source"]["state"], "changed")
 
     def test_retry_does_not_starve_untried_files_and_uses_remaining_budget(self):
         self.srv, self.port = self._serve(self.match_a, None)

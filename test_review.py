@@ -41,7 +41,11 @@ class ReviewTest(unittest.TestCase):
         r = round_review(source, 'A')
         self.assertEqual([e['event_index'] for e in r['personal']], [0, 2])
         self.assertNotIn('seconds_since_team_kill', r['personal'][1])
-        self.assertEqual(r['personal'][1]['answered_by'], {'player': 'B', 'clock': '0:42'})
+        self.assertEqual(
+            r['personal'][1]['answered_by'],
+            {'player': 'B', 'clock': '0:42', 'event_index': 3,
+             'rule': 'feed order; no elapsed-time window'},
+        )
 
     def test_no_spatial_claims_for_mutual_elimination(self):
         r = round_review(round_fixture([event('A', 'X', 100), event('X', 'A', 100)]), 'A')
