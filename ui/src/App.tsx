@@ -58,7 +58,7 @@ import { NativeReplay } from './components/NativeReplay';
 import { NativeCoaching } from './components/NativeCoaching';
 import { OperatorIcon } from './components/OperatorIcon';
 import {
-  eventPosition, nativeEventForFeed, nativeEventLocation, nativeEventLocationLabel,
+  eventPosition, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
   roundDuration, sampleAt,
 } from './lib/nativeTracks';
 import { PracticeNotebook } from './components/PracticeNotebook';
@@ -85,7 +85,7 @@ const REVIEW_WORKSPACES = [
   ['Replay', 'Replay', 'Watch the round and inspect individual events.'],
   ['Team Recap', '3D Team Recap', 'Watch both teams’ eliminations, seek the full round, or download a highlight reel.'],
   ['Custom Inspect', 'Custom 3D', 'Inspect a saved Custom round by raw tick and annotate wall or hatch landmarks.'],
-  ['Coaching', 'Player coaching', 'Review this player’s positioning, decisions and practice priorities.'],
+  ['Coaching', 'Coaching', 'Review this player’s positioning, decisions and practice priorities. The full-width map sits above the Findings, Rounds, Spacing, Heatmap and Picks tabs.'],
   ['Team', 'Team analysis', 'Compare first picks, trades and results against the opponents.'],
   ['Notes & evidence', 'Practice notes', 'Revisit saved moments and turn findings into practice.'],
 ] as const;
@@ -99,16 +99,18 @@ const REPLAY_VIEWS = [
 ] as const;
 type MapView = typeof REPLAY_VIEWS[number][0];
 
+// parseReviewLink already normalizes the legacy `deterministic` alias to
+// `coaching`; the entry stays only to keep this map total over the slug type.
 const WORKSPACE_BY_SLUG: Record<ReviewWorkspace, ReviewMode> = {
-  replay: 'Replay', recap: 'Team Recap', custom: 'Custom Inspect',
+  replay: 'Replay', deterministic: 'Coaching', recap: 'Team Recap', custom: 'Custom Inspect',
   coaching: 'Coaching', team: 'Team', notes: 'Notes & evidence',
 };
 const MAP_VIEW_BY_SLUG: Record<ReviewMapView, MapView> = {
   native: 'Native', blueprint: 'Blueprint', tracks: 'Tracks', aim: '3D & aim',
 };
 const SLUG_BY_WORKSPACE: Record<ReviewMode, ReviewWorkspace> = {
-  Replay: 'replay', 'Team Recap': 'recap', 'Custom Inspect': 'custom',
-  Coaching: 'coaching', Team: 'team', 'Notes & evidence': 'notes',
+  Replay: 'replay', 'Team Recap': 'recap',
+  'Custom Inspect': 'custom', Coaching: 'coaching', Team: 'team', 'Notes & evidence': 'notes',
 };
 const SLUG_BY_MAP_VIEW: Record<MapView, ReviewMapView> = {
   Native: 'native', Blueprint: 'blueprint', Tracks: 'tracks', '3D & aim': 'aim',
@@ -530,7 +532,8 @@ export default function App() {
   }, [coaching?.player, coachingRound, cueRoundRevision, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
   const nativeVisible = appMode === 'Review' && Boolean(nativeRound)
-    && (reviewMode === 'Coaching' || (reviewMode === 'Replay' && replayHasTracks && mapView !== '3D & aim'));
+    && (reviewMode === 'Coaching'
+      || (reviewMode === 'Replay' && replayHasTracks && mapView !== '3D & aim'));
 
   useEffect(() => {
     if (!nativeRound) {
@@ -623,6 +626,10 @@ export default function App() {
   const selectedFeedEvent = selectedEvent === null ? undefined : events[selectedEvent];
   const selectedNativeEvent = useMemo(() => nativeRound && selectedFeedEvent
     ? nativeEventForFeed(nativeRound, selectedFeedEvent) : null, [nativeRound, selectedFeedEvent]);
+  const healthForEvent = (index: number | null, name: string) => {
+    const feed = index === null ? undefined : events[index];
+    return nativeEventHealth(nativeRound, nativeRound && feed ? nativeEventForFeed(nativeRound, feed) : null, name);
+  };
   const selectedEventFloor = native && nativeRound && selectedNativeEvent
     ? nativeEventLocation(nativeRound, selectedNativeEvent, native.bounds.floors)?.floor ?? null : null;
 
@@ -983,6 +990,20 @@ export default function App() {
     return exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : null;
   };
 
+  // The map sits at the top of the stacked Coaching workspace at every width,
+  // so jumps land on it, below the sticky header.
+  const focusNativeWorkspace = () => {
+    const destination = document.getElementById('native-workspace');
+    if (!destination) return;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const headerBottom = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
+    destination.focus({ preventScroll: true });
+    window.scrollTo({
+      top: window.scrollY + destination.getBoundingClientRect().top - headerBottom - 8,
+      behavior: reduceMotion ? 'auto' : 'smooth',
+    });
+  };
+
   const handleCoachingJump = (item: CoachingFinding) => {
     if (!native) return;
     const number = item.jump.round;
@@ -995,6 +1016,9 @@ export default function App() {
     const t = event?.t ?? item.jump.t;
     const players = item.jump.players;
     const eventFloor = eventPosition(event?.victimPos, native.bounds.floors)?.floor;
+    // Prefer the coaching finding's own floor: it is computed from the trusted
+    // floor bands for this map, while the raw native bands can collapse a map
+    // like Lair into a single "Roof" label. The event position is only a fallback.
     const victimFloor = typeof item.evidence?.victimFloor === 'string'
       ? item.evidence.victimFloor
       : (item.jump.floor ?? null);
@@ -1003,7 +1027,7 @@ export default function App() {
     setLocatedEvent(null);
     setNativePlaying(false);
     setNativeHighlight(players);
-    const floor = (eventFloor === 'Outside' ? null : eventFloor) ?? victimFloor
+    const floor = victimFloor ?? (eventFloor === 'Outside' ? null : eventFloor)
       ?? floorForJump(targetIndex, t, event?.victim ? [event.victim] : players.slice(0, 1));
     if (targetIndex !== roundIndex) {
       pendingNativeJump.current = {
@@ -1020,18 +1044,7 @@ export default function App() {
       // No timestamp means no honest seek: keep the playhead where it is.
       setNativeFloor(floor);
     }
-    requestAnimationFrame(() => {
-      const narrow = window.matchMedia('(max-width: 1100px)').matches;
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const destination = document.getElementById(narrow ? 'native-workspace' : 'match-strip');
-      if (!destination) return;
-      const headerBottom = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
-      destination.focus({ preventScroll: true });
-      window.scrollTo({
-        top: window.scrollY + destination.getBoundingClientRect().top - headerBottom - 8,
-        behavior: reduceMotion ? 'auto' : 'smooth',
-      });
-    });
+    requestAnimationFrame(() => focusNativeWorkspace());
   };
 
   const cueUnavailable = (cue: PracticeCue) => {
@@ -1221,7 +1234,7 @@ export default function App() {
 
   if (appMode === 'Aim') {
     const route = parseAimHash(hash);
-    const comingFromReplay = (route.view === 'engagement' || route.view === 'match') && route.matchId === decode?.id;
+    const comingFromReplay = decode !== null && (route.view === 'engagement' || route.view === 'match') && route.matchId === decode.id;
     const trendsHref = aimHref({ view: 'home', player: route.view === 'invalid' ? player : route.player ?? player });
     const backFile = decode?.files?.[roundIndex] ?? null;
     return (
@@ -1486,7 +1499,8 @@ export default function App() {
               ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
 
               {reviewMode === 'Coaching' && (
-                <div className="native-workspace" id="native-workspace" role="region" aria-label="Replay map and finding" tabIndex={-1}>
+                <div className="native-workspace"
+                  id="native-workspace" role="region" aria-label="Replay map and finding" tabIndex={-1}>
                   {nativeLoading ? (
                     <div className="inline-status" role="status">
                       <span className="spinner" aria-hidden="true" />
@@ -1575,7 +1589,12 @@ export default function App() {
                         : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
                   )}
                   {coaching && <NativeTeamComparison coaching={coaching}
-                    onSelectRound={(number) => { handleSelectCoachingRound(number); setReviewMode('Coaching'); }} />}
+                    onSelectRound={(number) => {
+                      handleSelectCoachingRound(number);
+                      setReviewMode('Coaching');
+                      // The clicked button unmounts with Team analysis; move focus to the map.
+                      requestAnimationFrame(() => focusNativeWorkspace());
+                    }} />}
                   {review?.stats && <details className="team-briefing-archive">
                     <summary>Player match statistics and pivotal moments</summary>
                     <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
@@ -1703,6 +1722,7 @@ export default function App() {
                         noteContext={noteContext}
                         notebook={notebook}
                         mapLocation={mapLocation}
+                        eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
                         onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                         onPrev={handlePrevEvent}
                         onNext={handleNextEvent}
@@ -1721,6 +1741,7 @@ export default function App() {
                       noteContext={noteContext}
                       notebook={notebook}
                       mapLocation={mapLocation}
+                      eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
                       onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                         onPrev={handlePrevEvent}
                       onNext={handleNextEvent}
@@ -1734,6 +1755,7 @@ export default function App() {
                     resets={resets}
                     selectedIndex={selectedEvent}
                     player={player}
+                    eventHealth={(name) => healthForEvent(selectedEvent, name)}
                       onSelect={handleSelectEvent}
                       onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
                    /></div>
@@ -1745,6 +1767,7 @@ export default function App() {
                     selectedEventIndex={selectedEvent}
                     overrideEventIndex={override?.personal.event_index ?? null}
                     loading={reviewLoading}
+                    eventHealth={healthForEvent}
                      onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
                    /></div>
                 </div>

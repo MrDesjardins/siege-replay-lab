@@ -1,3 +1,4 @@
+import type { HealthTracks } from './lib/health';
 /**
  * API and domain types for the local Replay Lab service.
  *
@@ -87,6 +88,7 @@ export interface RoundLabData {
 
 export interface LiveReviewRound {
   story?: CoachingStoryItem[];
+  health?: HealthTracks;
   key: string;
   matchId: string;
   matchName: string;
@@ -507,6 +509,7 @@ export interface NativePlayer {
 export interface NativeEvent {
   t: number;
   timestampSource?: string | null;
+  packetBracketed?: boolean | null;
   feedIndex?: number | null;
   clock?: string | null;
   phase?: string | null;
@@ -541,6 +544,7 @@ export interface NativeRound {
   sides?: Record<string, string | null>;
   players: NativePlayer[];
   tracks: Record<string, NativeSample[]>;
+  health?: HealthTracks;
   gadgets?: NativeGadget[];
   events: NativeEvent[];
   validation: NativeRoundValidation;
@@ -1173,6 +1177,7 @@ export interface CoachingResponse {
   player: string;
   nativeSchema?: string;
   nativeValidation?: string;
+  heatmapRegistration?: string | null;
   rounds: CoachingRound[];
   aggregate: {
     players: Record<string, CoachingPlayerAggregate>;

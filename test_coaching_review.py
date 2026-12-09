@@ -532,6 +532,17 @@ class MissingDataTest(unittest.TestCase):
         self.assertNotIn("slow_entry", categories)
         self.assertIn("no_coverage", categories)
 
+    def test_registration_gap_is_not_proof_of_slow_entry(self):
+        players = [player("A0", 0, "Attack"), player("D0", 1, "Defense", "Bandit")]
+        tracks = {"A0": static(45, 220, 2, 2, z=6), "D0": static(0, 220, 2, 2, z=4)}
+        raw = make_round(players, tracks, [], duration=220.0)
+        bands = [{"name": "2F", "zMin": 3, "zMax": 5.6}, {"name": "Roof", "zMin": 9, "zMax": 12}]
+        result = coaching.tempo_metrics(raw, bands, coaching.roster_of(raw), None)
+        self.assertGreater(result["footprintCells"], 0)
+        self.assertEqual(result["verdict"], "coverage unavailable")
+        self.assertFalse(result["coverageThroughCheckpoint"])
+        self.assertIsNone(result["slow"])
+
     def test_no_entry_with_full_coverage_is_slow(self):
         players = [player("A0", 0, "Attack"), player("D0", 1, "Defense", "Bandit")]
         tracks = {"A0": static(46, 220, 60, 60), "D0": static(0, 220, 2, 2)}

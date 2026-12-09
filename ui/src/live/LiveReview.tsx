@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { fetchLiveReview } from '../api';
 import { OperatorIcon } from '../components/OperatorIcon';
+import { HealthBar } from '../components/HealthBar';
+import { healthAt } from '../lib/health';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
 import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource } from '../types';
 import { createLivePoller } from './poller';
@@ -49,16 +51,17 @@ function useLiveReview() {
   return { busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
-function ReviewLink({ href, disabled, className, children }: {
+function ReviewLink({ href, disabled, className, label, children }: {
   href: string;
   disabled: boolean;
   className: string;
+  label?: string;
   children: ReactNode;
 }) {
   if (disabled) {
-    return <button type="button" className={className} disabled title="The displayed round's source file changed or was removed.">{children}</button>;
+    return <button type="button" className={className} disabled aria-label={label} title="The displayed round's source file changed or was removed.">{children}</button>;
   }
-  return <a className={className} href={href}>{children}</a>;
+  return <a className={className} href={href} aria-label={label}>{children}</a>;
 }
 
 function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
@@ -84,15 +87,16 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
           <h2 id="live-round-title">{round.map} <span>· Round {round.number}</span></h2>
           <p className="live-hero__site">{round.site || 'Site not reported'}</p>
           <p className="live-hero__match" title={round.file}>{round.matchName}</p>
-          <ReviewLink className="btn btn--primary" disabled={linksDisabled}
-            href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision })}>
-            Open Round {round.number} in Match Review
-          </ReviewLink>
-          {' '}
-          <ReviewLink className="btn btn--ghost" disabled={linksDisabled}
-            href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision, recap: true })}>
-            Share team recap
-          </ReviewLink>
+          <div className="live-hero__actions">
+            <ReviewLink className="btn btn--primary" disabled={linksDisabled}
+              href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision })}>
+              Open Round {round.number}
+            </ReviewLink>
+            <ReviewLink className="btn btn--ghost" disabled={linksDisabled}
+              href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision, recap: true })}>
+              Share recap
+            </ReviewLink>
+          </div>
         </div>
         <div className="live-hero__result">
           <span className={`live-outcome live-outcome--${resultTone(outcome)}`}>
@@ -109,11 +113,19 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
         </div>
       </section>
 
-      {Boolean(round.story?.length) && <section className="live-card" aria-label="Spatial review cues">
-        <h2>Spatial review cues</h2>
-        <ul>{round.story?.map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
-          <ReviewLink className="btn btn--ghost" disabled={linksDisabled} href={reviewHref({ matchId: round.matchId, round: round.number, file: round.file,
-            player: player?.name, revision: round.fileRevision, t: cue.jump.t })}>{cue.title}</ReviewLink>
+      {Boolean(round.story?.length) && <section className="live-card live-cues" aria-labelledby="live-cues-title">
+        <div className="live-card__head">
+          <h2 id="live-cues-title">Spatial review cues</h2>
+          <span className="live-card__detail">Short moments to revisit on the map</span>
+        </div>
+        <ul className="live-cues__list">{round.story?.map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
+          <p className="live-cues__text">{cue.title}</p>
+          <ReviewLink className="link-btn live-cues__action" disabled={linksDisabled}
+            label={`Open cue: ${cue.title}`}
+            href={reviewHref({ matchId: round.matchId, round: round.number, file: round.file,
+              player: player?.name, revision: round.fileRevision, t: cue.jump.t })}>
+            Open cue
+          </ReviewLink>
         </li>)}</ul>
       </section>}
       <div className="live-review__grid">
@@ -124,22 +136,28 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
             {turningPoints.map((moment) => (
               <li key={moment.index}>
                 <span className="live-moments__clock">{moment.clock || '—'}</span>
-                <div>
+                <div className="live-moments__detail">
                   <strong>{moment.tags.join(' · ')}</strong>
                   {moment.actor && moment.victim && <p>{moment.actor} eliminated {moment.victim}</p>}
+                  {round.health && moment.t != null && <ul className="replay-health-roster">
+                    {[...new Set([moment.actor, moment.victim])].flatMap(name => name ? [<li key={name}>
+                      <span>{name}</span><HealthBar health={healthAt(round.health?.[name], moment.t, name === moment.victim ? moment.t : null)} />
+                    </li>] : [])}
+                  </ul>}
                 </div>
                 {moment.before.some((count, index) => count !== moment.after[index]) && (
                   <span className="live-moments__count" title="Players left, from the decoded feed">
                     {moment.before[ownFirst]}v{moment.before[opponent]} → {moment.after[ownFirst]}v{moment.after[opponent]}
                   </span>
                 )}
-                <ReviewLink className="link-btn" disabled={linksDisabled}
+                <ReviewLink className="link-btn live-moments__action" disabled={linksDisabled}
+                  label={`Open ${moment.tags.join(', ')}${moment.clock ? ` at ${moment.clock}` : ''}`}
                   href={reviewHref({
                     matchId: round.matchId, round: round.number, player: player?.name,
                     file: round.file, revision: round.fileRevision, eventIndex: moment.index,
                     t: typeof moment.t === 'number' && Number.isFinite(moment.t) ? moment.t : null,
                   })}>
-                  Open this moment
+                  Open
                 </ReviewLink>
               </li>
             ))}

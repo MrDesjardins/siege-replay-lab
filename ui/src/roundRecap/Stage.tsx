@@ -6,6 +6,8 @@ import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import type { Map3D } from '../aim/types';
 import { sampleAt } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
+import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
+import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, stepView, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { recapFloor, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
 
@@ -14,7 +16,21 @@ export function hasRecapMap(map: Map3D | null): map is Map3D {
   return Boolean(map && map.schema === 'map3d/1' && ['fitted', 'approximate'].includes(map.registration.status) && mapBounds(map));
 }
 
-export interface StageFrame { time: number | null; event: RecapEvent | null; overview: boolean; zoom?: number; pan?: [number, number]; orbit?: number; floorMode?: 'auto' | 'all' | { floor: string }; cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
+export interface StageFrame { time: number | null; event: RecapEvent | null; overview: boolean; zoom?: number; pan?: [number, number]; orbit?: number;
+  /** Manual tilt offset in radians added to the default overview elevation. */
+  tilt?: number;
+  /** Snap the next camera step (reduced-motion nav actions). */
+  instant?: boolean;
+  floorMode?: 'auto' | 'all' | { floor: string };
+  /** Players to frame when no event anchor is selected, e.g. a review cue's players. */
+  focusPlayers?: string[];
+  /** Fallback points to frame when those players have no pose at this time. */
+  focusPoints?: Position[];
+  /** Changes when the caller resets pan and zoom for a new framing request; the view continues from where it was. */
+  viewKey?: number;
+  /** Changes on Reset camera: forget the held framing and ease back to the map view. */
+  viewReset?: number;
+  cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
 
@@ -62,8 +78,8 @@ function measure(model: RecapRound, map: Map3D | null) {
 }
 
 const cameraOffset = new THREE.Vector3(-0.56, -0.66, 0.93).normalize();
-const overviewYaw = Math.atan2(cameraOffset.y, cameraOffset.x);
-const overviewPitch = Math.asin(cameraOffset.z);
+export const overviewYaw = Math.atan2(cameraOffset.y, cameraOffset.x);
+export const overviewPitch = Math.asin(cameraOffset.z);
 
 function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWalls: boolean, original: WeakMap<THREE.Material, FloorMaterial>) {
   floor.traverse(node => {
@@ -105,11 +121,26 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
   const state = useThree((s) => s.get);
   const size = useThree((s) => s.size);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
-  const points = useMemo(() => ({ to: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
+  const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
     camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
   const floorMaterials = useMemo(() => new WeakMap<THREE.Material, FloorMaterial>(), []);
   const floorStates = useMemo(() => map?.floors.map(() => 'below' as const) ?? [], [map]);
   const tokens = useRef(new Map<string, TokenParts>());
+  // One persistent orthographic view eased toward the current target. The held
+  // framing (who to follow) survives seek, pause, highlight gaps and unlocated
+  // events; only Reset camera, a new round or a new selection replaces it.
+  const view = useRef<CameraView | null>(null);
+  const lastFinal = useRef<CameraView | null>(null);
+  const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
+  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
+    // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
+    seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
+  const pendingFrame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(pendingFrame.current), []);
+  useEffect(() => {
+    view.current = null; lastFinal.current = null; follow.current = null;
+    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [] });
+  }, [model]);
   const rig = useMemo(makeRig, []);
   useEffect(() => () => { for (const part of rig) part.dispose(); }, [rig]);
   const levels = useMemo(() => floors.filter(f => f.name !== 'Outside' && Number.isFinite(f.zMin)).map(f => f.zMin - 0.025), [floors]);
@@ -144,31 +175,101 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
     const camera = root.camera as THREE.OrthographicCamera;
+    const now = performance.now() / 1000;
+    const exportFrame = Boolean(fixedViewport.current);
+    const cam = clock.current;
+    // After an idle (settled) stretch the first step is one frame, not the idle time.
+    const dt = exportFrame || !cam.at ? 0 : cam.moving ? now - cam.at : 1 / 60;
+    cam.at = now;
     const anchors = event?.result ? [event.actorPosition, event.targetPosition].filter((p): p is Position => p !== null) : [];
-    const focusing = !cinematic && !overview && anchors.length > 0;
+    // What asked for this framing: a located event or a cue. Recording and the
+    // reel never change the interactive follow state.
+    const seedKey = cinematic || exportFrame ? null : anchors.length ? event : moment.focusPlayers?.length || moment.focusPoints?.length ? moment.focusPlayers ?? moment.focusPoints : null;
+    let resetNow = false;
+    if ((moment.viewReset ?? 0) !== cam.viewReset) {
+      // Reset camera: forget the framing and do not re-adopt the same event or
+      // cue until a different one is selected or played.
+      cam.viewReset = moment.viewReset ?? 0;
+      resetNow = true;
+      follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey; cam.orbitEasing = true;
+    }
+    if ((moment.viewKey ?? 0) !== cam.viewKey) {
+      // Pan and zoom were just reset by the caller: continue from the camera the
+      // user was looking at instead of jumping by the old offset.
+      cam.viewKey = moment.viewKey ?? 0;
+      // A new selection (not the reset itself) may re-frame a dismissed event or cue.
+      if (!resetNow) cam.suppress = null;
+      if (lastFinal.current) view.current = { center: [...lastFinal.current.center], height: lastFinal.current.height };
+    }
+    const dismissed = seedKey !== null && seedKey === cam.suppress;
+    if (seedKey !== null && !dismissed && seedKey !== cam.seed) {
+      cam.seed = seedKey; cam.suppress = null;
+      follow.current = anchors.length
+        ? { players: [event!.actor, event!.target].filter((n): n is string => Boolean(n)), points: anchors, at: event!.time }
+        : { players: moment.focusPlayers ?? [], points: moment.focusPoints ?? [], at: time };
+    }
     const poses = recapPoses(model, time, event);
+    // Frame the event anchors; otherwise the held players' live poses (so
+    // playing on after a kill tracks the survivor) together with the seeded
+    // anchors while they are recent (a death anchor stays in frame at the
+    // death), else the seeded points alone.
+    const held = follow.current;
+    const framing = !cinematic && !overview;
+    const useAnchors = framing && anchors.length > 0 && !dismissed;
+    const live = framing && !useAnchors && held ? poses.filter(p => held.players.includes(p.player.name)).map(p => p.point) : [];
+    const recent = held && held.at !== null && time !== null && Math.abs(time - held.at) <= 2;
+    let targetPoints: Vec3[] = !framing ? [] : useAnchors ? anchors : held ? [...live, ...(recent || (!live.length && !cam.lastFocus) ? held.points : [])] : [];
+    // An explicit floor only frames what that floor shows.
+    if (selectedFloor) targetPoints = targetPoints.filter(p => recapFloor(p as Position, floors) === selectedFloor);
+    const emphasis = new Set(useAnchors || live.length ? held?.players ?? [] : []);
     const featuredPose = cinematic ? poses.find(p => p.player.name === cinematic.featured) : null;
     const opposingPose = cinematic?.opponent ? poses.find(p => p.player.name === cinematic.opponent) : null;
     const subject = cinematic && !overview ? cinematicSubject(event, cinematic.featured, poses) : null;
     const move = cinematicMove(subject && cinematic ? cinematic.progress : 0);
     const aspect = Math.max(0.5, width / Math.max(1, height));
-    const { to, scratch, bounds } = points;
-    let worldHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
+    const { to, scratch } = points;
+    const wideHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
+    let worldHeight = wideHeight;
     const wideDistance = Math.min(650, Math.max(150, mapInfo.span * 1.5));
     let renderCamera: THREE.Camera = camera;
-    if (focusing) {
-      bounds.makeEmpty();
-      for (const p of anchors) bounds.expandByPoint(scratch.fromArray(p));
-      bounds.getCenter(to);
-      const spread = bounds.getSize(scratch).length();
-      worldHeight = Math.max(11, (spread + 6) * Math.max(0.85, 1.28 / aspect));
-    } else to.copy(mapInfo.center);
+    let focused = focusFrame(targetPoints, aspect, wideHeight);
+    // Through a tracking gap (or a floor with none of the followed players)
+    // keep the last framed shot instead of falling back to the map.
+    // Floor fades keep the held shot's floors too, so upper levels don't return in a gap.
+    let floorPoints = targetPoints;
+    if (focused) { cam.lastFocus = { center: [...focused.center], height: focused.height }; cam.lastPoints = targetPoints; }
+    else if (framing && held && cam.lastFocus) {
+      focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
+      floorPoints = cam.lastPoints;
+    }
+    const target: CameraView = focused ?? { center: [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
       const sheet = map?.floors.find(f => f.name === selectedFloor);
-      if (band || sheet) to.z = sheet?.zBase ?? (band!.zMin + band!.zMax) / 2;
+      if (band || sheet) target.center[2] = sheet?.zBase ?? (band!.zMin + band!.zMax) / 2;
     }
-    to.z += focusing ? 0.55 : 0.8;
+    target.center[2] += 0.8;
+    let settled = true;
+    // Reduced-motion nav actions snap this step instead of easing.
+    const instant = !cinematic && Boolean(moment.instant);
+    if (cinematic) {
+      // The reel camera is scripted; the next manual frame starts from its target.
+      view.current = null;
+      lastFinal.current = null;
+      to.copy(mapInfo.center);
+      to.z += 0.8;
+    } else {
+      const next = exportFrame || instant ? { view: target, settled: true } : stepView(view.current, target, dt);
+      view.current = next.view;
+      settled = next.settled;
+      to.fromArray(next.view.center);
+      worldHeight = next.view.height;
+    }
+    const goal = focused ? focusAmount(worldHeight, wideHeight, focused.height) : focusAmount(worldHeight, wideHeight, MIN_FOCUS_HEIGHT);
+    const ease = dt > 0 ? 1 - Math.exp(-Math.min(0.1, dt) / 0.22) : 1;
+    cam.amount = cinematic ? 0 : cam.amount + (goal - cam.amount) * ease;
+    if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
+    const amount = cam.amount;
     if (cinematic) {
       const shot = points.camera;
       const wideFov = 2 * Math.atan(worldHeight / (2 * wideDistance));
@@ -206,32 +307,50 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       camera.right = -camera.left;
       camera.top = worldHeight / 2;
       camera.bottom = -camera.top;
-      const angle = overviewYaw + (moment.orbit ?? 0);
+      // Drag-orbit is immediate; Reset camera eases the yaw back.
+      const goalOrbit = moment.orbit ?? 0;
+      // A drag after Reset takes over immediately.
+      if (cam.orbitEasing && !resetNow && goalOrbit !== cam.orbitGoal) cam.orbitEasing = false;
+      cam.orbitGoal = goalOrbit;
+      if (cam.orbitEasing && dt > 0 && !instant) {
+        cam.orbit += (goalOrbit - cam.orbit) * (1 - Math.exp(-Math.min(0.1, dt) / 0.25));
+        if (Math.abs(goalOrbit - cam.orbit) < 0.001) { cam.orbit = goalOrbit; cam.orbitEasing = false; } else settled = false;
+      } else { cam.orbit = goalOrbit; cam.orbitEasing = false; }
+      const angle = overviewYaw + cam.orbit;
+      // Manual tilt adjusts the elevation above the floor; the reel camera
+      // above is scripted and never reads this offset.
+      const pitch = clampElevation((overviewPitch + (moment.tilt ?? 0)) * RAD2DEG) * DEG2RAD;
       const rightX = -Math.sin(angle), rightY = Math.cos(angle);
       const [panX, panY] = moment.pan ?? [0, 0];
       const m = worldHeight / Math.max(1, height);
       // Translate along the camera's screen axes instead of the floor plane,
       // so drag and cursor-anchored zoom remain exact at an oblique angle.
-      const upZ = Math.cos(overviewPitch), upXY = -Math.sin(overviewPitch);
+      const upZ = Math.cos(pitch), upXY = -Math.sin(pitch);
       to.x += (-rightX * panX + Math.cos(angle) * upXY * panY) * m;
       to.y += (-rightY * panX + Math.sin(angle) * upXY * panY) * m;
       to.z += upZ * panY * m;
-      camera.position.set(Math.cos(angle) * Math.cos(overviewPitch), Math.sin(angle) * Math.cos(overviewPitch), Math.sin(overviewPitch)).multiplyScalar(wideDistance).add(to);
+      camera.position.set(Math.cos(angle) * Math.cos(pitch), Math.sin(angle) * Math.cos(pitch), Math.sin(pitch)).multiplyScalar(wideDistance).add(to);
       camera.lookAt(to);
       camera.updateProjectionMatrix();
+      lastFinal.current = { center: [to.x, to.y, to.z], height: worldHeight };
     }
 
     if (map && geometry.current) {
-      const relevant = floorMode === 'auto' && focusing ? new Set(anchors.map(p => recapFloor(p, floors)).filter(Boolean)) : null;
+      const relevant = floorMode === 'auto' && focused ? new Set(floorPoints.map(p => recapFloor(p as Position, floors)).filter(Boolean)) : null;
       const top = relevant?.size ? Math.max(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
       const activePoint = cinematic?.pov?.point ?? subject?.point;
       const activeName = activePoint ? recapFloor(activePoint, floors) : null;
       const active = activeName ? map.floors.find(f => f.name === activeName) : null;
       geometry.current.children.forEach((floor, i) => {
         const upper = active && map.floors[i].zBase > active.zBase;
-        const fade = upper ? 1 - move.cutaway : 1;
-        floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : map.floors[i].zBase <= top && fade > 0.001;
-        styleFloor(floor, fade, selectedFloor === map.floors[i].name || activeName === map.floors[i].name || Boolean(relevant?.has(map.floors[i].name)), !cinematic, floorMaterials);
+        const goalFade = (upper ? 1 - move.cutaway : 1) * (map.floors[i].zBase > top ? 1 - amount : 1);
+        // Ease each floor so a player changing floors does not pop a level in or out.
+        const previous = cam.fades[i] ?? goalFade;
+        let fade = cinematic || exportFrame || instant ? goalFade : previous + (goalFade - previous) * ease;
+        if (Math.abs(goalFade - fade) < 0.002) fade = goalFade; else settled = false;
+        cam.fades[i] = fade;
+        floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : fade > 0.001;
+        styleFloor(floor, fade, selectedFloor === map.floors[i].name || activeName === map.floors[i].name || (amount >= 0.98 && Boolean(relevant?.has(map.floors[i].name))), !cinematic, floorMaterials);
       });
     } else if (geometry.current) {
       const band = floors.find(f => f.name === selectedFloor);
@@ -251,7 +370,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       if (selectedFloor && recapFloor(pose.point, floors) !== selectedFloor) continue;
       const token = tokens.current.get(pose.player.name);
       if (!token) continue;
-      const emphasized = pose.player.name === event?.actor || pose.player.name === event?.target;
+      const emphasized = emphasis.has(pose.player.name);
       const padding = 0.1;
       const radius = THREE.MathUtils.clamp(worldHeight * 0.017, 0.24, 1.55);
       const hero = subject?.name === pose.player.name;
@@ -260,7 +379,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       const heading = pose.heading ?? (eventHeading?.headingSource === 'observed' ? eventHeading.heading : null);
       token.group.visible = true;
       token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + (cinematic ? 0.025 : padding));
-      token.group.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1.25 : 1));
+      token.group.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
       token.group.rotation.z = (heading ?? 0) * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.figure.visible = Boolean(cinematic && cinematic.pov?.name !== pose.player.name);
@@ -272,12 +391,22 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       token.heading.visible = token.body.visible && pose.heading !== null;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
-      token.label.visible = cinematic ? cinematic.pov?.name !== pose.player.name && (hero || Boolean(chapterPlayer)) : emphasized || !focusing;
+      const labelOpacity = !cinematic && !emphasized ? 1 - amount : 1;
+      token.label.material.opacity = labelOpacity;
+      token.label.visible = cinematic ? cinematic.pov?.name !== pose.player.name && (hero || Boolean(chapterPlayer)) : labelOpacity > 0.001;
       token.label.position.z = cinematic ? 2.14 : 2.62;
       token.label.scale.set(cinematic ? 3.4 : 7.5, cinematic ? 0.71 : 1.56, 1);
-      token.material.opacity = event && !emphasized ? 0.46 : 1;
+      token.material.opacity = anchors.length && !emphasized ? 1 - 0.54 * amount : 1;
     }
     root.gl.render(root.scene, renderCamera);
+    // Keep drawing until the eased camera and fades come to rest.
+    cam.moving = !settled && !exportFrame;
+    // paint() drives frames with a manual advance(), which would consume an
+    // invalidate() queued from inside it; schedule the next step ourselves.
+    if (cam.moving && !pendingFrame.current) pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = 0;
+      state().advance(performance.now() / 1000, false);
+    });
   }, 1);
 
   return <>

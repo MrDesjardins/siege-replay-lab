@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  canonicalWorkspace,
   parseReviewLink,
   parseReviewRound,
   reviewHref,
@@ -52,6 +53,26 @@ test('a file revision is bound to that exact file and ignored without one', () =
   assert.equal(parseReviewRound(linked).revision, revision);
   assert.equal(parseReviewRound(linked).t, 88.5);
   assert.equal(parseReviewRound(linked).eventIndex, 9);
+});
+
+test('deterministic is a legacy alias normalized to coaching on parse and build', () => {
+  // `deterministic` predates the merge of the two coaching workspaces. Saved and
+  // Live links that carry it must still open the single Coaching view, and every
+  // link built afterwards must say `coaching`.
+  const coaching = reviewHref({ matchId: 'm1', round: 4, player: 'Alice', workspace: 'coaching' });
+  assert.equal(new URLSearchParams(coaching.slice(8)).get('workspace'), 'coaching');
+  assert.equal(parseReviewLink(coaching).workspace, 'coaching');
+
+  const saved = parseReviewLink('#review?match=m1&round=4&workspace=deterministic');
+  assert.equal(saved.workspace, 'coaching');
+  // Round-trip: re-serializing a parsed legacy link emits the canonical slug.
+  const rebuilt = reviewHref({ matchId: saved.matchId, round: saved.round, workspace: saved.workspace });
+  assert.equal(new URLSearchParams(rebuilt.slice(8)).get('workspace'), 'coaching');
+  const direct = reviewHref({ matchId: 'm1', workspace: 'deterministic' });
+  assert.equal(new URLSearchParams(direct.slice(8)).get('workspace'), 'coaching');
+  assert.equal(canonicalWorkspace('deterministic'), 'coaching');
+  assert.equal(canonicalWorkspace('team'), 'team');
+  assert.equal(parseReviewLink('#review?match=m1&round=4&workspace=bogus').workspace, null);
 });
 
 test('the legacy round parser keeps the Live opening shape and recap flag', () => {

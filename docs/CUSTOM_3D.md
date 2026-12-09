@@ -2,6 +2,10 @@
 
 Open the saved capture from **Match Review**, or select its files in **Decode Maps** and press **Decode**. In Match Review, select the round and click **Custom 3D**. The tab is available for decoded Custom rounds. It uses snapshot ticks directly, so it can inspect the Lair captures even though their Custom HUD clock is not calibrated for timed native playback or Aim.
 
+The stage uses the shared 3D viewer convention: left-drag orbits, right-drag, middle-drag or Shift+left-drag pans, and the wheel zooms toward the cursor; the camera stays above the floor. The on-stage nav pad adds rotate left/right (45°), tilt up/down (15°), zoom in/out, Top view, Fit/reset and a north-up compass. The pad is hidden while point-picking so clicks reach the map.
+
+**Play raw ticks** moves a generic 3D player figure along the recorded operator track. The view opens at the first position for the recording player when identified. **Find operator** returns to that position and turns on camera follow. The preview advances 220 raw ticks per second independently of the match countdown. It interpolates the figure only between positions at most 16 ticks apart. Across longer gaps the figure disappears, and the camera stays where it was until a position returns. The heading arrow appears only near a recorded heading. The shape represents position and heading at a fixed height, with no stance or cosmetic reconstruction.
+
 ## What to check in the Lair captures
 
 1. **Movement:** Scrub the route from the basement to 1F. Compare the two elevation bands on the static map reference. Gaps are part of the evidence; the view does not synthesize an operator pose during a long gap.
@@ -11,6 +15,8 @@ Open the saved capture from **Match Review**, or select its files in **Decode Ma
 
 See the [three Lair controls](research/LAIR_MOVEMENT_CONTROL.md) and [wall-state comparison](WALL_STATE_RESEARCH.md) for evidence and remaining limits.
 
+For the Azami and Tachanka damage captures, open **Player health** and expand **Recorded HP changes**. Each row jumps directly to its matched snapshot tick. Tachanka’s last three reported values are at ticks 4,689, 7,194 and 9,155. This view uses raw ticks even on rounds where elapsed playback has only a sparse clock fit. See [the annotated captures](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds).
+
 ## Developer reference
 
-`GET /api/matches/{id}/custom-inspect?round=N&revision=REV` reads the indicated decoded Custom round. Pass the round's opaque `inspectionRevision` from Decode; the service rejects an older revision rather than returning another file's data. Its timebase is `raw_ticks`; positions are native metres and pitch samples are build-gated degrees. Operator and gadget handles are round-local candidates classified by recognized record patterns; the gadget class and owner are unverified. An empty actor list still allows inspection of the reference. The API caps response rows and actors after decoding; it does not impose a decompression limit. Keep the raw tick stream separate from elapsed or HUD time. Static registered map geometry is visual reference; the UI uses a grid if alignment is unavailable and keeps numeric observations and notes usable without WebGL.
+`GET /api/matches/{id}/custom-inspect?round=N&revision=REV` reads the indicated decoded Custom round. Pass the round's opaque `inspectionRevision` from Decode; the service rejects an older revision rather than returning another file's data. Its timebase is `raw_ticks`; positions are native metres, heading is optional `[tick, degrees]`, and pitch samples are build-gated degrees. Optional player name, operator and recorder fields require a unique roster match with an observed player-ID vote. Unidentified operators and gadgets retain their round-local candidate handles. An empty actor list still allows inspection of the reference. The API caps response rows and actors after decoding and accepts the earlier payload shape. Static map geometry is a visual reference. The UI uses a grid if alignment is unavailable and keeps numeric observations and notes usable without WebGL.

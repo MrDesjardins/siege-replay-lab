@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildRecapRound, recapChapters, recapFrame, recapInitialSelection, recapPoses, recapTeamScore,
+  buildRecapRound, recapChapters, recapFrame,
+  recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapPoses, recapTeamScore,
 } from '../src/roundRecap/model.ts';
 import { coachChapters, coachFrame, TEAMMATE_SECONDS } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
@@ -70,6 +71,16 @@ test('a timed event with only victim position frames that evidence without borro
   assert.deepEqual(recapPoses(model, 100, event).map(p => [p.player.name, p.result]), [['A', 'victim'], ['B', undefined]]);
 });
 
+test('Recap keeps rejected native timing from becoming a countdown-derived cutoff after reconciliation', () => {
+  const feed = decoded([entry('Kill', 0, 'A', 'B', 120, '2:00'), entry('Death', 1, 'B', null, 120, '2:00')]);
+  const event = packet('kill', 0, 105, 'A', 'B', { timestampSource: 'packet', packetBracketed: false, victimPos: [1, 2, 3] });
+  const model = buildRecapRound(feed, native([event]));
+  assert.deepEqual(model.eliminations.map(({ clock, time, targetPosition }) => [clock, time, targetPosition]), [['2:00', null, null]]);
+  assert.equal(model.deaths.has('B'), false);
+  const supported = buildRecapRound(feed, native([{ ...event, packetBracketed: true }]));
+  assert.equal(supported.deaths.get('B'), 105);
+});
+
 test('an extractor-reported missing event pose is not replaced with a full-round sample', () => {
   const model = buildRecapRound(decoded(), native([
     packet('kill', 0, 100, 'A', 'B', { killerPos: null, victimPos: null }),
@@ -89,6 +100,61 @@ test('highlights advance monotonically across close eliminations and append unti
   assert.equal(recapFrame(chapters, chapters[1].offset).time, 100);
   assert.equal(recapFrame(chapters, chapters[1].offset + 1).time, 101);
   assert.deepEqual([recapFrame(chapters, chapters[2].offset).time, recapFrame(chapters, 999).index], [null, 2]);
+});
+
+test('play highlights keeps a cue in place and bridges a gap at normal speed', () => {
+  const model = buildRecapRound(decoded(), native([
+    packet('kill', 0, 100, 'A', 'B'), packet('kill', 1, 125, 'C', 'A'),
+    packet('kill', 2, 165, 'B', 'C'), packet('death', 3, null, null, 'D'),
+  ]));
+  const chapters = recapChapters(model.eliminations);
+  const [, second] = model.eliminations;
+  assert.equal(chapters.length, 4);
+
+  // An exact selected chapter replays its own intentional lead-in.
+  const selected = recapHighlightPlan(chapters, second.time, second);
+  assert.equal(selected.bridge, null);
+  assert.equal(selected.offset, chapters[1].offset);
+  assert.equal(recapHighlightFrame(chapters, selected, 0).event, second);
+
+  // A bare playhead inside a lead-in keeps the exact elapsed time.
+  const leadTime = chapters[1].start + 0.4;
+  const inside = recapHighlightPlan(chapters, leadTime, null);
+  assert.equal(inside.bridge, null);
+  assert.ok(Math.abs(recapHighlightFrame(chapters, inside, 0).time - leadTime) < 1e-6);
+
+  // A playhead in a gap bridges forward at normal speed instead of skipping to
+  // the next lead-in. The cue frame keeps its own elapsed time with no event.
+  const cue = 110;
+  const gap = recapHighlightPlan(chapters, cue, null);
+  assert.deepEqual(gap.bridge, { from: cue, until: chapters[1].start });
+  const last = chapters.at(-1);
+  assert.ok(Math.abs(gap.duration - (chapters[1].start - cue + last.offset + last.duration - chapters[1].offset)) < 1e-6);
+  const began = recapHighlightFrame(chapters, gap, 0);
+  assert.deepEqual([began.time, began.event, began.bridging], [cue, null, true]);
+  const mid = recapHighlightFrame(chapters, gap, 5);
+  assert.deepEqual([mid.time, mid.event, mid.bridging], [cue + 5, null, true]);
+  // The bridge hands off exactly at the next lead-in start, time continuous.
+  const handoff = recapHighlightFrame(chapters, gap, gap.bridgeDuration);
+  const beforeHandoff = recapHighlightFrame(chapters, gap, gap.bridgeDuration - 1e-6);
+  assert.deepEqual([handoff.time, handoff.event, handoff.bridging], [chapters[1].start, second, false]);
+  assert.ok(Math.abs(handoff.time - beforeHandoff.time) < 1e-3);
+  // A selected non-chapter event (plant, locate) still starts at the next
+  // chapter instead of bridging from its own time.
+  const plant = { ...model.events[0], id: 'plant', time: cue, result: null };
+  const selectedPlant = recapHighlightPlan(chapters, cue, plant);
+  assert.deepEqual([selectedPlant.bridge, selectedPlant.offset], [null, chapters[1].offset]);
+
+  // An explicit opening seek is continuous; an untouched opening and a finished pass start at the top.
+  const opening = recapHighlightPlan(chapters, 20, null);
+  assert.deepEqual(opening.bridge, { from: 20, until: chapters[0].start });
+  assert.equal(recapHighlightFrame(chapters, opening, 0).time, 20);
+  assert.equal(recapHighlightPlan(chapters, 20, null, false).bridge, null);
+  const finished = recapHighlightPlan(chapters, 175, null);
+  assert.deepEqual([finished.bridge, finished.offset], [null, chapters[0].offset]);
+  // Untimed chapters still have a stable direct offset for an exact selection.
+  const untimed = chapters.find(chapter => chapter.event.time === null);
+  assert.equal(recapHighlightPlan(chapters, null, untimed.event).offset, untimed.offset);
 });
 
 test('recap chapter plan labels floors, gates unknown timing and summarizes the chosen export', () => {

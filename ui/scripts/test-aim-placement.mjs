@@ -69,6 +69,8 @@ test('placement never extrapolates, crosses position gaps, or displays the final
   assert.equal(model.moment(.39), .39);
   assert.equal(model.snapshot(.39).readings.player.vertical, null);
   assert.match(model.snapshot(.4).reason, /eliminated/);
+  assert.equal(model.eliminationCutoff, .4);
+  assert.equal(model.lastLiveBefore(.4), .08);
   assert.equal(model.snapshot(.6).readings, null);
   assert.equal(model.snapshot(-.01).readings, null);
   assert.equal(model.history().player.vertical.find(([t]) => t === .4)[1], null);
@@ -234,4 +236,15 @@ test('event ghosts use only paired gated positions, preserving floor and missing
   assert.equal(eventContext(posthumous, crossFloor, null).ghosts.length, 1);
   const missingAnchorPose = { ...demo, actors: demo.actors.map((a) => a.name === 'VioletMoth' ? { ...a, track: a.track.slice(0, 1) } : a) };
   assert.deepEqual(eventContext(missingAnchorPose, crossFloor, null).missing, ['VioletMoth']);
+});
+
+test('after an elimination, the last live placement is the latest paired tick before it', () => {
+  const you = actor('you', 'player', [[0, 0, 0, 0, 0, 0], [.1, 0, 0, 0, 0, 0], [.2, 0, 0, 0, 0, 0], [.3, 0, 0, 0, 0, 0]]);
+  const foe = actor('foe', 'enemy', [[0, 10, 0, 0, 180, 0], [.1, 10, 0, 0, 180, 0], [.2, 10, 0, 0, 180, 0]], .25);
+  const model = createPlacementModel(detail(you, foe, { t0: 0, t1: .4, contactT: .1, killT: .25 }));
+  assert.equal(model.snapshot(.3).readings, null);
+  assert.equal(model.lastLiveBefore(.3), .2);
+  assert.ok(model.snapshot(model.lastLiveBefore(.3)).readings);
+  assert.equal(model.lastLiveBefore(.1), 0);
+  assert.equal(model.lastLiveBefore(0), null);
 });

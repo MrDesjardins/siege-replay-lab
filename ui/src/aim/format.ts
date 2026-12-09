@@ -31,12 +31,32 @@ export const MAP_LABELS: Record<string, string> = {
 };
 
 export function mapLabel(slug: string | null | undefined, name?: string | null): string {
-  return name?.trim() || (slug && MAP_LABELS[slug]) || 'Unlisted map';
+  const explicit = name?.trim();
+  if (explicit) return explicit;
+  const value = slug?.trim();
+  if (!value) return 'Unlisted map';
+  if (Object.hasOwn(MAP_LABELS, value)) return MAP_LABELS[value];
+  // Older API payloads sometimes carry the human label in the map field. Do
+  // not key that label as a slug and show "Unlisted map".
+  const known = Object.values(MAP_LABELS).find((label) => label.toLocaleLowerCase() === value.toLocaleLowerCase());
+  if (known) return known;
+  if (/[A-Z\s]/.test(value) && value.toLocaleLowerCase() !== 'unlisted map' && !/^Map\(\d+\)$/.test(value)) return value;
+  return 'Unlisted map';
+}
+
+/** Blueprint slug for a slug or a human map label, when one is known. */
+export function mapSlug(value: string | null | undefined): string | null {
+  const key = value?.trim();
+  if (!key) return null;
+  if (Object.hasOwn(MAP_LABELS, key)) return key;
+  const known = Object.entries(MAP_LABELS).find(([, label]) => label.toLocaleLowerCase() === key.toLocaleLowerCase());
+  return known?.[0] ?? null;
 }
 
 export function mapThumb(slug: string | null | undefined): string {
-  if (!slug || !Object.hasOwn(MAP_LABELS, slug)) return '/map-topo.svg';
-  return `/blueprints/${slug}-${slug === 'villa' ? 3 : 2}.jpg`;
+  const key = mapSlug(slug);
+  if (!key) return '/map-topo.svg';
+  return `/blueprints/${key}-${key === 'villa' ? 3 : 2}.jpg`;
 }
 
 export function pct(value: number | null | undefined, digits = 0): string {
@@ -178,6 +198,14 @@ export function motionLabel(value: string | null | undefined): string {
   if (value === 'slow') return 'Slow';
   if (value === 'planted') return 'Planted';
   return '—';
+}
+
+export const DISTANCE_BANDS = ['0-5 m', '5-10 m', '10-20 m', '20-40 m', '40+ m'] as const;
+
+/** Near-to-far order; unknown values sort last instead of being dropped. */
+export function distanceBandOrder(value: string | null | undefined): number {
+  const index = DISTANCE_BANDS.indexOf((value ?? '') as (typeof DISTANCE_BANDS)[number]);
+  return index < 0 ? DISTANCE_BANDS.length : index;
 }
 
 export function prettyGroupValue(key: string, value: string | null, mapName?: string): string {

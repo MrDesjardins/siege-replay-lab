@@ -139,7 +139,19 @@ export function createPlacementModel(detail: PlayableEngagement) {
     return result;
   }
 
-  return { window, actors, snapshot, moment, hasPitchAt, canResample, history };
+  /** Latest recorded tick before `t` (and before the first elimination) with a paired reading. */
+  function lastLiveBefore(t: number): number | null {
+    const limit = Math.min(t, cutoff);
+    const times = [...new Set(tracks.flatMap((track) => track.map((s) => s[0])))]
+      .filter((time) => time < limit - EPS && withinWindow(window, time)).sort((a, b) => b - a);
+    for (const time of times) if (snapshot(time).readings) return time;
+    return null;
+  }
+
+  /** First elimination of either fighter; readings end here. */
+  const eliminationCutoff = Number.isFinite(cutoff) ? cutoff : null;
+
+  return { window, actors, snapshot, moment, hasPitchAt, canResample, history, lastLiveBefore, eliminationCutoff };
 }
 
 /** Use one offset for both encounters, even if a nearby pitch row comes from the reference. */

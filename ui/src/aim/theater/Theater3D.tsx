@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Billboard, CameraControls, Html, Line } from '@react-three/drei';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { CameraNavPad, type CameraNavActions } from '../../components/CameraNavPad';
 import { OperatorIcon } from '../../components/OperatorIcon';
+import { HealthBar } from '../../components/HealthBar';
+import { healthAt, type HealthTrack } from '../../lib/health';
+import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG, TILT_STEP_DEG, ROTATE_STEP_DEG, ZOOM_STEP } from '../../lib/cameraNav';
 import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
-import type { PlaybackClock } from './clock';
+import { useClock, type PlaybackClock } from './clock';
 import type { EventContext } from './events';
 import { FloorGrids, MapModel, mapBounds, type FloorState } from './MapModel';
 import {
@@ -66,10 +70,50 @@ export function usableMap(map: Map3D | null): map is Map3D {
 }
 
 export default function Theater3D(props: TheaterProps) {
-  const { detail, map } = props;
+  const { detail, map, preset } = props;
   const mapGeometry = useRef<THREE.Group>(null);
+  const controls = useRef<CameraControls>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const [refit, setRefit] = useState(0);
+  const [pivot, setPivot] = useState<{ point: [number, number, number]; nonce: number } | null>(null);
+  const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+  const compassDirection = useMemo(() => new THREE.Vector3(), []);
+  const showNav = preset === 'orbit' || preset === 'overhead';
   const player = detail.actors.find((a) => a.role === 'player');
   const enemy = detail.actors.find((a) => a.role === 'enemy');
+
+  // Shared nav-pad commands operate on the orbit offset around the pivot, so
+  // rotate/tilt/zoom/north-up keep the camera at the same distance and target.
+  const navActions = useRef<CameraNavActions | null>(null);
+  const navigate = (change: (state: ReturnType<typeof cameraState>) => Partial<ReturnType<typeof cameraState>>) => {
+    const control = controls.current;
+    if (!control) return;
+    const state = cameraState(control);
+    applyCameraState(control, { ...state, ...change(state) }, !reducedMotion.matches);
+  };
+  navActions.current = {
+    rotateLeft: () => navigate((state) => ({ azimuth: state.azimuth - ROTATE_STEP_DEG * DEG2RAD })),
+    rotateRight: () => navigate((state) => ({ azimuth: state.azimuth + ROTATE_STEP_DEG * DEG2RAD })),
+    tiltUp: () => navigate((state) => ({ elevation: clampElevation(state.elevation + TILT_STEP_DEG, 1, MAX_ELEVATION_DEG) })),
+    tiltDown: () => navigate((state) => ({ elevation: clampElevation(state.elevation - TILT_STEP_DEG, 1, MAX_ELEVATION_DEG) })),
+    zoomIn: () => navigate((state) => ({ radius: Math.max(3.5, state.radius / ZOOM_STEP) })),
+    zoomOut: () => navigate((state) => ({ radius: Math.min(400, state.radius * ZOOM_STEP) })),
+    topView: () => props.onPreset('overhead'),
+    fitView: () => setRefit((n) => n + 1),
+    northUp: () => navigate(() => ({ azimuth: -Math.PI / 2 })),
+  };
+  const getCompassAngle = useMemo(() => () => {
+    const camera = cameraRef.current;
+    if (!camera) return 0;
+    const direction = camera.getWorldDirection(compassDirection);
+    return compassAngleDeg([direction.x, direction.y]);
+  }, [compassDirection]);
+
+  const doubleClickPoint = (event: ThreeEvent<MouseEvent>) => {
+    if (preset !== 'orbit' && preset !== 'overhead') return;
+    const point: [number, number, number] = [event.point.x, event.point.y, event.point.z];
+    setPivot((prev) => ({ point, nonce: (prev?.nonce ?? 0) + 1 }));
+  };
 
   const bounds = useMemo(() => {
     const fromMap = usableMap(map) ? mapBounds(map) : null;
@@ -139,40 +183,48 @@ export default function Theater3D(props: TheaterProps) {
   const cutaway = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase';
 
   return (
-    <Canvas
-      dpr={[1, 1.5]}
-      frameloop="demand"
-      gl={{ antialias: true, powerPreference: 'high-performance', stencil: false }}
-      camera={{ position: [cx - 30, cy - 40, 40], up: [0, 0, 1], fov: 45, near: 0.025, far: 800 }}
-      onCreated={({ gl }) => {
-        gl.setClearColor(COLORS.bg);
-        window.setTimeout(() => props.onReady?.(), 400);
-      }}
-      onPointerMissed={props.onDeselect}
-    >
-      <color attach="background" args={['#070a0f']} />
-      <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />
-      <fog attach="fog" args={['#121e2b', 18, Math.max(68, span * 1.15)]} />
-      <hemisphereLight args={['#b8d4ff', '#344759', 1.65]} />
-      <directionalLight position={[cx - 18, cy - 25, 36]} color="#effaff" intensity={2.4} />
-      <directionalLight position={[cx + 15, cy + 10, 19]} color="#f7caa8" intensity={0.75} />
+    <>
+      <Canvas
+        dpr={[1, 1.5]}
+        frameloop="demand"
+        gl={{ antialias: true, powerPreference: 'high-performance', stencil: false }}
+        camera={{ position: [cx - 30, cy - 40, 40], up: [0, 0, 1], fov: 45, near: 0.025, far: 800 }}
+        onCreated={({ gl }) => {
+          gl.setClearColor(COLORS.bg);
+          window.setTimeout(() => props.onReady?.(), 400);
+        }}
+        onPointerMissed={props.onDeselect}
+      >
+        <color attach="background" args={['#070a0f']} />
+        <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />
+        <fog attach="fog" args={['#121e2b', 18, Math.max(68, span * 1.15)]} />
+        <hemisphereLight args={['#b8d4ff', '#344759', 1.65]} />
+        <directionalLight position={[cx - 18, cy - 25, 36]} color="#effaff" intensity={2.4} />
+        <directionalLight position={[cx + 15, cy + 10, 19]} color="#f7caa8" intensity={0.75} />
 
-      <mesh position={[cx, cy, groundZ - 0.02]}>
-        <planeGeometry args={[span * 6, span * 6]} />
-        <meshStandardMaterial color="#101925" roughness={1} />
-      </mesh>
-      <gridHelper args={[span * 4, Math.round(span), '#293b50', '#192736']} rotation={[Math.PI / 2, 0, 0]}
-        position={[cx, cy, groundZ]} />
+        <mesh position={[cx, cy, groundZ - 0.02]} onDoubleClick={doubleClickPoint}>
+          <planeGeometry args={[span * 6, span * 6]} />
+          <meshStandardMaterial color="#101925" roughness={1} />
+        </mesh>
+        <gridHelper args={[span * 4, Math.round(span), '#293b50', '#192736']} rotation={[Math.PI / 2, 0, 0]}
+          position={[cx, cy, groundZ]} />
 
-      {usableMap(map) ? (
-        <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior} />
-      ) : (
-        <FloorGrids levels={levels} center={[cx, cy]} size={span + 10} />
-      )}
+        {usableMap(map) ? (
+          <group onDoubleClick={doubleClickPoint}>
+            <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior} />
+          </group>
+        ) : (
+          <group onDoubleClick={doubleClickPoint}>
+            <FloorGrids levels={levels} center={[cx, cy]} size={span + 10} />
+          </group>
+        )}
 
-       <Scene {...props} floorStates={floorStates} isolated={isolated} geometry={mapGeometry} />
+        <Scene {...props} floorStates={floorStates} isolated={isolated} geometry={mapGeometry}
+          controlsRef={controls} cameraRef={cameraRef} refit={refit} pivot={pivot} />
 
-    </Canvas>
+      </Canvas>
+      {showNav ? <CameraNavPad actionsRef={navActions} getCompassAngle={getCompassAngle} placement="top-right" label="Aim view" /> : null}
+    </>
   );
 }
 
@@ -207,7 +259,15 @@ function SkyDome({ radius, center }: { radius: number; center: [number, number, 
 /* Scene: actors, aim, camera                                          */
 /* ------------------------------------------------------------------ */
 
-function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry }: TheaterProps & MapDisplay) {
+interface CameraBridge {
+  controlsRef: RefObject<CameraControls>;
+  cameraRef: MutableRefObject<THREE.PerspectiveCamera | null>;
+  refit: number;
+  pivot: { point: [number, number, number]; nonce: number } | null;
+}
+
+function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry,
+  controlsRef, cameraRef, refit, pivot }: TheaterProps & MapDisplay & CameraBridge) {
   const invalidate = useThree((s) => s.invalidate);
   const canvas = useThree((s) => s.gl.domElement);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -273,7 +333,8 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
           <AimRig detail={detail} shooter={enemy} target={player} clock={clock} map={map} isolated={isolated} primary={preset === 'enemy'} pov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
         </>
       ) : null}
-      <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt} />
+      <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt}
+        controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} />
     </>
   );
 }
@@ -520,6 +581,7 @@ function Figure({
               <div ref={identity} className={`aim-3d-identity aim-3d-identity--${role}${tactical ? ' aim-3d-identity--tracked' : ''}`} aria-hidden="true">
                 <span className="aim-3d-identity__badge"><OperatorIcon operator={actor.operator} size={16} /></span>
                {tactical && <span className="aim-3d-identity__name">{actor.name}</span>}
+               {actor.health && <ActorHealthBadge clock={clock} track={actor.health} deathT={deathT} />}
                {showLabel && label && !tactical && <div className={`aim-3d-label aim-3d-label--${role}`}>
                 <strong>{actor.name}</strong>
                 <span>{actor.operator ?? 'Unknown operator'}
@@ -531,6 +593,12 @@ function Figure({
       </group>
     </>
   );
+}
+
+function ActorHealthBadge({ clock, track, deathT }: { clock: PlaybackClock; track: HealthTrack; deathT: number | null }) {
+  const { t } = useClock(clock);
+  const health = healthAt(track, t, deathT);
+  return health ? <HealthBar health={health} /> : null;
 }
 
 /* ---------- aim visualisation ---------- */
@@ -706,6 +774,36 @@ function EventLabel({ position, occluders, children }: { position: [number, numb
 
 /* ---------- camera ---------- */
 
+interface CameraState {
+  target: THREE.Vector3;
+  radius: number;
+  /** Degrees above the floor plane. */
+  elevation: number;
+  /** Radians around world +z from the pivot to the camera. */
+  azimuth: number;
+}
+
+function cameraState(controls: CameraControls): CameraState {
+  const target = controls.getTarget(new THREE.Vector3());
+  const position = controls.getPosition(new THREE.Vector3());
+  const offset = position.sub(target);
+  const radius = Math.max(0.001, offset.length());
+  const elevation = THREE.MathUtils.clamp(Math.asin(offset.z / radius), -1, 1) * RAD2DEG;
+  return { target, radius, elevation, azimuth: Math.atan2(offset.y, offset.x) };
+}
+
+function applyCameraState(controls: CameraControls, state: CameraState, animate: boolean): void {
+  const elevation = clampElevation(state.elevation, 1, MAX_ELEVATION_DEG) * DEG2RAD;
+  const horizontal = Math.cos(elevation) * state.radius;
+  const { target } = state;
+  void controls.setLookAt(
+    target.x + Math.cos(state.azimuth) * horizontal,
+    target.y + Math.sin(state.azimuth) * horizontal,
+    target.z + Math.sin(elevation) * state.radius,
+    target.x, target.y, target.z, animate,
+  );
+}
+
 function CameraRig({
   detail,
   clock,
@@ -713,6 +811,11 @@ function CameraRig({
   nonce,
   focus,
   eventAt,
+  controlsRef,
+  cameraRef,
+  refit,
+  pivot,
+  onPreset,
 }: {
   detail: PlayableEngagement;
   clock: PlaybackClock;
@@ -720,11 +823,28 @@ function CameraRig({
   nonce: number;
   focus: { name: string; nonce: number } | null;
   eventAt: TheaterProps['eventAt'];
+  controlsRef: RefObject<CameraControls>;
+  cameraRef: MutableRefObject<THREE.PerspectiveCamera | null>;
+  refit: number;
+  pivot: { point: [number, number, number]; nonce: number } | null;
+  onPreset: (preset: CameraPreset) => void;
 }) {
-  const controls = useRef<CameraControls>(null);
+  const controls = controlsRef;
   const canvas = useThree(s => s.gl.domElement);
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const aspect = useThree(({ size }) => size.width / Math.max(1, size.height));
+  const skipFrame = useRef<CameraPreset | null>(null);
+  const handoff = useRef(false);
+  const shiftHeld = useRef(false);
+  const onPresetRef = useRef(onPreset);
+  onPresetRef.current = onPreset;
+  const followPreset = preset === 'pov' || preset === 'enemy' || preset === 'chase';
+
+  useLayoutEffect(() => { cameraRef.current = camera; }, [camera, cameraRef]);
+  // Re-entering a follow preset restores its tracking after a free-orbit hand-off.
+  useEffect(() => {
+    if (preset === 'pov' || preset === 'enemy' || preset === 'chase') handoff.current = false;
+  }, [preset]);
   const player = detail.actors.find((a) => a.role === 'player');
   const enemy = detail.actors.find((a) => a.role === 'enemy');
   const anchorT = detail.window.contactT ?? detail.window.killT ?? detail.engagement.t;
@@ -753,8 +873,10 @@ function CameraRig({
     return () => canvas.removeEventListener('wheel', wheel);
   }, [canvas]);
 
-  // One-shot framing for orbit / overhead, and on preset change.
+  // One-shot framing for orbit / overhead, and on preset change. A hand-off
+  // from a follow preset skips this run so the camera keeps its current pose.
   useEffect(() => {
+    if (skipFrame.current === preset) { skipFrame.current = null; return; }
     const c = controls.current;
     if (!c) return;
     // Frame the whole fight: both fighters from contact to kill.
@@ -786,7 +908,7 @@ function CameraRig({
       (Math.max(...ys) - Math.min(...ys)) / 2, (Math.max(...zs) - Math.min(...zs)) / 2 + 1);
     const halfFov = Math.atan(Math.tan(Math.PI / 8) * Math.max(0.1, Math.min(1, aspect)));
     const distance = (halfExtent + 2.2) / Math.sin(halfFov);
-    const animate = nonce > 0 && !reducedMotion.matches;
+    const animate = (nonce > 0 || refit > 0) && !reducedMotion.matches;
     c.smoothTime = 0.24;
     if (preset === 'orbit') {
       const away = new THREE.Vector2(p.x - q.x, p.y - q.y);
@@ -798,7 +920,87 @@ function CameraRig({
       const h = Math.max(14, distance);
       void c.setLookAt(mid.x, mid.y - h * 0.055, mid.z + h, mid.x, mid.y, mid.z, animate);
     }
-  }, [preset, nonce, eventAt, scrubEvent, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [preset, nonce, refit, eventAt, scrubEvent, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Double-click on map geometry re-pivots without moving the camera.
+  useEffect(() => {
+    const c = controls.current;
+    if (!c || !pivot || (preset !== 'orbit' && preset !== 'overhead')) return;
+    c.stop();
+    c.setOrbitPoint(pivot.point[0], pivot.point[1], pivot.point[2]);
+  }, [pivot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Starting a drag or wheel in a follow preset hands off to free orbit at the
+  // current pose. Pointer-down enables the controls so the same drag rotates,
+  // but the preset only changes after movement, leaving clicks for selection.
+  useEffect(() => {
+    if (!followPreset) { handoff.current = false; return undefined; }
+    const c = controls.current;
+    let pending: { id: number; x: number; y: number } | null = null;
+    const commit = () => {
+      if (handoff.current) return;
+      handoff.current = true;
+      skipFrame.current = 'orbit';
+      if (c) c.enabled = true;
+      onPresetRef.current('orbit');
+    };
+    const down = (event: PointerEvent) => {
+      if (!event.isPrimary || event.button < 0 || event.button > 2) return;
+      pending = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (!c) return;
+      shiftHeld.current = event.shiftKey;
+      c.mouseButtons = { ...c.mouseButtons, left: event.shiftKey ? CameraControlsImpl.ACTION.TRUCK : CameraControlsImpl.ACTION.ROTATE };
+      c.enabled = true;
+    };
+    const move = (event: PointerEvent) => {
+      if (!pending || pending.id !== event.pointerId || handoff.current) return;
+      if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 5) return;
+      pending = null;
+      commit();
+    };
+    const up = (event: PointerEvent) => {
+      if (!pending || pending.id !== event.pointerId) return;
+      pending = null;
+      if (!handoff.current && c) c.enabled = false;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY || handoff.current) return;
+      commit();
+    };
+    canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
+    window.addEventListener('pointermove', move, { capture: true, passive: true });
+    window.addEventListener('pointerup', up, { capture: true, passive: true });
+    canvas.addEventListener('wheel', wheel, { capture: true, passive: true });
+    return () => {
+      canvas.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      canvas.removeEventListener('wheel', wheel, true);
+      if (!handoff.current && c) c.enabled = false;
+    };
+  }, [followPreset, canvas]);
+
+  // Shift+left-drag pans. camera-controls has no modifier mapping, so track the
+  // key and rewrite the left button action; it is read on every drag move.
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return undefined;
+    const apply = () => {
+      c.mouseButtons = { ...c.mouseButtons, left: shiftHeld.current ? CameraControlsImpl.ACTION.TRUCK : CameraControlsImpl.ACTION.ROTATE };
+    };
+    apply();
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = true; apply(); } };
+    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = false; apply(); } };
+    const blur = () => { shiftHeld.current = false; apply(); };
+    window.addEventListener('keydown', keydown);
+    window.addEventListener('keyup', keyup);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('keyup', keyup);
+      window.removeEventListener('blur', blur);
+    };
+  }, [controls]);
 
   // Double-click focus on one actor.
   useEffect(() => {
@@ -830,7 +1032,8 @@ function CameraRig({
     const c = controls.current;
     if (!c) return;
     const follow = preset === 'pov' || preset === 'enemy' || preset === 'chase';
-    if (!follow) { lastFollow.current = ''; return; }
+    if (!follow) { lastFollow.current = ''; handoff.current = false; return; }
+    if (handoff.current) return;
     const key = `${preset}:${nonce}:${clock.t}`;
     if (lastFollow.current === key) return;
     const moving = lastFollow.current.startsWith(`${preset}:${nonce}:`);
@@ -879,8 +1082,14 @@ function CameraRig({
       enabled={preset === 'orbit' || preset === 'overhead'}
       minDistance={3.5}
       maxDistance={400}
+      minPolarAngle={0}
       maxPolarAngle={Math.PI * 0.5}
-      mouseButtons={{ left: CameraControlsImpl.ACTION.TRUCK, middle: CameraControlsImpl.ACTION.DOLLY, right: CameraControlsImpl.ACTION.ROTATE, wheel: CameraControlsImpl.ACTION.DOLLY }}
+      mouseButtons={{ left: CameraControlsImpl.ACTION.ROTATE, middle: CameraControlsImpl.ACTION.TRUCK, right: CameraControlsImpl.ACTION.TRUCK, wheel: CameraControlsImpl.ACTION.DOLLY }}
+      touches={{
+        one: CameraControlsImpl.ACTION.TOUCH_ROTATE,
+        two: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK,
+        three: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK,
+      }}
       dollyToCursor
     />
   );

@@ -50,7 +50,8 @@ export async function getOverview(filters: OverviewFilters): Promise<AimOverview
     const { fixtureOverview } = await import('./fixtures');
     const overview = fixtureOverview(filters.player);
     const recent = overview.recent.filter((m) => (!filters.map || m.map === filters.map) && (!filters.since || m.playedAt >= filters.since));
-    return recent.length ? { ...overview, recent } : { ...overview, recent, totals: { matches: 0, rounds: 0, engagements: 0, kills: 0, deaths: 0 }, kpis: [], breakdowns: [], focus: [] };
+    return recent.length ? { ...overview, recent, plot: recent.length === overview.recent.length ? overview.plot : undefined }
+      : { ...overview, recent, plot: undefined, totals: { matches: 0, rounds: 0, engagements: 0, kills: 0, deaths: 0 }, kpis: [], breakdowns: [], focus: [] };
   }
   return fetchAimOverview(filters);
 }

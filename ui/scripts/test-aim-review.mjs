@@ -1,0 +1,329 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { distanceBandOrder, mapLabel, mapThumb } from '../src/aim/format.ts';
+import { applyPlotFilters, directionalSummaries, plotClipping, plotCoverageText, plotOptions } from '../src/aim/plot.ts';
+import { aimHref, engagementMatchesRoute, parseAimHash } from '../src/aim/route.ts';
+import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
+import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
+import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
+import { deathTime, eliminationRecorded } from '../src/aim/theater/sample.ts';
+import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
+import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
+
+const point = (engagementId, band, head, vertical, extra = {}) => ({
+  engagementId, matchId: 'm1', round: 1, clock: '1:00', t: 10,
+  outcome: 'won', playerOp: 'Ash', enemyOp: 'Doc', side: 'Attack',
+  distanceM: 6, distanceBand: band, motion: 'moving', role: 'peeker',
+  contactSource: 'detected', horizontalErrorHead: head, verticalErrorHead: vertical,
+  horizontalErrorDeg: head, verticalErrorDeg: vertical, ...extra,
+});
+
+test('human map labels are not keyed as slugs or shown as Unlisted map', () => {
+  assert.equal(mapLabel('Nighthaven Labs'), 'Nighthaven Labs');
+  assert.equal(mapLabel('nighthaven'), 'Nighthaven Labs');
+  assert.equal(mapLabel('Coastline'), 'Coastline');
+  assert.equal(mapLabel('Some New Map'), 'Some New Map');
+  assert.equal(mapLabel('not-a-map'), 'Unlisted map');
+  assert.equal(mapLabel('Map(436375283234)'), 'Unlisted map');
+  assert.match(mapThumb('Nighthaven Labs'), /nighthaven/);
+  assert.equal(distanceBandOrder('0-5 m') < distanceBandOrder('10-20 m'), true);
+  assert.equal(distanceBandOrder('unknown'), 5);
+});
+
+test('target-paper filters keep source instants and distance ranges separate', () => {
+  const points = [
+    point(1, '0-5 m', -0.8, 0.1),
+    point(2, '10-20 m', 0.9, -0.2, { contactSource: 'fallback', playerOp: 'Doc', side: 'Defense' }),
+    point(3, '10-20 m', 0.2, 0.1),
+    point(4, '20-40 m', 3.2, 2.9),
+  ];
+  const options = plotOptions(points);
+  assert.deepEqual(options.distances, ['0-5 m', '10-20 m', '20-40 m']);
+  assert.deepEqual(options.sources, ['detected', 'fallback']);
+  assert.deepEqual(applyPlotFilters(points, { operator: '', side: '', distance: '', motion: '', role: '', source: 'detected' }).map((p) => p.engagementId), [1, 3, 4]);
+  assert.deepEqual(applyPlotFilters(points, { operator: 'Doc', side: 'Defense', distance: '10-20 m', motion: '', role: '', source: 'fallback' }).map((p) => p.engagementId), [2]);
+  assert.deepEqual(plotClipping(points, 2), { inside: 3, outside: 1 });
+});
+
+test('directional summaries are descriptive, counted and threshold-gated', () => {
+  const points = [
+    point(1, '0-5 m', -0.8, 0.1),
+    point(2, '0-5 m', -0.6, -0.2),
+    point(3, '0-5 m', 0.1, 0),
+    point(4, '10-20 m', 0.9, 0.4),
+  ];
+  const summaries = directionalSummaries(points, 3);
+  assert.deepEqual(summaries.map((s) => [s.band, s.n, s.meetsMinN]), [['0-5 m', 3, true], ['10-20 m', 1, false]]);
+  assert.equal(summaries[0].left, 2);
+  assert.equal(summaries[0].right, 0);
+  assert.equal(summaries[0].centred, 1);
+  assert.equal(summaries[0].high, 0);
+  assert.equal(summaries[0].low, 1);
+  assert.equal(summaries[0].level, 2);
+  assert.equal(summaries[0].medianHead, -0.6);
+  assert.match(plotCoverageText({ total: 5, plotted: 4, missingHorizontal: 1, missingPaired: 2 }, 3, 10), /4 of 5 duels/);
+  assert.match(plotCoverageText({ total: 5, plotted: 4, missingHorizontal: 1, missingPaired: 2 }, 3, 10, 2), /3 match.*2 are inside.*no usable horizontal projection/);
+  assert.deepEqual(directionalSummaries([...points, point(5, '0-5 m', 1, 1, { contactSource: 'fallback' })], 3)
+    .filter((summary) => summary.band === '0-5 m').map(({ source, n }) => [source, n]), [['detected', 3], ['fallback', 1]]);
+});
+
+function detail(events, actors) {
+  return {
+    engagement: { matchId: 'm1', round: 1, player: 'A', enemy: 'B' },
+    window: { t0: 0, t1: 2, contactT: null, killT: 1 },
+    events,
+    actors,
+    series: { yawError: [], distance: [], speed: [] },
+  };
+}
+
+test('Aim rejects stale engagement scope and supports both player aliases and ID-only links', () => {
+  const stored = detail([], [{ name: 'A', role: 'player', profileId: 'profile-a' }]);
+  stored.engagement.id = 7;
+  const scope = { id: 7, matchId: 'm1', round: 1 };
+  for (const player of ['A', 'PROFILE-A', null]) assert.equal(engagementMatchesRoute(stored, { ...scope, player }), true);
+  for (const mismatch of [{ id: 8 }, { matchId: 'm2' }, { round: 2 }, { player: 'B' }]) {
+    assert.equal(engagementMatchesRoute(stored, { ...scope, ...mismatch }), false);
+  }
+  assert.equal(engagementMatchesRoute(stored, { id: 7 }), true);
+});
+
+test('Aim extrapolated elimination cannot produce a victim ghost, even at a sampled position', () => {
+  const victim = { name: 'B', role: 'enemy', track: [[1, 2, 3, 4, 0, null, true]] };
+  const report = { t: 1, type: 'kill', killer: 'A', victim: 'B', timestampSource: 'packet', packetBracketed: false };
+  const stored = detail([report], [victim]);
+  const [event] = replayEvents(stored);
+  assert.equal(event.kind, 'feed');
+  assert.equal(event.estimated, true);
+  assert.equal(event.spatial, undefined);
+  assert.match(availabilityText(actorAvailability(stored, victim, 1)), /life state at this time is unknown\. HP unavailable in decoded replay/);
+  stored.engagement.enemyDeathT = 1;
+  assert.equal(replayEvents(stored).find(e => e.kind === 'kill')?.spatial?.victim, 'B');
+  stored.engagement.enemyDeathT = null;
+  report.packetBracketed = true;
+  assert.equal(replayEvents(stored).some(e => e.spatial), false);
+});
+
+test('feed team kills need a validated same-team roster pair; otherwise copy stays generic', () => {
+  const sameTeam = detail([{ t: 1, packetT: 1, type: 'kill', killer: 'A', victim: 'B', timestampSource: 'packet', packetBracketed: true }], [
+    { name: 'A', role: 'player', team: 0, track: [[0, 0, 0, 0, 0], [1, 1, 0, 0, 0]] },
+    { name: 'B', role: 'enemy', team: 0, track: [[0, 10, 0, 0, 180], [1, 10, 0, 0, null]], deathT: 1 },
+  ]);
+  const kill = replayEvents(sameTeam).find((event) => event.kind === 'kill');
+  assert.equal(kill.teamKill, true);
+  assert.equal(kill.description, 'A team-killed B');
+
+  const unknown = detail([{ t: 1, packetT: 1, type: 'kill', killer: 'A', victim: 'Z', timestampSource: 'packet', packetBracketed: true }], [
+    { name: 'A', role: 'player', team: 0, track: [[0, 0, 0, 0, 0], [1, 1, 0, 0, 0]] },
+    { name: 'B', role: 'enemy', team: 1, track: [[0, 10, 0, 0, 180], [1, 10, 0, 0, 180]], deathT: 1 },
+  ]);
+  const generic = replayEvents(unknown).find((event) => event.kind === 'kill');
+  assert.equal(generic.teamKill, false);
+  assert.equal(generic.description, 'A eliminated Z');
+});
+
+test('event context names the missing fighter and does not extrapolate a pose', () => {
+  const stored = detail([{ t: 1, packetT: 1, type: 'kill', killer: 'A', victim: 'B', timestampSource: 'packet', packetBracketed: true }], [
+    { name: 'A', role: 'player', team: 0, track: [[0, 0, 0, 0, 0], [1.6, 0, 0, 0, 0, null, true]] },
+    { name: 'B', role: 'enemy', team: 1, track: [[0, 10, 0, 0, 180], [1.6, 10, 0, 0, null, null, true]], deathT: 1 },
+  ]);
+  const kill = replayEvents(stored).find((event) => event.kind === 'kill');
+  const context = eventContext(stored, kill, null);
+  assert.deepEqual(context.missing, ['B', 'A']);
+  assert.match(context.notes.join(' '), /B: no observed pose at 1\.000 s/);
+  assert.match(context.notes.join(' '), /A: no observed pose at 1\.000 s/);
+  assert.match(context.notes.join(' '), /next observed row 1\.600 s/);
+  assert.doesNotMatch(context.notes[0], /next observed row/);
+  assert.match(context.notes.join(' '), /No position was extrapolated/);
+});
+
+test('availability explains the affected fighter, last sample and an outside-window next sample', () => {
+  const stored = detail([], [
+    { name: 'A', role: 'player', team: 0, track: [[0, 0, 0, 0, 0, null, true], [0.5, 0, 0, 0, 0, null, true], [0.6, 0, 0, 0, 0, null, false]], nextSampleT: 2.1, nextObservedT: 2.2 },
+    { name: 'B', role: 'enemy', team: 1, track: [[0, 10, 0, 0, 180], [1, 10, 0, 0, 180]], deathT: 1 },
+  ]);
+  const available = actorAvailability(stored, stored.actors[0], 1);
+  assert.equal(available.state, 'after-last');
+  assert.equal(available.lastObservedT, 0.5);
+  assert.equal(available.nextOutsideWindow, true);
+  assert.match(availabilityText(available), /row at 2\.200 s is outside/);
+  const eliminated = actorAvailability(stored, stored.actors[1], 1);
+  assert.equal(eliminated.state, 'eliminated');
+  assert.match(availabilityText(eliminated), /HP unavailable in decoded replay/);
+  assert.ok(availabilityText(eliminated).includes(HEALTH_UNAVAILABLE));
+});
+
+test('match routes keep a chosen filter and focused result across refresh', () => {
+  const route = parseAimHash('#aim/match/m1/r4?player=Alice&filter=contacts&focus=4053');
+  assert.deepEqual(route, {
+    view: 'match', matchId: 'm1', round: 4, player: 'Alice', filter: 'contacts', focus: 4053,
+  });
+  assert.equal(aimHref(route), '#aim/match/m1/r4?player=Alice&filter=contacts&focus=4053');
+  const plain = parseAimHash('#aim/match/m1?player=Alice');
+  assert.equal(plain.filter, undefined);
+  assert.equal(plain.focus, undefined);
+  const unsafe = parseAimHash('#aim/match/m1?filter=evil&focus=0');
+  assert.equal(unsafe.filter, undefined);
+  assert.equal(unsafe.focus, undefined);
+});
+
+test('the 3D action picks a valid focus or the first visible result, and names it', () => {
+  const results = [
+    { id: 10, round: 1, outcome: 'won', enemy: 'Ash' },
+    { id: 11, round: 4, outcome: 'lost', enemy: 'Doc' },
+  ];
+  assert.equal(chooseVisibleResult(results, 11)?.id, 11);
+  assert.equal(chooseVisibleResult(results, 999)?.id, 10);
+  assert.equal(chooseVisibleResult(results, null)?.id, 10);
+  assert.equal(chooseVisibleResult([], 11), null);
+  assert.equal(resultCtaLabel({ round: 4, outcome: 'lost', enemy: 'Doc' }), 'Round 4 · lost vs Doc');
+  assert.equal(resultCtaLabel({ round: 4, outcome: 'won', enemy: 'Ash', kind: 'contact' }), 'Round 4 · close contact vs Ash');
+  assert.equal(resultCtaLabel({ round: 2, outcome: 'won', enemy: null }), 'Round 2 · won vs unknown opponent');
+});
+
+test('heatmap zoom and pan stay bounded and share one group transform', () => {
+  const viewport = { width: 400, height: 300 };
+  const content = { x: 20, y: 15, width: 360, height: 270 };
+  const fit = fitHeatmapView();
+  assert.deepEqual(heatmapMatrix(fit, viewport), { tx: 0, ty: 0, scale: 1 });
+
+  const zoomed = zoomHeatmapView(fit, 2, content, viewport);
+  assert.equal(zoomed.zoom, 2);
+  const centre = heatmapMatrix(zoomed, viewport);
+  // The viewport centre stays fixed while zooming.
+  assert.ok(Math.abs(centre.tx + centre.scale * viewport.width / 2 - viewport.width / 2) < 1e-9);
+  assert.ok(Math.abs(centre.ty + centre.scale * viewport.height / 2 - viewport.height / 2) < 1e-9);
+
+  // Wheel zoom keeps the content under the pointer in place.
+  const anchor = { x: 120, y: 90 };
+  const at = zoomHeatmapViewAt(fit, 1.5, anchor, content, viewport);
+  const m = heatmapMatrix(at, viewport);
+  assert.equal(at.zoom, 1.5);
+  assert.ok(Math.abs(m.tx + m.scale * anchor.x - anchor.x) < 1e-9);
+  assert.ok(Math.abs(m.ty + m.scale * anchor.y - anchor.y) < 1e-9);
+  assert.deepEqual(zoomHeatmapViewAt(fit, 0.5, anchor, content, viewport), fit, 'zooming out past fit stays at fit');
+  const capped = zoomHeatmapView(zoomed, 100, content, viewport);
+  assert.equal(capped.zoom, HEATMAP_MAX_ZOOM);
+  const floored = zoomHeatmapView(zoomed, 0.01, content, viewport);
+  assert.equal(floored.zoom, 1);
+
+  const panned = panHeatmapView(zoomed, 10000, -10000, content, viewport);
+  const matrix = heatmapMatrix(panned, viewport);
+  const left = matrix.tx + matrix.scale * content.x;
+  const right = matrix.tx + matrix.scale * (content.x + content.width);
+  const top = matrix.ty + matrix.scale * content.y;
+  const bottom = matrix.ty + matrix.scale * (content.y + content.height);
+  assert.ok(left <= 0.001 && right >= viewport.width - 0.001, 'content still covers the viewport horizontally');
+  assert.ok(top <= 0.001 && bottom >= viewport.height - 0.001, 'content still covers the viewport vertically');
+  const bounded = clampHeatmapView(panned, content, viewport);
+  assert.deepEqual(bounded, panned, 'clamping is idempotent');
+});
+
+test('match and theater return context is validated before it is kept', () => {
+  const match = '#aim/match/m1/r4?player=Alice&filter=contacts&focus=4053';
+  const link = `#aim/engagement/12/contacts?match=m1&round=4&player=Alice&return=${encodeURIComponent(match)}`;
+  const parsed = parseAimHash(link);
+  assert.equal(parsed.view, 'engagement');
+  assert.equal(parsed.returnTo, match);
+  const roundTrip = parseAimHash(aimHref(parsed));
+  assert.equal(roundTrip.view, 'engagement');
+  assert.equal(roundTrip.id, 12);
+  assert.equal(roundTrip.browse, 'contacts');
+  assert.equal(roundTrip.returnTo, match);
+
+  const external = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Alice&return=${encodeURIComponent('https://example.test/')}`);
+  assert.equal(external.returnTo, undefined);
+  const otherMatch = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Alice&return=${encodeURIComponent('#aim/match/m2/r4?player=Alice')}`);
+  assert.equal(otherMatch.returnTo, undefined);
+  const otherRound = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Alice&return=${encodeURIComponent('#aim/match/m1/r3?player=Alice')}`);
+  assert.equal(otherRound.returnTo, undefined);
+  const otherPlayer = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Alice&return=${encodeURIComponent('#aim/match/m1/r4?player=Bob')}`);
+  assert.equal(otherPlayer.returnTo, undefined);
+
+  const source = '#aim/engagement/9/all?match=m1&round=4&player=Alice';
+  const teammate = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Bob&from=9&chosen=1&at=10&return=${encodeURIComponent(source)}`);
+  assert.equal(teammate.view, 'engagement');
+  assert.equal(teammate.returnTo, source);
+  const wrongSource = parseAimHash(`#aim/engagement/12?match=m1&round=4&player=Bob&from=9&chosen=1&at=10&return=${encodeURIComponent('#aim/engagement/8/all?match=m1&round=4&player=Alice')}`);
+  assert.equal(wrongSource.returnTo, undefined);
+  assert.equal(parseAimHash('#aim/engagement/12?match=m1&round=4&player=Bob&from=9&chosen=1&at=10').returnTo, undefined);
+});
+
+test('filter changes keep the effective result when visible and fall back deterministically', () => {
+  const duel = { id: 10, round: 4, outcome: 'lost', enemy: 'Ash' };
+  const contact = { id: 11, round: 4, outcome: 'none', enemy: 'Doc' };
+  const all = [duel, contact];
+  const contacts = [contact];
+  const fights = [duel];
+  // A selected contact survives Contacts -> All events and is still selectable.
+  const effective = chooseVisibleResult(contacts, 11)?.id;
+  assert.equal(effective, 11);
+  assert.equal(chooseVisibleResult(all, effective)?.id, 11);
+  // A hidden duel falls back to the first visible contact.
+  assert.equal(chooseVisibleResult(contacts, 10)?.id, 11);
+  // An all-events list that contains only contacts still has a choice.
+  assert.equal(chooseVisibleResult(contacts, 999)?.id, 11);
+  assert.equal(chooseVisibleResult(fights, 11)?.id, 10);
+  assert.equal(chooseVisibleResult([], 11), null);
+});
+
+test('legacy aim death time uses stored or supported timing, never the track end', () => {
+  const track = [[0, 0, 0, 0, 0], [9, 0, 0, 0, 0]];
+  const actor = { name: 'A', role: 'player', team: 0, track };
+  const empty = detail([], [actor]);
+  assert.equal(deathTime(empty, empty.actors[0]), null);
+  assert.equal(eliminationRecorded(empty, empty.actors[0]), false);
+
+  const marked = detail([], [actor]);
+  marked.engagement.playerDied = true;
+  assert.equal(deathTime(marked, marked.actors[0]), null, 'no pose end inference');
+  assert.equal(eliminationRecorded(marked, marked.actors[0]), true);
+
+  const anchored = detail([], [{ ...actor, deathT: 5 }]);
+  assert.equal(deathTime(anchored, anchored.actors[0]), 5);
+
+  const legacyEvent = detail([{ t: 3, type: 'kill', victim: 'A' }], [actor]);
+  assert.equal(deathTime(legacyEvent, legacyEvent.actors[0]), 3);
+
+  const bracketed = detail([{ t: 3, type: 'kill', victim: 'A', timestampSource: 'packet', packetBracketed: true }], [actor]);
+  assert.equal(deathTime(bracketed, bracketed.actors[0]), 3);
+
+  const extrapolated = detail([{ t: 3, type: 'kill', victim: 'A', timestampSource: 'packet', packetBracketed: false }], [actor]);
+  assert.equal(deathTime(extrapolated, extrapolated.actors[0]), null);
+  assert.equal(eliminationRecorded(extrapolated, extrapolated.actors[0]), true);
+
+  const feedClock = detail([{ t: 3, type: 'kill', victim: 'A', timestampSource: 'feed_clock' }], [actor]);
+  assert.equal(deathTime(feedClock, feedClock.actors[0]), null);
+});
+
+test('native roster life state names an untimed or extrapolated elimination instead of Live', () => {
+  const noReport = { events: [] };
+  assert.equal(nativeLifeState(noReport, 'A', 5).state, 'live');
+
+  const extrapolated = { events: [{ t: 3, type: 'kill', victim: 'A', timestampSource: 'packet', packetBracketed: false }] };
+  assert.equal(nativeLifeState(extrapolated, 'A', 1).state, 'reported');
+  assert.equal(nativeLifeState(extrapolated, 'A', 9).state, 'reported');
+  assert.equal(deathTimes(extrapolated).get('A'), 3, 'pose suppression keeps the reported time');
+
+  const feedClock = { events: [{ t: 3, type: 'death', victim: 'A', timestampSource: 'feed_clock' }] };
+  assert.equal(nativeLifeState(feedClock, 'A', 1).state, 'reported');
+
+  const untimed = { events: [{ t: null, type: 'death', victim: 'A', timestampSource: 'unknown' }] };
+  assert.equal(nativeLifeState(untimed, 'A', 1).state, 'reported');
+
+  const trusted = { events: [{ t: 3, type: 'kill', victim: 'A', timestampSource: 'packet', packetBracketed: true }] };
+  assert.equal(nativeLifeState(trusted, 'A', 2).state, 'live');
+  assert.equal(nativeLifeState(trusted, 'A', 3).state, 'eliminated');
+});
+
+test('heatmap bounds include the full drawn extent of visible occupied cells', () => {
+  const bounds = { x: [0, 10], y: [0, 10] };
+  const world = heatmapWorldBounds(bounds, [[-1, 11]], [{ x: 12, y: -2 }], 1);
+  assert.deepEqual(world, { x: [-1, 13], y: [-3, 11] });
+  // The extended right edge is reachable after a maximum zoom and pan limit.
+  const viewport = { width: 400, height: 300 };
+  const content = { x: 0, y: 0, width: 520, height: 300 };
+  const panned = panHeatmapView({ zoom: HEATMAP_MAX_ZOOM, panX: -10000, panY: 0 }, 0, 0, content, viewport);
+  const matrix = heatmapMatrix(panned, viewport);
+  assert.ok(matrix.tx + matrix.scale * (content.x + content.width) >= viewport.width - 0.001);
+});

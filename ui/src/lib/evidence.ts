@@ -31,11 +31,8 @@ export function validationText(
 ): string {
   const item = validationCheck(native, round, name);
   if (!item || item.value === null || item.value === undefined) {
-    // A check with no eligible sample is "not assessed", not a failure.
-    if (name === 'heading_within_30deg' || name === 'victims_stop_within_2s' || name === 'kills_under_45m') {
-      return 'not assessed';
-    }
-    return 'Unavailable';
+    if (!item) return 'Unavailable';
+    return item.pass ? 'not assessed' : 'No measurement · failed';
   }
   if (name === 'ten_pawns_mapped') {
     const total = typeof item.threshold === 'number' && item.threshold > 0 ? item.threshold : 10;

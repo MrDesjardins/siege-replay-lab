@@ -154,9 +154,9 @@
   height: clamp(400px, calc(100vh - 290px), 820px);
 }
 
-/* Coaching keeps the compact legend above the fold at 1440x900. */
+/* Coaching stacks the map full width above the panel; match the Replay workspace stage. */
 .native-workspace .native-replay--workspace .native-canvas-wrap {
-  height: clamp(320px, calc(100vh - 430px), 700px);
+  height: clamp(360px, calc(100vh - 430px), 760px);
 }
 
 .native-canvas-wrap canvas {
@@ -325,7 +325,8 @@
   color: var(--muted);
 }
 
-.native-player.is-dead {
+.native-player.is-dead,
+.native-player.is-reported {
   color: var(--muted);
 }
 
@@ -372,6 +373,10 @@
 
 .native-player__state.is-dead {
   color: var(--danger);
+}
+
+.native-player__state.is-reported {
+  color: var(--warning);
 }
 
 .native-player__mate {

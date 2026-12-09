@@ -1,0 +1,128 @@
+/* Sizing context for stages that do not already position their canvas. */
+.custom-3d-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* Shared CAD-style navigation pad used by every 3D stage. */
+.camera-nav-pad {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid rgba(122, 154, 184, 0.55);
+  border-radius: 10px;
+  background: rgba(9, 19, 33, 0.82);
+  backdrop-filter: blur(6px);
+  color: #dceafb;
+  pointer-events: none;
+  user-select: none;
+}
+
+.camera-nav-pad--top-right {
+  top: 10px;
+  right: 10px;
+}
+
+.camera-nav-pad--center-right {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.camera-nav-pad__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 30px);
+  gap: 4px;
+}
+
+.camera-nav-pad button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid rgba(122, 154, 184, 0.5);
+  border-radius: 6px;
+  background: rgba(21, 38, 57, 0.92);
+  color: #cfe2f4;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.camera-nav-pad button:hover {
+  background: rgba(37, 62, 87, 0.96);
+  border-color: #8fb4d2;
+  color: #ffffff;
+}
+
+.camera-nav-pad button:focus-visible {
+  outline: 2px solid #8fe3ff;
+  outline-offset: 2px;
+}
+
+.camera-nav-pad__compass {
+  position: relative;
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 50% !important;
+  background: radial-gradient(circle at 50% 38%, rgba(45, 72, 98, 0.95), rgba(12, 24, 38, 0.96)) !important;
+}
+
+.camera-nav-pad__needle {
+  position: absolute;
+  inset: 3px;
+  display: block;
+  transform: rotate(0deg);
+}
+
+.camera-nav-pad__needle::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 11px solid #ff8a5c;
+}
+
+.camera-nav-pad__north {
+  position: absolute;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: #f4f8fc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .camera-nav-pad,
+  .camera-nav-pad * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .camera-nav-pad {
+    gap: 4px;
+    padding: 4px;
+  }
+  .camera-nav-pad__grid {
+    grid-template-columns: repeat(2, 27px);
+    gap: 3px;
+  }
+  .camera-nav-pad button {
+    width: 27px;
+    height: 27px;
+  }
+}

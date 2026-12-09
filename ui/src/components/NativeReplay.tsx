@@ -1,3 +1,5 @@
+import { HealthBar } from './HealthBar';
+import { healthAt, healthText } from '../lib/health';
 import {
   useCallback, useEffect, useMemo, useRef, useState, type MouseEvent,
 } from 'react';
@@ -12,8 +14,10 @@ import {
   floorBounds,
   headingVector,
   isAlive,
+  isTrustedEliminationTime,
   nativeEventLocation,
   nativeEventLocationLabel,
+  nativeLifeState,
   plantTime,
   poseRendered,
   projectBounds,
@@ -271,7 +275,11 @@ export function NativeReplay({
 
   const duration = roundDuration(round);
   const slug = resolveSlug(mapLabel ?? payload.match.map, round.site);
-  const geometrySlug = display ? matchMap(payload).slug ?? slug : null;
+  // Coaching uses this same component, so registration must load for both the
+  // Match Review views and the coaching Follow map. Guarding it on `display`
+  // left coaching on the coarse decoded z bands (Lair collapsed to "Roof") and
+  // drew unlabelled preparation cells.
+  const geometrySlug = matchMap(payload).slug ?? slug;
   const geometry = mapResult?.slug === geometrySlug ? mapResult.map : undefined;
   const registeredBands = useMemo(() => registeredReplayBands(geometry), [geometry]);
   const floors = useMemo(() => registeredBands.length ? [...registeredBands, { name: 'Outside bands', zMin: -Infinity, zMax: Infinity }]
@@ -505,8 +513,13 @@ export function NativeReplay({
       }
     }
 
-    const footprint = !planProjected && (!display || display === 'Native')
-      ? (registeredBands.length ? [] : (payload.footprint ?? []).filter((cell) => cell.floor === effectiveFloor)) : [];
+    // Prep footprint cells only ever describe an observed cell, never a room.
+    // They are shown only in the explicit Native view, only when no registered
+    // plan supersedes them, and only when the decoded bands could attribute a
+    // floor (registered bands disable them everywhere).
+    const showFootprint = display === 'Native' && !planProjected && registeredBands.length === 0;
+    const footprint = showFootprint
+      ? (payload.footprint ?? []).filter((cell) => cell.floor === effectiveFloor) : [];
     ctx.fillStyle = footprintFill;
     ctx.strokeStyle = footprintLine;
     const cellSize = 2 * projection.scale;
@@ -525,7 +538,7 @@ export function NativeReplay({
     const placedBadges: (Rect & { text?: string })[] = [];
 
     for (const event of display === 'Blueprint' || display === 'Tracks' ? [] : round.events ?? []) {
-      if (event.type !== 'kill' || typeof event.t !== 'number' || event.t > time) continue;
+      if (event.type !== 'kill' || !isTrustedEliminationTime(event) || event.t > time) continue;
       const victim = eventPosition(event.victimPos, floors)
         ?? (event.victim ? sampleAtHeld(cleanedTracks[event.victim], event.t, floors) : null);
       if (!victim) continue;
@@ -546,7 +559,7 @@ export function NativeReplay({
     }
 
     for (const event of display === 'Blueprint' || display === 'Tracks' ? [] : round.events ?? []) {
-      if (event.type !== 'kill' || typeof event.t !== 'number') continue;
+      if (event.type !== 'kill' || !isTrustedEliminationTime(event)) continue;
       if (Math.abs(time - event.t) > EVENT_OVERLAY_SECONDS || !event.killer || !event.victim) continue;
       const killer = eventPosition(event.killerPos, floors)
         ?? sampleAtHeld(cleanedTracks[event.killer], event.t, floors);
@@ -842,6 +855,7 @@ export function NativeReplay({
   const playerRows = useMemo(() => round.players.map((player, index) => {
     const point = sampleAtHeld(cleanedTracks[player.name], time, floors);
     const alive = isAlive(player.name, time, deaths);
+    const life = nativeLifeState(round, player.name, time);
     let poseLabel = 'No pose';
     if (point) {
       if (point.positionSource === 'held') {
@@ -872,6 +886,8 @@ export function NativeReplay({
       floorHeld: Boolean(point?.held),
       poseLabel,
       alive,
+      life,
+      health: healthAt(round.health?.[player.name], time, life.state === 'eliminated' ? time : null),
       rendered: poseRendered(point, alive, effectiveFloor),
       headingAgeS: point?.headingAgeS ?? null,
       headingKnown: point?.heading !== null && point?.heading !== undefined,
@@ -1012,10 +1028,14 @@ export function NativeReplay({
         </div>
         {transport}
         {display && floorBar}
-        {display && <p className="native-note native-map-source">{planStatus}.
-          {display === 'Native' && !planProjected && ' Shaded cells count observed defender positions during prep; they do not outline rooms.'}
+        {display ? <p className="native-note native-map-source">{planStatus}.
+          {display === 'Native' && !planProjected && registeredBands.length === 0
+            && ' Shaded cells count observed defender positions during prep; they do not outline rooms.'}
           {display === 'Blueprint' && !planProjected && ' Browse official sheets below as a separate reference.'}
           {display === 'Tracks' && ' Showing up to 12 seconds of recorded movement on this floor.'}
+        </p> : <p className="native-note native-map-source">{planStatus}.
+          {!planProjected && registeredBands.length === 0
+            && ' Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.'}
         </p>}
       </div>
 
@@ -1066,7 +1086,7 @@ export function NativeReplay({
           );
         })}
         {(!display || display === 'Native') && <>
-          <span><i className="native-swatch native-swatch--death" /> Death</span>
+          <span><i className="native-swatch native-swatch--death" /> Elimination</span>
           <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
         </>}
         <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
@@ -1074,6 +1094,11 @@ export function NativeReplay({
         <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
         <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
       </div>
+
+      <p className="native-note">
+        Live / eliminated comes from decoded eliminations. An elimination whose packet time is
+        extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.
+      </p>
 
       <div className="native-players" aria-label="Players on the map">
         <div className="native-players__head">
@@ -1111,19 +1136,23 @@ export function NativeReplay({
             <li key={row.player.name}>
               <button
                 type="button"
-                className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.alive ? '' : ' is-dead'}`}
+                className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
                 onClick={() => onFocus(row.player.name)}
                 aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${row.alive ? 'alive' : 'dead'}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${row.life.state === 'reported' ? 'reported eliminated, time unknown' : row.life.state}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
               >
                 <span className="native-player__index">{row.index}</span>
                 <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
                 <span className="native-player__name">{row.player.name}</span>
-                <span className="native-player__op">{row.player.operator ?? '—'}</span>
-                <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '—'}{row.floorHeld ? ' ·last' : ''}</span>
-                <span className={`native-player__state${row.alive ? '' : ' is-dead'}`}>{row.alive ? 'Alive' : 'Dead'}</span>
+                <span className="native-player__op">{row.player.operator ?? '-'}</span>
+                <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '-'}{row.floorHeld ? ' ·last' : ''}</span>
+                <span className={`native-player__state${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
+                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.' : undefined}>
+                  {row.life.state === 'eliminated' ? 'Eliminated' : row.life.state === 'reported' ? 'Reported eliminated' : 'Live'}
+                </span>
                 <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
                 <span className="native-player__mate">
+                  <HealthBar health={row.health} />{' · '}
                   <span
                     className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}
                     title={row.headingKnown

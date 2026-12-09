@@ -68,6 +68,32 @@
   line-height: 1.5;
 }
 
+.evidence-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.evidence-facts > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.evidence-facts dt {
+  color: var(--faint);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.evidence-facts dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
 .evidence-table-wrap {
   overflow-x: auto;
 }

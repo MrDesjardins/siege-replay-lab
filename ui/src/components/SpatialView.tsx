@@ -100,7 +100,8 @@ export function SpatialView({
     return {
       scale,
       px: (x: number) => offsetX + (x - minX) * scale,
-      py: (y: number) => offsetY + (y - minY) * scale,
+      // World +y is up on screen, as on the registered blueprint sheets.
+      py: (y: number) => offsetY + (maxY - y) * scale,
     };
   }, [scene.extent]);
   const viewport = useRef<HTMLDivElement>(null);

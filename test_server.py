@@ -619,6 +619,31 @@ class NativeApiTest(ServerTestBase):
             status, _, _ = self._json("GET", f"/api/matches/{match_id}/review?player=Alice")
             self.assertEqual(status, 200)
 
+    def test_registered_floor_bands_replace_collapsed_clusters(self):
+        bands = server.ReplayLibrary._registered_floor_bands({"match": {"map": "LairY10"}})
+        if not bands:
+            self.skipTest("Lair map geometry is not available")
+        self.assertEqual([band["name"] for band in bands], ["Roof", "2F", "1F", "B"])
+        self.assertLess(bands[-1]["zMin"], 28)
+        self.assertEqual(server.ReplayLibrary._registered_floor_bands(
+            {"match": {"map": "Map(999999999999)"}}), [])
+
+    def test_coaching_keeps_samples_in_a_registration_gap(self):
+        match_id = self._decode()
+        native = self._fake_native()
+        native["match"]["map"] = "Oregon"
+        native["rounds"][0]["players"] = [{"name": "Alice", "team": 0, "side": "Attack"}]
+        native["rounds"][0]["tracks"] = {"Alice": [[46, 10, 10, 5], [46.2, 10, 10, 7]]}
+        geometry = {"floors": [{"name": "2F", "zBand": [3, 5.6]}, {"name": "Roof", "zBand": [9, 12]}]}
+        with mock.patch.object(server.native_tracks, "build_payload", return_value=native), \
+                mock.patch.object(server.map3d, "slug_for_native", return_value="oregon"), \
+                mock.patch.object(server.map3d, "load_map", return_value=geometry):
+            status, _, response = self._json("GET", f"/api/matches/{match_id}/coaching?player=Alice&round=1")
+        self.assertEqual(status, 200, response)
+        cells = response["rounds"][0]["heatmaps"]["Alice"]
+        self.assertEqual(response["heatmapRegistration"], "oregon")
+        self.assertEqual({cell["floor"]: cell["count"] for cell in cells}, {"2F": 1, "Outside bands": 1})
+
     def test_coaching_validates_player_and_selects_round(self):
         match_id = self._decode()
         fake = {
@@ -724,6 +749,7 @@ class CustomInspectApiTest(ServerTestBase):
                 "id": "operator-00000001", "kind": "operator", "recordTypes": ["b803"],
                 "positions": [[tick, 1, 2, 3] for tick in range(7, 57)] + [[1000, 4, 2, 3]],
                 "pitch": [[7, 0]],
+                "heading": [[7, 90]],
             })
             self.assertEqual(gadget, {
                 "id": "gadget-00000002", "kind": "gadget", "recordTypes": ["c001", "e003"],

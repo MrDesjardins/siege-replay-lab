@@ -326,7 +326,7 @@ class AimServerTests(unittest.TestCase):
         status, body = self.request("GET", "/api/aim/overview")
         self.assertEqual(status, 200)
         self.assertEqual(body["player"], "A")
-        self.assertEqual(set(body) >= {"player", "totals", "kpis", "bias", "breakdowns", "focus",
+        self.assertEqual(set(body) >= {"player", "totals", "kpis", "bias", "plot", "breakdowns", "focus",
                                        "recent", "locked"}, True)
         self.assertEqual(body["totals"]["matches"], 2)
         self.assertEqual(body["totals"]["kills"], 2)

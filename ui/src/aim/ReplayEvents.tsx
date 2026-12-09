@@ -1,16 +1,16 @@
-import { aimHref } from './route';
 import { useClock, type PlaybackClock } from './theater/clock';
 import { activeReplayEvent, type EventContext, type ReplayEvent } from './theater/events';
 import { offsetLabel } from './theater/placement';
 import { POSITION_EVIDENCE_LABEL } from './theater/sample';
 import type { Map3D, PlayableEngagement } from './types';
 
-export function ReplayEvents({ clock, detail, player, events, selected, contexts, map, onSeek }: {
+export function ReplayEvents({ clock, detail, events, selected, contexts, map, matchHref, roundHref, onSeek }: {
   clock: PlaybackClock; detail: PlayableEngagement; player: string | null; events: ReplayEvent[]; selected: string | null;
-  contexts: Map<string, EventContext>; map: Map3D | null; onSeek: (event: ReplayEvent) => void;
+  contexts: Map<string, EventContext>; map: Map3D | null; matchHref: string; roundHref: string;
+  onSeek: (event: ReplayEvent) => void;
 }) {
   const { t } = useClock(clock);
-  const { matchId, round } = detail.engagement;
+  const { round } = detail.engagement;
   const { killT, contactT } = detail.window;
   const anchor = killT ?? contactT;
   const active = activeReplayEvent(events, selected, t);
@@ -23,21 +23,22 @@ export function ReplayEvents({ clock, detail, player, events, selected, contexts
       {events.map((event) => {
         const context = contexts.get(event.id);
         return <li key={event.id}>
-          <button type="button" className={`aim-replay-event aim-replay-event--${event.kind}`} aria-current={active?.id === event.id ? 'time' : undefined} onClick={() => onSeek(event)}>
+          <button type="button" className={`aim-replay-event aim-replay-event--${event.kind}${event.teamKill ? ' is-team-kill' : ''}`} aria-current={active?.id === event.id ? 'time' : undefined} onClick={() => onSeek(event)}>
             <span className="aim-replay-event__main"><strong>{event.label}</strong><time>{event.t.toFixed(3)} s</time></span>
             <span>{event.description || event.source}</span>
+            {event.teamKill && <small className="aim-replay-event__flag">Team kill · both names share a validated roster team</small>}
             {event.description && <small>{event.source}</small>}
             {anchor !== null && <small>{offsetLabel(event.t - anchor)} from {killT !== null ? 'elimination' : 'contact'}</small>}
-            {event.kind === 'kill' && <small>{context?.ghosts.length ? context.ghosts.map((g) => `${g.name}: ${map ? g.floor === null ? 'outside mapped bands' : map.floors[g.floor].name : `${g.position[2].toFixed(1)} m elevation`} (${POSITION_EVIDENCE_LABEL[g.positionEvidence]})`).join(' · ') : 'No gated actor positions'}
-              {context?.missing.length ? ` · unavailable: ${context.missing.join(', ')}` : ''}</small>}
+            {event.kind === 'kill' && <small>{context?.ghosts.length ? context.ghosts.map((g) => `${g.name}: ${map ? g.floor === null ? 'outside mapped bands' : map.floors[g.floor].name : `${g.position[2].toFixed(1)} m elevation`} (${POSITION_EVIDENCE_LABEL[g.positionEvidence]})`).join(' · ') : 'No paired positions drawn'}
+              {context?.notes.length ? <>{context.ghosts.length ? '. ' : ''}{context.notes.join(' ')}</> : ''}</small>}
           </button>
         </li>;
       })}
     </ol>}
-    <p className="aim-footnote">Times are elapsed since prep start. Event rings mark tracked feet; dashed connectors join paired positions. Visibility is unknown.</p>
+    <p className="aim-footnote">Times are elapsed since prep start. Event rings mark tracked feet; dashed connectors join paired positions. Team kills are labeled only when both names are in the stored roster on the same team; otherwise the feed wording stays generic. Visibility and health are unknown.</p>
     <nav className="aim-replay-events__nav" aria-label="Replay context">
-      <a href={aimHref({ view: 'match', matchId, player, round })}>Open round {round}</a>
-      <a href={aimHref({ view: 'match', matchId, player })}>Open match</a>
+      <a href={roundHref}>Open round {round}</a>
+      <a href={matchHref}>Open match</a>
     </nav>
   </section>;
 }

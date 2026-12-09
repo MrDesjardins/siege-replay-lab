@@ -20,17 +20,23 @@ def _scan_poses(stream, build):
     frames = extract.find_frames(stream)
     if not frames:
         raise UnsupportedInspection("no supported snapshot frames were found")
-    positions, gadgets, types, _, _, _, pitches = extract.scan_records(
+    positions, gadgets, types, id_votes, _, yaws, pitches = extract.scan_records(
         stream, frames, pitch=str(build) == str(extract.PITCH_CODE_VERSION),
     )
-    return frames, positions, gadgets, types, pitches
+    return frames, positions, gadgets, types, pitches, id_votes, yaws
 
 
-def inspect(stream, *, build):
+def inspect(stream, *, build, players=None, recorder_id=None):
     """Candidate poses on the original snapshot ticks, without a clock fit."""
-    frames, positions, gadgets, types, pitches = _scan_poses(stream, build)
+    frames, positions, gadgets, types, pitches, id_votes, yaws = _scan_poses(stream, build)
     actors = []
+    optional_headings = {}
     row_count = 0
+    pawns = set(extract.pawn_handles(types))
+    identities = {p["id"]: p for p in players or [] if p.get("id") is not None and p.get("username")}
+    names_by_id = {pid: p["username"] for pid, p in identities.items()}
+    ids_by_name = {name: pid for pid, name in names_by_id.items()}
+    mapped = extract.map_handles(pawns, id_votes, names_by_id)
 
     def add_actor(kind, handle, rows, pitch_by_tick, preference):
         nonlocal row_count
@@ -39,28 +45,47 @@ def inspect(stream, *, build):
         selected = extract.merge_poses([row for row in rows if row[1:4] != (0.0, 0.0, -100.0)], preference)
         if not selected and not pitch_by_tick:
             return
+        headings = [[tick, extract.signed_deg(angle, 2)] for tick, (angle, _, _) in sorted(yaws.get(handle, {}).items())] if kind == "operator" else []
         row_count += len(selected) + len(pitch_by_tick)
         if len(actors) >= MAX_INSPECT_ACTORS or row_count > MAX_INSPECT_ROWS:
             raise UnsupportedInspection("the round exceeds the raw pose inspection response limit")
-        actors.append({
+        actor = {
             "id": f"{kind}-{handle:08x}",
             "kind": kind,
             "positions": selected,
             "pitch": sorted(pitch_by_tick.items()),
             "recordTypes": sorted({row[4] for row in rows}),
-        })
+        }
+        pid = ids_by_name.get(mapped.get(handle)) if kind == "operator" else None
+        if pid is not None and id_votes.get(handle, {}).get(pid):
+            profile = identities[pid]
+            actor.update(name=profile["username"], operator=(profile.get("operator") or {}).get("name"), recorder=pid == recorder_id)
+        if headings:
+            optional_headings[actor["id"]] = headings
+        actors.append(actor)
 
-    pawns = set(extract.pawn_handles(types))
     for handle in sorted(pawns):
         add_actor("operator", handle, positions.get(handle, ()), pitches.get(handle, {}), extract.PAWN_PREF)
     for handle, rows in sorted(gadgets.items()):
         if handle not in pawns:
             add_actor("gadget", handle, rows, {}, extract.GADGET_PREF)
-    return {"timebase": "raw_ticks", "ticks": [frames[0][1], frames[-1][1]], "actors": actors}
+    # Optional orientation must not make a previously viewable position track fail.
+    if row_count + sum(map(len, optional_headings.values())) <= MAX_INSPECT_ROWS:
+        for actor in actors:
+            if actor["id"] in optional_headings:
+                actor["heading"] = optional_headings[actor["id"]]
+    result = {"timebase": "raw_ticks", "ticks": [frames[0][1], frames[-1][1]], "actors": actors}
+    if players:
+        from . import player_health
+
+        health = player_health.tracks(stream, frames, {"codeVersion": build, "players": players}, time_for_tick=lambda tick: tick)
+        if health:
+            result["health"] = health
+    return result
 
 
 def summarize(stream, *, build):
-    frames, positions, gadgets, types, pitches = _scan_poses(stream, build)
+    frames, positions, gadgets, types, pitches, _, _ = _scan_poses(stream, build)
     pawns = set(extract.pawn_handles(types))
 
     def span(rows):

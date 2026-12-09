@@ -4,6 +4,7 @@ import {
   EMPTY_LIBRARY_FILTERS,
   filterMatches,
   libraryFacets,
+  matchedPeople,
   matchCoverage,
 } from '../src/lib/matchFilters.ts';
 import { nextFileSelection } from '../src/lib/fileSelection.ts';
@@ -37,6 +38,15 @@ test('library filters combine map, mode, player, date and index state without fi
   assert.deepEqual(filtered({ indexed: 'unindexed' }).map((m) => m.id), ['b']);
   assert.deepEqual(filtered({ from: '2026-12-02', to: '2026-12-31' }).map((m) => m.id), ['c']);
   assert.deepEqual(filtered({ text: 'bob' }).map((m) => m.id), ['a']);
+});
+
+test('played-with search matches partial names, needs every name, and never matches an unknown roster', () => {
+  assert.deepEqual(filtered({ people: 'ali' }).map((m) => m.id), ['a', 'c']);
+  assert.deepEqual(filtered({ people: 'ALI, bo' }).map((m) => m.id), ['a']);
+  assert.deepEqual(filtered({ people: 'alice, nobody' }).map((m) => m.id), []);
+  assert.deepEqual(filtered({ people: ' , ' }).map((m) => m.id), ['a', 'b', 'c']);
+  assert.deepEqual(matchedPeople(matches[0], 'b, al'), ['Bob', 'Alice']);
+  assert.equal(matchedPeople(matches[1], 'alice'), null, 'no decoded roster is not a match');
 });
 
 test('coverage filters distinguish current review coverage from Aim validation', () => {

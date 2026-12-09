@@ -82,7 +82,7 @@ from encounter_import import (  # noqa: E402  (versioned encounter import)
     EncounterImportError,
     load_encounter,
 )
-from research.native import extract, pose_probe  # noqa: E402  (raw Custom pose candidates)
+from research.native import extract, player_health, pose_probe  # noqa: E402  (raw replay evidence)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
@@ -704,6 +704,15 @@ class ReplayLibrary:
         if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
             return None, "settling"
         review = self._live_summary(match, item, raw)
+        if review and str(raw.get("codeVersion")) == str(player_health.BUILD) and time.monotonic() < deadline:
+            try:
+                health, moments = player_health.live_moments(extract.load_stream(sealed.path), raw, review["moments"])
+            except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
+                health = {}
+            if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
+                return None, "settling"
+            if health:
+                review.update(health=health, moments=moments)
         return review, "ready" if review is not None else "retrying"
 
     def _live_source(self, latest: dict, matches: Sequence[Match]) -> dict:
@@ -752,12 +761,22 @@ class ReplayLibrary:
                         key = (latest.get("matchId"), displayed.fingerprint(), payload.get("cacheKey"))
                         if self._live_spatial_story is None or self._live_spatial_story[0] != key:
                             try:
-                                spatial = build_coaching({**payload, "rounds": [native_round]})["rounds"]
+                                spatial = build_coaching(self._coaching_payload({**payload, "rounds": [native_round]}))["rounds"]
                             except (KeyError, TypeError, ValueError):
                                 spatial = []
                             self._live_spatial_story = (key, spatial[0].get("story", [])[:3] if spatial else [])
+                        extra = {}
                         if story := self._live_spatial_story[1]:
-                            result["round"] = {**latest, "story": story}
+                            extra["story"] = story
+                        if health := native_round.get("health"):
+                            moments = {moment["index"]: moment for moment in latest["moments"]}
+                            for event in native_round.get("events", []):
+                                at, index = event.get("t"), event.get("feedIndex")
+                                if index in moments and at is not None and event.get("timestampSource") == "packet" and event.get("packetBracketed") is True:
+                                    moments[index] = {**moments[index], "t": at}
+                            extra.update(health=health, moments=list(moments.values()))
+                        if extra:
+                            result["round"] = {**latest, **extra}
         return result
 
     def live_review(self) -> dict:
@@ -1065,7 +1084,8 @@ class ReplayLibrary:
             stream = extract.load_stream(sealed.path)
             if _file_stamp(sealed.path) != (sealed.size, sealed.mtime_ns):
                 raise ApiError(409, "the replay file changed during inspection; decode again")
-            payload = pose_probe.inspect(stream, build=raw.get("codeVersion"))
+            payload = pose_probe.inspect(stream, build=raw.get("codeVersion"), players=raw.get("players"),
+                                         recorder_id=raw.get("recordingPlayerID"))
         except native_tracks.NativeDependencyError as exc:
             raise ApiError(503, str(exc)) from exc
         except pose_probe.UnsupportedInspection as exc:
@@ -1074,10 +1094,53 @@ class ReplayLibrary:
             raise ApiError(409, "the replay file is unavailable for inspection; decode again") from exc
         return {"round": round_number, "floorMap": map3d.slug_for_native(_map_name((raw,))), **payload}
 
+    @staticmethod
+    def _registered_floor_bands(payload: dict) -> list[dict]:
+        """Trusted z bands from the registered map, or [] when none fits.
+
+        The decoded bounds use density clusters that only approximate floors.
+        When a map3d registration exists, coaching must use the same bands the
+        replay map does, so heatmap cells and floor findings are attributed to
+        the same floors the player sees.
+        """
+        label = (payload.get("match") or {}).get("map")
+        slug = map3d.slug_for_native(label)
+        if not slug:
+            return []
+        try:
+            geometry = map3d.load_map(slug)
+        except Exception:
+            return []
+        bands = []
+        for floor in (geometry or {}).get("floors") or []:
+            band = floor.get("zBand")
+            if (isinstance(band, (list, tuple)) and len(band) == 2
+                    and all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                            for value in band)
+                    and band[0] < band[1]):
+                bands.append({
+                    "name": str(floor.get("name")),
+                    "zMin": float(band[0]),
+                    "zMax": float(band[1]),
+                })
+        return sorted(bands, key=lambda item: -item["zMin"])
+
+    def _coaching_payload(self, payload: dict) -> dict:
+        bands = self._registered_floor_bands(payload)
+        if bands:
+            # Rebuild the preparation footprint with the same bands; do not keep
+            # cells tagged by the coarse decoded clusters.
+            payload = dict(payload)
+            payload["coachingFloorRegistration"] = map3d.slug_for_native((payload.get("match") or {}).get("map"))
+            payload["bounds"] = {**(payload.get("bounds") or {}), "floors": bands}
+            payload["footprint"] = native_tracks.build_footprint(
+                payload.get("rounds") or [], bands)
+        return payload
+
     def coaching(self, match_id: str, player: str | None = None,
                  round_number: int | None = None) -> dict:
         """Deterministic coaching metrics for the native tracks of a match."""
-        payload = self.native(match_id)
+        payload = self._coaching_payload(self.native(match_id))
         names = [item.get("name") for item in payload.get("players", []) if item.get("name")]
         canonical = None
         if player:
@@ -1090,6 +1153,7 @@ class ReplayLibrary:
             result = build_coaching(payload, canonical)
         except (KeyError, TypeError, ValueError) as exc:
             raise ApiError(500, f"coaching failed: {exc}")
+        result["heatmapRegistration"] = payload.get("coachingFloorRegistration")
         if round_number is not None:
             numbers = {item.get("number") for item in result.get("rounds", [])}
             if round_number not in numbers:

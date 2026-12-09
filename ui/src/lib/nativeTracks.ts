@@ -1,3 +1,4 @@
+import { healthAt } from './health.ts';
 import type {
   DecodeEvent,
   NativeEvent,
@@ -58,13 +59,12 @@ export function floorForZ(z: number | null | undefined, floors: NativeFloor[]): 
  * Project a native heading through the same XY transform as positions.
  *
  * Native yaw is a world-space angle (0° along +x, counter-clockwise with +y
- * up). The canvas maps world +y downward, so the screen vector is
- * (cos h, sin h), NOT (cos h, -sin h). Using the flipped sign mirrored every
- * heading arrow around the horizontal axis.
+ * up). `projectBounds` draws world +y up the screen, matching the registered
+ * Ubisoft blueprint sheets, so the screen vector is (cos h, -sin h).
  */
 export function headingVector(heading: number): { dx: number; dy: number } {
   const radians = (heading * Math.PI) / 180;
-  return { dx: Math.cos(radians), dy: Math.sin(radians) };
+  return { dx: Math.cos(radians), dy: -Math.sin(radians) };
 }
 
 export function roundDuration(round: NativeRound): number {  if (typeof round.durationSeconds === 'number' && round.durationSeconds > 0) {
@@ -246,6 +246,7 @@ export function sampleAt(
 export function nativeEventLocation(round: NativeRound, event: NativeEvent, floors: NativeFloor[]) {
   if (!Number.isFinite(event.t)) return null;
   const isDeath = event.type === 'kill' || event.type === 'death';
+  if (isDeath && !isTrustedEliminationTime(event)) return null;
   // Plant timestamps can be usable even when the reported planter is wrong.
   if (!isDeath && event.type !== 'locate') return null;
   const target = isDeath || Boolean(event.victim);
@@ -460,7 +461,8 @@ export function projectBounds(
   const offsetY = (height - spanY * scale) / 2;
   return {
     px: (x: number) => offsetX + (x - minX) * scale,
-    py: (y: number) => offsetY + (y - minY) * scale,
+    // World +y is up on screen, as on the registered blueprint sheets.
+    py: (y: number) => offsetY + (maxY - y) * scale,
     scale,
     offsetX,
     offsetY,
@@ -550,6 +552,48 @@ export function isAlive(name: string, t: number, deaths: Map<string, number>): b
   return death === undefined || t < death;
 }
 
+/**
+ * A packet time places an elimination unless the packet is explicitly
+ * extrapolated (`packetBracketed: false`). A missing bracket flag on an older
+ * cache stays usable; feed-clock and untimed reports do not place a time.
+ */
+export function isTrustedEliminationTime(event: NativeEvent): boolean {
+  return Number.isFinite(event.t) && event.timestampSource === 'packet' && event.packetBracketed !== false;
+}
+
+export type NativeLifeState = 'live' | 'eliminated' | 'reported';
+
+export interface NativeLife {
+  state: NativeLifeState;
+  /** Earliest trusted elimination time, or null when none is supported. */
+  deathT: number | null;
+  /** The feed or decoded events record an elimination for this player. */
+  reported: boolean;
+}
+
+/**
+ * Roster life state keeps an untimed or extrapolated report visible without
+ * promoting its timestamp to an exact death. `deathTimes` stays unchanged for
+ * pose suppression, which may use the reported time; this state drives wording.
+ */
+export function nativeLifeState(round: NativeRound, name: string, t: number): NativeLife {
+  const reports = (round.events ?? []).filter((event) =>
+    (event.type === 'kill' || event.type === 'death') && event.victim === name);
+  if (!reports.length) return { state: 'live', deathT: null, reported: false };
+  const trusted = reports.filter(isTrustedEliminationTime).map((event) => event.t);
+  const untrusted = reports.some((event) => !isTrustedEliminationTime(event));
+  const deathT = trusted.length ? Math.min(...trusted) : null;
+  if (deathT !== null && t >= deathT) return { state: 'eliminated', deathT, reported: true };
+  if (untrusted) return { state: 'reported', deathT, reported: true };
+  return { state: 'live', deathT, reported: true };
+}
+
+export function nativeEventHealth(round: NativeRound | null | undefined, event: NativeEvent | null | undefined, name: string | null | undefined) {
+  if (!round || !event || !name || event.t == null || event.timestampSource !== 'packet' || event.packetBracketed !== true) return null;
+  const eliminated = nativeLifeState(round, name, event.t).state === 'eliminated';
+  return healthAt(round.health?.[name], event.t, eliminated ? event.t : null);
+}
+
 export interface NearestTeammate {
   name: string;
   distance: number;
@@ -594,6 +638,7 @@ export interface TimelineMarker {
   victim: string | null;
   event: NativeEvent;
   floor: string | null;
+  estimated: boolean;
 }
 
 /** Timed replay events with the names and floors used by the selectable timeline. */
@@ -606,6 +651,7 @@ export function timelineMarkers(round: NativeRound, floors: NativeFloor[] = []):
       killer: event.killer ?? null,
       victim: event.victim ?? null,
       event,
+      estimated: (event.type === 'kill' || event.type === 'death') && !isTrustedEliminationTime(event),
       floor: floors.length ? nativeEventLocation(round, event, floors)?.floor ?? null : null,
     }))
     .filter((marker) => Number.isFinite(marker.t));

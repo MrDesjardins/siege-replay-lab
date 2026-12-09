@@ -17,6 +17,8 @@ import {
 } from '../lib/timelineFilter';
 import { ChevronLeftIcon, ChevronRightIcon, TimelineIcon } from './Icons';
 import { EmptyNote } from './Feedback';
+import { HealthBar } from './HealthBar';
+import type { HealthReading } from '../lib/health';
 import './EventTimeline.css';
 
 export interface EventTimelineProps {
@@ -26,6 +28,7 @@ export interface EventTimelineProps {
   selectedIndex: number | null;
   player: string | null;
   roster?: RoundPlayer[] | string[];
+  eventHealth?: (name: string) => HealthReading | null;
   onSelect: (index: number) => void;
   onOpen?: (index: number) => void;
 }
@@ -43,6 +46,7 @@ export function EventTimeline({
   selectedIndex,
   player,
   roster,
+  eventHealth,
   onSelect,
   onOpen = onSelect,
 }: EventTimelineProps) {
@@ -214,6 +218,10 @@ export function EventTimeline({
           <span className="timeline-readout__value">
             {selectedEvent ? clockLabel(selectedEvent.clock, selectedEvent.seconds) : '—'}
           </span>
+          {selectedEvent && <ul className="replay-health-roster">{[...new Set([selectedEvent.actor, selectedEvent.target])].flatMap(name => {
+            const health = name ? eventHealth?.(name) : null;
+            return health ? [<li key={name}><span>{name}</span><HealthBar health={health} /></li>] : [];
+          })}</ul>}
           {selectedEvent && selectedVisible === undefined && filter !== 'all' ? (
             <span className="timeline-readout__flag">outside this filter</span>
           ) : null}

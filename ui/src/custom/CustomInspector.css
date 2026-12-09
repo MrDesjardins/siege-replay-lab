@@ -41,6 +41,16 @@
 .custom-inspect__actions [role='group'] { min-width: 0; }
 .custom-inspect label input[type='checkbox'] { accent-color: var(--accent); }
 .custom-inspect__operator { color: var(--cyan); }
+.custom-inspect__operator-tag {
+  display: block;
+  padding: 2px 5px;
+  border: 1px solid #416b7e;
+  border-radius: 4px;
+  background: #101f2b;
+  color: #e1f8ff;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
 .custom-inspect__gadget { color: var(--warning); }
 
 .custom-inspect button, .custom-inspect select, .custom-inspect input:not([type='checkbox']):not([type='range']) {

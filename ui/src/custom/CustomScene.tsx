@@ -1,11 +1,13 @@
-import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type MutableRefObject } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Line, OrbitControls } from '@react-three/drei';
+import { Html, Line, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Map3D } from '../aim/types';
+import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
+import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
 import { MapModel, mapBounds, type FloorState } from '../aim/theater/MapModel';
-import { POSITION_GAP, samplePoint, splitRuns, type Actor, type Point, type Position } from './observations';
+import { POSITION_GAP, observedAt, samplePoint, splitRuns, type Actor, type Point, type Position } from './observations';
 
 const COLORS = { operator: '#64ddfa', gadget: '#ffb963', annotation: '#e9aefc' };
 
@@ -19,6 +21,7 @@ type SceneProps = {
   actors: Actor[];
   visible: Record<Actor['kind'], boolean>;
   positions: { actor: Actor; row: Position }[];
+  followPoint: Point | null;
   tick: number;
   floorIndex: number | null;
   notes: Landmark[];
@@ -73,50 +76,171 @@ function measure(map: Map3D | null, actors: Actor[], point: Point | undefined) {
   return { center: center.toArray(), span, gridZ: bounds.min.z };
 }
 
-function ViewControls({ view, reset, disabled }: { view: ReturnType<typeof measure>; reset: number; disabled: boolean }) {
+function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoint }: {
+  view: ReturnType<typeof measure>;
+  reset: number;
+  disabled: boolean;
+  actionsRef: MutableRefObject<CameraNavActions | null>;
+  cameraRef: MutableRefObject<THREE.Camera | null>;
+  followPoint: Point | null;
+}) {
   const controls = useRef<OrbitControlsImpl>(null);
   const camera = useThree(s => s.camera);
   const aspect = useThree(s => s.size.width / Math.max(1, s.size.height));
   const invalidate = useThree(s => s.invalidate);
+  const followOffset = useMemo(() => new THREE.Vector3(), []);
   const [x, y, z] = view.center;
-  useLayoutEffect(() => {
+
+  const fitView = useCallback(() => {
+    const control = controls.current;
+    if (!control) return;
     const distance = view.span * 1.5 * Math.max(1, 0.95 / Math.max(0.2, aspect));
     camera.position.set(x - distance * 0.32, y - distance * 0.45, z + distance * 0.88);
-    controls.current?.target.set(x, y, z);
-    controls.current?.update();
+    control.target.set(x, y, z);
+    control.update();
     invalidate();
-  }, [camera, reset, x, y, z, view.span, aspect, invalidate]);
+  }, [camera, x, y, z, view.span, aspect, invalidate]);
+
+  useLayoutEffect(() => { fitView(); }, [fitView, reset]);
+  useLayoutEffect(() => { cameraRef.current = camera; }, [camera, cameraRef]);
+  useLayoutEffect(() => {
+    const control = controls.current;
+    if (!control || !followPoint) return;
+    followOffset.set(followPoint[0], followPoint[1], followPoint[2] + 0.8).sub(control.target);
+    camera.position.add(followOffset);
+    control.target.add(followOffset);
+    control.update();
+    invalidate();
+  }, [camera, fitView, followOffset, followPoint, invalidate, reset]);
+
+  // Shift+left pans. OrbitControls picks the mouse action at pointer-down.
+  useLayoutEffect(() => {
+    const control = controls.current;
+    if (!control) return undefined;
+    const apply = (shift: boolean) => { control.mouseButtons.LEFT = shift ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; };
+    apply(false);
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(true); };
+    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(false); };
+    const blur = () => apply(false);
+    window.addEventListener('keydown', keydown);
+    window.addEventListener('keyup', keyup);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('keyup', keyup);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const control = controls.current;
+    if (!control) return undefined;
+    const state = () => {
+      const offset = camera.position.clone().sub(control.target);
+      const radius = Math.max(0.001, offset.length());
+      const elevation = Math.asin(THREE.MathUtils.clamp(offset.z / radius, -1, 1)) * 180 / Math.PI;
+      return { radius, elevation, azimuth: Math.atan2(offset.y, offset.x) };
+    };
+    const apply = (radius: number, elevation: number, azimuth: number) => {
+      const e = clampElevation(elevation, 3, MAX_ELEVATION_DEG) * DEG2RAD;
+      const horizontal = Math.cos(e) * radius;
+      camera.position.set(
+        control.target.x + Math.cos(azimuth) * horizontal,
+        control.target.y + Math.sin(azimuth) * horizontal,
+        control.target.z + Math.sin(e) * radius,
+      );
+      control.update();
+      invalidate();
+    };
+    actionsRef.current = {
+      rotateLeft: () => { const next = state(); apply(next.radius, next.elevation, next.azimuth - ROTATE_STEP_DEG * DEG2RAD); },
+      rotateRight: () => { const next = state(); apply(next.radius, next.elevation, next.azimuth + ROTATE_STEP_DEG * DEG2RAD); },
+      tiltUp: () => { const next = state(); apply(next.radius, next.elevation + TILT_STEP_DEG, next.azimuth); },
+      tiltDown: () => { const next = state(); apply(next.radius, next.elevation - TILT_STEP_DEG, next.azimuth); },
+      zoomIn: () => { const next = state(); apply(Math.max(2, next.radius / ZOOM_STEP), next.elevation, next.azimuth); },
+      zoomOut: () => { const next = state(); apply(Math.min(view.span * 10, next.radius * ZOOM_STEP), next.elevation, next.azimuth); },
+      topView: () => { const next = state(); apply(next.radius, MAX_ELEVATION_DEG, next.azimuth); },
+      fitView,
+      northUp: () => { const next = state(); apply(next.radius, next.elevation, -Math.PI / 2); },
+    };
+    return () => { actionsRef.current = null; };
+  }, [actionsRef, camera, fitView, invalidate, view.span]);
+
   return <OrbitControls ref={controls} minDistance={2} maxDistance={view.span * 10}
-    enableDamping={false} enabled={!disabled} maxPolarAngle={Math.PI * 0.49} />;
+    enableDamping={false} enabled={!disabled} minPolarAngle={0} maxPolarAngle={Math.PI * 0.49}
+    zoomToCursor screenSpacePanning
+    mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }}
+    touches={{ ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }} />;
 }
 
 export default function CustomScene(props: SceneProps & { reset: number }) {
   const { map, actors, notes, reset, onFailure, onReady } = props;
   const annotation = notes.find(note => note.point)?.point ?? undefined;
   const view = useMemo(() => measure(map, actors, annotation), [map, actors, annotation]);
+  const navActions = useRef<CameraNavActions | null>(null);
+  const cameraRef = useRef<THREE.Camera | null>(null);
+  const compassDirection = useMemo(() => new THREE.Vector3(), []);
+  const getCompassAngle = useMemo(() => () => {
+    const camera = cameraRef.current;
+    if (!camera) return 0;
+    const direction = camera.getWorldDirection(compassDirection);
+    return compassAngleDeg([direction.x, direction.y]);
+  }, [compassDirection]);
   useEffect(() => { if (typeof WebGL2RenderingContext === 'undefined') onFailure(); }, [onFailure]);
   return <SceneBoundary onFailure={onFailure}>
-    <Canvas frameloop="demand" dpr={[1, 1.5]} camera={{ up: [0, 0, 1], fov: 43, near: 0.05, far: 2400 }} gl={{ antialias: true, stencil: false }}
-      fallback={<p className="custom-inspect__fallback">WebGL unavailable. Use the raw samples below.</p>}
-      aria-label="Orbitable static map and raw replay samples">
-      <color attach="background" args={['#0a1322']} />
-      <hemisphereLight args={['#cdeaff', '#29485c', 2.1]} />
-      <directionalLight position={[-70, -35, 100]} color="#dae9ff" intensity={2.4} />
-      <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} />
-      <StaticReference map={map} floorIndex={props.floorIndex} onPick={props.onPick} view={view} />
-      {actors.map(actor => <ActorPath key={actor.id} actor={actor} visible={props.visible[actor.kind]} />)}
-      {props.positions.map(({ actor, row }) => <mesh key={actor.id} position={samplePoint(row)} renderOrder={11}>
-        {actor.kind === 'gadget' ? <octahedronGeometry args={[0.44]} /> : <sphereGeometry args={[0.4, 14, 10]} />}
-        <meshBasicMaterial color={COLORS[actor.kind]} toneMapped={false} transparent opacity={row[0] === props.tick ? 1 : 0.64}
-          depthTest={false} depthWrite={false} />
-      </mesh>)}
-      {notes.map(note => note.point && <mesh key={note.id} position={note.point} renderOrder={12}>
-        <octahedronGeometry args={[0.57]} />
-        <meshBasicMaterial color={COLORS.annotation} toneMapped={false} wireframe depthTest={false} depthWrite={false} />
-      </mesh>)}
-      <ContextStatus onFailure={onFailure} onReady={onReady} />
-    </Canvas>
+    <div className="custom-3d-stage">
+      <Canvas frameloop="demand" dpr={[1, 1.5]} camera={{ up: [0, 0, 1], fov: 43, near: 0.05, far: 2400 }} gl={{ antialias: true, stencil: false }}
+        fallback={<p className="custom-inspect__fallback">WebGL unavailable. Use the raw samples below.</p>}
+        aria-label="Orbitable map and recorded 3D operator movement">
+        <color attach="background" args={['#0a1322']} />
+        <hemisphereLight args={['#cdeaff', '#29485c', 2.1]} />
+        <directionalLight position={[-70, -35, 100]} color="#dae9ff" intensity={2.4} />
+        <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} actionsRef={navActions} cameraRef={cameraRef} followPoint={props.followPoint} />
+        <StaticReference map={map} floorIndex={props.floorIndex} onPick={props.onPick} view={view} />
+        {actors.map(actor => <ActorPath key={actor.id} actor={actor} visible={props.visible[actor.kind]} />)}
+        {props.positions.map(({ actor, row }) => actor.kind === 'operator'
+          ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} />
+          : <mesh key={actor.id} position={samplePoint(row)} renderOrder={11}>
+          <octahedronGeometry args={[0.44]} />
+          <meshBasicMaterial color={COLORS.gadget} toneMapped={false} transparent opacity={row[0] === props.tick ? 1 : 0.64}
+            depthTest={false} depthWrite={false} />
+        </mesh>)}
+        {notes.map(note => note.point && <mesh key={note.id} position={note.point} renderOrder={12}>
+          <octahedronGeometry args={[0.57]} />
+          <meshBasicMaterial color={COLORS.annotation} toneMapped={false} wireframe depthTest={false} depthWrite={false} />
+        </mesh>)}
+        <ContextStatus onFailure={onFailure} onReady={onReady} />
+      </Canvas>
+      {!props.onPick ? <CameraNavPad actionsRef={navActions} getCompassAngle={getCompassAngle} placement="top-right" label="Custom 3D" /> : null}
+    </div>
   </SceneBoundary>;
+}
+
+function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Point; tick: number }) {
+  const heading = observedAt(actor.heading ?? [], tick, POSITION_GAP)?.[1];
+  return <group position={position}>
+    <group rotation={[0, 0, (heading ?? 0) * DEG2RAD]}>
+      <mesh position={[0, 0, 0.9]} rotation={[Math.PI / 2, 0, 0]} renderOrder={11}>
+        <capsuleGeometry args={[0.3, 0.55, 5, 12]} />
+        <meshStandardMaterial color={COLORS.operator} emissive="#224f61" depthTest={false} depthWrite={false} />
+      </mesh>
+      <mesh position={[0, 0, 1.58]} renderOrder={12}>
+        <sphereGeometry args={[0.2, 14, 10]} />
+        <meshStandardMaterial color="#e1f8ff" depthTest={false} depthWrite={false} />
+      </mesh>
+      {[-0.14, 0.14].map(y => <mesh key={y} position={[0, y, 0.28]} renderOrder={11}>
+        <boxGeometry args={[0.2, 0.18, 0.56]} />
+        <meshStandardMaterial color="#2b829d" depthTest={false} depthWrite={false} />
+      </mesh>)}
+      {heading !== undefined && <mesh position={[0.49, 0, 0.09]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
+        <coneGeometry args={[0.11, 0.29, 8]} />
+        <meshBasicMaterial color="#e1f8ff" depthTest={false} depthWrite={false} />
+      </mesh>}
+    </group>
+    <Html position={[0, 0, 2.02]} center zIndexRange={[9, 1]} style={{ pointerEvents: 'none' }}>
+      <span className="custom-inspect__operator-tag">{actor.name ?? 'Operator candidate'}</span>
+    </Html>
+  </group>;
 }
 
 const StaticReference = memo(function StaticReference({ map, floorIndex, onPick, view }: Pick<SceneProps, 'map' | 'floorIndex' | 'onPick'> & { view: ReturnType<typeof measure> }) {

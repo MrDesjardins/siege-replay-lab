@@ -18,6 +18,7 @@
 ## Research and reference
 
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
+- [Vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) — pitch coverage in match review and candidate health properties in saved rounds
 - [Replay improvement backlog](REPLAY_OPPORTUNITIES.md) — what can be built from existing evidence, and what still needs validation
 - [Container audit](research/native_audit.md), [earlier raw-byte findings](research/FINDINGS.md), and [earlier corpus audit](research/CORPUS.md)
 - [3D map generation](research/MAP3D.md), [blueprint prop evidence](BLUEPRINT_PROPS.md), and [wall-state experiments](WALL_STATE_RESEARCH.md)

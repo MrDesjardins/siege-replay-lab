@@ -1,8 +1,12 @@
-export type ReviewWorkspace = 'replay' | 'recap' | 'custom' | 'coaching' | 'team' | 'notes';
+export type ReviewWorkspace = 'replay' | 'deterministic' | 'recap' | 'custom' | 'coaching' | 'team' | 'notes';
 export type ReviewMapView = 'native' | 'blueprint' | 'tracks' | 'aim';
 
+// `deterministic` is a legacy alias: it now opens the same full-width Coaching
+// workspace as `coaching`, and both stay accepted so older saved and Live links
+// keep working. Parsing and building both normalize it, so the app only ever
+// sees and emits `coaching`.
 export const REVIEW_WORKSPACE_SLUGS: readonly ReviewWorkspace[] = [
-  'replay', 'recap', 'custom', 'coaching', 'team', 'notes',
+  'replay', 'deterministic', 'recap', 'custom', 'coaching', 'team', 'notes',
 ];
 export const REVIEW_MAP_SLUGS: readonly ReviewMapView[] = ['native', 'blueprint', 'tracks', 'aim'];
 
@@ -25,6 +29,11 @@ export interface ReviewLink {
 }
 
 const MAX_PLAYHEAD = 86_400;
+
+/** Map a legacy workspace alias to its canonical slug. */
+export function canonicalWorkspace(workspace: ReviewWorkspace): ReviewWorkspace {
+  return workspace === 'deterministic' ? 'coaching' : workspace;
+}
 
 function safeFile(value: string | null): string | null {
   if (!value) return null;
@@ -78,7 +87,7 @@ export function reviewHref({
   if (round !== null && round !== undefined) params.set('round', String(round));
   if (player) params.set('player', player);
   if (file) params.set('file', file);
-  if (workspace && workspace !== 'replay') params.set('workspace', workspace);
+  if (workspace && workspace !== 'replay') params.set('workspace', canonicalWorkspace(workspace));
   if (mapView && mapView !== 'native') params.set('map', mapView);
   if (eventIndex !== null && eventIndex !== undefined) params.set('event', String(eventIndex));
   if (t !== null && t !== undefined) params.set('t', String(t));
@@ -106,7 +115,7 @@ export function parseReviewLink(hash: string): ReviewLink | null {
   const round = roundNumber !== null && Number.isSafeInteger(roundNumber) ? roundNumber : null;
   const workspaceValue = params.get('workspace');
   const workspace = REVIEW_WORKSPACE_SLUGS.includes(workspaceValue as ReviewWorkspace)
-    ? workspaceValue as ReviewWorkspace : null;
+    ? canonicalWorkspace(workspaceValue as ReviewWorkspace) : null;
   const mapValue = params.get('map');
   const mapView = REVIEW_MAP_SLUGS.includes(mapValue as ReviewMapView)
     ? mapValue as ReviewMapView : null;

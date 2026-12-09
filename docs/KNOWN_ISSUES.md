@@ -2,6 +2,21 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Replay health coverage varies by build and timing
+
+- **Expected:** A replay health readout needs verified current HP for the selected player at the playhead.
+- **Observed:** Build `10050079` exposes snapshot-matched HP when the roster join and timer group are supported. Before the first timed sample or across an untimed update the viewer reports unavailable. The raw-tick inspector retains valid health in the sparsely anchored Custom captures. See [the health captures](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds).
+- **Impact:** A normal Replay clock with sparse anchors can disagree with the countdown stored beside the health update. The health bar still follows the snapshot playhead. The health tooltip retains the stored countdown, and Custom 3D has exact raw-tick jumps.
+- **Next check:** Validate elapsed timing against synchronized HUD footage across phase changes and measure coverage on a second game build. See the [Custom capture checklist](CUSTOM_MATCH_CAPTURE.md#3-optional-later-rounds--only-if-you-want-to-collect-more).
+
+## Target-paper plot coverage needs a same-anchor vertical pair
+
+- **Expected:** Every indexed duel can be placed on the projected-aim target paper.
+- **Observed:** The additive overview `plot` includes only duels with finite `horizontalErrorHead` and `plotVerticalErrorHead` from the same contact-time yaw tick and no paired position gap. Older indexes without the additive block, missing pitch, or a separately sampled vertical estimate are excluded and counted under `missingHorizontal` / `missingPaired`.
+- **Impact:** The plot is a coverage-limited subset, not all fights or shots. Detected contacts and fallback anchors are separate source instants; the UI does not silently mix them. The overview response needs a re-import for older stores to include the additive block.
+- **Next check:** Re-import an older match and confirm the coverage denominator changes while excluded fights remain in the context tables. Compare a pitch-present and pitch-missing fight at the same anchor.
+- **Saved-match check:** The read-only `tierA/6` index contained 678/1,220 duel perspectives with a vertical contact estimate and 466/1,220 with a same-tick two-axis pair. The same Lair R4 produced zero pitch columns at 5 Hz and 11,969 pitch-bearing full-rate rows. See the [pitch investigation](research/AIM_PITCH_AND_HEALTH.md#vertical-aim-drops-out-at-several-points).
+
 ## Practice cue comparison is limited to the loaded match
 
 - **Expected:** A saved cue can be revisited against compatible later evidence from another session.
@@ -18,6 +33,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Camera, gadget and world state are incomplete
 
 - **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](RECORDING_COVERAGE.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
+- **Saved-match check:** [Chalet R6 engagement 2607](WALL_STATE_RESEARCH.md#chalet-r6-engagement-2607) has a strong Azami barrier candidate in the native snapshots. Aim omits the deployed shape, and its state at elimination remains unresolved. The nearby panels have candidate interaction records, with no decoded R6 cutout.
 - **Impact:** Static plans and tracked player positions cannot establish what someone saw or when a wall changed.
 - **Next check:** Time-align the [received wall and gadget controls](CUSTOM_MATCH_CAPTURE.md) against labeled observations. The [drone control](research/LAIR_MOVEMENT_CONTROL.md#follow-up-drone-and-operator-separation) supports separate pawn and gadget motion in one recording; class and ownership still need independent verification.
 

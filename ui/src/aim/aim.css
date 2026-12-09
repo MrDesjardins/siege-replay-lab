@@ -261,12 +261,40 @@
   color: var(--muted);
 }
 
+.aim-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.aim-analysis-tabs {
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  align-self: flex-start;
+}
+
+.aim-analysis-tabs button {
+  padding: 8px 14px;
+}
+
 .aim-filters {
   display: flex;
+  flex: 1 0 100%;
+  min-width: 0;
   align-items: flex-end;
   gap: 10px;
   flex-wrap: wrap;
 }
+
+.aim-filters > .aim-field {
+  flex: 0 1 clamp(9rem, 20vw, 14rem);
+  min-width: 0;
+}
+
+.aim-filters > .aim-field select { width: 100%; min-width: 0; }
 
 .aim-field {
   display: flex;
@@ -896,7 +924,7 @@
 .aim-matches {
   list-style: none;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
   gap: 12px;
 }
 
@@ -1029,6 +1057,39 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.aim-dialog {
+  width: min(1040px, calc(100vw - 32px));
+  max-height: min(84vh, 900px);
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 40px 120px -40px rgba(0, 0, 0, 0.95);
+  overflow: auto;
+}
+
+.aim-dialog::backdrop {
+  background: rgba(4, 8, 13, 0.7);
+  backdrop-filter: blur(2px);
+}
+
+.aim-dialog__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.aim-dialog__head h2 {
+  font-size: 24px;
+}
+
+.aim-dialog .aim-matches {
+  margin-top: 12px;
 }
 
 /* ---------- breakdown table ---------- */
@@ -1454,6 +1515,13 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  scroll-margin-top: 90px;
+  outline: none;
+}
+
+.aim-rounds:focus-visible {
+  box-shadow: 0 0 0 2px var(--cyan);
+  border-radius: var(--radius);
 }
 
 .aim-round {
@@ -1557,17 +1625,29 @@
 
 .aim-contacts:not(:first-child) { margin-top: 8px; }
 
+.aim-contacts__head,
 .aim-contacts summary {
   padding: 9px 12px;
-  cursor: pointer;
 }
 
+.aim-contacts__head strong,
 .aim-contacts summary strong { color: var(--text); }
+.aim-contacts__head span,
 .aim-contacts summary span { margin-left: 10px; }
+.aim-contacts--primary .aim-contacts__head { background: var(--panel-3); border-radius: 9px 9px 0 0; }
 .aim-contacts ul { list-style: none; padding: 0; margin: 0; }
-.aim-contacts li { border-top: 1px solid var(--line); }
+.aim-contacts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+.aim-contacts li.is-focused { background: var(--panel-3); }
+.aim-contacts li .aim-eng__pick { margin: 0 10px 0 0; flex: none; }
 .aim-contacts li a {
   display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
   grid-template-columns: 4ch 22px minmax(0, 1fr) 7ch 8ch;
   align-items: center;
   gap: 8px;
@@ -1827,13 +1907,23 @@
 .aim-evidence li span { color: var(--muted); font-size: 12px; }
 .aim-evidence__seek { min-height: 0; padding: .12rem .5rem; font-size: 11px; }
 .aim-coverage { grid-column: 1 / -1; display: grid; gap: 3px; margin: -6px 0 0; padding: 6px 0 5px; }
-.aim-transport .aim-scrub { grid-column: 1 / -1; grid-row: 2; }
+.aim-transport { --aim-coverage-label-width: 46px; --aim-coverage-label-gap: 6px; }
+.aim-transport .aim-scrub { grid-column: 1 / -1; grid-row: 2; margin-inline-start: calc(var(--aim-coverage-label-width) + var(--aim-coverage-label-gap)); }
 .aim-transport .aim-speed { grid-row: 1; grid-column: 4; }
-.aim-coverage__legend { color: var(--faint); font-size: 10px; letter-spacing: .05em; text-transform: uppercase; }
+.aim-coverage__legend { display: flex; flex-wrap: wrap; gap: 3px 10px; color: var(--faint); font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
+.aim-coverage__legend span { display: inline-flex; align-items: center; gap: 4px; }
+.aim-coverage__key { width: 14px; height: 4px; border-radius: 2px; background: var(--panel-3); }
+.aim-coverage__key.is-observed { background: var(--cyan); opacity: .9; }
+.aim-coverage__key.is-interpolated { background: var(--cyan); opacity: .32; }
+.aim-coverage__key.is-live { background: var(--cyan); opacity: .28; }
+.aim-coverage__key.is-held { background: repeating-linear-gradient(-45deg, #ffb02e 0 3px, transparent 3px 6px); }
+.aim-coverage__key.is-gap { background: repeating-linear-gradient(-45deg, var(--warning) 0 2px, transparent 2px 4px); }
+.aim-coverage__key.is-pitch { background: var(--text); opacity: .8; }
 .aim-coverage__fighter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; align-items: center; }
 .aim-coverage__name { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.aim-coverage__lanes { position: relative; display: grid; grid-template-rows: repeat(3, 4px); gap: 1px; }
-.aim-coverage__lane { position: relative; overflow: hidden; border-radius: 2px; background: var(--panel-3); }
+.aim-coverage__lanes { position: relative; display: grid; grid-template-columns: var(--aim-coverage-label-width) minmax(0, 1fr); grid-template-rows: repeat(3, minmax(14px, auto)); gap: 1px var(--aim-coverage-label-gap); align-items: center; }
+.aim-coverage__lane-label { color: var(--faint); font-size: 9px; letter-spacing: .04em; text-align: right; text-transform: uppercase; }
+.aim-coverage__lane { position: relative; height: 6px; overflow: hidden; border-radius: 2px; background: var(--panel-3); }
 .aim-coverage__seg { position: absolute; top: 0; bottom: 0; }
 .aim-coverage__seg.is-live { background: var(--cyan); opacity: .28; }
 .aim-coverage__seg.is-observed { background: var(--cyan); opacity: .9; }
@@ -1843,8 +1933,15 @@
 .aim-coverage__seg.is-unknown { background: repeating-linear-gradient(-45deg, #ff6b6b 0 1px, transparent 1px 4px); opacity: .55; }
 .aim-coverage__tick { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: #0d1520; opacity: .55; }
 .aim-coverage__pitch { position: absolute; top: 1px; bottom: 1px; width: 1px; margin-left: -.5px; background: var(--text); opacity: .8; }
-.aim-coverage__cut { position: absolute; top: 0; bottom: 0; background: rgba(8, 12, 18, .55); box-shadow: inset 1px 0 0 var(--faint); }
+.aim-coverage__cut { position: absolute; grid-column: 2 / 3; grid-row: 1 / 4; top: 0; bottom: 0; background: rgba(8, 12, 18, .55); box-shadow: inset 1px 0 0 var(--faint); pointer-events: none; }
 .aim-coverage__note { grid-column: 1 / -1; margin: 2px 0 0; color: var(--faint); font-size: 10px; line-height: 1.35; }
+.aim-availability { grid-column: 1 / -1; list-style: none; display: grid; gap: 3px; margin: 0; padding: 5px 0 0; border-top: 1px solid var(--line); }
+.aim-availability__item { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .5rem; color: var(--muted); font-size: 11.5px; }
+.aim-availability__item strong { color: var(--text); }
+.aim-availability__item span { flex: 1 1 260px; min-width: 0; }
+.aim-availability__item small { color: var(--faint); font-size: 11px; }
+.aim-availability__item.is-gap strong, .aim-availability__item.is-after-last strong, .aim-availability__item.is-before-first strong,
+.aim-availability__item.is-reported strong { color: var(--warning); }
 .aim-reference-filters { border: 0; margin: 8px 0 0; padding: 0; }
 .aim-reference-filters legend { color: var(--muted); font-size: 12px; }
 .aim-reference-filters__options { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
@@ -1911,6 +2008,8 @@
 .aim-replay-event--kill, .aim-replay-event--other { border-left-color: var(--warning); }
 .aim-replay-event:hover, .aim-replay-event[aria-current] { border-color: var(--cyan); background: var(--panel-3); }
 .aim-replay-event__main { display: flex; justify-content: space-between; gap: 8px; }
+.aim-replay-event__flag { color: var(--warning); }
+.aim-replay-event.is-team-kill { border-left-color: var(--warning); }
 .aim-replay-event time { font-family: var(--mono); color: var(--muted); white-space: nowrap; }
 .aim-replay-event small { font-size: 11px; color: var(--muted); }
 .aim-replay-events__nav { display: flex; flex-wrap: wrap; gap: 12px; }
@@ -2023,6 +2122,30 @@
   border: 1px solid rgba(92, 214, 138, 0.45);
 }
 
+.aim-silhouette { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.aim-silhouette__svg { width: 100%; max-height: 380px; display: block; }
+.aim-silhouette__head { fill: rgba(147, 164, 184, 0.05); stroke: rgba(147, 164, 184, 0.28); stroke-dasharray: 2 4; }
+.aim-silhouette__body { fill: rgba(147, 164, 184, 0.035); stroke: rgba(147, 164, 184, 0.2); stroke-dasharray: 3 5; }
+.aim-silhouette__ring { fill: none; stroke: var(--line); stroke-dasharray: 2 4; }
+.aim-silhouette__headring { fill: rgba(92, 214, 138, 0.05); stroke: rgba(92, 214, 138, 0.35); }
+.aim-silhouette__axis { stroke: var(--line-strong); stroke-opacity: .75; }
+.aim-silhouette__shot { stroke-width: 1.8; cursor: pointer; }
+.aim-silhouette__shot--won { fill: var(--you); stroke: var(--panel); }
+.aim-silhouette__shot--lost { fill: var(--panel); stroke: var(--danger); }
+.aim-silhouette__shot--traded { fill: var(--warning); stroke: var(--panel); }
+.aim-silhouette__shot--none { fill: var(--panel); stroke: var(--faint); }
+.aim-silhouette__shot.is-fallback { stroke-dasharray: 2 2; }
+.aim-silhouette__shot.is-selected, .aim-silhouette__shot:focus-visible { stroke: var(--text); stroke-width: 2.6; }
+.aim-plot-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.aim-plot-controls .aim-field { min-width: 120px; }
+.aim-plot-controls .aim-field select { min-width: 0; width: 100%; }
+.aim-plot-summary { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.aim-plot-summary li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.aim-plot-summary strong { font-variant-numeric: tabular-nums; }
+.aim-plot-summary .aim-n { margin-left: auto; }
+.aim-plot-layout { display: grid; grid-template-columns: minmax(240px, 0.9fr) minmax(260px, 1.1fr); gap: 14px; align-items: start; }
+.aim-plot-side { display: grid; gap: 10px; min-width: 0; }
+
 /* ---------- engagement theater ---------- */
 
 .aim-eng-hero {
@@ -2124,8 +2247,8 @@
 .aim-theater-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 330px;
-  grid-template-areas: 'playback brief' 'playback sidebar' 'analysis sidebar';
-  grid-template-rows: auto auto 1fr;
+  grid-template-areas: 'dock brief' 'playback brief' 'playback sidebar' 'analysis sidebar';
+  grid-template-rows: auto auto auto 1fr;
   gap: 16px;
   align-items: start;
 }
@@ -2149,7 +2272,8 @@
 .aim-theater-embedded { display: grid; gap: 12px; min-width: 0; }
 .aim-theater-embedded .aim-theater-layout {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: 'playback' 'brief' 'sidebar' 'analysis';
+  /* Analysis follows the scrubber so charts stay next to the timeline. */
+  grid-template-areas: 'dock' 'playback' 'analysis' 'brief' 'sidebar';
   grid-template-rows: auto;
 }
 .aim-theater-embedded .aim-stage { height: var(--replay-stage-height); min-height: 0; }
@@ -2938,7 +3062,7 @@
   }
   .aim-theater-layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'playback' 'brief' 'sidebar' 'analysis';
+    grid-template-areas: 'dock' 'playback' 'analysis' 'brief' 'sidebar';
     grid-template-rows: auto;
   }
   .aim-theater-side {
@@ -2951,6 +3075,9 @@
   .aim-page {
     padding: 18px 16px 48px;
     gap: 16px;
+  }
+  .aim-plot-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
   .aim-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3120,3 +3247,182 @@
 .aim-fighter-floor.is-followed { outline: 1px solid var(--cyan); }
 .aim-fighter-floor__follow, .aim-fighter-floors__split { color: var(--cyan); }
 .aim-fighter-floors__split { grid-column: 1 / -1; }
+
+/* Match-view entry into the 3D Orbit theater --------------------------------- */
+
+.aim-3d-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.aim-3d-entry__open {
+  flex: 1 1 auto;
+  max-width: 100%;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.aim-3d-entry__hint {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.aim-eng.is-focused {
+  border-color: var(--accent-line);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.aim-eng__pick {
+  margin-top: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.aim-eng__pick:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.aim-eng__pick.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Orbit gesture help stays visible beside the camera toolbar. */
+.aim-orbit-help {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Live placement sits directly above the scrubber: keep it compact so the
+   plots and the timeline stay on screen together. */
+.aim-theater-playback .aim-placement { padding-block: 10px; }
+.aim-theater-playback .aim-placement .aim-card__head { margin-bottom: 4px; }
+.aim-theater-playback .aim-placement__clock { margin-bottom: 8px; }
+.aim-theater-playback .aim-placement__fighter { padding: 8px; }
+.aim-theater-playback .aim-placement__fighter svg { max-width: 190px; }
+.aim-placement__last { margin-top: 8px; }
+.aim-placement__about { margin-top: 8px; }
+
+/* Series plots: HTML axis column so labels are never clipped or stretched. */
+.aim-series__plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: stretch; }
+.aim-series__axis { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; padding: 2px 0;
+  color: var(--muted); font-family: var(--mono); font-size: 11px; line-height: 1; text-align: right; white-space: nowrap; }
+.aim-series__svg { height: 120px; }
+
+/* ---------- focus view: stage + scrubber pinned left, analysis right ---------- */
+.aim-focus-toggle { margin-inline-start: auto; }
+.aim-theater--focus {
+  position: fixed; inset: 0; z-index: 900; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 16px 16px; background: var(--bg, #070b11);
+}
+.aim-theater--focus > :not(.aim-focus-bar):not(.aim-theater-layout) { display: none; }
+.aim-focus-bar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 -16px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg, #070b11);
+}
+.aim-theater--focus .aim-theater-layout,
+.aim-theater-embedded.aim-theater--focus .aim-theater-layout {
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 36vw, 620px);
+  grid-template-areas: 'dock analysis' 'playback brief' 'playback sidebar';
+  grid-template-rows: auto auto 1fr;
+}
+/* The dock stays on screen while everything else scrolls. */
+.aim-theater--focus .aim-theater-dock { top: 64px; }
+.aim-theater--focus .aim-stage,
+.aim-theater-embedded.aim-theater--focus .aim-stage { height: max(300px, calc(100vh - 520px)); min-height: 0; }
+.aim-theater--focus .aim-theater-side { display: flex; flex-direction: column; }
+.aim-theater--focus .aim-series-row { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) {
+  .aim-theater--focus .aim-theater-layout,
+  .aim-theater-embedded.aim-theater--focus .aim-theater-layout {
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: 'dock' 'playback' 'analysis' 'brief' 'sidebar';
+  }
+}
+/* Focus view: give the stage the room; floors stay in the right column. */
+.aim-theater--focus .aim-fighter-floors { display: none; }
+.aim-theater--focus .aim-theater-playback { gap: 8px; }
+.aim-theater--focus .aim-stage,
+.aim-theater-embedded.aim-theater--focus .aim-stage { height: max(320px, calc(100vh - 400px)); }
+
+/* Contact → elimination heading summary (EngagementView AimStory). */
+.aim-story { margin: 0 0 1rem; }
+.aim-story__summary { margin: .1rem 0 .75rem; font-size: 15px; line-height: 1.45; max-width: 80ch; }
+.aim-story__steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); counter-reset: aim-story; }
+.aim-story__step { position: relative; display: flex; flex-direction: column; gap: .2rem; padding: .6rem .75rem; border: 1px solid var(--line); border-top: 3px solid var(--line); border-radius: 8px; min-width: 0; }
+.aim-story__step--good { border-top-color: var(--good); }
+.aim-story__step--mid { border-top-color: var(--warning); }
+.aim-story__step--bad { border-top-color: var(--bad); }
+.aim-story__step strong { font-size: 20px; }
+.aim-story__step--good strong { color: var(--good); }
+.aim-story__step--bad strong { color: var(--bad); }
+.aim-story__label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.aim-story__step small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.aim-story__step .btn { align-self: flex-start; margin-top: auto; padding: .15rem .55rem; font-size: 12px; }
+@media (max-width: 640px) { .aim-story__steps { grid-template-columns: 1fr; } }
+
+/* Placement: single-axis readings span the plot; the target is marked at the centre. */
+.aim-placement__partial { stroke-dasharray: 5 4; stroke-opacity: .9; }
+.aim-placement__target { fill: none; stroke: var(--text); stroke-opacity: .55; stroke-width: 1.2; }
+
+/* ---------- replay dock: controls + stage + scrubber, pinned under the app bar ---------- */
+.aim-theater-dock {
+  grid-area: dock; display: grid; gap: 8px; min-width: 0; align-self: start;
+  background: var(--bg, #070b11); z-index: 6;
+}
+@media (min-height: 700px) and (min-width: 700px) {
+  .aim-theater-dock { position: sticky; top: var(--aim-dock-top, 0px); padding-block: 6px; box-shadow: 0 10px 16px -14px #000; }
+  /* Keep the whole dock inside the viewport. */
+  .aim-theater-dock .aim-stage { height: min(var(--replay-stage-height, 64vh), 680px, calc(100vh - var(--aim-dock-top, 0px) - 230px)); min-height: 260px; }
+}
+.aim-stage-controls { flex-wrap: wrap; row-gap: 6px; }
+.aim-stage-controls .aim-stage__cams { margin: 0; }
+.aim-panel-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aim-panel-toggles > span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; margin-inline-end: 2px; }
+.aim-panel-toggle { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }
+.aim-panel-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.aim-panel-toggle:disabled { opacity: .5; cursor: default; }
+.aim-coverage-panel { --aim-coverage-label-width: 46px; --aim-coverage-label-gap: 6px; padding: 10px 12px; }
+.aim-transport .aim-scrub { margin-inline-start: 0; }
+
+/* Fixed heights: values that change while scrubbing must not change layout.
+   Text that could overflow is clamped and carried in full by title/aria text. */
+.aim-placement__clock { height: 2.9em; overflow: hidden; }
+.aim-placement__status { height: 44px; box-sizing: border-box; overflow: hidden; margin: 0 0 8px; padding: 4px 10px; font-size: 12px; line-height: 1.35; color: var(--muted);
+  display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 2px 8px; border-left: 3px solid transparent; border-radius: 6px; }
+.aim-placement__status.is-note { border-left-color: var(--warning); background: var(--panel-2); }
+.aim-placement__status strong { color: var(--text); }
+.aim-placement__status .aim-placement__last { margin: 0; padding: 1px 8px; font-size: 12px; }
+.aim-placement__fighter dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aim-placement__fighter dl small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: 2.7em; line-height: 1.35; overflow: hidden; }
+.aim-placement__pair.is-empty .aim-placement__fighter svg { opacity: .45; }
+.aim-fighter-floor > span, .aim-fighter-floor > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: 2.7em; line-height: 1.35; overflow: hidden; }
+.aim-fighter-floor > .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; justify-self: start; }
+.aim-fighter-floor > .btn[aria-hidden="true"] { visibility: hidden; }
+.aim-availability__item { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; height: 4.1em; line-height: 1.35; overflow: hidden; }
+@media (min-height: 700px) and (min-width: 700px) {
+  /* Focus view pins the dock under its own 64 px bar and starts ~30 px lower. */
+  .aim-theater--focus .aim-theater-dock .aim-stage,
+  .aim-theater-embedded.aim-theater--focus .aim-theater-dock .aim-stage { height: max(260px, calc(100vh - 64px - 270px)); }
+}

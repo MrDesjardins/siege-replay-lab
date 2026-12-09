@@ -1,6 +1,7 @@
-import type { EngagementEvent, Map3D, PlayableEngagement } from '../types';
+import type { EngagementActor, EngagementEvent, Map3D, PlayableEngagement } from '../types';
 import { withinWindow } from './placement.ts';
-import { deathTime, floorIndexAt, gapThreshold, sampleLivePose, samplePose, trackIndexAt, type Pose, type PositionEvidence } from './sample.ts';
+import { deathTime, floorIndexAt, gapThreshold, sampleLivePose, samplePose, storedDeathTime, supportedEventTime, trackIndexAt, type Pose, type PositionEvidence } from './sample.ts';
+import { actorAvailability } from './availability.ts';
 
 type EventKind = 'contact' | 'kill' | 'feed' | 'other';
 export type ReplayEvent = {
@@ -11,6 +12,8 @@ export type ReplayEvent = {
   source: string;
   description?: string;
   estimated?: boolean;
+  /** True only when both feed names are in the stored actor roster on one team. */
+  teamKill?: boolean;
   spatial?: { victim: string; killer?: string | null };
 };
 
@@ -20,9 +23,25 @@ function feedSource(ev: EngagementEvent): string {
     : ev.timestampSource === 'feed_clock' ? 'Decoded feed clock · coarse timing' : 'Feed timing source unavailable';
 }
 
-function outcome(ev: EngagementEvent): string {
+function teamOf(detail: PlayableEngagement, name: string | null | undefined): number | null {
+  if (!name) return null;
+  const team = detail.actors.find((actor) => actor.name === name)?.team;
+  return team === 0 || team === 1 ? team : null;
+}
+
+/** A team kill needs both names in the stored roster with equal numeric teams. */
+function isTeamKill(detail: PlayableEngagement, killer: string | null | undefined, victim: string | null | undefined): boolean {
+  if (!killer || !victim || killer === victim) return false;
+  const killerTeam = teamOf(detail, killer);
+  const victimTeam = teamOf(detail, victim);
+  return killerTeam !== null && victimTeam !== null && killerTeam === victimTeam;
+}
+
+function outcome(ev: EngagementEvent, teamKill = false): string {
   const who = ev.victim ?? 'Unknown victim';
-  return (ev.type === 'death' || !ev.killer ? `${who} died` : ev.killer === ev.victim ? `${who} self-elimination` : `${ev.killer} eliminated ${who}`) +
+  if (ev.type === 'death' || !ev.killer) return `${who} died`;
+  if (ev.killer === ev.victim) return `${who} self-elimination`;
+  return `${ev.killer} ${teamKill ? 'team-killed' : 'eliminated'} ${who}` +
     (ev.headshot === true ? ' · headshot result' : '');
 }
 
@@ -43,8 +62,7 @@ function reconciledEvents(detail: PlayableEngagement): EngagementEvent[] {
     if (new Set(named.map((ev) => ev.killer)).size > 1) continue;
     const actor = detail.actors.find((a) => a.name === victim);
     // Only trust a stored death time; deathTime can infer one from the very duplicates being reconciled.
-    const death = (actor?.role === 'player' ? detail.engagement.playerDeathT
-      : actor?.role === 'enemy' ? detail.engagement.enemyDeathT : undefined) ?? actor?.deathT;
+    const death = actor ? storedDeathTime(detail, actor) : undefined;
     const matchesDeath = (ev: EngagementEvent) => death != null && ev.t != null && Math.abs(death - ev.t) <= 1e-9;
     const anchored = group.find((ev) => ev.anchorMethod != null);
     const chosen = anchored ?? named.find(matchesDeath) ?? named[0] ?? group.find(matchesDeath) ?? group[0];
@@ -88,17 +106,26 @@ export function replayEvents(detail: PlayableEngagement): ReplayEvent[] {
     : ev?.packetT == null ? 'Stored replay anchor · source unavailable'
     : ev.t === ev.packetT ? 'Replay anchor and feed time coincide · anchor method unavailable'
     : 'Stored replay anchor · separate from feed time';
+  const canPlace = (ev: EngagementEvent) => {
+    const actor = detail.actors.find((a) => a.name === ev.victim);
+    const stored = actor ? storedDeathTime(detail, actor) : undefined;
+    return ev.t != null && (stored === undefined ? supportedEventTime(ev) : stored === ev.t);
+  };
 
-  if (killT !== null) add({ id: 'elimination', t: killT, kind: 'kill', label: 'Elimination anchor',
-    source: anchorSource(main), description: main ? outcome(main) : undefined,
+  if (killT !== null && (!main || canPlace(main))) add({ id: 'elimination', t: killT, kind: 'kill', label: 'Elimination anchor',
+    source: anchorSource(main), description: main ? outcome(main, isTeamKill(detail, main.killer, main.victim)) : undefined,
+    teamKill: main ? isTeamKill(detail, main.killer, main.victim) : undefined,
     spatial: main?.victim ? { victim: main.victim, killer: main.killer } : undefined });
 
   storedEvents.forEach((ev, i) => {
     if (isElimination(ev)) {
-      if (ev !== main && ev.t !== null) add({ id: `elimination-${i}`, t: ev.t, kind: 'kill', label: ev.type === 'death' ? 'Death anchor' : 'Elimination anchor',
-        source: anchorSource(ev), description: outcome(ev), spatial: ev.victim ? { victim: ev.victim, killer: ev.killer } : undefined });
-      if (ev.packetT != null) add({ id: `feed-${i}`, t: ev.packetT, kind: 'feed', label: ev.type === 'death' ? 'Death feed time' : 'Elimination feed time',
-        source: feedSource(ev), description: outcome(ev), estimated: ev.timestampSource !== 'packet' || ev.packetBracketed !== true });
+      const teamKill = isTeamKill(detail, ev.killer, ev.victim);
+      const placed = canPlace(ev);
+      if (ev !== main && ev.t !== null && placed) add({ id: `elimination-${i}`, t: ev.t, kind: 'kill', label: ev.type === 'death' ? 'Death anchor' : 'Elimination anchor',
+        source: anchorSource(ev), description: outcome(ev, teamKill), teamKill, spatial: ev.victim ? { victim: ev.victim, killer: ev.killer } : undefined });
+      const feedT = ev.packetT ?? (placed ? null : ev.t);
+      if (feedT != null) add({ id: `feed-${i}`, t: feedT, kind: 'feed', label: ev.type === 'death' ? 'Death feed time' : 'Elimination feed time',
+        source: feedSource(ev), description: outcome(ev, teamKill), teamKill, estimated: ev.timestampSource !== 'packet' || ev.packetBracketed !== true });
       return;
     }
     const t = ev.t ?? ev.packetT;
@@ -113,7 +140,7 @@ export function replayEvents(detail: PlayableEngagement): ReplayEvent[] {
 }
 
 export type EventGhost = { name: string; role: 'victim' | 'killer'; position: [number, number, number]; positionEvidence: PositionEvidence; floor: number | null };
-export type EventContext = { event: ReplayEvent; ghosts: EventGhost[]; missing: string[] };
+export type EventContext = { event: ReplayEvent; ghosts: EventGhost[]; missing: string[]; notes: string[] };
 export const EVENT_CONTEXT_RADIUS_S = 0.12;
 
 export function activeReplayEvent(events: ReplayEvent[], selectedId: string | null, t: number): ReplayEvent | null {
@@ -134,6 +161,7 @@ export function activeReplayEvent(events: ReplayEvent[], selectedId: string | nu
 export function eventContext(detail: PlayableEngagement, event: ReplayEvent, map: Map3D | null): EventContext {
   const ghosts: EventGhost[] = [];
   const missing: string[] = [];
+  const notes: string[] = [];
   const add = (name: string, role: EventGhost['role']) => {
     const actor = detail.actors.find((a) => a.name === name);
     let pose: Pose | null = null;
@@ -149,7 +177,11 @@ export function eventContext(detail: PlayableEngagement, event: ReplayEvent, map
         pose = sampleLivePose(track, exact?.[0] ?? event.t, death, gap);
       }
     }
-    if (!pose) { missing.push(name); return; }
+    if (!pose) {
+      missing.push(name);
+      notes.push(missingActorNote(detail, actor, name, event.t));
+      return;
+    }
     ghosts.push({ name, role, position: [pose.x, pose.y, pose.z], positionEvidence: pose.positionEvidence,
       floor: map ? floorIndexAt(map, pose.z) : null });
   };
@@ -157,5 +189,27 @@ export function eventContext(detail: PlayableEngagement, event: ReplayEvent, map
     add(event.spatial.victim, 'victim');
     if (event.spatial.killer && event.spatial.killer !== event.spatial.victim) add(event.spatial.killer, 'killer');
   }
-  return { event, ghosts, missing };
+  return { event, ghosts, missing, notes: [...new Set(notes)] };
+}
+
+/** Name the affected fighter and the nearest observed samples; never bridge the gap. */
+function missingActorNote(detail: PlayableEngagement, actor: EngagementActor | undefined,
+  name: string, t: number): string {
+  if (!actor) return `${name}: not in this engagement payload, so no paired geometry can be drawn.`;
+  const availability = actorAvailability(detail, actor, t);
+  const parts: string[] = [];
+  if (availability.lastObservedT !== null) {
+    parts.push(`last observed ${availability.lastObservedT.toFixed(3)} s (${availability.lastObservedAge!.toFixed(3)} s earlier)`);
+  } else {
+    parts.push('no confirmed observed position at or before this moment');
+  }
+  if (availability.nextObservedT !== null) {
+    parts.push(`next observed row ${availability.nextObservedT.toFixed(3)} s (${availability.nextObservedAge!.toFixed(3)} s later, outside the paired sample)`);
+  } else if (availability.nextOutsideWindow) {
+    const kind = availability.nextSampleT === actor.nextObservedT ? 'next observed row' : 'a later position row';
+    parts.push(`${kind} at ${availability.nextSampleT!.toFixed(3)} s is outside this playback window`);
+  } else {
+    parts.push('no later observed position identified in this payload');
+  }
+  return `${name}: no observed pose at ${t.toFixed(3)} s — ${parts.join('; ')}. No position was extrapolated.`;
 }

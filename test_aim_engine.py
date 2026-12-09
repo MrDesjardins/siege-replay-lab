@@ -170,6 +170,8 @@ class MetricTests(unittest.TestCase):
         self.assertEqual((m["vertical_error_deg"], m["vertical_error_kill_deg"]), (8.13, -6.87))
         self.assertEqual(m["vertical_error_head"], 2.86)
         self.assertEqual(m["plot_vertical_error_head"], 2.86)
+        self.assertEqual((m["plot_t"], m["plot_vertical_error_deg"], m["plot_distance_m"], m["plot_yaw_source"]),
+                         (1, 8.13, 5, "b803"))
         self.assertEqual((m["distance_m"], m["distance_source"], m["distance_kind"]), (5, "anchor", "3d"))
         self.assertEqual((m["horizontal_error_deg"], m["horizontal_error_head"]), (-10, -2.82))
         self.assertEqual(ae._error_series(p, e, 1, 1.4)["verticalError"], [[1, 8.13], [1.2, None], [1.4, -6.87]])
@@ -373,8 +375,11 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(roles["B"], "enemy")
         self.assertEqual(roles["E"], "teammate")
         self.assertEqual(roles["C"], "opponent")
-        full = [a for a in blob["actors"] if a["name"] == "A"][0]["track"]
+        actor_a = [a for a in blob["actors"] if a["name"] == "A"][0]
+        full = actor_a["track"]
         thin = [a for a in blob["actors"] if a["name"] == "C"][0]["track"]
+        self.assertIn("nextSampleT", actor_a)
+        self.assertIn("nextObservedT", actor_a)
         self.assertGreater(len(full), 2.5 * len(thin))
         self.assertLessEqual(blob["window"]["t0"], e["t_start"] - 1.5 + 1e-6)
         self.assertTrue(blob["series"]["yawError"])
@@ -778,6 +783,44 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(o["kpis"][0]["reasons"]["value"], o["kpis"][0]["reason"])
         self.assertEqual(o["recent"][0]["map"], "bank")
         self.assertEqual({t["tier"] for t in o["locked"]}, {"C", "D", "E"})
+        self.assertEqual(o["plot"]["points"], [])
+        self.assertEqual(o["plot"]["coverage"],
+                         {"total": o["totals"]["engagements"], "plotted": 0,
+                          "missingHorizontal": 1, "missingPaired": 1})
+
+    def test_target_paper_plot_is_paired_and_distance_groups_run_near_to_far(self):
+        def row(i, band, **metrics):
+            return {"player": "A", "enemy": "B", "round_no": 1, "t_start": i,
+                    "confidence": "kill_anchored", "outcome": "won",
+                    "metrics": {"event_class": "duel", "player_killed": True, "distance_band": band, "distance_kind": "3d", **metrics}}
+
+        rows = [
+            row(1, "20-40 m", horizontal_error_head=2.0, plot_vertical_error_head=0.5, paired_contact_gap_checked=True,
+                contact_source="detected", player_side="Attack", player_op="Ash", player_team=0,
+                plot_t=1.25, plot_vertical_error_deg=2, vertical_error_deg=-5, plot_distance_band="5-10 m",
+                plot_distance_m=8, plot_motion="slow", plot_yaw_source="b803"),
+            row(2, "0-5 m", horizontal_error_head=-0.5, plot_vertical_error_head=-1.0, paired_contact_gap_checked=True,
+                contact_source="fallback", player_side="Defense", player_op="Doc", player_team=1),
+            row(3, "10-20 m", plot_vertical_error_head=0.5, paired_contact_gap_checked=True),
+            row(4, "5-10 m", horizontal_error_head=0.8, plot_vertical_error_head=0.2, paired_contact_gap_checked=False),
+        ]
+        store = AimStore(":memory:")
+        self.addCleanup(store.close)
+        store.import_match({"match_id": "plot", "map": "bank"}, [{"round_no": 1, "validated": True}],
+                           rows, [{"round_no": 1, "player": "A"}])
+        o = ae.overview(store, "A")
+        plot = o["plot"]
+        self.assertEqual(plot["coverage"], {"total": 4, "plotted": 2, "missingHorizontal": 1, "missingPaired": 1})
+        self.assertEqual([(p["distanceBand"], p["horizontalErrorHead"], p["verticalErrorHead"], p["contactSource"])
+                          for p in plot["points"]],
+                         [("5-10 m", 2.0, 0.5, "detected"), (None, -0.5, -1.0, "fallback")])
+        first, legacy = plot["points"]
+        self.assertEqual((first["t"], first["verticalErrorDeg"], first["distanceM"], first["motion"], first["yawSource"]),
+                         (1.25, 2, 8, "slow", "b803"))
+        self.assertIsNone(legacy["t"])
+        self.assertIsNone(legacy["verticalErrorDeg"])
+        self.assertEqual([r["value"] for r in next(g for g in o["breakdowns"] if g["key"] == "distance_band")["rows"]],
+                         ["0-5 m", "5-10 m", "10-20 m", "20-40 m"])
 
     def test_vertical_bias_requires_paired_aim_at_a_detected_contact(self):
         def row(i, **metrics):

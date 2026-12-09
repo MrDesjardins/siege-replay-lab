@@ -11,12 +11,14 @@ export interface LibraryFilters {
   from: string;
   to: string;
   player: string;
+  /** "Played with": comma-separated partial names; every name must match someone in the roster. */
+  people: string;
   indexed: IndexFilter;
   coverage: CoverageFilter;
 }
 
 export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
-  text: '', map: '', mode: 'all', from: '', to: '', player: '', indexed: 'all', coverage: 'all',
+  text: '', map: '', mode: 'all', from: '', to: '', player: '', people: '', indexed: 'all', coverage: 'all',
 };
 
 function localDay(value: string): Date | null {
@@ -37,6 +39,28 @@ function validTime(value: string, endOfDay = false): number | null {
   // The next local midnight, not a fixed 24 hours: DST days are 23 or 25 h.
   const next = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
   return next.getTime() - 1;
+}
+
+/** Lower-cased, de-duplicated name fragments from a "Played with" query. */
+export function peopleTerms(query: string): string[] {
+  return [...new Set(query.split(',').map(term => term.trim().toLocaleLowerCase()).filter(Boolean))];
+}
+
+/**
+ * Roster names that satisfy a "Played with" query, or null when any term has
+ * no match. A match without a decoded roster can never be shown as a match.
+ */
+export function matchedPeople(match: Pick<MatchSummary, 'players'>, query: string): string[] | null {
+  const terms = peopleTerms(query);
+  if (!terms.length) return [];
+  const roster = match.players ?? [];
+  const found = new Set<string>();
+  for (const term of terms) {
+    const hits = roster.filter(name => name.toLocaleLowerCase().includes(term));
+    if (!hits.length) return null;
+    for (const name of hits) found.add(name);
+  }
+  return [...found];
 }
 
 function playedTime(match: MatchSummary): number | null {
@@ -72,6 +96,7 @@ export function filterMatches(matches: MatchSummary[], filters: LibraryFilters):
     if (player) {
       if (!match.players?.some((name) => name.toLocaleLowerCase() === player)) return false;
     }
+    if (filters.people && matchedPeople(match, filters.people) === null) return false;
     if (filters.indexed !== 'all') {
       if (filters.indexed === 'indexed' && match.aimIndexed !== true) return false;
       if (filters.indexed === 'pending' && match.aimIndexed !== false) return false;

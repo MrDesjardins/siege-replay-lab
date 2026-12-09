@@ -67,6 +67,14 @@ export const overview: AimOverview = {
   player, totals: { matches: 2, rounds: 3, engagements: 2, kills: 2, deaths: 0 },
   kpis: [{ key: 'duel_win', label: 'Duel win rate', unit: '%', value: null, lo: null, hi: null, n: 1, minN: 5,
     reason: 'One measured duel; needs five.', trend: [{ matchId, playedAt, value: 1, n: 1 }], rolling: [{ index: 1, playedAt, value: 1, n: 1 }] }],
+  plot: {
+    points: [{ engagementId: duel.id, matchId, round: duel.round, clock: duel.clock, t: duel.t, outcome: duel.outcome,
+      playerOp: duel.playerOp, enemyOp: duel.enemyOp, side: 'Attack', distanceM: duel.distanceM, distanceBand: '5-10 m',
+      motion: duel.motion, role: duel.role, contactSource: 'detected', horizontalErrorHead: duel.horizontalErrorHead!,
+      verticalErrorHead: duel.plotVerticalErrorHead!, horizontalErrorDeg: duel.horizontalErrorDeg,
+      verticalErrorDeg: duel.verticalErrorDeg ?? null }],
+    coverage: { total: 2, plotted: 1, missingHorizontal: 1, missingPaired: 0 },
+  },
   recent: [{ ...info, rounds: 2, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 1 },
     { ...referenceInfo, rounds: 1, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 0 }],
   breakdowns: [{ key: 'distance_band', label: 'Distance', rows: [{ value: '5–10 m', n: 1, duelWin: duelRate, headshot, medianAbsErrorDeg: 8 }] }],
@@ -75,7 +83,7 @@ export const overview: AimOverview = {
 };
 export function fixtureOverview(who?: string | null): AimOverview {
   if (!moss(who)) return overview;
-  return { ...overview, player: enemy, totals: { ...overview.totals, rounds: 2, kills: 0, deaths: 2 }, kpis: [], breakdowns: [],
+  return { ...overview, player: enemy, totals: { ...overview.totals, rounds: 2, kills: 0, deaths: 2 }, kpis: [], breakdowns: [], plot: undefined,
     recent: overview.recent.map((m) => ({ ...m, rounds: 1, kills: 0, deaths: 1, duelWin: 0, headshots: 0 })) };
 }
 

@@ -3,6 +3,8 @@ import { aliveLabel, clockLabel } from '../lib/format';
 import type { PersonalLink } from '../lib/replay';
 import { CrosshairIcon } from './Icons';
 import { EmptyNote, SkeletonLines } from './Feedback';
+import { HealthBar } from './HealthBar';
+import type { HealthReading } from '../lib/health';
 
 export interface PovWatchlistProps {
   round: ReviewRound | undefined;
@@ -12,6 +14,7 @@ export interface PovWatchlistProps {
   selectedEventIndex: number | null;
   overrideEventIndex: number | null;
   loading: boolean;
+  eventHealth?: (index: number | null, name: string) => HealthReading | null;
   onSelect: (link: PersonalLink) => void;
 }
 
@@ -23,6 +26,7 @@ export function PovWatchlist({
   selectedEventIndex,
   overrideEventIndex,
   loading,
+  eventHealth,
   onSelect,
 }: PovWatchlistProps) {
   const kills = round?.kills ?? 0;
@@ -85,7 +89,7 @@ export function PovWatchlist({
                   <span className="watch-item__body">
                     <span className="watch-item__action">
                       {isDeath
-                        ? `Died to ${personal.killer || 'unknown'}`
+                        ? `Eliminated by ${personal.killer || 'unknown'}`
                         : `Eliminated ${personal.victim || 'unknown'}`}
                     </span>
                     <span className="watch-item__meta">
@@ -98,6 +102,7 @@ export function PovWatchlist({
                         </span>
                       ) : null}
                     </span>
+                    <HealthBar health={player ? eventHealth?.(link.eventIndex, player) ?? null : null} />
                   </span>
                 </button>
               </li>
@@ -107,8 +112,7 @@ export function PovWatchlist({
       )}
 
       <p className="panel__hint">
-        Watchlist facts come from decoded eliminations. Routes, crosshair placement, intel use and
-        teammate spacing stay unverified until confirmed from the player POV.
+        The watchlist shows players remaining and HP where a replay observation is linked to the event.
       </p>
     </section>
   );

@@ -232,16 +232,42 @@ export function yawGaps(track: TrackSample[], t0: number, t1: number, gap = gapT
   return yawSpans(track, t0, t1, gap).map((s) => [s.a, s.b]);
 }
 
-export function deathTime(detail: EngagementDetail, actor: EngagementActor): number | null {
+/**
+ * A stored elimination event can place a death only when its timing supports it:
+ * a legacy snapshot without provenance fields kept the stored anchor, while a
+ * bracketed/exact packet is a supported replay time. A feed clock, extrapolated
+ * packet, or untimed report stays an elimination without a placed time; the
+ * end of an actor's track is never used as an inferred death time.
+ */
+export function supportedEventTime(ev: EngagementDetail['events'][number]): boolean {
+  if (ev.t === null || !Number.isFinite(ev.t)) return false;
+  if (ev.anchorMethod === 'victim_last_sample') return true;
+  if (ev.packetBracketed === false) return false;
+  if (ev.timestampSource == null) return true;
+  return ev.timestampSource === 'packet';
+}
+
+/** True when the feed or summary records this actor's elimination at any timing quality. */
+export function eliminationRecorded(detail: EngagementDetail, actor: EngagementActor): boolean {
+  const e = detail.engagement;
+  if (actor.role === 'player' && (e.playerDied || e.playerDeathT !== undefined && e.playerDeathT !== null)) return true;
+  if (actor.role === 'enemy' && (e.playerKilled || e.enemyDeathT !== undefined && e.enemyDeathT !== null)) return true;
+  if (actor.deathT !== undefined && actor.deathT !== null) return true;
+  return detail.events.some((ev) => (ev.type === 'kill' || ev.type === 'death') && ev.victim === actor.name);
+}
+
+export function storedDeathTime(detail: EngagementDetail, actor: EngagementActor): number | null | undefined {
   const e = detail.engagement;
   const authoritative = actor.role === 'player' ? e.playerDeathT : actor.role === 'enemy' ? e.enemyDeathT : undefined;
-  if (authoritative !== undefined) return authoritative;
-  if (actor.deathT !== undefined) return actor.deathT;
-  const ev = detail.events.find((e) => (e.type === 'kill' || e.type === 'death') && e.victim === actor.name && e.t !== null);
-  const marked = actor.role === 'player' ? e.playerDied : actor.role === 'enemy' ? e.playerKilled : false;
-  if (!ev && !marked) return null;
-  const last = actor.track[actor.track.length - 1]?.[0];
-  return last == null ? ev?.t ?? null : Math.min(ev?.t ?? last, last);
+  return authoritative !== undefined ? authoritative : actor.deathT;
+}
+
+export function deathTime(detail: EngagementDetail, actor: EngagementActor): number | null {
+  const stored = storedDeathTime(detail, actor);
+  if (stored !== undefined) return stored;
+  const ev = detail.events.find((event) =>
+    (event.type === 'kill' || event.type === 'death') && event.victim === actor.name && supportedEventTime(event));
+  return ev?.t ?? null;
 }
 
 /** Use this for POV/telemetry. A dead actor's final position is visualized separately. */

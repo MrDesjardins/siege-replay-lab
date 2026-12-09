@@ -8,6 +8,7 @@ import {
   isAlive,
   headingVector,
   nativeEventForFeed,
+  nativeEventHealth,
   nativeEventLocation,
   poseRendered,
   projectBounds,
@@ -18,6 +19,7 @@ import {
   trailSegments,
 } from '../src/lib/nativeTracks.ts';
 import { elapsedAxis } from '../src/lib/chartAxis.ts';
+import { sheetTransform } from '../src/lib/replayFloorPlan.ts';
 import { evidenceRows } from '../src/lib/findingsFormat.ts';
 import { mappedPawns, validationText } from '../src/lib/evidence.ts';
 import { matchMap } from '../src/lib/matchMap.ts';
@@ -25,6 +27,22 @@ import { relativeFindingTitle, teamRelation } from '../src/lib/teamLabels.ts';
 import { aimHref, parseAimHash } from '../src/aim/route.ts';
 import { fightRange, verticalDeg } from '../src/aim/format.ts';
 import { samplePose } from '../src/aim/theater/sample.ts';
+import { healthAt } from '../src/lib/health.ts';
+
+test('health keeps unknown periods and requires a recorded zero around an elimination', () => {
+  const health = { scale: 125, samples: [[1, 97, 175000, true], [3, 55, 173000, false], [6, 0, 170000, false]] };
+  assert.equal(healthAt(health, 0), null);
+  assert.equal(healthAt(health, 1).hp, 97);
+  assert.equal(healthAt(health, 2), null);
+  assert.equal(healthAt(health, 4).hp, 55);
+  assert.equal(healthAt(health, 5, 5), null);
+  assert.equal(healthAt(health, 6, 5).hp, 0);
+
+  const event = { type: 'kill', victim: 'A', t: 6, timestampSource: 'packet', packetBracketed: true };
+  const round = { events: [event], health: { A: health } };
+  assert.equal(nativeEventHealth(round, event, 'A').hp, 0);
+  assert.equal(nativeEventHealth(round, { ...event, packetBracketed: false }, 'A'), null);
+});
 
 test('native replay and spacing stop a player at the first timed death report', () => {
   const events = [{ type: 'death', victim: 'A', t: 65 }, { type: 'kill', victim: 'A', t: 65.3 },
@@ -75,15 +93,22 @@ const floors = [{ name: '1F', zMin: 1, zMax: 5 }];
 test('a cross-floor kill opens at the victim position, and a locate event never borrows the spotter position', () => {
   const bands = [...floors, { name: '2F', zMin: 6, zMax: 9 }];
   const round = { tracks: { spotter: [[10, 1, 2, 3]], target: [[9, 3, 4, 7], [12, 4, 5, 7]] } };
-  const kill = { type: 'kill', t: 10, killer: 'spotter', victim: 'target', killerPos: [1, 2, 3], victimPos: [2, 4, 7] };
+  const kill = { type: 'kill', t: 10, timestampSource: 'packet', packetBracketed: true, killer: 'spotter', victim: 'target', killerPos: [1, 2, 3], victimPos: [2, 4, 7] };
   assert.deepEqual(nativeEventLocation(round, kill, bands), { x: 2, y: 4, z: 7, floor: '2F' });
   const locate = { type: 'locate', t: 10, killer: 'spotter', victim: 'target' };
   assert.equal(nativeEventLocation(round, locate, bands), null);
   assert.equal(nativeEventLocation(round, { ...locate, t: 9 }, bands)?.floor, '2F');
   const plant = { type: 'plant', t: 10, killer: 'spotter', killerPos: [1, 2, 3] };
-  const death = { type: 'death', t: 9, victim: 'target' };
+  const death = { type: 'death', t: 9, victim: 'target', timestampSource: 'packet' };
   assert.deepEqual(timelineMarkers({ ...round, events: [kill, locate, plant, death] }, bands)
     .map(({ type, floor }) => [type, floor]), [['kill', '2F'], ['locate', null], ['plant', null], ['death', '2F']]);
+});
+
+test('extrapolated native elimination stays a feed marker without a location', () => {
+  const event = { type: 'kill', t: 9, victim: 'A', victimPos: [1, 2, 3], timestampSource: 'packet', packetBracketed: false };
+  const round = { events: [event], tracks: { A: [[9, 1, 2, 3]] } };
+  assert.equal(nativeEventLocation(round, event, floors), null);
+  assert.deepEqual(timelineMarkers(round, floors).map(({ t, floor, estimated }) => [t, floor, estimated]), [[9, null, true]]);
 });
 
 test('feed links use exact identity and reject ambiguous locate events', () => {
@@ -198,6 +223,22 @@ test('the R4 1:39 arrow points along the projected killer-to-victim bearing', ()
   assert.ok(delta < (5 * Math.PI) / 180, `arrow ${arrowAngle} vs bearing ${bearing}`);
 });
 
+test('the 2D replay map draws world +y up, like the registered blueprint sheets', () => {
+  const projection = projectBounds({ x: [0, 60], y: [0, 60] }, 400, 300, 10);
+  assert.ok(projection.py(60) < projection.py(0), 'larger world y must sit higher on screen');
+  assert.ok(projection.px(60) > projection.px(0));
+  // A heading of 90° points along world +y, so it must point up the screen.
+  assert.ok(headingVector(90).dy < -0.99);
+  assert.ok(headingVector(0).dx > 0.99);
+  // Registered sheets map pixel v (down) to world y (up): top-left corner has the larger y.
+  const corners = [[0, 40], [60, 40], [60, 0], [0, 0]];
+  const t = sheetTransform(corners, (x, y) => [projection.px(x), projection.py(y)]);
+  assert.ok(t, 'sheet transform');
+  const [a, b, c, d] = t;
+  assert.ok(a * d - b * c > 0, 'the blueprint image must not be mirrored on screen');
+  assert.ok(a > 0 && d > 0, 'the blueprint image must stay upright');
+});
+
 test('the plant resets the HUD clock to the defuse countdown', () => {
   assert.equal(clockLabel(158.99, 158.99), '0:45');
   assert.equal(clockLabel(160, 158.99), '0:44');
@@ -218,6 +259,9 @@ test('validation shows expected pawns and not-assessed checks', () => {
   assert.equal(validationText(native([
     { name: 'heading_within_30deg', value: null, threshold: 0.8, pass: true, detail: 'no yaw' },
   ]), 1, 'heading_within_30deg'), 'not assessed');
+  assert.equal(validationText(native([
+    { name: 'victims_stop_within_2s', value: null, threshold: 0.9, pass: false, detail: 'no measurable stop' },
+  ]), 1, 'victims_stop_within_2s'), 'No measurement · failed');
 });
 
 const bands = [...floors, { name: '2F', zMin: 6, zMax: 9 }];

@@ -40,6 +40,72 @@ export function bestAlignmentSample(points: SeriesPoint[], end: number, windowSt
   return best;
 }
 
+export interface AimPoint { t: number; deg: number }
+
+export interface AimProgression {
+  /** Alignment threshold in degrees (mirrors `aim_engine.align_threshold_deg`). */
+  threshold: number;
+  start: number;
+  end: number;
+  /** Largest observed offset before the start, when one exists. */
+  widestBefore: AimPoint | null;
+  /** Observed sample nearest the start (within 100 ms). */
+  atStart: AimPoint | null;
+  /** First observed sample at or after the start within the threshold. */
+  firstWithin: AimPoint | null;
+  /** Longest gap between heading samples from the start to `firstWithin`, in ms. */
+  gapBeforeWithinMs: number | null;
+  /** Samples from `firstWithin` to the end. */
+  afterWithin: { maxAbsDeg: number; n: number; longestGapMs: number } | null;
+  /** Last observed sample at or before the end (within 250 ms). */
+  last: AimPoint | null;
+}
+
+const ms = (s: number) => Math.round(s * 1000);
+
+/**
+ * Summarises how the horizontal heading offset moved from contact (or the assumed
+ * start) to the elimination anchor, using only observed series samples. It does
+ * not fill gaps: crossing times are bounded by the samples around them.
+ */
+export function aimProgression(points: SeriesPoint[], start: number, end: number, windowStart: number, threshold: number): AimProgression | null {
+  const rows = points
+    .filter((p): p is [number, number] => p[1] !== null && Number.isFinite(p[1]) && p[0] >= windowStart - EPS && p[0] <= end + EPS)
+    .sort((a, b) => a[0] - b[0]);
+  if (!rows.length || end <= start) return null;
+  let widestBefore: AimPoint | null = null;
+  let atStart: AimPoint | null = null;
+  for (const [t, deg] of rows) {
+    if (t < start - EPS && (!widestBefore || Math.abs(deg) > Math.abs(widestBefore.deg))) widestBefore = { t, deg };
+    if (Math.abs(t - start) <= 0.1 + EPS && (!atStart || Math.abs(t - start) < Math.abs(atStart.t - start))) atStart = { t, deg };
+  }
+  const scoped = rows.filter(([t]) => t >= start - EPS);
+  let firstWithin: AimPoint | null = null;
+  let gapBeforeWithinMs: number | null = null;
+  let prev: number | null = null;
+  let gap = 0;
+  for (const [t, deg] of scoped) {
+    gap = Math.max(gap, prev === null ? 0 : t - prev);
+    prev = t;
+    if (Math.abs(deg) <= threshold + EPS) {
+      firstWithin = { t, deg };
+      gapBeforeWithinMs = ms(gap);
+      break;
+    }
+  }
+  let afterWithin: AimProgression['afterWithin'] = null;
+  if (firstWithin) {
+    const tail = scoped.filter(([t]) => t >= firstWithin!.t - EPS);
+    let longest = 0;
+    for (let i = 1; i < tail.length; i++) longest = Math.max(longest, tail[i][0] - tail[i - 1][0]);
+    longest = Math.max(longest, end - tail[tail.length - 1][0]);
+    afterWithin = { maxAbsDeg: round2(Math.max(...tail.map(([, d]) => Math.abs(d)))), n: tail.length, longestGapMs: ms(longest) };
+  }
+  const lastRow = rows[rows.length - 1];
+  const last = lastRow[0] >= start - EPS && end - lastRow[0] <= 0.25 + EPS ? { t: lastRow[0], deg: lastRow[1] } : null;
+  return { threshold, start, end, widestBefore, atStart, firstWithin, gapBeforeWithinMs, afterWithin, last };
+}
+
 export interface TurnEvidence {
   degPerSecond: number;
   /** Timestamp of the later heading sample in the fastest interval. */

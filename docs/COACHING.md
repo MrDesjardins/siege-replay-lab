@@ -41,6 +41,15 @@ or qualified rather than inferred.
   (`validated` only when every round meets every threshold) and provenance
   (file hashes + round-metadata hash). Results are cached under
   `out/native/` keyed by those hashes.
+- Clustered floor bands are a fallback, not room truth. When a registered
+  map3d plan exists, the coaching endpoint rebuilds floors and the preparation
+  footprint from that plan's audited z bands, so Lair's 27–41 m range resolves
+  to B/1F/2F/Roof instead of collapsing to one "Roof" band. The response's
+  `heatmapRegistration` names the registration that produced the cells, or is
+  null for decoded bands. Unmatched samples stay on a world-coordinate grid;
+  missing sheet images also fall back to a grid. Unclassified attacker samples
+  through the checkpoint cannot support a slow-entry finding. The native cache
+  key includes `EXTRACTOR` (`native_tracks/12`); existing cache files remain on disk.
 
 The acceptance gate from [NATIVE_FORMAT_SPEC.md](research/NATIVE_FORMAT_SPEC.md)
 is met for `Match-2026-12-01_19-28-07-25504`: all six rounds report 10/10 pawns
@@ -121,10 +130,15 @@ From each track (5 Hz, cleaned to strictly increasing finite samples):
 - **Average speed by phase** — distance and time classified by the segment
   midpoint into prep (`t < 45`), action (`45 ≤ t < plant`) and post-plant, and
   divided by the covered seconds only. A single sample has no speed.
-- **Floor timeline** — observed runs per clustered z band; a gap over 1.5 s or
-  a floor change closes a run.
+- **Floor timeline** — observed runs per floor band; a gap over 1.5 s or a
+  floor change closes a run.
 - **Heatmap** — 2 m cells per floor. `dwellS` is the sum of the sample-to-sample
-  intervals, an estimate from 5 Hz sampling.
+  intervals, an estimate from 5 Hz sampling. When the map has a registered
+  plan, the view draws that floor's sheet through the same world→sheet
+  transform as the replay map and lists every registered floor. Otherwise it
+  shows a world-coordinate grid and says so; it never invents a room name.
+  The coaching map hides preparation-footprint squares because those cells are
+  unlabelled occupancy, not rooms.
 
 The decoder resamples to a 5 Hz grid, so a sample between two packets is an
 interpolated pose, not an observed one. Downstream code treats samples inside a
@@ -152,7 +166,10 @@ Sampled once per second while any member has a sample:
 The spacing chart draws one line per team and **breaks** the line wherever that
 team has no sampled position; it never connects two samples across a missing
 interval (for example Coastline R4's 208.1 s → 227.1 s gap). A break means "no
-measurement", not "spread was constant".
+measurement", not "spread was constant". The chart has elapsed-time ticks on x,
+metre ticks on y, a legend for both team lines, death and isolated-death marks,
+and the playhead. Drag the chart or use its slider (keyboard-accessible) to move
+the shared playhead; a click or drag seeks native playback.
 
 At each death, the victim's **nearest living teammate overall** and the
 **nearest living teammate on the victim's floor** are computed separately at the
@@ -279,8 +296,10 @@ round, `t`, clock and players, so the UI can seek and highlight.
    before the action phase are absent, so tempo only sees the action phase.
 5. **Heading is partial.** Only verified yaw quaternions produce a heading; the
    rest are `null` and the UI draws no wedge.
-6. **Floors are clustered bands**, not a navmesh. A floor label is an observed z
-   band.
+6. **Floors are registered bands when a map is registered**, otherwise clustered
+   elevation bands — never a navmesh or a room name. A high-z map such as Lair
+   gets B/1F/2F/Roof from its registered plan; uncapped clustering still keeps
+   its range visible when no plan is available.
 7. **5 Hz sampling and interpolated event times.** Speeds and dwell are
    estimates; death packets can trail the shot by about a second. A gap longer
    than `1.5 s` between observed poses is kept as a gap by resampling,
@@ -297,6 +316,25 @@ round, `t`, clock and players, so the UI can seek and highlight.
     missing bins and the attacker's unreplicated preparation are never filled.
 11. **The round story is a shortlist.** It ranks supported spatial findings and
     measured spread changes; it does not replace the full feed or rank intent.
+
+## Review surfaces
+
+- **Coaching** is the single full-width workspace for this pass. It stacks the
+  native replay map and the coaching panel, so findings, Spacing, Heatmap and
+  Picks use the full analysis width while sharing the native playhead, round and
+  player with the map. The review route accepts both `workspace=coaching` and the
+  legacy `workspace=deterministic`; new links emit `workspace=coaching`, and the
+  old slug stays accepted so saved and Live links still resolve.
+- The heatmap draws 2 m cells per floor. **Zoom out**, **Zoom in** and **Fit**
+  are visible above the map; the mouse wheel zooms around the pointer (at a
+  zoom limit it scrolls the page); drag or use the arrow keys to pan, `+`/`-`
+  to zoom and `0` to fit. Zoom and pan are bounded to the payload extent, the registered
+  sheet corners and the full drawn extent of the visible occupied cells, so an
+  edge cell stays reachable at maximum zoom. The registered sheet image and the
+  heat cells share one group transform, and vertical touch scrolling is left to
+  the page. A floor, map or round change resets the view; phase and player/team
+  scope keep it. Empty cells still mean no supported occupancy in the selected
+  phase, not an unsecured room.
 
 ## API
 

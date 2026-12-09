@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gadgetMotion, observedAt, sampleStep, splitRuns, POSITION_GAP, PITCH_GAP } from '../src/custom/observations.ts';
+import { gadgetMotion, observedAt, operatorPosition, primaryOperator, sampleStep, splitRuns, POSITION_GAP, PITCH_GAP } from '../src/custom/observations.ts';
+
+test('the operator figure interpolates dense samples and never crosses a gap or the track ends', () => {
+  const positions = [[5, 1, 2, 4], [13, 3, 4, 6], [40, 5, 6, 7]];
+  assert.deepEqual(operatorPosition(positions, 5), positions[0]);
+  assert.deepEqual(operatorPosition(positions, 9), [9, 2, 3, 5]);
+  assert.equal(operatorPosition(positions, 14), null);
+  assert.equal(operatorPosition(positions, 4), null);
+  assert.equal(operatorPosition(positions, 41), null);
+  const candidate = {kind: 'operator', positions};
+  const recorder = {kind: 'operator', recorder: true, positions};
+  assert.equal(primaryOperator([candidate, recorder]), recorder);
+  assert.equal(primaryOperator([candidate, {kind: 'operator', recorder: true, positions: []}]), candidate);
+});
 
 test('the operator disappears during a long observation gap while the gadget remains separately observable', () => {
   const operator = [[2892, 63, -27, 31], [2900, 63, -27, 31], [7183, 63, -27, 31]];

@@ -113,6 +113,9 @@ export default function Replay3D({ matchId, round, player, event }: {
           <a className="btn btn--ghost" href={aimHref({ view: 'match', matchId, round, player })}>Round {round} in Aim ↗</a>
           {(error || index?.needsUpdate || index?.missing) && <button type="button" className="btn btn--ghost" disabled={updating} onClick={refresh}>Check index again</button>}
         </div>
+        <p className="aim-footnote">
+          Eliminations come from the decoded feed. HP follows recorded updates in encounters with health coverage.
+        </p>
       </div>
       {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
         player={player} players={index.status.players} match={match} onRefresh={refresh} />}

@@ -7,6 +7,8 @@ import { buildPracticeNoteTarget, practiceNoteId } from '../lib/practiceNotes';
 import { ChevronLeftIcon, ChevronRightIcon, CrosshairIcon } from './Icons';
 import { EmptyNote } from './Feedback';
 import { EventNoteEditor } from './PracticeNotebook';
+import { HealthBar } from './HealthBar';
+import type { HealthReading } from '../lib/health';
 
 export interface EventDetailOverride {
   personal: PersonalEvent;
@@ -25,6 +27,7 @@ export interface EventDetailProps {
   noteContext?: PracticeNoteContext | null;
   notebook?: PracticeNotesStore | null;
   mapLocation?: { label: string; floor: string | null; onShow: () => void };
+  eventHealth?: (name: string) => HealthReading | null;
   onOpenSourceIndex?: (sourceIndex: number) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -67,6 +70,7 @@ export function EventDetail({
   noteContext = null,
   notebook = null,
   mapLocation,
+  eventHealth,
   onOpenSourceIndex,
   onPrev,
   onNext,
@@ -159,7 +163,9 @@ export function EventDetail({
               const operator = roster?.find(entry => entry.name === name)?.operator;
               return <div className="operator-duel__person" key={index}>
                 <OperatorIcon operator={operator} size={39} />
-                <span><small>{index === 0 ? 'Elimination' : 'Eliminated'}</small><strong>{name}</strong><small>{operator ?? 'Unknown operator'}</small></span>
+                <span><small>{index === 0 ? 'Elimination' : 'Eliminated'}</small><strong>{name}</strong><small>{operator ?? 'Unknown operator'}</small>
+                  <HealthBar health={name ? eventHealth?.(name) ?? null : null} />
+                </span>
               </div>;
             })}
           </div>}
@@ -291,8 +297,7 @@ export function EventDetail({
           <div className="event-evidence">
             <span className="evidence-chip">{sourceLabel(insight?.source)}</span>
             <p>
-              Decoded elimination facts only. This feed cannot verify route, crosshair placement,
-              intel use, teammate spacing or line of sight.
+              Life state comes from the feed. HP comes from replay observations linked to the event time.
             </p>
           </div>
 

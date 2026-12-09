@@ -462,9 +462,7 @@ def heatmap(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, An
         dt = covered_interval(track[index - 1]["t"], sample["t"], bounds) if index else 0.0
         if phase is not None and (bounds is None or (not dt and phase_at(sample["t"], plant_t) != phase)):
             continue
-        floor = floor_for_z(sample["z"], floors)
-        if floor is None:
-            continue
+        floor = floor_for_z(sample["z"], floors) or "Outside bands"
         cx, cy = cell_of(sample["x"], sample["y"], size)
         key = (floor, cx, cy)
         cell = cells.get(key)
@@ -1660,11 +1658,14 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
     window = max(0.0, checkpoint - PREP_SECONDS)
     best_coverage = 0.0
     covered_players = 0
+    unclassified_through_checkpoint = False
     for player in attackers:
         samples = [
             sample for sample in clean_track(round_record.get("tracks", {}).get(player["name"]))
             if PREP_SECONDS <= sample["t"] <= checkpoint
         ]
+        if any(floor_for_z(sample["z"], floors) is None for sample in samples):
+            unclassified_through_checkpoint = True
         run_start = samples[0]["t"] if samples else None
         for left, right in zip(samples, samples[1:]):
             dt = right["t"] - left["t"]
@@ -1678,7 +1679,9 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
             covered_players += 1
     out["attackerCoverageS"] = round(best_coverage, 2)
     # A team-wide statement needs coverage of the team, not just its best track.
-    out["coverageThroughCheckpoint"] = covered_players == len(attackers)
+    out["coverageThroughCheckpoint"] = (
+        covered_players == len(attackers) and not unclassified_through_checkpoint
+    )
     if not footprint_cells:
         # No observed defender-prep footprint means there is no "inside the
         # building" base to test entry against. A round that already ended

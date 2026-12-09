@@ -10,8 +10,10 @@ from unittest import mock
 
 import native_tracks
 import coaching
+from research.native import player_health
 from research.native.extract import (
-    REC_MAGIC, feedback_elapsed, find_frames, frame_end, plant_elapsed_from_feedback, scan_records,
+    REC_MAGIC, cluster_floors, feedback_elapsed, find_frames, frame_end,
+    plant_elapsed_from_feedback, scan_records,
 )
 
 
@@ -22,6 +24,23 @@ MATCH = Path(
 )
 MATCH_JSON = Path(__file__).resolve().parent / "out" / MATCH.name / "match.json"
 R6D = Path(__file__).resolve().parent / "r6d.exe"
+
+
+class HealthTrackTests(unittest.TestCase):
+    def test_projects_owned_updates_and_marks_an_untimed_change(self):
+        rows = [
+            {"player": "A", "region": "prefix", "value": 110, "capacity": 110},
+            {"player": "A", "region": "tail", "value": 106, "snapshotTick": 50, "groupCountdownMs": 40000},
+            {"player": "A", "region": "tail", "value": 93},
+            {"player": "A", "region": "tail", "value": 84, "snapshotTick": 90, "groupCountdownMs": 38000},
+            {"player": None, "region": "tail", "value": 0, "snapshotTick": 95, "groupCountdownMs": 37000},
+        ]
+        with mock.patch.object(player_health, "inspect", return_value=rows):
+            project = lambda raw: player_health.tracks(b"", [(0, 50, 0)], raw, time_for_tick=lambda tick: tick / 20)
+            self.assertEqual(project({"codeVersion": 0}), {})
+            self.assertEqual(project({"codeVersion": 10050079}), {
+                "A": {"scale": 110, "samples": [[2.5, 106, 40000, True], [4.5, 84, 38000, False]]},
+            })
 
 
 class SnapshotFrameTests(unittest.TestCase):
@@ -195,6 +214,34 @@ class HelpersTest(unittest.TestCase):
         self.assertIsNone(native_tracks.floor_for_z(6.0, floors))
         self.assertEqual(native_tracks.cell_of(-0.1, 3.9), (-1, 1))
         self.assertEqual(native_tracks.fmt_seconds(75.2), "1:15")
+
+    def test_high_z_floors_do_not_collapse(self):
+        # Lair observes players around 27-41 m. The old 20 m ceiling made the
+        # histogram empty and labelled the whole round "Roof".
+        zs = ([27.1] * 20 + [27.9] * 5 + [31.0] * 20 + [31.8] * 3
+              + [35.0] * 20 + [39.0] * 8 + [40.5] * 3)
+        bands = cluster_floors(zs)
+        self.assertGreaterEqual(len(bands), 3)
+        self.assertLess(min(band["zMin"] for band in bands), 28)
+        self.assertGreater(max(band["zMax"] for band in bands), 40)
+        for z in zs:
+            self.assertTrue(any(band["zMin"] <= z <= band["zMax"] for band in bands))
+        # An elevated map has no ground-level "Outside" cluster.
+        self.assertEqual(bands[0]["name"], "B")
+        self.assertNotIn("Roof", [bands[0]["name"]])
+        with_stray = cluster_floors([2.9, *zs])
+        self.assertEqual([band["name"] for band in with_stray], [band["name"] for band in bands])
+        self.assertEqual(with_stray[0]["zMin"], 2.9)
+
+    def test_narrow_elevated_range_keeps_both_observed_endpoints(self):
+        bands = cluster_floors([27.105, 27.106])
+        self.assertEqual(bands, [{"name": "B", "zMin": 27.105, "zMax": 27.106}])
+
+    def test_ground_level_floors_keep_the_outside_band(self):
+        zs = [-0.4] * 10 + [0.2] * 4 + [3.0] * 10 + [3.4] * 2 + [7.0] * 10 + [10.0] * 5
+        bands = cluster_floors(zs)
+        self.assertEqual(bands[0]["name"], "Outside")
+        self.assertEqual(len(bands), 4)
 
     def test_validation_thresholds(self):
         ok = {"validation": {"pawnsMapped": 10, "deathsWithin2s": 1.0,

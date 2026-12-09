@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { OperatorIcon } from '../components/OperatorIcon';
+import { HealthBar } from '../components/HealthBar';
 import { deg, elevationShort, fightRange, motionLabel, outcomeLabel, signedDeg, verticalDeg } from './format';
 import { aimHref, type AimRoute } from './route';
 import type { EngagementSummary, EventClass, MatchValidation } from './types';
@@ -128,8 +129,9 @@ export function combineTrades(engagements: EngagementSummary[]): TradeCard[] {
     .map((e) => ({ e, pair: pairs.get(e.id)?.pair, mutual: pairs.get(e.id)?.mutual ?? false }));
 }
 
-export function EngagementCard({ e, pair, mutual = false, selected = false, browse, player, roundScope }: {
-  e: EngagementSummary; pair?: EngagementSummary; mutual?: boolean; selected?: boolean; browse?: EngagementBrowse; player?: string | null; roundScope?: number;
+export function EngagementCard({ e, pair, mutual = false, selected = false, focused = false, onFocus, browse, player, roundScope, returnTo }: {
+  e: EngagementSummary; pair?: EngagementSummary; mutual?: boolean; selected?: boolean; focused?: boolean; onFocus?: () => void;
+  browse?: EngagementBrowse; player?: string | null; roundScope?: number; returnTo?: string;
 }) {
   const err = e.horizontalErrorDeg;
   const kind = eventClass(e);
@@ -138,10 +140,10 @@ export function EngagementCard({ e, pair, mutual = false, selected = false, brow
   const death = pair ? (kill === e ? pair : e) : undefined;
   const deathSide = death ?? e;
   const errClass = err === null ? 'na' : Math.abs(err) <= 5 ? 'good' : Math.abs(err) <= 20 ? 'mid' : 'bad';
-  const link = (side: EngagementSummary) => aimHref({ view: 'engagement', id: side.id, browse, player, matchId: e.matchId, round: roundScope });
+  const link = (side: EngagementSummary) => aimHref({ view: 'engagement', id: side.id, browse, player, matchId: e.matchId, round: roundScope, returnTo });
   const traded = kind === 'duel' && (e.outcome === 'traded' || Boolean(pair));
   return (
-    <div className={`aim-eng${selected ? ' is-selected' : ''} aim-eng--${kind === 'duel' ? e.outcome : 'none'}`}>
+    <div className={`aim-eng${selected ? ' is-selected' : ''}${focused ? ' is-focused' : ''} aim-eng--${kind === 'duel' ? e.outcome : 'none'}`}>
       <span className="aim-eng__op">
         <OperatorIcon operator={e.enemyOp} size={38} />
       </span>
@@ -160,6 +162,10 @@ export function EngagementCard({ e, pair, mutual = false, selected = false, brow
           <span title="Elevation relation">{elevationShort(e.elevationRel)}</span>
           {e.motion ? <span title="Your movement at the engagement">{motionLabel(e.motion)}</span> : null}
         </span>
+        {e.healthAtAnchor && <span className="aim-eng__facts" aria-label="Health at the replay anchor">
+          {e.healthAtAnchor.player && <span>You · <HealthBar health={e.healthAtAnchor.player} /></span>}
+          {e.healthAtAnchor.enemy && <span>{e.enemy} · <HealthBar health={e.healthAtAnchor.enemy} /></span>}
+        </span>}
         {traded ? (
           <span className="aim-eng__trade">
             {mutual ? <span>Mutual kill · traded with <strong>{e.enemy}</strong></span> : null}
@@ -173,10 +179,23 @@ export function EngagementCard({ e, pair, mutual = false, selected = false, brow
         <span className="aim-eng__err-label">{estimatedContact(e) ? AIM_FALLBACK_LABEL.toLowerCase() : 'aim at contact'}</span>
         {err !== null ? <strong>{signedDeg(err)}</strong> : null}
         {e.verticalErrorDeg != null && <span className="aim-eng__err-sub">{verticalDeg(e.verticalErrorDeg)} vertical (est.)</span>}
+        {err !== null && e.playerKilled && e.horizontalErrorKillDeg != null && <span className="aim-eng__err-sub"
+          title="Horizontal offset at the elimination anchor">→ {signedDeg(e.horizontalErrorKillDeg)} at kill</span>}
         <span className="aim-eng__err-sub">
           {err === null ? aimReason : e.timeToAlignMs !== null ? `${e.timeToAlignMs} ms align` : e.horizontalErrorHead !== null ? `${Math.abs(e.horizontalErrorHead).toFixed(1)} heads` : null}
         </span>
         {!traded && playerDied(e) && e.facingKiller != null ? <span className="aim-eng__err-sub">{e.facingKiller ? 'Facing killer' : 'Looking away'} before death</span> : null}
+        {onFocus ? (
+          <button
+            type="button"
+            className={`aim-eng__pick${focused ? ' is-active' : ''}`}
+            aria-pressed={focused}
+            aria-label={`${focused ? 'Selected for 3D Orbit' : 'Choose for 3D Orbit'}: round ${e.round} ${kind === 'duel' ? e.outcome : EVENT_LABELS[kind]} versus ${e.enemy}`}
+            onClick={(event) => { event.preventDefault(); event.stopPropagation(); onFocus(); }}
+          >
+            {focused ? '3D selected' : 'Choose 3D'}
+          </button>
+        ) : null}
       </span>
     </div>
   );

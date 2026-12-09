@@ -5,19 +5,21 @@ import { sideLabel, sideTone } from '../lib/format';
 import { Dartboard, InfoTip } from './charts';
 import { errorText, getMatch } from './data';
 import { dateLabel, deg, fightRange, headshotCoverage, mapLabel, mapThumb, signedDeg, verticalDeg } from './format';
-import { Breadcrumbs, EngagementCard, ExcludedChip, ValidationChip, combineTrades, isContact, isFight } from './parts';
-import { aimHref, navigateAim } from './route';
+import { Breadcrumbs, EngagementCard, ExcludedChip, ValidationChip, combineTrades, eventClass, isContact, isFight, type TradeCard } from './parts';
+import { HealthBar } from '../components/HealthBar';
+import { aimHref, navigateAim, type AimMatchFilter } from './route';
+import { chooseVisibleResult, resultCtaLabel } from './selection';
 import type { AimMatch, EngagementSummary } from './types';
 
 const FILTERS = [['losses', 'Lost fights'], ['fights', 'All fights'], ['contacts', 'Close contacts'], ['all', 'All events']] as const;
-type RoundFilter = typeof FILTERS[number][0];
 
-export function AimMatchView({ matchId, round, player }: { matchId: string; round?: number; player: string | null }) {
+export function AimMatchView({ matchId, round, player, filter: requestedFilter, focus }: {
+  matchId: string; round?: number; player: string | null; filter?: AimMatchFilter; focus?: number;
+}) {
   const [data, setData] = useState<AimMatch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hoverShot, setHoverShot] = useState<number | null>(null);
-  const [chosenFilter, setFilter] = useState<RoundFilter | null>(null);
-  const roundRefs = useRef<Record<number, HTMLElement | null>>({});
+  const roundsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -33,9 +35,14 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
 
   useEffect(() => {
     if (data && round) {
-      const el = roundRefs.current[round];
-      el?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-      el?.focus({ preventScroll: true });
+      // Land on the filter/3D entry above the round cards, clearing the sticky
+      // header, so the exact-round link does not jump straight to the first card.
+      const el = roundsRef.current;
+      if (!el) return;
+      const header = document.querySelector('.topbar')?.getBoundingClientRect().height ?? 0;
+      el.style.scrollMarginTop = `${Math.max(90, header + 12)}px`;
+      el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      el.focus({ preventScroll: true });
     }
   }, [data, round]);
 
@@ -83,11 +90,40 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
   const lost = (e: EngagementSummary) => isFight(e) && e.outcome === 'lost';
   const count = { losses: cards.filter(({ e }) => lost(e)).length, fights: cards.filter(({ e }) => isFight(e)).length,
     contacts: visibleRounds.flatMap((r) => r.engagements).filter(isContact).length, all: cards.length };
-  const filter = chosenFilter ?? (count.losses ? 'losses' : count.fights ? 'fights' : 'all');
+  const filter = requestedFilter ?? (count.losses ? 'losses' : count.fights ? 'fights' : 'all');
   const perspective = player ?? data.player;
   const homeHref = aimHref({ view: 'home', player: perspective });
   const duel = summary.duelWin;
   const coverage = headshotCoverage(summary.headshot);
+  const displayedRounds = visibleRounds.map((r) => ({ ...r,
+    events: filter === 'contacts' ? [] : r.cards.filter(({ e }) => filter === 'losses' ? lost(e) : isFight(e) || filter === 'all' && !isContact(e)),
+    contacts: filter === 'all' || filter === 'contacts' ? r.engagements.filter(isContact) : [],
+  }));
+  // Contacts are rendered expanded in both Contacts and All events, so every
+  // result the 3D action can choose is on screen. Keep the effective focus when
+  // it survives a filter change; otherwise chooseVisibleResult falls back to
+  // the first visible row for the new filter.
+  const pickable: TradeCard[] = displayedRounds.flatMap(({ events, contacts }) => [
+    ...events, ...contacts.map((e) => ({ e, mutual: false })),
+  ]);
+  const browse = filter === 'contacts' ? 'contacts' : filter === 'all' ? 'all' : undefined;
+  const selectedId = chooseVisibleResult(pickable.map(({ e }) => e), focus)?.id ?? null;
+  const selected = pickable.find(({ e }) => e.id === selectedId) ?? null;
+  const matchReturn = aimHref({
+    view: 'match', matchId, round, player: perspective, filter, focus: selectedId ?? undefined,
+  });
+  const selectedHref = selected ? aimHref({
+    view: 'engagement', id: selected.e.id, matchId, round, player: perspective,
+    browse,
+    returnTo: matchReturn,
+  }) : undefined;
+  const engagementHref = (id: number) => aimHref({
+    view: 'engagement', id, matchId, player: perspective, round,
+    browse, returnTo: aimHref({ view: 'match', matchId, round, player: perspective, filter, focus: id }),
+  });
+  const selectResult = (id: number) => navigateAim({
+    view: 'match', matchId, round, player: perspective, filter, focus: id,
+  });
 
   return (
     <div className="aim-page">
@@ -117,14 +153,14 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
       </header>
 
       <nav className="aim-roundstrip" aria-label="Rounds">
-        <a className={`aim-roundchip${!round ? ' is-active' : ''}`} href={aimHref({ view: 'match', matchId, player: perspective })} aria-current={!round ? 'page' : undefined}>All rounds</a>
+        <a className={`aim-roundchip${!round ? ' is-active' : ''}`} href={aimHref({ view: 'match', matchId, player: perspective, filter })} aria-current={!round ? 'page' : undefined}>All rounds</a>
         {grouped.map((r) => {
           const fights = r.cards.map(({ e }) => e).filter(isFight);
           const k = fights.filter((e) => e.outcome === 'won').length;
           const d = fights.filter((e) => e.outcome === 'lost').length;
           const trades = fights.filter((e) => e.outcome === 'traded').length;
           return (
-            <a key={r.round} href={aimHref({ view: 'match', matchId, round: r.round, player: perspective })}
+            <a key={r.round} href={aimHref({ view: 'match', matchId, round: r.round, player: perspective, filter })}
               className={`aim-roundchip aim-roundchip--${r.won === true ? 'win' : r.won === false ? 'loss' : 'unknown'}${round === r.round ? ' is-active' : ''}`}
               aria-current={round === r.round ? 'page' : undefined}
               aria-label={`Round ${r.round}, ${r.won === true ? 'won' : r.won === false ? 'lost' : 'unknown'}, ${k} wins, ${d} losses, ${trades} trades`}>
@@ -145,28 +181,46 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
         <span>Review as</span>
         <select value={data.roster.find((p) => p.profileId && p.profileId === perspective)?.profileId ??
           (data.roster.find((p) => p.name === data.player)?.profileId || data.player)}
-          onChange={(event) => navigateAim({ view: 'match', matchId, round, player: event.currentTarget.value })}>
+          onChange={(event) => navigateAim({ view: 'match', matchId, round, player: event.currentTarget.value, filter })}>
           {data.roster.map((p) => <option key={p.profileId || p.name} value={p.profileId || p.name}>{p.name}</option>)}
         </select>
       </label>}
 
       <div className="aim-match-layout">
-        <div className="aim-rounds">
+        <div className="aim-rounds" ref={roundsRef} tabIndex={-1}>
           {round && !visibleRounds.length && <p className="aim-muted">No round {round} is indexed for {data.player}. Select another round or review all rounds.</p>}
           <div className="aim-match-filter" role="group" aria-label="Engagement filter">
             {FILTERS.map(([key, label]) => (
-              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              <button key={key} type="button" aria-pressed={filter === key}
+                onClick={() => navigateAim({ view: 'match', matchId, round, player: perspective, filter: key, focus: selectedId ?? undefined })}>
                 {label} <span>{count[key]}</span>
               </button>
             ))}
           </div>
-          {visibleRounds.map((r) => {
-            const events = r.cards.filter(({ e }) => filter === 'losses' ? lost(e) : isFight(e) || filter === 'all' && !isContact(e));
-            const contacts = r.engagements.filter(isContact);
+          <div className="aim-3d-entry" aria-label="Open a selected result in the 3D theater">
+            {selected ? (
+              <>
+                <a className="btn btn--primary aim-3d-entry__open" href={selectedHref}>
+                  Open 3D Orbit · {resultCtaLabel({ ...selected.e, kind: eventClass(selected.e) })}
+                </a>
+                <span className="aim-3d-entry__hint">
+                   Orbit is the starting camera. Choose another result below to change this action.
+                  {' '}Top-down tracks stay available if 3D or map data is unavailable.
+                </span>
+              </>
+            ) : (
+              <p className="aim-muted">
+                No {filter === 'losses' ? 'lost fight' : filter === 'contacts' ? 'close contact' : filter === 'fights' ? 'fight' : 'event'}
+                {' '}is visible {round ? `in round ${round}` : 'in this match'}. Widen the filter or choose another round to open a result in 3D.
+              </p>
+            )}
+          </div>
+          {displayedRounds.map((r) => {
+            const { events, contacts } = r;
             const excluded = r.validated === false || match.validation?.excludedRounds.includes(r.round);
             const reasons = r.validationReasons?.length ? r.validationReasons : match.validation?.reasons[r.round];
             return (
-            <section key={r.round} className="aim-round" ref={(el) => { roundRefs.current[r.round] = el; }} tabIndex={-1}
+            <section key={r.round} className="aim-round"
               aria-labelledby={`aim-r${r.round}`}>
               <header className="aim-round__head">
                 <h3 id={`aim-r${r.round}`}>Round {r.round}</h3>
@@ -188,13 +242,18 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
                   onMouseLeave={() => setHoverShot(null)}>
                   {events.map(({ e, pair, mutual }) => (
                     <div key={e.id} onMouseEnter={() => setHoverShot(e.id)} onFocus={() => setHoverShot(e.id)} onBlur={() => setHoverShot(null)}>
-                       <EngagementCard e={e} pair={pair} mutual={mutual} player={perspective} roundScope={round} selected={hoverShot === e.id || hoverShot === pair?.id} />
+                        <EngagementCard e={e} pair={pair} mutual={mutual} browse={browse} player={perspective} roundScope={round} returnTo={matchReturn}
+                         selected={hoverShot === e.id || hoverShot === pair?.id}
+                         focused={selectedId === e.id}
+                         onFocus={() => selectResult(e.id)} />
                     </div>
                   ))}
                 </div>
               ))}
               {(filter === 'all' || filter === 'contacts') && (contacts.length > 0 ? (
-                 <CloseContacts key={filter} contacts={contacts} player={perspective} roundScope={round} initiallyOpen={filter === 'contacts'} />
+                 <CloseContacts key={filter} contacts={contacts}
+                   primary={filter === 'contacts'} selectedId={selectedId} onSelect={selectResult}
+                    href={engagementHref} />
               ) : filter === 'contacts' ? <p className="aim-round__none">No close contacts in this round.</p> : null)}
             </section>
           ); })}
@@ -222,7 +281,8 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
                           {f.engagementIds.slice(0, 6).map((id) => {
                             const e = all.find((x) => x.id === id);
                             return (
-                              <a key={id} className="aim-chip-link" href={aimHref({ view: 'engagement', id, matchId, player: perspective })}
+                              <a key={id} className="aim-chip-link" href={aimHref({ view: 'engagement', id, matchId, round: e?.round, player: perspective,
+                                returnTo: aimHref({ view: 'match', matchId, round: e?.round, player: perspective, filter, focus: id }) })}
                                 onMouseEnter={() => setHoverShot(id)} onMouseLeave={() => setHoverShot(null)}>
                                 {e ? `R${e.round} ${e.clock ?? ''}` : `#${id}`}
                               </a>
@@ -242,15 +302,16 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
             <header className="aim-card__head">
               <div>
                 <p className="eyebrow">{round ? `Round ${round}` : 'Whole match'} · opening aim</p>
-                <h3 id="aim-dart-title">Where was your crosshair?</h3>
+                <h3 id="aim-dart-title">Where was your crosshair at contact?</h3>
               </div>
               <InfoTip label="About the dartboard">
                 The offset uses the selected contact or a fallback two seconds before elimination. It does not measure where bullets landed. Vertical offset is relative to the enemy at an assumed equal eye height.
               </InfoTip>
             </header>
-            <p className="aim-muted">Each dot is a fight. <strong>0 means centred; 1 head-width means roughly 25 cm</strong> of offset at the enemy’s distance. Select a dot to replay the fight.</p>
+            <p className="aim-muted">Each dot is a fight’s opening offset, before any correction. <strong>0 means centred; 1 head-width means roughly 25 cm</strong> of offset at the enemy’s distance. Select a dot to see how the heading moved up to the elimination.</p>
             {shots.length ? (
-              <Dartboard shots={shots} selected={hoverShot} onSelect={(id) => navigateAim({ view: 'engagement', id, matchId, player: perspective, round })} />
+              <Dartboard shots={shots} selected={hoverShot} onSelect={(id) => navigateAim({ view: 'engagement', id, matchId, player: perspective, round,
+                returnTo: aimHref({ view: 'match', matchId, round, player: perspective, filter, focus: id }) })} />
             ) : (
               <p className="aim-muted">No fights with a plottable left/right offset in this selection.</p>
             )}
@@ -268,34 +329,46 @@ export function AimMatchView({ matchId, round, player }: { matchId: string; roun
   );
 }
 
-function CloseContacts({ contacts, initiallyOpen, player, roundScope }: { contacts: EngagementSummary[]; initiallyOpen: boolean; player: string | null; roundScope?: number }) {
-  const [open, setOpen] = useState(initiallyOpen);
+function CloseContacts({ contacts, primary, selectedId, onSelect, href }: {
+  contacts: EngagementSummary[]; primary: boolean; selectedId: number | null;
+  onSelect: (id: number) => void; href: (id: number) => string;
+}) {
   const angles = contacts.flatMap((e) => e.excluded || e.horizontalErrorDeg == null ? [] : [Math.abs(e.horizontalErrorDeg)]).sort((a, b) => a - b);
   const middle = Math.floor(angles.length / 2);
   const median = !angles.length ? null : angles.length % 2 ? angles[middle] : (angles[middle] + angles[middle - 1]) / 2;
   const facing = angles.filter((angle) => angle <= 30).length;
 
   return (
-    <details className="aim-contacts" open={open} onToggle={(ev) => setOpen(ev.currentTarget.open)}>
-      <summary>
+    <section className={`aim-contacts${primary ? ' aim-contacts--primary' : ''}`} aria-label="Close contacts">
+      <div className="aim-contacts__head">
         <strong>{contacts.length} close {contacts.length === 1 ? 'contact' : 'contacts'}</strong>
         <span title="Measured at contact. Facing means your horizontal offset was within 30°; it does not imply line of sight.">
           {median === null ? 'No facing samples at contact' : `${deg(median)} median |error| · facing ${facing}/${angles.length} measured`}
         </span>
-      </summary>
-      {open ? <ul>
+      </div>
+      <ul>
         {contacts.map((e) => (
-          <li key={e.id}>
-             <a href={aimHref({ view: 'engagement', id: e.id, browse: 'contacts', player, matchId: e.matchId, round: roundScope })}>
+          <li key={e.id} className={selectedId === e.id ? 'is-focused' : undefined}>
+             <a href={href(e.id)}>
               <span className="aim-eng__clock">{e.clock ?? '—'}</span>
               <OperatorIcon operator={e.enemyOp} size={22} />
-              <span><strong>{e.enemy}</strong> <span className="aim-muted">· {e.enemyOp ?? 'Unknown operator'}</span>{e.excluded ? <> <ExcludedChip reason={e.excludedReason} /></> : null}</span>
+              <span><strong>{e.enemy}</strong> <span className="aim-muted">· {e.enemyOp ?? 'Unknown operator'}</span>{e.excluded ? <> <ExcludedChip reason={e.excludedReason} /></> : null}
+                {e.healthAtAnchor?.enemy && <> · <HealthBar health={e.healthAtAnchor.enemy} /></>}</span>
                <span title={e.reasons?.distanceM}>{fightRange(e)}</span>
               <span>{signedDeg(e.horizontalErrorDeg)}</span>
             </a>
+            <button
+              type="button"
+              className={`aim-eng__pick${selectedId === e.id ? ' is-active' : ''}`}
+              aria-pressed={selectedId === e.id}
+              aria-label={`${selectedId === e.id ? 'Selected for 3D Orbit' : 'Choose for 3D Orbit'}: round ${e.round} close contact versus ${e.enemy}`}
+              onClick={() => onSelect(e.id)}
+            >
+              {selectedId === e.id ? '3D selected' : 'Choose 3D'}
+            </button>
           </li>
         ))}
-      </ul> : null}
-    </details>
+      </ul>
+    </section>
   );
 }

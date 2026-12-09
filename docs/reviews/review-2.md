@@ -15,6 +15,7 @@ Scores: visual clarity 7, navigation 6, map/playback 5, coaching 6, team/opponen
   - Pass: Enter or tap on R4 1:39 at 390 px shows the 2F death, the killer and the explanation together. PnutdaSqrl is one named Roof action away. An untimed finding leaves the playhead where it is.
 - **Map / playback (P0):**
   - Heading arrows are mirrored. Project heading through the same XY transform as positions; the y-flip is the likely cause (NativeReplay.tsx:100).
+    - *Resolved 2026-12-08:* the root cause was the projection, which drew world +y downward and mirrored the whole map and blueprint. 2D views now draw +y up; see [Decisions](../DECISIONS.md#2026-12-08--draw-2d-maps-with-world-y-up-like-the-ubisoft-blueprints).
   - Break a trail when the player leaves the floor, even for a return within 1.5 s (nativeTracks.ts:252). Do not bridge short floor excursions.
   - Distinguish observed, interpolated, held and unavailable heading and position.
   - Use one event reference and one clock for markers, cards and jumps. The R1 post-plant death card says 0:38 while the HUD lands on 0:36.

@@ -2,12 +2,16 @@ export type Point = [number, number, number];
 export type Position = [tick: number, ...point: Point];
 export type Pitch = [tick: number, degrees: number];
 export type ActorKind = 'operator' | 'gadget';
-export type Actor = { id: string; kind: ActorKind; positions: Position[]; pitch: Pitch[] };
+export type Actor = {
+  id: string; kind: ActorKind; positions: Position[]; pitch: Pitch[];
+  name?: string; operator?: string | null; recorder?: boolean; heading?: [number, number][];
+};
 export type Inspection = {
   round: number;
   ticks: [number, number];
   floorMap: string | null;
   actors: Actor[];
+  health?: import('../lib/health').HealthTracks;
   timebase: 'raw_ticks';
 };
 
@@ -16,6 +20,7 @@ export type Inspection = {
 export const POSITION_GAP = 16;
 export const PITCH_GAP = 16;
 export const NEAR_TICKS = 4;
+export const PREVIEW_TICKS_PER_SECOND = 220;
 
 /** Lower bound on sorted, unique observations. */
 function lowerBound(rows: readonly [number, ...number[]][], tick: number) {
@@ -37,6 +42,22 @@ export function observedAt<T extends [number, ...number[]]>(rows: readonly T[], 
   if (!left || !right || right[0] - left[0] > gap) return null;
   const a = tick - left[0], b = right[0] - tick;
   return Math.min(a, b) <= NEAR_TICKS ? (a <= b ? left : right) : null;
+}
+
+/** A display position interpolates only between closely spaced operator observations. */
+export function operatorPosition(rows: readonly Position[], tick: number): Position | null {
+  const index = lowerBound(rows, tick);
+  const before = rows[index - 1], after = rows[index];
+  if (after?.[0] === tick) return after;
+  if (!before || !after || after[0] - before[0] > POSITION_GAP) return null;
+  const fraction = (tick - before[0]) / (after[0] - before[0]);
+  return [tick, before[1] + (after[1] - before[1]) * fraction,
+    before[2] + (after[2] - before[2]) * fraction, before[3] + (after[3] - before[3]) * fraction];
+}
+
+export function primaryOperator(actors: readonly Actor[]): Actor | undefined {
+  return actors.find(actor => actor.recorder && actor.kind === 'operator' && actor.positions.length)
+    ?? actors.find(actor => actor.kind === 'operator' && actor.positions.length);
 }
 
 export function splitRuns<T extends [number, ...number[]]>(rows: readonly T[], gap: number): T[][] {

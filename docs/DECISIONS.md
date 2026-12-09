@@ -2,6 +2,44 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-08 — Align health with snapshot playback
+
+**Decision.** Publish build `10050079` health updates with the matched snapshot tick or its equivalent on the existing playback timebase. Preserve the enclosing countdown separately. Use a numeric bar for supported HP and leave unknown intervals blank. The display withholds positive carried values after a supported elimination.
+
+**Why.** This keeps HP attached to the same replay moment as positions, even on Custom rounds with incomplete clock calibration. A prefix value can be inherited from a previous round. A later update with no matched tick makes the preceding state uncertain until a timed update follows. See [the capture and timing evidence](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds).
+
+**Revisit when** held-out footage establishes phase-aware elapsed time for the sparse Custom files or a second build validates a different layout.
+
+## 2026-12-08 — Use the integer player-state property for health research
+
+**Decision.** Use `0xC9762625` with a unique prefix roster-profile join for player HP on build `10050079`. Use enclosing timer-group observations for snapshot linkage. Keep the earlier float property as a separate research candidate.
+
+**Why.** The integer field reproduced all three Tachanka readings and the approximate Azami reading. The float tag missed every labeled fire update. A prefix reading can predate the round, and zero HP alone cannot place an elimination. See [the Custom capture evidence](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds).
+
+**Revisit when** another build changes the field, prefix identity or timing structure, or synchronized footage shows a mismatch between a matched update and the HUD. Keep feed-derived life state and observed HP independent.
+
+## 2026-12-08 — Keep candidate health values in replay research
+
+**Decision.** Treat `0x4171D3C3` as a candidate tail property. Continue using elimination evidence for the match viewer's life state.
+
+**Why.** The signature and plausible floats are reproducible across saved matches. The current clock anchors never bracket the occurrences, and proximity to a pawn reference fails as a general ownership rule. See [the saved-match audit](research/AIM_PITCH_AND_HEALTH.md#health-candidate-exists-in-the-tail).
+
+**Revisit when** a build-specific owner and time join reproduces labeled non-lethal HP changes and elimination on a held-out round.
+
+## 2026-12-08 — Keep the encounter stage and scrubber in a fixed dock
+
+- **Decision:** In the Aim encounter view, both standalone and embedded in Match Review **3D & aim**, the view controls, the stage and the scrubber form one dock. The dock is pinned under the app bar when the viewport is at least 700 × 700 px. Nothing that changes with the playhead sits above or inside it. Secondary information goes in panels below that can be shown or hidden independently, so two can be open at once. Panels that change with the playhead keep fixed heights.
+- **Why:** Scrubbing moved the map and the scrubber. The placement panel above the scrubber collapsed whenever paired positions were missing, and the floor cards above the stage changed height. The user needs the map and the scrubber visible at all times.
+- **Revisit if:** small screens need the dock pinned too (it would need a shorter stage), or a panel needs to sit beside the stage. In that case, extend focus view rather than adding a third layout.
+
+## 2026-12-08 — Draw 2D maps with world +y up, like the Ubisoft blueprints
+
+**Decision:** Every 2D world-coordinate view puts world +y at the top of the screen. That covers the native replay canvas, the Spatial view, the Coaching heatmap, the Team positioning footprint and heading arrows. Headings project as (cos h, −sin h). The 3D views and the Aim encounter map already used this orientation.
+
+**Why:** Siege has no in-game compass, so "correct" means the orientation of the published Ubisoft floor sheets players know. All 10 registered transforms (`research/map3d/*.json`) map sheet-down (pixel v) to world −y. The old projections mapped world +y downward, so those views mirrored the plan vertically, including the blueprint image drawn through `sheetTransform`. The 3D views and the Aim encounter map did not mirror, so the views disagreed with each other. The 2026-12 heading-arrow fix had flipped the arrows to match the mirrored projection instead of fixing the projection.
+
+**Revisit if:** A registered sheet is fitted with an unmirrored transform (det > 0), or players prefer a per-map rotation that matches another reference (for example the in-game tactical map). In that case, add an explicit per-map display rotation rather than flipping one view.
+
 ## 2026-12-06 — Keep uncalibrated Custom clocks out of playback
 
 **Decision:** Recover structurally supported snapshots and expose their raw ticks in the local pose probe. When an extended countdown is positively recognized in a Custom replay, report native playback and Aim indexing as unavailable; keep feed review available.
@@ -67,3 +105,45 @@ Record consequential choices with a date, rationale, and what would change the d
 **Why:** A file name is not a stable identity across saves, a feed countdown is not an elapsed time, and previewing a different camera from the recorded reel makes the exported result unverifiable. Reusing a single frame builder and cursor rules keeps "what I saw" and "what was downloaded" aligned. Reusing an old Aim header after a file change would mislabel the current recording.
 
 **Revisit if:** Native match identity can replace the file stamp/revision, or the encoder and preview share a rendered video pipeline that removes the canvas/camera duplication entirely.
+
+## 2026-12-08 - Show life state and same-anchor aim, never invented health
+
+**Decision:** When a saved replay lacks health or damage, the Aim theater shows the affected fighter's life state, last observed sample and next sample where present, and labels the gap. It does not substitute `alive=100` / `dead=0` or estimate HP. The target-paper overview plots only finite left/right and high/low offsets from the same observed contact-time yaw tick, keeps detected contacts and fallback anchors separately labeled, and reports coverage and plot bounds instead of pinning out-of-range points.
+
+**Why:** Death times and track endpoints are observed evidence; health is not. Two separately sampled axes or two source instants can look like one measured point when mixed, and an edge-pinned marker implies data at the bound that was never measured.
+
+**Revisit if:** A health, damage or hit-location field passes independent labeled validation, or the engine can provide a single calibrated two-axis sample for enough fights to change the plot's coverage story. Keep the source-instant and coverage labels even if the visual changes.
+
+## 2026-12-08 - Use registered floor bands over decoded z clusters
+
+**Decision:** When registered map3d geometry exists, the coaching endpoint derives floors and the preparation footprint from its audited z bands. The decoded clusters remain only a fallback. `cluster_floors` no longer caps z at 20 m, shifts its valley windows with elevated data, and labels an elevated lowest band `B` rather than `Outside`. `EXTRACTOR` is bumped to `native_tracks/11` so older cached payloads are not served; existing cache files are left on disk.
+
+**2026-12-08 follow-up:** Heatmap alignment requires the API's actual registration slug and a loaded sheet. A floor-band gap is insufficient evidence for a negative entry verdict. The decoded fallback now keeps exact observed endpoints and ignores sparse detached low tails when locating valleys (`native_tracks/12`). Revisit the fallback if labeled captures show it misclassifying supported exterior or basement clusters.
+
+**Why:** Lair observes players at roughly 27-41 m. The 20 m ceiling emptied the histogram, collapsed every sample into one `Roof` band, and let a single preparation footprint tag stand in for several floors. Coaching Follow then showed the wrong floor even when the replay map was registered.
+
+**Revisit if:** A registered plan is absent or demonstrably worse than decoded clusters for a map, or cache invalidation can be tied to a finer per-field version without re-decoding all native tracks.
+
+## 2026-12-08 - Keep the coaching route compatible and make its primary view full width
+
+> Superseded the same day by [Merge the two coaching workspaces into one full-width Coaching view](#2026-12-08---merge-the-two-coaching-workspaces-into-one-full-width-coaching-view); the route-compatibility part still holds.
+
+**Decision:** Add **Deterministic Coaching** as a primary review workspace with slug deterministic, stacking the native map and the full-width coaching panel while sharing the native playhead, round and player. Keep the existing workspace=coaching slug and compact **Player coaching** layout unchanged. The heatmap keeps one bounded group transform for the registered sheet and cells, with visible Zoom out/Zoom in/Fit controls, keyboard and pointer panning, and page-owned vertical touch scrolling; floor, map or round changes reset the view.
+
+**Why:** The deterministic panel was laid out as a narrow side column (about 461 px at 1280) even though its findings and heatmap are the primary review surface. Re-slugging the existing coaching link would break saved and Live links, and a second transform for the sheet would let the image and cells drift apart. A bounded view also prevents a zoomed floor plan from taking over a 390 px page.
+
+**Revisit if:** The two coaching workspaces prove redundant and a single layout can serve both without narrowing the panel, or the route contract gains a versioned migration that makes the old slug removable.
+
+## 2026-12-08 - Merge the two coaching workspaces into one full-width Coaching view
+
+**Decision:** Collapse **Deterministic Coaching** and **Player coaching** into a single workspace named **Coaching** that always uses the stacked full-width layout: the native map spans the middle and the coaching panel sits below it as Findings, Rounds, Spacing, Heatmap and Picks tabs. Both `workspace=coaching` and `workspace=deterministic` open it, and the legacy slug stays accepted by the parser; new links emit `workspace=coaching`.
+
+**Why:** Two buttons opened the same `NativeReplay` and `NativeCoaching` components. The compact side-column layout made the map small even though the findings and heatmap are the primary review surface, and the user asked for the map in the middle with the panel in tabs below it. A single full-width layout removes the duplicate entry without changing the shared coaching API or seek/focus behavior.
+
+**Revisit if:** A genuinely different coaching layout is needed for a different task (for example a map-first comparison mode), or the route contract gains a versioned migration that lets the legacy `deterministic` slug be dropped.
+
+## 2026-12-08 - Ease one persistent Recap camera instead of framing each frame
+
+- **Choice:** The interactive Team Recap camera keeps its framing (who it follows) across seek, pause, highlight gaps and unlocated events, and eases with a critically damped spring. Only Map overview and Reset camera return to the full map. Automatic framing stops at 22 m view height.
+- **Rationale:** Stateless framing sent every eventless frame to the full map and every located event to an 11 m close-up, which users experienced as repeated zoom-out/zoom-in and over-zoom. Following decoded poses keeps the camera on the action without inventing positions.
+- **Would change if:** Reviewers prefer the camera to re-center on the whole team during round playback, or the minimum frame hides context on small maps.

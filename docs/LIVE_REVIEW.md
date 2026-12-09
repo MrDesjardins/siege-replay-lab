@@ -8,8 +8,12 @@ The watcher separates “waiting for a new save” from a displayed round whose 
 
 ## How to verify
 
+Turning points show actor and victim health when the saved file has both a supported HP observation and a packet-bracketed event time. This uses the completed file and exact source revision, with no Aim index dependency. A feed-only result remains usable if health or timing is missing.
+
 1. Open **Live Review** and confirm that the latest readable saved round appears, with its match and round context.
 2. Click **Pause**, then **Check now** to run a single check. Resume to continue automatically.
 3. Finish a round with replay recording enabled. Wait for the game to save it. Confirm that the page updates without reloading. If a newer file is still being written or cannot be read, the last good review should remain visible.
-4. Click **Open Round N in Match Review** to load the displayed match and jump to that exact round. Use the **Live Review** tab to resume watching for new saves.
-5. If the game waits until later to save your replay, Live Review will update only then.`n6. Rename or delete a previously shown replay file and check that the header    says the source was removed or changed; it must not say    it is waiting for a new save and its links must be disabled. Use **Open this moment** on a readable round to verify the exact feed event and, when timed, its native playhead open in Match Review.
+4. Click **Open Round N** to load the displayed match and jump to that exact round. Use the **Live Review** tab to resume watching for new saves.
+5. If the game waits until later to save your replay, Live Review will update only then.
+6. Rename or delete a previously shown replay file and check that the header reports the missing or changed source and disables its links. With a current source, **Open** on a turning point opens the exact feed event and its native playhead when timed. **Open cue** seeks to the cue’s elapsed time, which can mark a spacing change between feed events.
+7. At 390 px and desktop widths, the hero identity and its two actions stay on their own rows, the actions have no underline, spatial cues show narrative text with a separate short action and no bullets or dividers, and each turning point keeps its clock, detail, score change and **Open** action from wrapping into one narrow column.

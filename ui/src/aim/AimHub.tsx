@@ -19,7 +19,6 @@ export default function AimHub() {
   const route = parseAimHash(hash);
   const [status, setStatus] = useState<AimStatus | null>(null);
   const [statusError, setStatusError] = useState<{ message: string; missing: boolean } | null>(null);
-  const [player, setPlayer] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const pollTimer = useRef<number | null>(null);
@@ -29,7 +28,6 @@ export default function AimHub() {
       const next = await getStatus();
       setStatus(next);
       setStatusError(null);
-      setPlayer((current) => current ?? next.defaultPlayer ?? next.players[0]?.name ?? null);
       if (!next.importing && next.matchesStored > 0) setImportError(null);
       return next;
     } catch (error) {
@@ -54,10 +52,17 @@ export default function AimHub() {
     };
   }, [status, loadStatus]);
 
-  // Scroll to top on route change, like a page navigation.
+  // Scroll to top on view changes, but never on a home filter or tab update.
+  const navigationKey = route.view === 'match' ? `match:${route.matchId}:${route.round ?? ''}`
+    : route.view === 'engagement' ? `engagement:${route.id}:${route.browse ?? ''}`
+      : route.view;
+  const previousNavigation = useRef(navigationKey);
+  const exactRound = route.view === 'match' && route.round !== undefined;
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [hash]);
+    if (previousNavigation.current === navigationKey) return;
+    if (!exactRound) window.scrollTo({ top: 0, behavior: 'auto' });
+    previousNavigation.current = navigationKey;
+  }, [navigationKey, exactRound]);
 
   const startImport = async (retry = false) => {
     setImportError(null);
@@ -74,6 +79,7 @@ export default function AimHub() {
   };
 
   let body;
+  const player = status?.defaultPlayer ?? status?.players[0]?.profileId ?? status?.players[0]?.name ?? null;
   const requestedPlayer = route.view === 'invalid' ? null : route.player;
   const activePlayer = requestedPlayer ?? player;
   if (route.view === 'invalid') {
@@ -116,9 +122,10 @@ export default function AimHub() {
   } else if (status.importing || status.matchesStored === 0) {
     body = <ImportGate status={status} error={importError} onImport={() => void startImport()} onRetry={() => void startImport(true)} />;
   } else if (route.view === 'match') {
-    body = <AimMatchView key={JSON.stringify([route.matchId, activePlayer, refreshKey])} matchId={route.matchId} round={route.round} player={activePlayer} />;
+    body = <AimMatchView key={JSON.stringify([route.matchId, activePlayer, refreshKey])} matchId={route.matchId} round={route.round}
+      player={activePlayer} filter={route.filter} focus={route.focus} />;
   } else if (route.view === 'engagement') {
-    body = <EngagementView key={`${route.id}-${route.from ?? ''}-${route.chosen ?? ''}-${route.at ?? ''}-${refreshKey}`} id={route.id} browse={route.browse} player={activePlayer}
+    body = <EngagementView key={JSON.stringify([route.id, route.matchId, route.round, route.player, route.from, route.chosen, route.at, refreshKey])} id={route.id} browse={route.browse} player={route.player ?? null}
       matchId={route.matchId} roundScope={route.round} from={route.from} chosen={route.chosen} at={route.at} returnTo={route.returnTo} players={status.players} />;
   } else {
     body = (
@@ -126,9 +133,17 @@ export default function AimHub() {
         key={refreshKey}
         status={status}
         player={activePlayer}
+        map={route.view === 'home' ? route.map ?? '' : ''}
+        range={route.view === 'home' ? route.range ?? 'all' : 'all'}
+        tab={route.view === 'home' ? route.tab : undefined}
         onPlayer={(name) => {
-          setPlayer(name);
-          window.location.hash = aimHref({ view: 'home', player: name });
+          window.location.hash = aimHref({ view: 'home', player: name, map: route.view === 'home' ? route.map : undefined, range: route.view === 'home' ? route.range : undefined, tab: route.view === 'home' ? route.tab : undefined });
+        }}
+        onFilters={(next) => {
+          window.location.hash = aimHref({ view: 'home', player: activePlayer, map: next.map || undefined, range: next.range, tab: route.view === 'home' ? route.tab : undefined });
+        }}
+        onTab={(tab) => {
+          window.location.hash = aimHref({ view: 'home', player: activePlayer, map: route.view === 'home' ? route.map : undefined, range: route.view === 'home' ? route.range : undefined, tab });
         }}
         onImport={() => void startImport()}
         importFeedback={<ImportFeedback status={status} error={importError} onRetry={() => void startImport(true)} />}

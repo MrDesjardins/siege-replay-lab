@@ -10,21 +10,26 @@ function pawnsMapped(native: NativePayload): { count: number; total: number } {
 export function EvidenceBadges({ native }: { native: NativePayload | null }) {
   const pawns = native ? pawnsMapped(native) : null;
   const rounds = native?.rounds.length ?? 0;
-  const status = native?.validation.status ?? 'unvalidated';
+  const status = native?.validation.status ?? null;
+  const chipState = !native ? 'off' : status === 'validated' ? 'on' : 'warn';
   return (
     <div className="evidence-badges">
       <span
-        className={`evidence-chip evidence-chip--${native ? (status === 'validated' ? 'on' : 'warn') : 'off'}`}
+        className={`evidence-chip evidence-chip--${chipState}`}
         title={
-          native
-            ? `Native snapshot decode: ${status}. ${rounds} decoded rounds. Mapped pawns: ${pawns?.count ?? 0}/${pawns?.total ?? rounds}.`
-            : 'Native tracks have not loaded yet. The event feed is a separate source.'
+          !native
+            ? 'Native tracks are not loaded. The event feed is a separate source and carries no positions.'
+            : status === 'validated'
+              ? `Native tracks loaded and validated across ${rounds} decoded rounds. Mapped pawns: ${pawns?.count ?? 0}/${pawns?.total ?? rounds}.`
+              : `Native tracks loaded but not validated (${status ?? 'unknown status'}). ${rounds} decoded rounds; mapped pawns: ${pawns?.count ?? 0}/${pawns?.total ?? rounds}. Open the checks below for the failing round.`
         }
       >
         <span className="evidence-chip__dot" />
-        {native
-          ? `Native tracks ${status === 'validated' ? 'validated' : status} · ${pawns?.count ?? 0}/${pawns?.total ?? rounds} · ${rounds} rounds`
-          : 'Native tracks not loaded'}
+        {!native
+          ? 'Native tracks not loaded'
+          : status === 'validated'
+            ? `Native tracks validated · ${pawns?.count ?? 0}/${pawns?.total ?? rounds} · ${rounds} rounds`
+            : `Native tracks loaded · not validated (${status ?? 'unknown'}) · ${rounds} rounds`}
       </span>
       <span className="evidence-chip evidence-chip--off" title="The native decode carries positions and heading, not a visibility channel.">
         <span className="evidence-chip__dot" />
@@ -48,8 +53,8 @@ export function NativeEvidenceDisclosure({
   if (!native) {
     return (
       <details className="evidence-disclosure">
-        <summary>Evidence and provenance</summary>
-        <p>Native tracks are not loaded. The decoded event feed is shown separately and carries no positions.</p>
+        <summary>Why the position evidence is missing</summary>
+        <p>Native tracks are not loaded for this selection. The decoded event feed is shown separately and carries no positions, headings or floors.</p>
       </details>
     );
   }
@@ -59,20 +64,46 @@ export function NativeEvidenceDisclosure({
   const source = native.source ?? 'native replay';
   const resolvedMap = matchMap(native);
   const shownMap = map && !/^Map\(/.test(map) ? map : resolvedMap.name;
-  const extractor = native.provenance && typeof native.provenance === 'object'
-    ? String((native.provenance as Record<string, unknown>).extractor ?? native.extractor ?? '—')
-    : native.extractor ?? '—';
+  const provenance = native.provenance && typeof native.provenance === 'object'
+    ? native.provenance as Record<string, unknown>
+    : {};
+  const extractor = String(provenance.extractor ?? native.extractor ?? '—');
+  const files = Array.isArray(provenance.files) ? provenance.files.map(String) : [];
+  const revision = typeof provenance.roundMetadataHash === 'string' ? provenance.roundMetadataHash : null;
+  const builtAt = typeof provenance.builtAt === 'string' ? provenance.builtAt : null;
+  const validated = status === 'validated';
   return (
     <details className="evidence-disclosure">
       <summary>
-        Native tracks {status} · {pawns.count}/{pawns.total} · {rounds} rounds · evidence and provenance
+        How this replay was checked — {validated ? 'validated' : 'loaded but not validated'} native tracks,
+        {' '}{rounds} rounds. Open for source, build and check meanings.
       </summary>
       <div className="evidence-disclosure__body">
         <p className="evidence-disclosure__note">
-          Source: {source}. Build: {build ?? 'not reported'}. Map: {shownMap}
-          {resolvedMap.inferred ? ` (${resolvedMap.note ?? 'inferred'})` : ''}.
-          Extractor: <code>{extractor}</code>. The event feed is a separate source; this replay does
-          not record visibility.
+          {validated
+            ? 'Native tracks loaded and passed the validation checks below. Positions are present; visibility is not recorded.'
+            : `Native tracks loaded but validation reported "${status}". Positions are still shown, but at least one round failed a check below. This is not the same as missing tracks.`}
+        </p>
+        <dl className="evidence-facts">
+          <div><dt>Source</dt><dd>{source}</dd></div>
+          <div><dt>Replay files</dt><dd>{files.length
+            ? `${files.slice(0, 2).join(', ')}${files.length > 2 ? `, and ${files.length - 2} more` : ''}`
+            : 'not reported'}</dd></div>
+          <div><dt>Capture build</dt><dd>{build ?? 'not reported'}</dd></div>
+          <div><dt>Decoder</dt><dd><code>{extractor}</code></dd></div>
+          <div><dt>Map</dt><dd>{shownMap}{resolvedMap.inferred ? ` (${resolvedMap.note ?? 'inferred'})` : ''}</dd></div>
+          <div><dt>Metadata revision</dt><dd>{revision ? <code title={revision}>{revision.slice(0, 12)}</code> : 'not reported'}</dd></div>
+          {builtAt ? <div><dt>Decoded at</dt><dd>{builtAt}</dd></div> : null}
+          <div><dt>Pawns mapped</dt><dd>{pawns.count}/{pawns.total} in the weakest round</dd></div>
+        </dl>
+        <p className="evidence-disclosure__note">
+          Checks compare the decoded feed with the resampled tracks. Pawns counts player entities matched to
+          the roster. <strong>Victims stop ≤2 s</strong> is the share of kills whose victim stops moving
+          within two seconds of the feed time. <strong>Kills &lt;45 m</strong> is the share whose recorded
+          positions are a plausible distance apart. <strong>Killer heading ≤30°</strong> is the share where
+           the killer's recorded heading points within 30° of the victim. A check marked "not assessed" was
+           skipped. A required check can fail when the measurement is unavailable. The event feed remains a separate source and this replay
+          does not record visibility.
         </p>
         <div className="evidence-table-wrap">
           <table className="evidence-table">
@@ -106,7 +137,7 @@ export function NativeEvidenceDisclosure({
             {(native.validation.rounds ?? []).flatMap((round) => round.checks.map((item) => (
               <li key={`${round.round}-${item.name}`}>
                 <strong>R{round.round} {item.name}</strong>: {item.value == null
-                  ? 'not assessed'
+                   ? item.pass ? 'not assessed' : 'no measurement · failed'
                   : item.pass ? 'pass' : 'fail'} · {item.detail}
               </li>
             )))}

@@ -157,11 +157,48 @@ export interface LockedTier {
   reason: string;
 }
 
+export interface AimPlotCoverage {
+  total: number;
+  plotted: number;
+  missingHorizontal: number;
+  missingPaired: number;
+}
+
+export interface AimPlotPoint {
+  engagementId: number;
+  matchId: string;
+  round: number;
+  clock: string | null;
+  t: number | null;
+  outcome: Outcome | (string & {});
+  playerOp: string | null;
+  enemyOp: string | null;
+  side: string | null;
+  distanceM: number | null;
+  distanceBand: string | null;
+  motion: string | null;
+  role: string | null;
+  contactSource: 'detected' | 'fallback' | null;
+  /** Signed head-widths at contact; positive = crosshair right of the target. */
+  horizontalErrorHead: number;
+  /** Signed head-widths at the same observed yaw tick; positive = above. */
+  verticalErrorHead: number;
+  horizontalErrorDeg: number | null;
+  verticalErrorDeg: number | null;
+  yawSource?: string | null;
+}
+
+export interface AimPlot {
+  points: AimPlotPoint[];
+  coverage: AimPlotCoverage;
+}
+
 export interface AimOverview {
   player: string;
   totals: { matches: number; rounds: number; engagements: number; kills: number; deaths: number; rawKills?: number; rawDeaths?: number };
   kpis: Kpi[];
   bias?: { horizontal?: BiasAxis; vertical?: BiasAxis } | null;
+  plot?: AimPlot | null;
   breakdowns: Breakdown[];
   focus: FocusItem[];
   recent: RecentMatch[];
@@ -173,6 +210,7 @@ export type Outcome = 'won' | 'lost' | 'traded' | 'none';
 export type EventClass = 'duel' | 'team_kill' | 'suicide' | 'posthumous' | 'unknown_killer' | 'contact';
 
 export interface EngagementSummary {
+  healthAtAnchor?: Partial<Record<'player' | 'enemy', import('../lib/health').HealthReading>>;
   id: number;
   matchId: string;
   round: number;
@@ -289,7 +327,12 @@ export interface EngagementActor {
   operator: string | null;
   role: 'player' | 'enemy' | 'teammate' | 'opponent' | (string & {});
   track: TrackSample[];
+  health?: import('../lib/health').HealthTrack;
   yawSources?: (string | null)[];
+  /** Additive: first stored row after the playback window, when available. */
+  nextSampleT?: number | null;
+  /** Additive: first observed position after the playback window, when available. */
+  nextObservedT?: number | null;
 }
 
 export interface EngagementEvent {

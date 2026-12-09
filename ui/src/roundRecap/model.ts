@@ -1,11 +1,12 @@
 import { DEFUSE_SECONDS, PREP_SECONDS, ROUND_SECONDS, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
-import type { DecodeEvent, DecodeRound, NativeEvent, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
+import type { DecodeEvent, DecodeRound, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
+import { healthAt, type HealthTrack } from '../lib/health.ts';
 
 export type Position = [number, number, number];
 export type Team = 0 | 1 | null;
 type Result = 'kill' | 'death';
 
-export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[] }
+export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[]; health?: HealthTrack }
 export interface RecapEvent {
   id: string;
   /** Stable decoded `event_index` when the feed published one. */
@@ -43,6 +44,7 @@ interface Entry {
   actorPosition: Position | null;
   targetPosition: Position | null;
   order: number;
+  timingRejected?: boolean;
 }
 
 const clean = (value: string | null | undefined) => typeof value === 'string' ? value.trim() || null : null;
@@ -60,8 +62,9 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
   const addPlayer = (name: string | null, data?: { team: Team; side: string | null }) => {
     if (!name) return;
     const previous = players.get(name);
+    const health = native?.health?.[name];
     players.set(name, { name, team: data?.team ?? previous?.team ?? null,
-      side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]) });
+      side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]), ...(health ? { health } : {}) });
   };
   for (const player of decoded.players ?? []) {
     if (typeof player === 'string') addPlayer(clean(player));
@@ -99,11 +102,11 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
     const result = resultOf(event.type);
     const index = indexOf(event.feedIndex);
     const ids = participants(result, event.killer, event.victim, true);
-    const raw = event as NativeEvent & { packetBracketed?: boolean | null };
     const afterUnresolvedPlant = plantTime === null && (event.phase === 'postplant' ||
       (index !== null && (decodedPlant?.event_index ?? Infinity) < index));
-    const time = event.timestampSource === 'unknown' || raw.packetBracketed === false ||
-      (afterUnresolvedPlant && event.timestampSource !== 'packet') ? null : timeIn(event.t, duration);
+    const timingRejected = event.timestampSource === 'unknown' || event.packetBracketed === false ||
+      (afterUnresolvedPlant && event.timestampSource !== 'packet');
+    const time = timingRejected ? null : timeIn(event.t, duration);
     const spatial = result && time !== null;
     const position = (name: string | null, tuple: unknown): Position | null => {
       if (!spatial || !name) return null;
@@ -113,7 +116,7 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
       const p = sampleAt(players.get(name)?.track, time, []);
       return p ? [p.x, p.y, p.z] : null;
     };
-    return { kind, result, ...ids, index, time, clock: clean(event.clock), order: index ?? decodedEntries.length + offset,
+    return { kind, result, ...ids, index, time, timingRejected, clock: clean(event.clock), order: index ?? decodedEntries.length + offset,
       actorPosition: position(ids.actor, event.killerPos), targetPosition: position(ids.target, event.victimPos) };
   });
 
@@ -131,7 +134,8 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
       used.add(i);
       const feed = joined[i];
       joined[i] = { ...source, kind: feed.kind, actor: source.actor ?? feed.actor, target: source.target ?? feed.target,
-        index: source.index ?? feed.index, order: feed.order, clock: source.clock ?? feed.clock, time: source.time ?? feed.time };
+        index: source.index ?? feed.index, order: feed.order, clock: source.clock ?? feed.clock,
+        time: source.timingRejected ? null : source.time ?? feed.time };
     } else joined.push(source);
   }
 
@@ -150,7 +154,10 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
   const deaths = new Map<string, number>();
   for (const [id, list] of groups) {
     const event = list.find(e => e.result === 'kill' && e.actor) ?? list.find(e => e.result === 'kill') ?? list[0];
-    const timed = event.time !== null ? event : list.find(e => e.time !== null && (!event.actor || !e.actor || event.actor === e.actor));
+    const compatibleTime = (e: Entry) => !event.actor || !e.actor || event.actor === e.actor;
+    const timed = list.some(e => e.timingRejected && compatibleTime(e))
+      ? list.find(e => e.timingRejected === false && e.time !== null && compatibleTime(e))
+      : event.time !== null ? event : list.find(e => e.time !== null && compatibleTime(e));
     const time = timed?.time ?? null;
     const sameMoment = (e: Entry) => time !== null && e.time !== null && Math.abs(e.time - time) < 0.001;
     const actualTarget = list.find(e => e === event && e.targetPosition) ?? list.find(e => e.targetPosition && sameMoment(e) && (!event.actor || !e.actor || e.actor === event.actor));
@@ -168,6 +175,10 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
   }
   events.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.order - b.order);
   return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths };
+}
+
+export function recapHealth(model: RecapRound, name: string, at: number | null) {
+  return healthAt(model.players.find(player => player.name === name)?.health, at, model.deaths.get(name));
 }
 
 function participants(result: Result | null, a?: string | null, b?: string | null, native = false) {
@@ -252,6 +263,93 @@ export function recapChapters(events: RecapEvent[]): Chapter[] {
     offset += duration;
     return chapter;
   });
+}
+
+/** Seconds over which the first focused highlight eases in from the wide view. */
+
+export interface HighlightBridge {
+  /** Round elapsed the bridge starts at (the exact cue or seek). */
+  from: number;
+  /** Round elapsed the bridge reaches the next chapter's lead-in start. */
+  until: number;
+}
+
+export interface HighlightPlan {
+  /** Reel offset where chapter playback begins. */
+  offset: number;
+  /** Normal-speed run from the playhead to the next highlight, or null. */
+  bridge: HighlightBridge | null;
+  /** Monotonic highlight seconds spent bridging before chapter playback. */
+  bridgeDuration: number;
+  /** Total monotonic highlight seconds from the cue to the end of the reel. */
+  duration: number;
+}
+
+const directPlan = (offset: number, reelDuration: number): HighlightPlan =>
+  ({ offset, bridge: null, bridgeDuration: 0, duration: Math.max(0, reelDuration - offset) });
+
+/**
+ * How Play highlights should continue from the selected moment. An exact
+ * selected chapter keeps its own lead-in. A playhead inside a lead-in keeps its
+ * elapsed time. A playhead in a gap between highlights runs a normal-speed
+ * bridge from the exact elapsed time to the next highlight's lead-in start, so
+ * the cue keeps its place and framing instead of skipping forward. A playhead
+ * with no selection starts at the top; one past the last restarts there.
+ */
+export function recapHighlightPlan(
+  chapters: Chapter[], time: number | null, event: RecapEvent | null, bridgeOpening = true,
+): HighlightPlan | null {
+  const last = chapters.at(-1);
+  if (!last) return null;
+  const reelDuration = last.offset + last.duration;
+  if (event) {
+    const exact = chapters.findIndex(chapter => chapter.event.id === event.id);
+    if (exact >= 0) return directPlan(chapters[exact].offset, reelDuration);
+  }
+  if (time === null || !Number.isFinite(time)) return directPlan(0, reelDuration);
+  const inside = chapters.find(chapter => chapter.start !== null && chapter.event.time !== null
+    && time >= chapter.start - 1e-6 && time <= chapter.event.time + 1e-6);
+  if (inside?.start != null) {
+    return directPlan(inside.offset + Math.min(inside.lead, Math.max(0, time - inside.start)), reelDuration);
+  }
+  const next = chapters.findIndex(chapter => chapter.event.time !== null && chapter.event.time >= time);
+  if (next < 0) return directPlan(0, reelDuration); // Past the last highlight: restart at the top.
+  const chapter = chapters[next];
+  // Selected non-chapter events still start at the next chapter.
+  const afterEarlierHighlight = chapters.some(other => other.event.time !== null && other.event.time < time);
+  if ((bridgeOpening || afterEarlierHighlight) && event === null && chapter.start !== null && time < chapter.start - 1e-6) {
+    const until = chapter.start;
+    return { bridge: { from: time, until }, offset: chapter.offset,
+      bridgeDuration: until - time, duration: until - time + reelDuration - chapter.offset };
+  }
+  return directPlan(chapter.offset, reelDuration);
+}
+
+export interface HighlightFrame {
+  time: number | null;
+  event: RecapEvent | null;
+  chapter: number | null;
+  /** Reel offset for this frame; null while bridging. */
+  offset: number | null;
+  /** True while playing the normal-speed gap before the next highlight. */
+  bridging: boolean;
+}
+
+/**
+ * One frame of highlight playback: a normal-speed bridge that keeps the playhead
+ * on round elapsed with no selected event, then the reel of chapters. A bridge
+ * ends exactly at the next chapter's lead-in start, so time stays continuous.
+ */
+export function recapHighlightFrame(
+  chapters: Chapter[], plan: HighlightPlan, clock: number,
+): HighlightFrame | null {
+  const seconds = Math.max(0, clock);
+  if (plan.bridge && seconds < plan.bridgeDuration) {
+    return { time: plan.bridge.from + seconds, event: null, chapter: null, offset: null, bridging: true };
+  }
+  const offset = plan.offset + (seconds - plan.bridgeDuration);
+  const frame = recapFrame(chapters, offset);
+  return frame ? { time: frame.time, event: frame.event, chapter: frame.index, offset, bridging: false } : null;
 }
 
 export function recapFrame(chapters: Chapter[], seconds: number) {

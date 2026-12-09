@@ -43,6 +43,35 @@ Compared `3801` payload bytes after the six-byte record tag/type in all four bui
 
 There were no snapshot record magic occurrences in the post-snapshot regions in these four files. They still contain separate tail encodings: the structural scan found 29, 29, 28 and 18 countdown tag candidates respectively (opening, intact, wall/hatch, hard-wall/paper). Counts are not a complete tail catalog or evidence that the tail lacks world state.
 
+## Chalet R6, engagement 2607
+
+**2026-12-08 · build `10050079` (`Y11S4_Alpha05`) · Chalet basement, Wine Cellar / Snowmobile Garage.** The source was `Match-2026-12-01_21-46-12-25504-R06.rec` (SHA-256 `f0161c675c26e1e961962aa8e41ef9ed633629d69c5e4d769c9c4e253f6cef01`). The header and feed came from `r6d.exe`. The read-only [scene probe](../research/native/scene_probe.py) walked all 174,032 record envelopes in 6,223 snapshots, including alternate snapshot tags. It also checked three basement rounds from the same match (R3, R5 and R9). R6 has 8,138,976 bytes after the snapshots and 141 clock anchors. The tail lacks the four snapshot tags but uses separate encodings. There was no independently labeled in-game footage for this check.
+
+### The Azami barrier candidate
+
+- At contact (`173.350 s` estimated elapsed), the nearest shared observed position/pitch sample is at `173.360 s`. Azami's XYZ is `(17.605, -9.827, -3.700)` m. At the elimination anchor (`174.921 s`) it is `(17.619, -9.729, -3.700)` m. The feed packet is later (`175.513 s`) and is labeled `0:50`.
+- An `e007` record on `f02811d6` contains Azami's header player ID at byte 60 at tick `33482` (`164.734 s` estimated elapsed). The nearby `8003`, `e007`, `c003` and `c001` XYZ samples trace a moving object that settles near `(17.910, -7.365, -2.848)` m. On a second handle, `f0281191`, `c00b` shows `(17.910, -7.259, -2.848)` m at tick `33546` (`165.026 s`), about 10 cm from that settling point. The owner match is on the moving object. The link to the second handle is inferred from proximity and sequence.
+- On `f0281191`, the 1,490-byte `9004` at tick `33654` (`165.519 s`) has 36 transforms with XYZ starting at byte 17 of the tagged record and repeating every 41 bytes. The decoded points have `x = 16.699…18.100 m`, `y ≈ -7.259 m`, and `z = -3.701…-1.720 m`. This places the plane roughly 2.5 m in front of Azami at contact, from floor level to about 2 m above the floor. Another 37 records of type `1001` repeat the transforms with a per-point scalar rising to `1.0`. A short `1000` follows at `166.811 s`. The projectile owner, position, planar shape and expansion together make this a strong Kiba Barrier candidate. The shape layout yielded five candidates each in R5 and R6 and three in R9 (Azami played all three), and zero in R3 (no Azami).
+- The last snapshot record on this shape handle is `0801` with bytes `04 00` at tick `35682` (`174.775 s`), 146 ms before the app's elimination anchor. Other shape handles show `04 00`, `04 01`, `04 02`, then `8004 00`; the meaning of that sequence and the duel barrier's remaining shape are unresolved. `04 00` alone does not establish removal, an exact shot time, or a sightline.
+- The native moving-gadget export accepts `e003` and `c001` poses, filters for sustained movement and owner attribution, and emits none for Azami in this round. The Aim API sends actor tracks and the static map reference separately. The 3D view has no data path for these deployed shape records, so the barrier is absent even when reviewing the earlier contact.
+
+### The adjacent wall and the possible rotate
+
+- The fitted basement plan draws the west-side breakable strip from `(15.55, -8.00)` to `(15.61, -11.74)` as one continuous segment. The app also draws the east-side wall at about `x = 18.6 m` there. Neither is updated from replay state. The kill-anchor segment between the two tracked player positions passes east of the west-side strip and stays west of the east-side strip, so the kill itself cannot identify an opening in either adjacent wall.
+- The `.rec` contains two panel-aligned, player-linked `c003` → `c006` sequences near the west-side strip. Azami's at `(15.102, -9.100, -3.700)` m spans ticks `12619`–`13511` (`69.512`–`73.583 s`). Goyo's at `(15.102, -10.951, -3.700)` m spans ticks `13671`–`14599` (`74.313`–`78.549 s`). The `c006` payloads match the same positions in the other basement rounds when other defenders interact with them, consistent with panel interactions such as reinforcement. Their presence does not decode a rotate.
+- The same four nearby scene-object handles (`e4630250`, `e4630916`, `e462fae4`, `e462fae5`) recur at matching positions in R3 and R9 with `c01f` and subsequent records. They were absent from the R6 snapshot envelopes. This makes them candidates for comparing panel changes across rounds. The distinction does not establish whether or when the R6 wall had an opening. No supported wall-cutout geometry was identified for R6.
+- The saved tracks do show Thermite passing through the fitted east-side wall line near `(18.44, -1.7)` m shortly before contact. Similar crossings are present in all four basement rounds, far ahead of Azami's position. That is a repeatable blueprint/track mismatch. A registered static segment there cannot distinguish a missing feature of the plan, registration error or openings repeated across rounds.
+
+**Verify next:** Compare the existing R6 Siege Match Replay around `1:00` to `0:50` with the barrier candidate and the nearby panels in frame. Compare the same panels in R3 and R9 before using their scene-object records as wall-state evidence. Keep the barrier candidate and panel records in research until the object lifecycle and the visible shape or opening can be checked independently.
+
+To reproduce the snapshot inventory, set `$root` to the local `MatchReplay` folder and write the report under ignored `out/`.
+
+```powershell
+$match = 'Match-2026-12-01_21-46-12-25504'
+$files = 3,5,6,9 | ForEach-Object { Join-Path $root ("$match\$match-R{0:00}.rec" -f $_) }
+python -m research.native.scene_probe @files --handle f02811d6 --handle f0281191 --handle f0281718 --handle f0281583 --handle e4630250 --handle e4630916 --handle e462fae4 --handle e462fae5 > out/chalet-scene-probe.json
+```
+
 ## Ground truth needed to promote a candidate
 
 **First pair received; no wall signal verified yet.** Use the [player-facing wall control and action checklist](CUSTOM_MATCH_CAPTURE.md#1-wall-control-and-action--do-this-first) for follow-up. Keep the original `.rec` files, live HUD footage and in-game replay footage distinguishable.

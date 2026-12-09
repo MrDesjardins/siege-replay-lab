@@ -3,6 +3,8 @@ import test from 'node:test';
 import { engagements } from '../src/aim/fixtures.ts';
 import { fightContext } from '../src/aim/theater/fightContext.ts';
 import {
+  aimProgression,
+  alignThresholdDeg,
   bestAlignmentSample,
   classifyReference,
   coverageBands,
@@ -187,4 +189,32 @@ test('reference subject reads the current side and map from the engagement detai
     side: 'Attack', map: 'lair', mapName: 'Lair', elevationRel: 'below', distanceM: 12,
     distanceKind: '3d', eventClass: 'duel', confidence: undefined, contactSource: 'detected', excluded: false,
   });
+});
+
+// Observed horizontal heading series from a saved Clubhouse R1 duel (engagement 3229):
+// contact 88.014 s, headshot elimination anchor 89.859 s, 16.7 m.
+const CORRECTED_DUEL = [[86.635,55.36],[86.672,66.62],[86.71,67.02],[86.747,null],[86.785,null],[86.822,null],[86.86,null],[86.892,75.14],[86.919,80.4],[86.956,109.99],[86.994,134.65],[87.031,140.48],[87.069,null],[87.106,null],[87.144,null],[87.181,null],[87.218,null],[87.256,141.0],[87.293,150.91],[87.331,172.22],[87.368,-172.15],[87.401,-169.47],[87.433,null],[87.465,null],[87.497,null],[87.524,null],[87.556,null],[87.593,null],[87.626,-163.66],[87.658,-160.49],[87.69,-109.03],[87.727,-49.01],[87.765,-46.82],[87.802,null],[87.834,null],[87.867,null],[87.899,null],[87.936,-46.79],[87.974,-48.04],[88.011,-48.01],[88.049,-47.51],[88.086,-47.83],[88.118,-47.67],[88.15,-43.27],[88.183,-30.53],[88.215,-14.1],[88.247,5.16],[88.279,6.29],[88.477,3.78],[88.509,-0.83],[88.541,-1.77],[88.573,null],[88.6,null],[88.632,null],[88.665,null],[88.702,-2.23],[88.734,-2.06],[88.766,-1.8],[88.798,-1.61],[88.836,-1.44],[88.873,null],[88.911,-1.23],[88.948,null],[88.986,null],[89.056,null],[89.093,null],[89.131,null],[89.168,1.12],[89.205,0.91],[89.286,0.45],[89.318,0.27],[89.355,-0.83],[89.393,-1.58],[89.43,-2.07],[89.468,-2.25],[89.505,-2.19],[89.538,null],[89.57,-1.15],[89.602,null],[89.639,null],[89.677,0.46],[89.714,0.89],[89.752,0.93],[89.789,0.65],[89.821,0.23],[89.859,-0.26]];
+
+test('aim progression separates a large opening offset from the corrected heading at the kill', () => {
+  const live = CORRECTED_DUEL.filter(([t]) => t < 89.859);
+  const p = aimProgression(live, 88.014, 89.859, 86.514, alignThresholdDeg(16.68));
+  assert.equal(p.threshold, 2);
+  assert.deepEqual(p.atStart, { t: 88.011, deg: -48.01 });
+  assert.equal(Math.round(Math.abs(p.widestBefore.deg)), 172);
+  assert.deepEqual(p.firstWithin, { t: 88.509, deg: -0.83 });
+  assert.equal(p.gapBeforeWithinMs, 198);
+  assert.equal(p.afterWithin.maxAbsDeg, 2.25);
+  assert.ok(p.afterWithin.n >= 20);
+  assert.deepEqual(p.last, { t: 89.821, deg: 0.23 });
+});
+
+test('aim progression reports no crossing and keeps gaps unfilled', () => {
+  const p = aimProgression([[0, null], [1, 40], [1.5, 30], [2, 25]], 1, 2, 0, 2);
+  assert.equal(p.firstWithin, null);
+  assert.equal(p.afterWithin, null);
+  assert.equal(p.gapBeforeWithinMs, null);
+  assert.deepEqual(p.last, { t: 2, deg: 25 });
+  assert.equal(aimProgression([[0, null]], 1, 2, 0, 2), null);
+  // Last sample too far from the anchor is not reported as the kill-time heading.
+  assert.equal(aimProgression([[1, 1], [1.2, 1]], 1, 2, 0, 2).last, null);
 });

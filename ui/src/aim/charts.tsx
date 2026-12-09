@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import type { RollingPoint, SeriesPoint, TrendPoint } from './types';
-import { dateLabel, headshotCoverage, mapLabel, matchRolling } from './format';
+import type { AimPlotPoint, RollingPoint, SeriesPoint, TrendPoint } from './types';
+import { dateLabel, headshotCoverage, mapLabel, matchRolling, signedDeg, verticalDeg } from './format';
 
 /* ------------------------------------------------------------------ */
 /* Info tooltip: compact caveats instead of walls of text              */
@@ -384,6 +384,85 @@ export function Dartboard({
 }
 
 /* ------------------------------------------------------------------ */
+/* Target-paper silhouette: signed placement at contact, not shots      */
+/* ------------------------------------------------------------------ */
+
+export function AimSilhouette({
+  points,
+  selected,
+  onSelect,
+  range = 4,
+  size = 320,
+}: {
+  points: AimPlotPoint[];
+  selected?: number | null;
+  onSelect?: (engagementId: number) => void;
+  range?: number;
+  size?: number;
+}) {
+  const height = Math.round(size * 1.08);
+  const cx = size / 2;
+  const cy = height * 0.48;
+  const scale = (size / 2 - 38) / range;
+  const shown = points.filter((point) =>
+    Number.isFinite(point.horizontalErrorHead) && Number.isFinite(point.verticalErrorHead)
+      && Math.abs(point.horizontalErrorHead) <= range && Math.abs(point.verticalErrorHead) <= range);
+  const drawOrder = selected == null ? shown : [...shown.filter((p) => p.engagementId !== selected), ...shown.filter((p) => p.engagementId === selected)];
+  const rings = Array.from({ length: range }, (_, i) => i + 1);
+  const describe = (point: AimPlotPoint) =>
+    `Round ${point.round} vs ${point.enemyOp ?? 'unknown operator'} · ${point.distanceBand ?? 'distance unavailable'} · `
+    + `${point.horizontalErrorHead.toFixed(2)} horizontal, ${point.verticalErrorHead.toFixed(2)} vertical head-widths · `
+    + (point.horizontalErrorDeg == null || point.verticalErrorDeg == null ? '' : `${signedDeg(point.horizontalErrorDeg)}, ${verticalDeg(point.verticalErrorDeg)} · `)
+    + (point.t == null ? '' : `${point.t.toFixed(3)} s elapsed · `)
+    + (point.yawSource ? `heading source ${point.yawSource} · ` : '')
+    + `${point.contactSource === 'fallback' ? 'fallback anchor' : point.contactSource === 'detected' ? 'detected contact' : 'contact source unknown'} · ${point.outcome}`;
+  return (
+    <div className="aim-silhouette">
+      <svg viewBox={`0 0 ${size} ${height}`} className="aim-silhouette__svg" role="group"
+        aria-label={`Target-paper plot of ${shown.length} fights by projected heading and pitch offset, in head-widths`}>
+        <path d={`M${cx - 31} ${cy - 62}a31 34 0 1 0 62 0a31 34 0 1 0 -62 0`} className="aim-silhouette__head" />
+        <path d={`M${cx - 28} ${cy - 22}C${cx - 82} ${cy - 10} ${cx - 104} ${cy + 54} ${cx - 111} ${cy + 126}`
+          + `L${cx + 111} ${cy + 126}C${cx + 104} ${cy + 54} ${cx + 82} ${cy - 10} ${cx + 28} ${cy - 22}Z`}
+          className="aim-silhouette__body" />
+        {rings.map((ring) => <circle key={ring} cx={cx} cy={cy} r={ring * scale} className={ring === 1 ? 'aim-silhouette__headring' : 'aim-silhouette__ring'} />)}
+        <line x1={38} x2={size - 38} y1={cy} y2={cy} className={rings.length ? 'aim-silhouette__axis' : 'aim-silhouette__axis'} />
+        <line x1={cx} x2={cx} y1={32} y2={height - 36} className="aim-silhouette__axis" />
+        <text x={cx} y={20} textAnchor="middle" className="aim-axis">↑ High</text>
+        <text x={cx} y={height - 18} textAnchor="middle" className="aim-axis">↓ Low</text>
+        <text x={24} y={cy + 4} className="aim-axis">← Left</text>
+        <text x={size - 24} y={cy + 4} textAnchor="end" className="aim-axis">Right →</text>
+        <text x={cx + 8} y={cy - 10} className="aim-axis">Target</text>
+        <text x={cx} y={height - 4} textAnchor="middle" className="aim-axis">Head-widths from target · ±{range}</text>
+        {drawOrder.map((point) => {
+          const x = cx + point.horizontalErrorHead * scale;
+          const y = cy - point.verticalErrorHead * scale;
+          const r = selected === point.engagementId ? 7 : 5;
+          const fallback = point.contactSource === 'fallback';
+          return (
+            <g key={point.engagementId} transform={`translate(${x} ${y})`}
+              className={`aim-silhouette__shot aim-silhouette__shot--${point.outcome}${fallback ? ' is-fallback' : ''}${selected === point.engagementId ? ' is-selected' : ''}`}
+              role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined}
+              aria-label={describe(point)} onClick={() => onSelect?.(point.engagementId)}
+              onKeyDown={(event) => {
+                if (onSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelect(point.engagementId); }
+              }}>
+              <title>{describe(point)}</title>
+              {point.outcome === 'won' ? <path d={`M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`} />
+                : point.outcome === 'traded' ? <path d={`M 0 ${-r} L ${r} ${r * 0.8} L ${-r} ${r * 0.8} Z`} />
+                : <circle r={r} />}
+            </g>
+          );
+        })}
+      </svg>
+      <p className="aim-footnote">
+        Each point pairs decoded horizontal heading (often body heading) with estimated vertical alignment at the same tick. One head-width is about 25 cm at the target’s range.
+        Left/right assumes a right-handed replay coordinate frame; that convention is not independently verified. The vertical estimate assumes equal eye height. Points do not show a crosshair or bullet impact.
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Synchronised time series with playhead (theater)                     */
 /* ------------------------------------------------------------------ */
 
@@ -422,7 +501,9 @@ export function SeriesChart({
 }) {
   const W = 600;
   const H = 96;
-  const m = { l: 40, r: 10, t: 8, b: 14 };
+  // Axis labels are HTML beside the plot: SVG text in a non-uniformly scaled
+  // viewBox is distorted and was clipped by the old 40-unit margin.
+  const m = { l: 4, r: 4, t: 6, b: 6 };
   const { lo, hi, x, y, d, ticks } = useMemo(() => {
     const vals = fixedRange == null ? points.flatMap(([, v]) => v === null ? [] : [v]) : [];
     let lo = vals.length ? Math.min(...vals) : 0;
@@ -470,6 +551,12 @@ export function SeriesChart({
         <span>{title}</span>
         {!historyOnly && <strong className="aim-series__now">{current && current[1] !== null ? format(current[1]) : '—'}</strong>}
       </figcaption>
+      <div className="aim-series__plot">
+      <div className="aim-series__axis" aria-hidden="true">
+        <span>{format(hi)}</span>
+        {symmetric && lo < 0 && hi > 0 ? <span>0</span> : null}
+        <span>{format(lo)}</span>
+      </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
@@ -487,8 +574,6 @@ export function SeriesChart({
         ))}
         {band ? <rect x={m.l} width={W - m.l - m.r} y={y(band)} height={Math.max(1, y(-band) - y(band))} className="aim-series__band" /> : null}
         {symmetric ? <line x1={m.l} x2={W - m.r} y1={y(0)} y2={y(0)} className="aim-series__zero" /> : null}
-        <text x={m.l - 6} y={m.t + 8} className="aim-axis" textAnchor="end">{format(hi)}</text>
-        <text x={m.l - 6} y={H - m.b} className="aim-axis" textAnchor="end">{format(lo)}</text>
         {markers.map((mk) => (
           <line key={`${mk.kind}${mk.t}`} x1={x(mk.t)} x2={x(mk.t)} y1={m.t} y2={H - m.b} className={`aim-series__marker aim-series__marker--${mk.kind}`} />
         ))}
@@ -496,6 +581,7 @@ export function SeriesChart({
         {historyOnly && <path d={ticks} className="aim-series__line" vectorEffect="non-scaling-stroke" />}
         {time >= t0 && time <= t1 && <line x1={x(time)} x2={x(time)} y1={0} y2={H} className="aim-series__playhead" vectorEffect="non-scaling-stroke" />}
       </svg>
+      </div>
     </figure>
   );
 }

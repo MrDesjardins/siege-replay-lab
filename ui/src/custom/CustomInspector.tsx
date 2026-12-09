@@ -1,9 +1,11 @@
-import { memo, useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { HealthBar } from '../components/HealthBar';
+import { healthAt } from '../lib/health';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { fetchMap3D } from '../api';
 import type { Map3D } from '../aim/types';
 import CustomScene, { registeredMap, type Landmark } from './CustomScene';
 import {
-  NEAR_TICKS, PITCH_GAP, POSITION_GAP, gadgetMotion, observedAt, sampleStep,
+  NEAR_TICKS, PITCH_GAP, POSITION_GAP, PREVIEW_TICKS_PER_SECOND, gadgetMotion, observedAt, operatorPosition, primaryOperator, samplePoint, sampleStep,
   type Actor, type Inspection, type Point,
 } from './observations';
 import './CustomInspector.css';
@@ -73,7 +75,13 @@ function loadNotes(key: string): Landmark[] {
 function Inspector({ data, matchId, revision, initialTick }: { data: Inspection; matchId: string; revision: string; initialTick?: number | null }) {
   const id = useId();
   const [first, last] = data.ticks;
-  const [tick, setTick] = useState(() => typeof initialTick === 'number' && Number.isSafeInteger(initialTick) ? Math.max(first, Math.min(last, initialTick)) : first);
+  const primary = primaryOperator(data.actors);
+  const firstOperatorTick = primary?.positions[0][0] ?? first;
+  const [tick, setTick] = useState(() => typeof initialTick === 'number' && Number.isSafeInteger(initialTick) ? Math.max(first, Math.min(last, initialTick)) : firstOperatorTick);
+  const tickRef = useRef(tick);
+  tickRef.current = tick;
+  const [playing, setPlaying] = useState(false);
+  const [follow, setFollow] = useState(Boolean(primary));
   const [map, setMap] = useState<Map3D | null>(null);
   const [mapLoading, setMapLoading] = useState(Boolean(data.floorMap));
   const [floorIndex, setFloorIndex] = useState<number | null>(null);
@@ -107,6 +115,23 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     return () => window.removeEventListener('keydown', cancel);
   }, [pick]);
 
+  useEffect(() => {
+    if (!playing) return;
+    let frame: number;
+    let cursor = tickRef.current;
+    let previousTime: number | undefined;
+    const advance = (now: number) => {
+      if (previousTime !== undefined) cursor += Math.min(now - previousTime, 100) / 1000 * PREVIEW_TICKS_PER_SECOND;
+      previousTime = now;
+      setTick(Math.min(last, Math.floor(cursor)));
+      if (cursor < last) frame = requestAnimationFrame(advance);
+      else setPlaying(false);
+    };
+    frame = requestAnimationFrame(advance);
+    return () => cancelAnimationFrame(frame);
+  }, [last, playing]);
+  const seek = (at: number) => { setPlaying(false); setTick(at); };
+
   const actors = useMemo(() => data.actors.filter(actor => visible[actor.kind]), [data.actors, visible]);
   const gadgetBursts = useMemo(() => new Map(data.actors.filter(actor => actor.kind === 'gadget')
     .map(actor => [actor.id, gadgetMotion(actor.positions)])), [data.actors]);
@@ -116,12 +141,16 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
       for (const row of actor.positions) values.add(row[0]);
       for (const row of actor.pitch) values.add(row[0]);
     }
+    for (const track of Object.values(data.health ?? {})) {
+      for (const row of track.samples) values.add(row[0]);
+    }
     return [...values].sort((a, b) => a - b);
-  }, [actors]);
+  }, [actors, data.health]);
   const positions = actors.flatMap(actor => {
-    const row = observedAt(actor.positions, tick, POSITION_GAP);
+    const row = actor.kind === 'operator' ? operatorPosition(actor.positions, tick) : observedAt(actor.positions, tick, POSITION_GAP);
     return row ? [{ actor, row }] : [];
   });
+  const followed = follow ? positions.find(({ actor }) => actor === primary)?.row : undefined;
   const previous = sampleStep(ticks, tick, -1), next = sampleStep(ticks, tick, 1);
   const allowPick = sceneStatus === 'ready' && !mapLoading && (!map || floorIndex !== null);
 
@@ -155,17 +184,23 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
   const transport = <div className="custom-inspect__scrub">
       <label htmlFor={`${id}-seek`}>Raw tick <output htmlFor={`${id}-seek`}>{tick.toLocaleString()}</output></label>
       <input id={`${id}-seek`} type="range" min={first} max={last} value={tick} disabled={first === last}
-        onChange={event => setTick(event.currentTarget.valueAsNumber)} />
+        onChange={event => seek(event.currentTarget.valueAsNumber)} />
       <div className="custom-inspect__tick-ends"><span>{first.toLocaleString()}</span><span>{last.toLocaleString()}</span></div>
       <div className="custom-inspect__actions">
-        <button type="button" disabled={previous === null} onClick={() => previous !== null && setTick(previous)}>Previous sample</button>
-        <button type="button" disabled={next === null} onClick={() => next !== null && setTick(next)}>Next sample</button>
+        <button type="button" disabled={first === last || pick} onClick={() => {
+          if (playing) return setPlaying(false);
+          if (tick >= last) { tickRef.current = firstOperatorTick; setTick(firstOperatorTick); }
+          setPlaying(true);
+        }}>{playing ? 'Pause preview' : 'Play raw ticks'}</button>
+        <button type="button" disabled={previous === null} onClick={() => previous !== null && seek(previous)}>Previous sample</button>
+        <button type="button" disabled={next === null} onClick={() => next !== null && seek(next)}>Next sample</button>
+        {primary && <button type="button" onClick={() => { seek(firstOperatorTick); setVisible(value => ({ ...value, operator: true })); setFollow(true); }}>Find operator</button>}
         <label>Go to raw tick <input type="number" min={first} max={last} step={1} placeholder={String(tick)} key={`${first}-${last}`}
           onKeyDown={event => {
             if (event.key !== 'Enter') return;
             event.preventDefault();
             const value = event.currentTarget.valueAsNumber;
-            if (Number.isSafeInteger(value)) { setTick(Math.max(first, Math.min(last, value))); event.currentTarget.value = ''; }
+            if (Number.isSafeInteger(value)) { seek(Math.max(first, Math.min(last, value))); event.currentTarget.value = ''; }
           }} /></label>
       </div>
     </div>;
@@ -178,6 +213,8 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
         </label>)}
       </div>
       <div className="custom-inspect__actions" role="group" aria-label="Map controls">
+        {primary && <label><input type="checkbox" checked={follow} disabled={!visible.operator || sceneStatus === 'failed'}
+          onChange={event => setFollow(event.currentTarget.checked)} /> Follow {primary.name ?? 'operator'}</label>}
         {map && <label>Reference floor <select value={floorIndex ?? 'all'} disabled={sceneStatus === 'failed'}
            onChange={event => { setPick(false); setFloorIndex(event.currentTarget.value === 'all' ? null : Number(event.currentTarget.value)); }}>
           <option value="all">All floors</option>
@@ -189,6 +226,7 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     <div className="custom-inspect__view" data-picking={pick && allowPick}>
       {sceneStatus === 'failed' ? <p className="custom-inspect__fallback" role="status">WebGL unavailable. Scrub raw samples, inspect pitch, or type landmark coordinates below.</p>
         : <CustomScene map={map} actors={data.actors} visible={visible} positions={positions} floorIndex={floorIndex} tick={tick}
+           followPoint={followed && !pick ? samplePoint(followed) : null}
            notes={notes} reset={reset} onPick={pick && allowPick ? onPick : null} onFailure={onFailure} onReady={onReady} />}
     </div>
     {transport}
@@ -200,14 +238,14 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     </p>
     <div className="custom-inspect__samples">
       <h3>Observed samples</h3>
-      <p className="custom-inspect__caption">Paths show the whole round with breaks after {POSITION_GAP} raw ticks. A marker or reading is exact or uses one observed sample within {NEAR_TICKS} ticks of the cursor, only between closely spaced updates. No camera heading, ownership, or phase is inferred.</p>
+      <p className="custom-inspect__caption">The preview advances {PREVIEW_TICKS_PER_SECOND} raw ticks per second. The 3D figure moves between recorded positions at most {POSITION_GAP} ticks apart and disappears across longer gaps. Numeric position and pitch readouts use observed rows within {NEAR_TICKS} ticks. The preview does not use the match countdown.</p>
       {!data.actors.length ? <p>No recognized pose observations in this round. You can still inspect the static reference and add landmarks.</p>
         : !actors.length ? <p>Turn on an observation layer to see its samples.</p>
         : <ul className="custom-inspect__actors">{actors.map(actor => {
-          const position = positions.find(value => value.actor === actor)?.row;
+          const position = observedAt(actor.positions, tick, POSITION_GAP);
           const pitch = observedAt(actor.pitch, tick, PITCH_GAP);
           return <li key={actor.id}>
-            <div><strong className={`custom-inspect__${actor.kind}`}>{actorLabels[actor.kind]}</strong> <code>{actor.id}</code></div>
+            <div><strong className={`custom-inspect__${actor.kind}`}>{actor.name ?? actorLabels[actor.kind]}</strong> {actor.operator ?? <code>{actor.id}</code>}</div>
             <div>{position ? <>XYZ <code>{position.slice(1).map(value => value.toFixed(2)).join(', ')} m</code>{floorLabel(map, position[3])} · {sampleStatus(position[0], tick)}</>
               : <span className="custom-inspect__caption">XYZ: no observation near this tick</span>}</div>
             {(actor.kind === 'operator' || actor.pitch.length > 0) && <div>{pitch ? <>Pitch <code>{pitch[1].toFixed(2)}°</code> · {sampleStatus(pitch[0], tick)}</>
@@ -216,11 +254,21 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
             {Boolean(gadgetBursts.get(actor.id)?.length) && <div className="custom-inspect__actions" aria-label="Observed gadget movement">
               {gadgetBursts.get(actor.id)?.map(burst => <button key={burst.first} type="button"
                 title={`Observed horizontal travel between raw ticks ${burst.first} and ${burst.last}; not a verified drone phase`}
-                onClick={() => setTick(burst.first)}>Jump to movement · {burst.metres.toFixed(1)} m</button>)}
+                onClick={() => seek(burst.first)}>Jump to movement · {burst.metres.toFixed(1)} m</button>)}
             </div>}
           </li>;
         })}</ul>}
     </div>
+    {data.health && <section className="custom-inspect__samples" aria-label="Player health at the selected raw tick">
+      <h3>Player health</h3>
+      <ul className="replay-health-roster">{Object.entries(data.health).map(([name, track]) => <li key={name}>
+        <strong>{name}</strong><HealthBar health={healthAt(track, tick)} />
+      </li>)}</ul>
+      <details><summary>Recorded HP changes</summary>
+        <ul className="replay-health-roster">{Object.entries(data.health).flatMap(([name, track]) => track.samples.map(([at, hp]) =>
+          <li key={`${name}:${at}`}><button type="button" onClick={() => seek(at)}>{name} · {hp} HP · tick {at.toLocaleString()}</button></li>))}</ul>
+      </details>
+    </section>}
     <div className="custom-inspect__annotations">
       <h3>Manual landmarks</h3>
       <p className="custom-inspect__caption">Mark a wall panel or hatch at the selected tick. Optional coordinates use native metres. These browser-local annotations do not change geometry or establish a sightline.</p>
@@ -236,7 +284,7 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
           {axes.map((axis, index) => <label key={axis}>{axis} <input type="number" step="any" value={coords[index]}
             onChange={event => { const newCoords = [...coords] as typeof coords; newCoords[index] = event.currentTarget.value; setCoords(newCoords); }} /></label>)}
           <button type="button" aria-pressed={pick && allowPick} disabled={!allowPick}
-            onClick={() => setPick(value => !value)}>{pick && allowPick ? 'Cancel picking' : 'Pick point in 3D'}</button>
+            onClick={() => { setPlaying(false); setPick(value => !value); }}>{pick && allowPick ? 'Cancel picking' : 'Pick point in 3D'}</button>
            {coords.some(Boolean) && <button type="button" onClick={() => setCoords(EMPTY_COORDS)}>Clear point</button>}
          </div>
          {map && floorIndex === null && <p className="custom-inspect__caption">Select a reference floor to pick a point in 3D.</p>}

@@ -191,6 +191,9 @@ def align_threshold_deg(distance: float | None) -> float:
     return max(ALIGN_MIN_DEG, math.degrees(math.atan((HEAD_WIDTH_M / 2.0) / distance)))
 
 
+DISTANCE_BANDS = ("0-5 m", "5-10 m", "10-20 m", "20-40 m", "40+ m")
+
+
 def distance_band(distance: float | None) -> str | None:
     if distance is None:
         return None
@@ -198,6 +201,14 @@ def distance_band(distance: float | None) -> str | None:
         if distance < hi:
             return label
     return "40+ m"
+
+
+def distance_band_order(value: Any) -> int:
+    """Near-to-far order; unknown bands sort last without dropping the row."""
+    try:
+        return DISTANCE_BANDS.index(str(value))
+    except ValueError:
+        return len(DISTANCE_BANDS)
 
 
 def elevation_rel(dz: float | None) -> str | None:
@@ -644,7 +655,7 @@ def _round_context(rnd: Mapping[str, Any]) -> dict[str, Any]:
             excluded.append(record)
         else:
             kills.append(record)
-    return {"players": players, "tracks": tracks, "kills": kills, "excluded": excluded,
+    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {}, "kills": kills, "excluded": excluded,
             "deaths": deaths, "events": events, "death_records": death_records, "results": results}
 
 
@@ -874,9 +885,17 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
                         for track in (player, enemy))):
         j = bisect.bisect_left(player.pt, yaw_t)
         if j < len(player.pt) and player.pt[j] == yaw_t:
-            estimate = vertical_error(*pos_pair(yaw_t), player.pv[j])
+            pp, ee = pos_pair(yaw_t)
+            estimate = vertical_error(pp, ee, player.pv[j])
             if estimate is not None:
                 plot = head_widths(*estimate)
+                if plot is not None:
+                    row = player.samples[bisect.bisect_left(player.t, yaw_t)]
+                    plot_distance = math.dist(pp, ee)
+                    m.update(plot_t=yaw_t, plot_vertical_error_deg=_r(estimate[0]),
+                             plot_distance_m=_r(plot_distance), plot_distance_band=distance_band(plot_distance),
+                             plot_motion=motion_label(player.speed(yaw_t, MOTION_WINDOW_S)),
+                             plot_yaw_source=row[5] if len(row) > 5 else None)
     m["plot_vertical_error_head"] = _r(plot)
     m["paired_contact_gap_checked"] = True
     if plot is None:
@@ -1061,9 +1080,19 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
             role, samples = ("teammate" if mate else "opponent"), track.thinned(t0, t1)
         actors.append({"name": name, "team": info.get("team"), "side": info.get("side"),
                        "profileId": info.get("profileId"), "deathT": _r(ctx["deaths"].get(name), 3),
-                       "operator": info.get("operator"), "role": role, "track": samples})
+                       "operator": info.get("operator"), "role": role, "track": samples,
+                       # Additive: first stored row after the playback window, so the
+                       # UI can explain a gap without drawing or extrapolating it.
+                       "nextSampleT": _r(next((x for x in track.t if x > t1 + 1e-9), None), 3),
+                       "nextObservedT": _r(next((x for x in track.observed_t if x > t1 + 1e-9), None), 3)})
         if role in ("player", "enemy"):
             actors[-1]["yawSources"] = track.yaw_sources(t0, t1)
+        if health := ctx.get("health", {}).get(name):
+            history = health["samples"]
+            first = max(0, bisect.bisect_right(history, t0, key=lambda row: row[0]) - 1)
+            last = bisect.bisect_right(history, t1, key=lambda row: row[0])
+            if first < last:
+                actors[-1]["health"] = {**health, "samples": history[first:last]}
     order = {"player": 0, "enemy": 1, "teammate": 2, "opponent": 3}
     actors.sort(key=lambda a: (order[a["role"]], a["name"]))
     events = []
@@ -1152,6 +1181,21 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
         t0, t1, sample_contact = ref_t - WINDOW_BEFORE_S, ref_t + WINDOW_AFTER_S, None
     else:
         t0, t1, sample_contact = contact_t - WINDOW_BEFORE_S, end_t + WINDOW_AFTER_S, contact_t
+    health_at_anchor = {}
+    if kill is None or (kill["timingEvent"].get("timestampSource") == "packet" and kill["timingEvent"].get("packetBracketed") is True):
+        at = round(kill["anchor"] if kill else contact_t, 3)
+        for role, name in (("player", player_name), ("enemy", enemy_name)):
+            track = ctx.get("health", {}).get(name)
+            if not track:
+                continue
+            rows = track["samples"]
+            index = bisect.bisect_right(rows, at, key=lambda row: row[0]) - 1
+            if index >= 0:
+                seen_at, hp, countdown, only_at = rows[index]
+                if (not only_at or at == seen_at) and (hp == 0 or at < ctx["deaths"].get(name, math.inf)):
+                    health_at_anchor[role] = {"hp": hp, "scale": track["scale"], "countdownMs": countdown}
+    if health_at_anchor:
+        m["health_at_anchor"] = health_at_anchor
     return {
         "round_no": rnd.get("number"),
         "player": player_name,
@@ -1473,6 +1517,7 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "enemy": row.get("enemy"),
         "enemyOp": row.get("enemy_op"),
         "playerOp": row.get("player_op"),
+        **({"healthAtAnchor": m["health_at_anchor"]} if "health_at_anchor" in m else {}),
         "outcome": row.get("outcome"),
         "confidence": row.get("confidence"),
         "distanceM": row.get("distance_m"),
@@ -1947,6 +1992,45 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
                   "equal eye heights assumed",
     }
 
+    # Additive target-paper data. Both axes must come from the same observed
+    # yaw tick at contact; otherwise the point is excluded and counted below.
+    # Detected contacts and fallback anchors are kept as separate source labels
+    # so the UI can avoid silently mixing two source instants.
+    plot_points = []
+    plot_missing_horizontal = 0
+    plot_missing_paired = 0
+    for r in duels:
+        m = r["metrics"]
+        horizontal = m.get("horizontal_error_head")
+        vertical = m.get("plot_vertical_error_head")
+        if horizontal is None or not math.isfinite(horizontal):
+            plot_missing_horizontal += 1
+            continue
+        if vertical is None or not math.isfinite(vertical) or m.get("paired_contact_gap_checked") is not True:
+            plot_missing_paired += 1
+            continue
+        plot_points.append({
+            "engagementId": r["id"],
+            "matchId": r["match_id"],
+            "round": r["round_no"],
+            "clock": m.get("clock"),
+            "t": m.get("plot_t"),
+            "outcome": r.get("outcome"),
+            "playerOp": r.get("player_op") or m.get("player_op"),
+            "enemyOp": r.get("enemy_op") or m.get("enemy_op"),
+            "side": m.get("player_side"),
+            "distanceM": m.get("plot_distance_m"),
+            "distanceBand": m.get("plot_distance_band"),
+            "motion": m.get("plot_motion"),
+            "role": m.get("role"),
+            "contactSource": _contact_source(r),
+            "horizontalErrorHead": _r(horizontal),
+            "verticalErrorHead": _r(vertical),
+            "horizontalErrorDeg": _r(m.get("horizontal_error_deg")),
+            "verticalErrorDeg": m.get("plot_vertical_error_deg"),
+            "yawSource": m.get("plot_yaw_source"),
+        })
+
     breakdowns = []
     for key, label in _GROUPS:
         groups: dict[Any, list] = {}
@@ -1955,7 +2039,12 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
                 continue
             groups.setdefault(_group_value(r, key, matches), []).append(r)
         rows_out = []
-        for value, items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), str(kv[0]))):
+        ordered_groups = sorted(
+            groups.items(),
+            key=(lambda kv: (distance_band_order(kv[0]), str(kv[0]))) if key == "distance_band"
+            else (lambda kv: (-len(kv[1]), str(kv[0]))),
+        )
+        for value, items in ordered_groups:
             gk = [r for r in items if r["metrics"].get("player_killed")]
             timed = [r["metrics"]["time_to_align_ms"] for r in items
                      if r["metrics"].get("time_to_align_ms") is not None]
@@ -2043,6 +2132,15 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
                        "focusMinN": FOCUS_MIN_N, "biasMinN": BIAS_MIN_N},
         "kpis": kpis,
         "bias": bias,
+        "plot": {
+            "points": plot_points,
+            "coverage": {
+                "total": len(duels),
+                "plotted": len(plot_points),
+                "missingHorizontal": plot_missing_horizontal,
+                "missingPaired": plot_missing_paired,
+            },
+        },
         "breakdowns": breakdowns,
         "focus": focus,
         "recent": recent,

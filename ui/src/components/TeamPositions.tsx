@@ -115,11 +115,13 @@ export function TeamPositions({ payload, round, player, time, onSeek }: {
 function Footprint({ cells, occupied }: { cells: NativePayload['footprint']; occupied: Set<string> }) {
   const x = Math.min(...cells.map(c => c.cx));
   const y = Math.min(...cells.map(c => c.cy));
+  const top = Math.max(...cells.map(c => c.cy));
   const width = Math.max(...cells.map(c => c.cx)) - x + 1;
-  const height = Math.max(...cells.map(c => c.cy)) - y + 1;
+  const height = top - y + 1;
   return <figure className="positioning-footprint">
+    {/* World +y (cy) is up, as on the registered blueprint sheets. */}
     <svg viewBox={`-1 -1 ${width + 2} ${height + 2}`} role="img" aria-label="Preparation footprint: highlighted cells contain a tracked teammate at this moment">
-      {cells.map(c => <rect key={`${c.cx}:${c.cy}`} x={c.cx - x} y={c.cy - y} width={0.86} height={0.86}
+      {cells.map(c => <rect key={`${c.cx}:${c.cy}`} x={c.cx - x} y={top - c.cy} width={0.86} height={0.86}
         className={occupied.has(`${c.cx}:${c.cy}`) ? 'is-occupied' : undefined} />)}
     </svg>
     <figcaption>Highlighted = teammate present</figcaption>

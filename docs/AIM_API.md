@@ -89,7 +89,15 @@ Starts a background import (decode → native tracks → engagements → store) 
   "recent": [ { "matchId": "...", "name": "Match-...", "playedAt": "...", "map": "coastline", "mapName": "Coastline", "score": {"us": 2, "them": 4},
                "won": false, "rounds": 6, "engagements": 7, "kills": 2, "deaths": 5, "duelWin": 0.29, "headshots": 2,
                "headline": "Caught looking away in 2 of 4 deaths" } ],
-   "locked": [ { "tier": "C", "label": "Stance matchups (stand / crouch / prone)", "reason": "..." } ]
+   "locked": [ { "tier": "C", "label": "Stance matchups (stand / crouch / prone)", "reason": "..." } ],
+   "plot": {
+     "points": [ { "engagementId": 12, "matchId": "...", "round": 1, "clock": "1:58", "t": 82.9,
+                   "outcome": "won", "playerOp": "Doc", "enemyOp": "Rauora", "side": "Defense",
+                   "distanceM": 12.8, "distanceBand": "10-20 m", "motion": "moving", "role": "holder",
+                   "contactSource": "detected", "horizontalErrorHead": -1.2, "verticalErrorHead": 0.3,
+                   "horizontalErrorDeg": -5.1, "verticalErrorDeg": 1.3 } ],
+     "coverage": { "total": 160, "plotted": 88, "missingHorizontal": 44, "missingPaired": 28 }
+   }
 }
 ```
 
@@ -194,6 +202,7 @@ These are additive. Older fields keep their meaning.
 
 - Engagement track rows can include `observedPosition` at index 6: `true` is observed XYZ, `false` is resampled XYZ (including native rotation-only ticks), and `null` or a missing flag means the source is unknown. The player and opponent keep full-rate flags; thinned bystander tracks also retain the gated position row at the observed death endpoint, even off the 5 Hz grid. The endpoint can mark the event but never acts as a live pose at or after death.
 - Timed eliminations are reconciled to one result per victim. `t` is the replay anchor; `anchorMethod` is `"victim_last_sample"` or `"kill_packet"` (using the feed time when a recent observed victim pose is unavailable). `packetT`, `timestampSource`, and `packetBracketed` describe the timing entry, which may be a standalone death even when a named kill supplies the result. A plant can report `timestampSource: "clock_reset"|"feed_clock"`; this describes timing only.
+- Older engagement snapshots can omit the explicit death anchors. When that happens the theater uses only a stored legacy event time or a `packet` time that is not marked extrapolated (`packetBracketed` not `false`); a feed-clock, extrapolated-packet, or untimed report stays an elimination with an unknown replay time. The end of an actor's track is never substituted for a death time, so no live pose is inferred from it. The availability copy names that state separately from a placed elimination.
 - Existing matches appear as pending (`changed`) and remain playable with whatever evidence is stored. Re-import to refresh event and XYZ evidence and apply the paired-contact gap gate to stored placement metrics.
 
 ## 6. Frontend-derived evidence (`tierA/6` UI)
@@ -204,3 +213,14 @@ These readings are computed in the Aim UI from the already-stored `samples` payl
 - **Coverage strip.** Per fighter over the shared window: supported position spans split into observed rows (`observedPosition: true` at both ends) and interpolated spans (≤ 0.5 s between rows), explicit position gaps, `series`-independent yaw live/held/unknown spans, observed pitch ticks where a supported position exists, and the authoritative death cutoff. Blank means unverified. Standalone rotation rows without a supported position remain outside the payload and are not inferred.
 - **Sample-level aim evidence.** The UI searches the stored signed `series.yawError` in `[max(window.t0, anchor − 2 s), anchor)` where both poses are live and supported. The seek point is the best in that subset; the engine summary can use different gates. The stored peak turn and nullable overshoot are displayed as returned, with reasons when unavailable. Heading overshoot is view response, never recoil or a missed shot.
 - **Like-for-like references.** `classifyReference` compares the current fight with a candidate on side, map, elevation relation, distance band (and 3D versus legacy planar kind), and contact type (`duel`/`contact`) plus provenance (`detected`/`fallback`). It also notes whether one fight is excluded from stats. The picker exposes filters, per-criterion and all-criteria denominators for the selected reference match, and marks the chosen reference as compatible or names the differences. Missing side, distance or provenance is labeled unavailable rather than guessed.
+
+## 7. Additive plot and availability fields (v1.3)
+
+These fields are additive; older indexes stay readable and show explicit unavailable states.
+
+- **Overview `plot`.** A point is emitted only when `horizontalErrorHead` and `plotVerticalErrorHead` are finite and `paired_contact_gap_checked` is true. New indexes record the paired tick’s elapsed `t`, signed `verticalErrorDeg`, `yawSource`, distance and movement. Earlier compatible rows retain their offsets but return `null` for missing paired-tick context; elimination-time distance, motion and feed clock do not substitute for it. `role` still describes movement before the contact anchor. `coverage` counts eligible duels, pairs, missing horizontal projections and missing vertical pairs after a horizontal projection is available. The UI distinguishes filter matches from marks inside the plot bound and summarizes detected and fallback points separately. The offsets estimate heading and vertical alignment, and left/right assumes an independently unverified coordinate convention.
+- **Map labels.** Clients must resolve either a slug (`coastline`) plus `mapName`, or a payload that carries the human label in `map` (for example `Nighthaven Labs`). The Aim UI keys thumbnails and context rows through both forms and does not show a known human label as "Unlisted map".
+- **Distance order.** `breakdowns[distance_band].rows` are returned near-to-far (`0-5 m`, `5-10 m`, `10-20 m`, `20-40 m`, `40+ m`) rather than by row count. Unknown bands sort last without being dropped.
+- **Actor availability.** New engagement snapshots add `nextSampleT` and `nextObservedT` to each actor: the first stored row and first observed position after the playback window, or `null`. They explain a gap in text only; no pose is drawn or extrapolated from them, and older snapshots simply omit the fields.
+- **Team kills.** The API still reports feed results as stored. The UI labels "team-killed" only when both names are present in the engagement actor roster with equal numeric `team` values; a missing or unmatched team stays generic "eliminated".
+- **Player health.** `native/1` rounds may include `health`, keyed by roster name, and Aim actors may include the corresponding track sliced to the encounter plus the latest earlier observation. A track is `{scale, samples}` with rows `[elapsedSeconds, hp, countdownMs, onlyAt]`. Custom 3D uses the same row shape with raw snapshot ticks in the first column. `scale` sets the bar range from recorded capacity evidence or an explicit fallback. `onlyAt` is true when an untimed change follows, so the preceding value is valid only at its exact row. Aim cards can also carry `healthAtAnchor.player` and `.enemy` as `{hp, scale, countdownMs}`. The UI reports numeric zero only if the replay recorded it. These additive fields require a fresh native decode and Aim import for older caches. See [field and timing evidence](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds).

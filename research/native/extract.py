@@ -702,15 +702,24 @@ def packet_bracketed(off, anchors):
 def cluster_floors(zs):
     """Cluster pawn z over all rounds into floor bands.
 
-    The density peaks are 1F, 2F and Roof; attacker spawns sit below 1F at
-    several elevations (Coastline exterior), so the low band is labelled
-    Outside.  Band edges are the density valleys between those peaks.
+    The density peaks are roughly ground floor, a second floor and Roof; low
+    samples can be attacker spawns outside the building (Coastline exterior),
+    so the lowest band is labelled Outside when the map sits near z = 0.  A map
+    whose observations are already elevated (Lair runs about 27-41 m) has no
+    Outside band: its lowest cluster is a basement.
+
+    Band edges are the density valleys between those peaks.  The histogram is
+    never capped at a fixed height: clamping z to 20 m collapsed Lair's whole
+    range into one band.  The valley windows are shifted with the data so the
+    same method works for ground-level and elevated maps.
     """
     if not zs:
         return []
     width = 0.25
     lo = max(-5.0, min(zs))
-    hi = min(20.0, max(zs))
+    hi = max(zs)
+    if hi <= lo:
+        hi = lo + width
     nbins = max(1, int((hi - lo) / width) + 1)
     hist = [0] * nbins
     for z in zs:
@@ -727,22 +736,39 @@ def cluster_floors(zs):
         j = min(range(ia, ib + 1), key=lambda k: smooth[k])
         return lo + (j + 0.5) * width
 
-    b1 = valley(2.0, 3.2)
-    b2 = valley(4.2, 6.0)
-    b3 = valley(8.0, 9.8)
-    edges = [round(min(zs), 2), round(b1, 2), round(b2, 2), round(b3, 2), round(max(zs), 2)]
-    names = ["Outside", "1F", "2F", "Roof"]
+    # Keep the original windows for a map whose base is near z = 0; move them
+    # with an elevated map so they still bracket the real valleys.
+    bottom = min(zs)
+    # Ignore a sparse, detached low tail when anchoring the valley windows.
+    # Its poses still contribute to the lowest band and its extent.
+    if len(zs) >= 8:
+        supported = sorted(zs)[max(1, len(zs) // 100)]
+        if supported - bottom > 2.0:
+            bottom = supported
+    shift = 0.0 if bottom < 3.0 else bottom - 0.5
+    b1 = valley(shift + 2.0, shift + 3.2)
+    b2 = valley(shift + 4.2, shift + 6.0)
+    b3 = valley(shift + 8.0, shift + 9.8)
+    low, high = min(zs), max(zs)
+    edges = [low, *(min(high, max(low, round(b, 2))) for b in (b1, b2, b3)), high]
+    # Only a map with low samples near ground level has an Outside band.
+    names = ["Outside" if bottom < 3.0 else "B", "1F", "2F", "Roof"]
+    if low == high:
+        return [{"name": names[0], "zMin": low, "zMax": high}]
 
     floors = []
     for idx in range(4):
         z0, z1 = edges[idx], edges[idx + 1]
         if idx < 3 and z1 <= z0:
             continue
-        n = sum(1 for z in zs if z0 <= z < z1) if idx < 3 else sum(1 for z in zs if z >= z0)
+        # The first band to reach the observed ceiling owns the upper edge.
+        n = sum(1 for z in zs if z0 <= z < z1 or z == z1 == high)
         if n == 0:
             continue
         floors.append({"name": names[idx], "zMin": z0, "zMax": z1})
-    return floors
+        if z1 == high:
+            break
+    return floors or [{"name": names[0], "zMin": low, "zMax": high}]
 
 
 # ---------------------------------------------------------------- round
@@ -1086,6 +1112,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported
+    if __package__:
+        from . import player_health
+
+        health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec)
+        if health:
+            result["health"] = health
     return result
 
 

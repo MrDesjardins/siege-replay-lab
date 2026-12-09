@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ErrorBanner } from '../components/Feedback';
 import { LockIcon } from '../components/Icons';
 import { pendingCount } from './AimHub';
-import { InfoTip, IntervalBar, Sparkline, TrendChart, mapsByMatch } from './charts';
+import { AimSilhouette, InfoTip, IntervalBar, Sparkline, TrendChart, mapsByMatch } from './charts';
 import { errorText, getOverview } from './data';
 import {
   dateLabel,
@@ -19,8 +19,10 @@ import {
   relativeDay,
   sideOfError,
   weightedTrend,
+  distanceBandOrder,
 } from './format';
-import { aimHref, navigateAim } from './route';
+import { applyPlotFilters, directionalSummaries, EMPTY_PLOT_FILTERS, plotClipping, plotCoverageText, plotOptions, plotValueLabel, type PlotFilters } from './plot';
+import { aimHref, navigateAim, type AimRange } from './route';
 import { ValidationChip } from './parts';
 import type { AimOverview, AimStatus, Kpi, RateInterval } from './types';
 
@@ -41,28 +43,53 @@ const RANGES = [
   { key: '7', label: '7 days', days: 7 },
 ] as const;
 
+const TABS = [
+  { key: 'overview', label: 'Overview & trends' },
+  { key: 'aim', label: 'Projected aim' },
+  { key: 'context', label: 'Context' },
+] as const;
+type AnalysisTab = (typeof TABS)[number]['key'];
+
+function isAnalysisTab(value: string | undefined): value is AnalysisTab {
+  return value === 'overview' || value === 'aim' || value === 'context';
+}
+
 export function AimHome({
   status,
   player,
+  map,
+  range,
+  tab,
   onPlayer,
+  onFilters,
+  onTab,
   onImport,
   importFeedback,
 }: {
   status: AimStatus;
   player: string | null;
+  map: string;
+  range: AimRange;
+  tab?: string;
   onPlayer: (name: string) => void;
+  onFilters: (filters: { map: string; range: AimRange }) => void;
+  onTab: (tab: AnalysisTab) => void;
   onImport: () => void;
   importFeedback?: ReactNode;
 }) {
-  const [map, setMap] = useState<string>('');
-  const [range, setRange] = useState<(typeof RANGES)[number]['key']>('all');
   // Responses are keyed by player + filters: a response (or failure) for another selection is never shown.
-  const [loaded, setLoaded] = useState<{ key: string; data: AimOverview } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; player: string | null; data: AimOverview } | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [allMaps, setAllMaps] = useState<[string, string][]>([]);
   const [trendKey, setTrendKey] = useState('duel_win');
   const [breakdownKey, setBreakdownKey] = useState('distance_band');
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [plotFilters, setPlotFilters] = useState<PlotFilters>(EMPTY_PLOT_FILTERS);
+  const [plotRange, setPlotRange] = useState(4);
+  const browseTrigger = useRef<HTMLButtonElement>(null);
+  const browseDialog = useRef<HTMLDialogElement>(null);
+  const activeTab: AnalysisTab = isAnalysisTab(tab) ? tab : 'overview';
   const selection = JSON.stringify([player, map, range]);
 
   useEffect(() => {
@@ -72,13 +99,16 @@ export function AimHome({
     getOverview({ player, map: map || null, since })
       .then((next) => {
         if (!live) return;
-        setLoaded({ key: selection, data: next });
+        setLoaded({ key: selection, player, data: next });
         setFailed(null);
-        if (!map) setAllMaps([...new Map(next.recent.flatMap((r) => {
-          const filter = r.map || r.mapName?.trim();
-          return filter ? [[filter, mapLabel(r.map, r.mapName)] as const] : [];
-        })).entries()]
-          .sort((a, b) => a[1].localeCompare(b[1])));
+        setAllMaps((previous) => {
+          const options = new Map(previous);
+          for (const r of next.recent) {
+            const filter = r.map || r.mapName?.trim();
+            if (filter) options.set(filter, mapLabel(r.map, r.mapName));
+          }
+          return [...options.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+        });
       })
       .catch((e) => live && setFailed({ key: selection, message: errorText(e) }));
     return () => {
@@ -86,17 +116,29 @@ export function AimHome({
     };
   }, [player, map, range, selection, attempt]);
 
-  const data = loaded?.key === selection ? loaded.data : null;
+  const currentPlayer = status.players.find((p) => p.profileId === player || p.name === player || p.aliases?.includes(player ?? ''));
+  // Keep the last chart visible while only the map/time filter changes; a
+  // different player's data is never presented under the new player's name.
+  const data = loaded?.player === player ? loaded.data : null;
+  const stale = Boolean(data && loaded?.key !== selection);
   const error = failed?.key === selection ? failed.message : null;
+  useEffect(() => {
+    browseDialog.current?.close();
+    setBrowseOpen(false);
+  }, [selection]);
 
   const kpis = useMemo(() => {
     const byKey = new Map(data?.kpis.map((k) => [k.key, k]) ?? []);
     return PRIMARY_KPIS.map((key) => byKey.get(key)).filter((k): k is Kpi => Boolean(k));
   }, [data]);
 
-  const currentPlayer = status.players.find((p) => p.profileId === player || p.name === player || p.aliases?.includes(player ?? ''));
   const aliases = currentPlayer?.aliases?.filter((name) => name !== currentPlayer.name);
   const pending = pendingCount(status);
+  const selectedMapLabel = mapLabel(map);
+  const selectedMapOption = allMaps.find(([slug, label]) =>
+    slug === map || slug.toLocaleLowerCase() === map.toLocaleLowerCase() || label.toLocaleLowerCase() === selectedMapLabel.toLocaleLowerCase());
+  const selectedMapValue = selectedMapOption?.[0] ?? map;
+  const selectedMapKnown = !map || Boolean(selectedMapOption);
   const filters = (
     <div className="aim-filters" role="group" aria-label="Filters">
       <label className="aim-field">
@@ -109,23 +151,21 @@ export function AimHome({
             </option>
           ))}
         </select>
-        {currentPlayer && (aliases?.length || currentPlayer.profileId) ? <span className="aim-player-history" title={currentPlayer.profileId ? `Profile ID: ${currentPlayer.profileId}` : undefined}>
-          {aliases?.length ? `Also played as ${aliases.join(', ')} · history follows renames` : `Profile ${currentPlayer.profileId}`}
-        </span> : null}
       </label>
       <label className="aim-field">
         <span>Map</span>
-        <select value={map} onChange={(e) => setMap(e.target.value)}>
+        <select value={selectedMapValue} onChange={(e) => onFilters({ map: e.target.value, range })}>
           <option value="">All maps</option>
+          {map && !selectedMapKnown ? <option value={map}>{selectedMapLabel}</option> : null}
           {allMaps.map(([slug, label]) => (
             <option key={slug} value={slug}>{label}</option>
           ))}
         </select>
       </label>
-      <div className="aim-seg" role="radiogroup" aria-label="Time range">
+      <div className="aim-seg" role="group" aria-label="Time range">
         {RANGES.map((r) => (
-          <button key={r.key} type="button" role="radio" aria-checked={range === r.key}
-            className={range === r.key ? 'is-active' : ''} onClick={() => setRange(r.key)}>
+          <button key={r.key} type="button" aria-pressed={range === r.key}
+            className={range === r.key ? 'is-active' : ''} onClick={() => onFilters({ map, range: r.key })}>
             {r.label}
           </button>
         ))}
@@ -137,6 +177,39 @@ export function AimHome({
       ) : null}
     </div>
   );
+  const mapNames = (() => {
+    const lookup = new Map<string, string>();
+    for (const [key, label] of allMaps) {
+      lookup.set(key, label);
+      lookup.set(key.toLocaleLowerCase(), label);
+      lookup.set(label, label);
+      lookup.set(label.toLocaleLowerCase(), label);
+    }
+    return lookup;
+  })();
+  const plotPoints = data?.plot?.points ?? [];
+  const plotOptionsForData = plotOptions(plotPoints);
+  const optionSignature = JSON.stringify(plotOptionsForData);
+  useEffect(() => {
+    setPlotFilters((current) => {
+      const next = {
+        ...current,
+        operator: current.operator && !plotOptionsForData.operators.includes(current.operator) ? '' : current.operator,
+        side: current.side && !plotOptionsForData.sides.includes(current.side) ? '' : current.side,
+        distance: current.distance && !plotOptionsForData.distances.includes(current.distance) ? '' : current.distance,
+        motion: current.motion && !plotOptionsForData.motions.includes(current.motion) ? '' : current.motion,
+        role: current.role && !plotOptionsForData.roles.includes(current.role) ? '' : current.role,
+        source: current.source === 'fallback' && !plotOptionsForData.sources.includes('fallback') ? 'detected' as const : current.source,
+      };
+      return next.operator === current.operator && next.side === current.side && next.distance === current.distance
+        && next.motion === current.motion && next.role === current.role && next.source === current.source ? current : next;
+    });
+  }, [optionSignature]);
+  const playerHistory = currentPlayer && (aliases?.length || currentPlayer.profileId)
+    ? <p className="aim-player-history" title={currentPlayer.profileId ? `Profile ID: ${currentPlayer.profileId}` : undefined}>
+        {aliases?.length ? `Also played as ${aliases.join(', ')} · history follows renames` : `Profile ${currentPlayer.profileId}`}
+      </p>
+    : null;
 
   if (!data) {
     // Loading or failed for the current selection: keep the filters so another choice is one click away.
@@ -146,6 +219,7 @@ export function AimHome({
           <div className="aim-hero__text">
             <p className="eyebrow">Aim review · {currentPlayer?.name ?? player ?? 'player'}</p>
             {error ? <h2>Overview unavailable</h2> : <div className="aim-skel aim-skel--title" />}
+            {playerHistory}
           </div>
           {filters}
         </header>
@@ -171,15 +245,38 @@ export function AimHome({
   const headshotKpi = data.kpis.find((k) => k.key === 'headshot_rate');
   const hBias = data.bias?.horizontal;
   const vBias = data.bias?.vertical;
-  const mapNames = new Map(allMaps);
+  const mapNameFor = (value: string | null) => {
+    if (!value) return undefined;
+    return mapNames.get(value) ?? mapNames.get(value.toLocaleLowerCase());
+  };
   const perspective = currentPlayer?.profileId ?? player ?? data.player;
   const groupMinN = data.thresholds?.groupMinN;
   const focusMinN = data.thresholds?.focusMinN;
   const matchByEngagement = new Map(duelKpi?.rolling?.map((p) => [p.engagementId, p.matchId]));
   const engagementLink = (id: number) => aimHref({ view: 'engagement', id, player: perspective, matchId: matchByEngagement.get(id) });
 
+  const filteredPlot = applyPlotFilters(plotPoints, plotFilters);
+  const plotMinN = groupMinN ?? 10;
+  const plotSummaries = directionalSummaries(filteredPlot, plotMinN);
+  const plotClip = plotClipping(filteredPlot, plotRange);
+  const plotCoverage = plotCoverageText(data.plot?.coverage, filteredPlot.length, plotMinN, plotClip.inside);
+  const breakdownRows = !breakdown ? [] : breakdown.key === 'distance_band'
+    ? [...breakdown.rows].sort((a, b) => distanceBandOrder(a.value) - distanceBandOrder(b.value) || String(a.value).localeCompare(String(b.value)))
+    : breakdown.rows;
+
+  const openBrowse = () => {
+    if (stale) return;
+    setBrowseOpen(true);
+    if (!browseDialog.current?.open) browseDialog.current?.showModal();
+  };
+  const closeBrowse = () => {
+    browseDialog.current?.close();
+    setBrowseOpen(false);
+    browseTrigger.current?.focus();
+  };
+
   return (
-    <div className="aim-page">
+    <div className={`aim-page${stale ? ' is-refreshing' : ''}`}>
       <header className="aim-hero">
         <div className="aim-hero__text">
           <p className="eyebrow">Aim review · {data.player}</p>
@@ -188,148 +285,360 @@ export function AimHome({
           </h2>
           <p className="aim-hero__sub">
             {data.totals.rounds} rounds · <span className="aim-good">{data.totals.rawKills ?? data.totals.kills} kills</span> ·{' '}
-            <span className="aim-bad">{data.totals.rawDeaths ?? data.totals.deaths} deaths</span> · open a match to review left/right and available vertical aim
+            <span className="aim-bad">{data.totals.rawDeaths ?? data.totals.deaths} deaths</span> · Open a match to review horizontal and available vertical alignment.
           </p>
-          {data.recent.length > 0 && <a className="btn btn--ghost" href="#aim-recent-title" onClick={(event) => {
-            event.preventDefault();
-            const heading = document.getElementById('aim-recent-title');
-            heading?.scrollIntoView({ block: 'start' });
-            heading?.focus({ preventScroll: true });
-          }}>Browse matches</a>}
+          {playerHistory}
+          <div className="aim-hero__actions">
+            <button ref={browseTrigger} type="button" className="btn btn--ghost" aria-haspopup="dialog"
+              aria-expanded={browseOpen && !stale} disabled={stale} onClick={openBrowse}>Browse {data.recent.length} {data.recent.length === 1 ? 'match' : 'matches'}</button>
+          </div>
         </div>
         {filters}
       </header>
 
+      {stale ? <p className="aim-muted" role="status">{error ? 'Showing the previous results because the selected filters could not be loaded.' : 'Updating the selected filters. Showing the previous results for now.'}</p> : null}
+      {error ? <ErrorBanner title="Could not update this overview" message={error}
+        action={<button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>Retry</button>} /> : null}
       {importFeedback}
 
-      <section className="aim-kpis" aria-label="Key aim indicators">
-        {kpis.map((kpi) => (
-          <KpiCard key={kpi.key} kpi={kpi} minN={kpi.minN ?? data.thresholds?.kpiMinN} active={trendKey === kpi.key} onSelect={() => {
-            setTrendKey(kpi.key);
-            const heading = document.getElementById('aim-trend-title');
-            heading?.scrollIntoView({ block: 'center' });
-            heading?.focus({ preventScroll: true });
-          }} />
-        ))}
-      </section>
+      <nav className="aim-tabs aim-analysis-tabs" role="tablist" aria-label="Analysis">
+        {TABS.map((item) => <button key={item.key} type="button" role="tab" id={`aim-tab-${item.key}`}
+          aria-selected={activeTab === item.key} aria-controls={`aim-panel-${item.key}`}
+          className={activeTab === item.key ? 'is-active' : ''} tabIndex={activeTab === item.key ? 0 : -1}
+          onClick={() => onTab(item.key)} onKeyDown={(event) => {
+            const index = TABS.indexOf(item);
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1
+              : event.key === 'ArrowRight' ? (index + 1) % TABS.length
+                : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : null;
+            if (next === null) return;
+            event.preventDefault();
+            document.getElementById(`aim-tab-${TABS[next].key}`)?.focus();
+            onTab(TABS[next].key);
+          }}>{item.label}</button>)}
+      </nav>
 
-      <div className="aim-grid-2">
-        <section className="aim-card aim-trend-card" aria-labelledby="aim-trend-title">
-          <header className="aim-card__head">
-            <div>
-              <p className="eyebrow">{trendKpi?.rolling ? 'Trend over engagements' : 'Trend over matches'}</p>
-              <h3 id="aim-trend-title" tabIndex={-1}>{trendKpi?.label}</h3>
-            </div>
-            <div className="aim-seg aim-seg--small" role="radiogroup" aria-label="Trend metric">
-              {data.kpis.filter((k) => k.trend.length > 0 || k.rolling?.length).map((k) => (
-                <button key={k.key} type="button" role="radio" aria-checked={trendKey === k.key}
-                  className={trendKey === k.key ? 'is-active' : ''} onClick={() => setTrendKey(k.key)}>
-                  {shortLabel(k.key, k.label)}
-                </button>
-              ))}
-            </div>
-          </header>
-          {trendKpi && (trendKpi.trend.length || trendKpi.rolling?.length) ? (
-            <TrendChart
-              series={{
-                key: trendKpi.key,
-                label: trendKpi.label,
-                unit: trendKpi.unit,
-                 points: trendKpi.trend,
-                 rolling: trendKpi.rolling,
-                 minN: trendKpi.minN ?? data.thresholds?.kpiMinN,
-                maps: mapsByMatch(data.recent),
-                format: (v) => kpiValue(trendKpi, v),
-                domain: trendKpi.unit === '%' ? [0, 1] : undefined,
-                lowerIsBetter: !higherIsBetter(trendKpi.key),
-                overall: trendKpi.value,
-              }}
-              onOpen={(matchId) => navigateAim({ view: 'match', matchId, player: perspective })}
-            />
-          ) : (
-            <div className="aim-trend aim-trend--empty">
-              {trendKpi?.reason ?? 'Not enough data for a trend yet.'}
-            </div>
-          )}
-          <p className="aim-footnote">
-            {trendKpi?.rolling ? 'The line follows the last 20 measured engagements. Hollow dots are anecdotal samples.' : 'The line weights the last three match slots by sample size; gaps indicate unmeasured matches.'}
-          </p>
-          {hBias ? (
-            <div className="aim-bias">
-              <div className="aim-bias__head">
-                <span>Horizontal bias at contact</span>
-                <InfoTip label="About horizontal bias">
-                  Median signed offset in head-widths across engagements with heading data. A directional verdict needs {data.thresholds?.biasMinN != null ? `n ≥ ${data.thresholds.biasMinN}` : 'enough samples'} and an interval that excludes zero. {hBias.reason ?? ''}
-                </InfoTip>
-              </div>
-              <BiasMeter median={hBias.median} lo={hBias.lo} hi={hBias.hi} />
-              <p className="aim-bias__verdict">
-                <strong>{biasVerdict(hBias.verdict)}</strong>
-                <span className="aim-n">
-                  median {hBias.median === null ? '—' : `${Math.abs(hBias.median).toFixed(2)} heads${sideOfError(hBias.median) === 'on' ? '' : ` ${sideOfError(hBias.median)}`}`} · n = {hBias.n}
-                </span>
-              </p>
-            </div>
-          ) : null}
-          {vBias && <div className="aim-bias">
-            <div className="aim-bias__head">
-              <span>Vertical bias at contact · estimated</span>
-              <InfoTip label="About vertical bias">Signed vertical offset in head-widths, assuming equal eye heights above the tracked feet. {vBias.reason}</InfoTip>
-            </div>
-            <BiasMeter median={vBias.median} lo={vBias.lo} hi={vBias.hi} vertical />
-            <p className="aim-bias__verdict">
-              <strong>{vBias.n === 0 ? 'No paired aim samples at detected contacts' : biasVerdict(vBias.verdict, true)}</strong>
-              <span className="aim-n">median {vBias.median == null ? '—' : `${Math.abs(vBias.median).toFixed(2)} heads${vBias.median === 0 ? '' : vBias.median > 0 ? ' high' : ' low'}`} · {vBias.eligible == null ? `n = ${vBias.n}` : `${vBias.n} of ${vBias.eligible} eligible measured`}</span>
-            </p>
-          </div>}
+      <div id="aim-panel-overview" role="tabpanel" aria-labelledby="aim-tab-overview" hidden={activeTab !== 'overview'}>
+        <section className="aim-kpis" aria-label="Key aim indicators">
+          {kpis.map((kpi) => (
+            <KpiCard key={kpi.key} kpi={kpi} minN={kpi.minN ?? data.thresholds?.kpiMinN} active={trendKey === kpi.key} onSelect={() => {
+              setTrendKey(kpi.key);
+              const heading = document.getElementById('aim-trend-title');
+              heading?.scrollIntoView({ block: 'center' });
+              heading?.focus({ preventScroll: true });
+            }} />
+          ))}
         </section>
 
-        <section className="aim-card aim-focus" aria-labelledby="aim-focus-title">
+        <div className="aim-grid-2">
+          <section className="aim-card aim-trend-card" aria-labelledby="aim-trend-title">
+            <header className="aim-card__head">
+              <div>
+                <p className="eyebrow">{trendKpi?.rolling ? 'Trend over engagements' : 'Trend over matches'}</p>
+                <h3 id="aim-trend-title" tabIndex={-1}>{trendKpi?.label}</h3>
+              </div>
+              <div className="aim-seg aim-seg--small" role="radiogroup" aria-label="Trend metric">
+                {data.kpis.filter((k) => k.trend.length > 0 || k.rolling?.length).map((k) => (
+                  <button key={k.key} type="button" role="radio" aria-checked={trendKey === k.key}
+                    className={trendKey === k.key ? 'is-active' : ''} onClick={() => setTrendKey(k.key)}>
+                    {shortLabel(k.key, k.label)}
+                  </button>
+                ))}
+              </div>
+            </header>
+            {trendKpi && (trendKpi.trend.length || trendKpi.rolling?.length) ? (
+              <TrendChart
+                series={{
+                  key: trendKpi.key,
+                  label: trendKpi.label,
+                  unit: trendKpi.unit,
+                  points: trendKpi.trend,
+                  rolling: trendKpi.rolling,
+                  minN: trendKpi.minN ?? data.thresholds?.kpiMinN,
+                  maps: mapsByMatch(data.recent),
+                  format: (v) => kpiValue(trendKpi, v),
+                  domain: trendKpi.unit === '%' ? [0, 1] : undefined,
+                  lowerIsBetter: !higherIsBetter(trendKpi.key),
+                  overall: trendKpi.value,
+                }}
+                onOpen={(matchId) => navigateAim({ view: 'match', matchId, player: perspective })}
+              />
+            ) : (
+              <div className="aim-trend aim-trend--empty">
+                {trendKpi?.reason ?? 'Not enough data for a trend yet.'}
+              </div>
+            )}
+            <p className="aim-footnote">
+              {trendKpi?.rolling ? 'The line follows the last 20 measured engagements. Hollow dots are anecdotal samples.' : 'The line weights the last three match slots by sample size; gaps indicate unmeasured matches.'}
+            </p>
+            {hBias ? (
+              <div className="aim-bias">
+                <div className="aim-bias__head">
+                  <span>Horizontal bias at contact</span>
+                  <InfoTip label="About horizontal bias">
+                    Median signed offset in head-widths across engagements with heading data. A directional verdict needs {data.thresholds?.biasMinN != null ? `n ? ${data.thresholds.biasMinN}` : 'enough samples'} and an interval that excludes zero. {hBias.reason ?? ''}
+                  </InfoTip>
+                </div>
+                <BiasMeter median={hBias.median} lo={hBias.lo} hi={hBias.hi} />
+                <p className="aim-bias__verdict">
+                  <strong>{biasVerdict(hBias.verdict)}</strong>
+                  <span className="aim-n">
+                    median {hBias.median === null ? '?' : `${Math.abs(hBias.median).toFixed(2)} heads${sideOfError(hBias.median) === 'on' ? '' : ` ${sideOfError(hBias.median)}`}`} ? n = {hBias.n}
+                  </span>
+                </p>
+              </div>
+            ) : null}
+            {vBias && <div className="aim-bias">
+              <div className="aim-bias__head">
+                <span>Vertical bias at contact ? estimated</span>
+                <InfoTip label="About vertical bias">Signed vertical offset in head-widths, assuming equal eye heights above the tracked feet. {vBias.reason}</InfoTip>
+              </div>
+              <BiasMeter median={vBias.median} lo={vBias.lo} hi={vBias.hi} vertical />
+              <p className="aim-bias__verdict">
+                <strong>{vBias.n === 0 ? 'No paired aim samples at detected contacts' : biasVerdict(vBias.verdict, true)}</strong>
+                <span className="aim-n">median {vBias.median == null ? '?' : `${Math.abs(vBias.median).toFixed(2)} heads${vBias.median === 0 ? '' : vBias.median > 0 ? ' high' : ' low'}`} ? {vBias.eligible == null ? `n = ${vBias.n}` : `${vBias.n} of ${vBias.eligible} eligible measured`}</span>
+              </p>
+            </div>}
+          </section>
+
+          <section className="aim-card aim-focus" aria-labelledby="aim-focus-title">
+            <header className="aim-card__head">
+              <div>
+                <p className="eyebrow">Practice focus</p>
+                <h3 id="aim-focus-title">What to work on next</h3>
+              </div>
+            </header>
+            {data.focus.length === 0 ? (
+              <p className="aim-muted">No clear weak spot yet ? keep importing matches{focusMinN != null ? `; focus areas need at least ${focusMinN} fights in a group.` : '.'}</p>
+            ) : (
+              <ol className="aim-focus__list">
+                {data.focus.slice(0, 3).map((f, i) => (
+                  <li key={f.title} className="aim-focus__item">
+                    <span className="aim-focus__rank">{i + 1}</span>
+                    <div>
+                      <h4>{f.title} <span className="aim-n">n = {f.n}</span></h4>
+                      <p>{f.detail}</p>
+                      {f.engagementIds.length ? (
+                        <div className="aim-focus__links">
+                          <a className="aim-link-btn" href={engagementLink(f.engagementIds[0])}>
+                            Watch example ?
+                          </a>
+                          {f.engagementIds.slice(1, 4).map((id, k) => (
+                            <a key={id} className="aim-chip-link" href={engagementLink(id)}
+                              aria-label={`Example ${k + 2}`}>
+                              #{k + 2}
+                            </a>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
+      </div>
+
+      <div id="aim-panel-aim" role="tabpanel" aria-labelledby="aim-tab-aim" hidden={activeTab !== 'aim'}>
+        <section className="aim-card" aria-labelledby="aim-plot-title">
           <header className="aim-card__head">
             <div>
-              <p className="eyebrow">Practice focus</p>
-              <h3 id="aim-focus-title">What to work on next</h3>
+              <p className="eyebrow">Projected aim</p>
+              <h3 id="aim-plot-title">Crosshair at contact on target paper</h3>
             </div>
+            <InfoTip label="About the target-paper plot">
+              Each point pairs projected heading and estimated vertical alignment at one replay tick. Heading is often body yaw; vertical assumes equal eye heights above tracked feet. Neither axis establishes where a shot landed.
+              {' '}{data.plot?.coverage ? `The points are drawn from existing duel metrics; only paired, finite samples are plotted.` : 'This overview has no additive plot block yet; re-import to add it.'}
+            </InfoTip>
           </header>
-          {data.focus.length === 0 ? (
-            <p className="aim-muted">No clear weak spot yet — keep importing matches{focusMinN != null ? `; focus areas need at least ${focusMinN} fights in a group.` : '.'}</p>
-          ) : (
-            <ol className="aim-focus__list">
-              {data.focus.slice(0, 3).map((f, i) => (
-                <li key={f.title} className="aim-focus__item">
-                  <span className="aim-focus__rank">{i + 1}</span>
-                  <div>
-                    <h4>{f.title} <span className="aim-n">n = {f.n}</span></h4>
-                    <p>{f.detail}</p>
-                    {f.engagementIds.length ? (
-                      <div className="aim-focus__links">
-                        <a className="aim-link-btn" href={engagementLink(f.engagementIds[0])}>
-                          Watch example ▸
-                        </a>
-                        {f.engagementIds.slice(1, 4).map((id, k) => (
-                          <a key={id} className="aim-chip-link" href={engagementLink(id)}
-                            aria-label={`Example ${k + 2}`}>
-                            #{k + 2}
-                          </a>
-                        ))}
-                      </div>
-                    ) : null}
+          {plotPoints.length ? (
+            <>
+              <div className="aim-plot-controls" role="group" aria-label="Target-paper filters">
+                <label className="aim-field"><span>Own operator</span>
+                  <select value={plotFilters.operator} onChange={(event) => setPlotFilters({ ...plotFilters, operator: event.target.value })}>
+                    <option value="">All operators</option>
+                    {plotOptionsForData.operators.map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label className="aim-field"><span>Side</span>
+                  <select value={plotFilters.side} onChange={(event) => setPlotFilters({ ...plotFilters, side: event.target.value })}>
+                    <option value="">Both sides</option>
+                    {plotOptionsForData.sides.map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label className="aim-field"><span>Distance</span>
+                  <select value={plotFilters.distance} onChange={(event) => setPlotFilters({ ...plotFilters, distance: event.target.value })}>
+                    <option value="">All distances</option>
+                    {plotOptionsForData.distances.map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                </label>
+                <label className="aim-field"><span>Measured movement</span>
+                  <select value={plotFilters.motion} onChange={(event) => setPlotFilters({ ...plotFilters, motion: event.target.value })}>
+                    <option value="">Any movement</option>
+                    {plotOptionsForData.motions.map((value) => <option key={value} value={value}>{plotValueLabel(value)}</option>)}
+                  </select>
+                </label>
+                <label className="aim-field"><span>Contact movement role</span>
+                  <select value={plotFilters.role} onChange={(event) => setPlotFilters({ ...plotFilters, role: event.target.value })}>
+                    <option value="">Any role</option>
+                    {plotOptionsForData.roles.map((value) => <option key={value} value={value}>{plotValueLabel(value)}</option>)}
+                  </select>
+                </label>
+                <label className="aim-field"><span>Source instant</span>
+                  <select value={plotFilters.source} onChange={(event) => setPlotFilters({ ...plotFilters, source: event.target.value as PlotFilters['source'] })}>
+                    <option value="detected">Detected contacts</option>
+                    {plotOptionsForData.sources.includes('fallback') ? <option value="fallback">Fallback (2 s before elimination)</option> : null}
+                    <option value="all">Both source types</option>
+                  </select>
+                </label>
+                <label className="aim-field"><span>Plot bound</span>
+                  <select value={plotRange} onChange={(event) => setPlotRange(Number(event.target.value))}>
+                    <option value={2}>±2 head-widths</option>
+                    <option value={4}>±4 head-widths</option>
+                    <option value={6}>±6 head-widths</option>
+                  </select>
+                </label>
+              </div>
+              <p className="aim-footnote">
+                Distance and movement use the paired aim tick when available. Older entries may lack that context. The contact role compares movement before the contact anchor, which cannot establish a peek. Summaries keep detected contacts and fallback anchors separate.
+              </p>
+              <div className="aim-plot-layout">
+                <div className="aim-plot-side">
+                  <AimSilhouette points={filteredPlot} range={plotRange} selected={null}
+                    onSelect={(id) => {
+                      const point = plotPoints.find((entry) => entry.engagementId === id);
+                      navigateAim({ view: 'engagement', id, player: perspective, matchId: point?.matchId });
+                    }} />
+                  <p className="aim-footnote" role="status">{plotCoverage}</p>
+                  {plotClip.outside ? <p className="aim-footnote">{plotClip.outside} filtered {plotClip.outside === 1 ? 'point lies' : 'points lie'} outside ±{plotRange} head-widths and {plotClip.outside === 1 ? 'is' : 'are'} not drawn. Widen the plot bound to include {plotClip.outside === 1 ? 'it' : 'them'}.</p> : null}
+                </div>
+                <div className="aim-plot-side">
+                  <div className="aim-dart-legend">
+                    <span>◆ Won</span>
+                    <span>● Lost</span>
+                    <span>▲ Traded</span>
+                    <span>dashed edge = fallback anchor</span>
                   </div>
-                </li>
-              ))}
-            </ol>
+                  {plotSummaries.length ? <ul className="aim-plot-summary" aria-label="Directional summaries by distance">
+                    {plotSummaries.map((summary) => <li key={`${summary.band}:${summary.source}`}>
+                      <strong>{summary.band} · {summary.source === 'detected' ? 'Detected' : summary.source === 'fallback' ? 'Fallback' : 'Source unknown'}</strong>
+                      {summary.meetsMinN ? <>
+                        <span>{plotDirectionText(summary)}</span>
+                        <span className="aim-n">n = {summary.n} · {summary.left} left / {summary.right} right / {summary.centred} near center · {summary.high} high / {summary.low} low / {summary.level} near level</span>
+                      </> : <span className="aim-muted">n = {summary.n}; needs at least {plotMinN} fights before a directional summary.</span>}
+                    </li>)}
+                  </ul> : <p className="aim-empty">No fights match these target-paper filters.</p>}
+                  <p className="aim-footnote">Summaries are descriptive medians with explicit counts. They do not establish causality, shot accuracy or a bias verdict.</p>
+                </div>
+              </div>
+            </>
+          ) : (
+            <p className="aim-empty">
+              {data.plot?.coverage
+                ? `No paired left/right and estimated high/low samples for this selection. ${plotCoverageText(data.plot.coverage, 0, plotMinN)}`
+                : 'This overview was generated before the additive target-paper plot existed. Re-import to add paired contact-time samples.'}
+            </p>
           )}
         </section>
       </div>
 
-      <section className="aim-section" aria-labelledby="aim-recent-title">
-        <header className="aim-section__head">
+      <div id="aim-panel-context" role="tabpanel" aria-labelledby="aim-tab-context" hidden={activeTab !== 'context'}>
+        <section className="aim-card aim-breakdown" aria-labelledby="aim-breakdown-title">
+          <header className="aim-card__head">
+            <div>
+              <p className="eyebrow">Context</p>
+              <h3 id="aim-breakdown-title">Where you win and lose fights</h3>
+            </div>
+            <div className="aim-tabs" role="group" aria-label="Breakdown">
+              {data.breakdowns.map((b) => (
+                <button key={b.key} type="button" aria-pressed={breakdown?.key === b.key}
+                  className={breakdown?.key === b.key ? 'is-active' : ''} onClick={() => setBreakdownKey(b.key)}>
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </header>
+          {breakdown && breakdownRows.length ? (
+            <div className="aim-table-wrap">
+              <table className="aim-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{breakdown.label}</th>
+                    <th scope="col" className="num">n</th>
+                    <th scope="col">Duel win <span className="aim-th-sub">estimate ? 90% interval ? line = your overall ? raw wins/duels</span></th>
+                    <th scope="col">Headshot <span className="aim-th-sub">estimate ? 90% interval ? raw headshots/known</span></th>
+                    <th scope="col" className="num">Median |error|</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {breakdownRows.map((row) => {
+                    const low = groupMinN != null ? row.n < groupMinN : row.enough === false;
+                    const dw = row.duelWin;
+                    const hs = row.headshot;
+                    const coverage = headshotCoverage(hs);
+                    return (
+                      <tr key={row.value ?? 'unknown'} className={low ? 'is-low' : ''}>
+                        <th scope="row">
+                          {prettyGroupValue(breakdown.key, row.value, mapNameFor(row.value))}
+                          {low ? <> <span className="aim-lown" title={groupMinN != null ? `Fewer than ${groupMinN} fights ? treat as anecdotal` : 'Small sample ? treat as anecdotal'}>low n</span></> : null}
+                        </th>
+                        <td className="num">{row.n}</td>
+                        <td>
+                          <RateCell rate={dw} reference={duelKpi?.value ?? null} muted={low} name="Duel win" />
+                        </td>
+                        <td>
+                          <RateCell rate={hs} reference={headshotKpi?.value ?? null} muted={low} name="Headshot rate" />
+                          {coverage ? <span className="aim-headshot-coverage">{coverage}</span> : null}
+                        </td>
+                        <td className="num">{deg(row.medianAbsErrorDeg)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="aim-footnote">Blue dot = estimated rate, horizontal band = 90% credible interval, dashed vertical line = your overall rate. Raw counts use the group denominator in the header. “Median |error|” is degrees at contact. Dimmed rows fall below the minimum sample size.</p>
+            </div>
+          ) : (
+            <p className="aim-empty">
+              {breakdown?.key === 'role'
+                ? 'Peek role (peeker / holder) needs contact detection at ~27 Hz; it appears once the engine provides it.'
+                : 'No fights in this group yet.'}
+            </p>
+          )}
+        </section>
+
+        <section className="aim-section" aria-labelledby="aim-locked-title">
+          <header className="aim-section__head">
+            <div>
+              <p className="eyebrow">Not measured yet</p>
+              <h3 id="aim-locked-title">Unlocks as more of the replay is decoded</h3>
+            </div>
+          </header>
+          <ul className="aim-locked">
+            {data.locked.map((l) => (
+              <li key={l.tier} className="aim-locked__card">
+                <span className="aim-locked__icon"><LockIcon /></span>
+                <div>
+                  <span className="aim-locked__tier">Tier {l.tier}</span>
+                  <h4>{l.label}</h4>
+                  <p>{l.reason}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      <dialog ref={browseDialog} className="aim-dialog" aria-labelledby="aim-browse-title"
+        onClose={() => { setBrowseOpen(false); browseTrigger.current?.focus(); }}>
+        <header className="aim-dialog__head">
           <div>
-            <p className="eyebrow">Recent matches</p>
-            <h3 id="aim-recent-title" tabIndex={-1}>Choose a match to review</h3>
+            <p className="eyebrow">Match library</p>
+            <h2 id="aim-browse-title">Choose a match to review</h2>
           </div>
-          <span className="aim-muted">{data.recent.length} shown</span>
+          <button type="button" className="btn btn--ghost" onClick={closeBrowse}>Close</button>
         </header>
+        <p className="aim-muted">{data.recent.length} {data.recent.length === 1 ? 'match' : 'matches'} in the current filters.</p>
         {data.recent.length === 0 ? (
           <p className="aim-empty">No matches in this range. Widen the time range or pick another map.</p>
         ) : (
@@ -340,7 +649,7 @@ export function AimHome({
                   <span className="aim-match-card__thumb" aria-hidden="true">
                     <img src={mapThumb(m.map)} alt="" loading="lazy" />
                     <span className={`aim-result aim-result--${m.won === true ? 'win' : m.won === false ? 'loss' : 'unknown'}`}>
-                      {m.won === true ? 'WIN' : m.won === false ? 'LOSS' : '—'}
+                      {m.won === true ? 'WIN' : m.won === false ? 'LOSS' : '?'}
                     </span>
                   </span>
                   <span className="aim-match-card__body">
@@ -350,7 +659,7 @@ export function AimHome({
                     </span>
                     <span className="aim-match-card__date">{relativeDay(m.playedAt)} · {dateLabel(m.playedAt, true)}</span>
                     <span className="aim-match-card__stats">
-                      <span><b>{m.rawKills ?? m.kills}</b>–<b>{m.rawDeaths ?? m.deaths}</b> K/D</span>
+                      <span><b>{m.rawKills ?? m.kills}</b>/<b>{m.rawDeaths ?? m.deaths}</b> K/D</span>
                       {m.duelTotal ? <span>{m.duelWins} of {m.duelTotal} duels won</span> : null}
                       <ValidationChip validation={m.validation} />
                       <span>{m.headshots} HS</span>
@@ -363,93 +672,22 @@ export function AimHome({
             ))}
           </ul>
         )}
-      </section>
-
-      <section className="aim-card aim-breakdown" aria-labelledby="aim-breakdown-title">
-        <header className="aim-card__head">
-          <div>
-            <p className="eyebrow">Context</p>
-            <h3 id="aim-breakdown-title">Where you win and lose fights</h3>
-          </div>
-          <div className="aim-tabs" role="tablist" aria-label="Breakdown">
-            {data.breakdowns.map((b) => (
-              <button key={b.key} type="button" role="tab" aria-selected={breakdownKey === b.key}
-                className={breakdownKey === b.key ? 'is-active' : ''} onClick={() => setBreakdownKey(b.key)}>
-                {b.label}
-              </button>
-            ))}
-          </div>
-        </header>
-        {breakdown && breakdown.rows.length ? (
-          <div className="aim-table-wrap">
-            <table className="aim-table">
-              <thead>
-                <tr>
-                  <th scope="col">{breakdown.label}</th>
-                  <th scope="col" className="num">n</th>
-                  <th scope="col">Duel win <span className="aim-th-sub">estimate · 90% interval · line = your overall · raw wins/duels</span></th>
-                  <th scope="col">Headshot <span className="aim-th-sub">estimate · 90% interval · raw headshots/known</span></th>
-                  <th scope="col" className="num">Median |error|</th>
-                </tr>
-              </thead>
-              <tbody>
-                {breakdown.rows.map((row) => {
-                  const low = groupMinN != null ? row.n < groupMinN : row.enough === false;
-                  const dw = row.duelWin;
-                  const hs = row.headshot;
-                  const coverage = headshotCoverage(hs);
-                  return (
-                    <tr key={row.value ?? 'unknown'} className={low ? 'is-low' : ''}>
-                      <th scope="row">
-                        {prettyGroupValue(breakdown.key, row.value, row.value ? mapNames.get(row.value) : undefined)}
-                        {low ? <> <span className="aim-lown" title={groupMinN != null ? `Fewer than ${groupMinN} fights — treat as anecdotal` : 'Small sample — treat as anecdotal'}>low n</span></> : null}
-                      </th>
-                      <td className="num">{row.n}</td>
-                      <td>
-                        <RateCell rate={dw} reference={duelKpi?.value ?? null} muted={low} name="Duel win" />
-                      </td>
-                      <td>
-                        <RateCell rate={hs} reference={headshotKpi?.value ?? null} muted={low} name="Headshot rate" />
-                        {coverage ? <span className="aim-headshot-coverage">{coverage}</span> : null}
-                      </td>
-                      <td className="num">{deg(row.medianAbsErrorDeg)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="aim-empty">
-            {breakdown?.key === 'role'
-              ? 'Peek role (peeker / holder) needs contact detection at ~27 Hz; it appears once the engine provides it.'
-              : 'No fights in this group yet.'}
-          </p>
-        )}
-      </section>
-
-      <section className="aim-section" aria-labelledby="aim-locked-title">
-        <header className="aim-section__head">
-          <div>
-            <p className="eyebrow">Not measured yet</p>
-            <h3 id="aim-locked-title">Unlocks as more of the replay is decoded</h3>
-          </div>
-        </header>
-        <ul className="aim-locked">
-          {data.locked.map((l) => (
-            <li key={l.tier} className="aim-locked__card">
-              <span className="aim-locked__icon"><LockIcon /></span>
-              <div>
-                <span className="aim-locked__tier">Tier {l.tier}</span>
-                <h4>{l.label}</h4>
-                <p>{l.reason}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+      </dialog>
     </div>
   );
+}
+
+function plotDirectionText(summary: { medianHead: number | null; medianVertical: number | null }): string {
+  const parts: string[] = [];
+  if (summary.medianHead != null) {
+    parts.push(Math.abs(summary.medianHead) <= 0.15 ? 'left/right median near centre'
+      : `left/right median ${Math.abs(summary.medianHead).toFixed(2)} heads ${summary.medianHead > 0 ? 'right' : 'left'}`);
+  }
+  if (summary.medianVertical != null) {
+    parts.push(Math.abs(summary.medianVertical) <= 0.15 ? 'vertical median near level'
+      : `vertical median ${Math.abs(summary.medianVertical).toFixed(2)} heads ${summary.medianVertical > 0 ? 'high' : 'low'}`);
+  }
+  return parts.join(' ? ') || 'no finite median';
 }
 
 /** Posterior point estimate with its interval; the raw count is a separate label, never plotted. */

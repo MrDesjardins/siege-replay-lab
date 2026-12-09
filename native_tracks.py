@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/10"
+EXTRACTOR = "native_tracks/13"  # 13: snapshot-aligned player health
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -597,6 +597,7 @@ def build_payload(
             "pitch": full and any(sample[7] is not None for rnd in decoded
                                   for track in rnd.get("tracks", {}).values()
                                   for sample in track if len(sample) > 7),
+            "health": any(rnd.get("health") for rnd in decoded),
             "visibility": False,
             "utility": False,
             "lineOfSight": False,
