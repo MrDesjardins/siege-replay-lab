@@ -14,6 +14,7 @@
 - [Live Review](LIVE_REVIEW.md) and [3D Team Recap and clips](ROUND_RECAP.md)
 - [Custom 3D inspection](CUSTOM_3D.md) — raw-tick movement, pitch, gadget candidates, and manual annotations
 - [Import annotated encounters and anchored POV](ENCOUNTER_IMPORT.md)
+- [Current all-page UI/UX audit and improvement plan](reviews/review-5.md)
 
 ## Research and reference
 

@@ -44,6 +44,12 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** Static plans and tracked player positions cannot establish what someone saw or when a wall changed.
 - **Next check:** Time-align the [received wall and gadget controls](CUSTOM_MATCH_CAPTURE.md) against labeled observations. The [drone control](research/LAIR_MOVEMENT_CONTROL.md#follow-up-drone-and-operator-separation) supports separate pawn and gadget motion in one recording; class and ownership still need independent verification.
 
+## Recap dense labels and cross-floor picking need broader coverage
+
+- **Expected:** Interactive names stay readable and pivots come from visible map surfaces.
+- **Observed:** [The camera follow-up](reviews/review-5.md#camera-and-label-follow-up) closed the camera-jump issue in the sampled Lair views. Three player labels were present without overlap. It did not cover a packed ten-player elimination or a visible floor directly behind a fully faded one.
+- **Impact and next check:** In crowded views some names may be hidden when no slot fits. Check a ten-player elimination and repeat pivot picking on overlapping floors and a sparse reference at desktop and phone widths.
+
 ## Objective attribution and elapsed-time accuracy need controls
 
 - **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](RECORDING_COVERAGE.md#what-the-app-has-and-uses).

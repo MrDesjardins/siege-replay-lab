@@ -57,7 +57,7 @@
 .team-recap :is(button, input, [tabindex]):focus-visible { outline: 2px solid #90e7fb; outline-offset: 3px; }
 .recap-desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 31%); align-items: stretch; }
 .recap-screen { min-width: 0; }
-.recap-stage { position: relative; isolation: isolate; aspect-ratio: 16 / 9; min-height: 260px; background: #0a1322; overflow: hidden; }
+.recap-stage { position: relative; isolation: isolate; width: 100%; aspect-ratio: 16 / 9; min-height: 260px; background: #0a1322; overflow: hidden; }
 .recap-stage__canvas { position: absolute; inset: 0; }
 .recap-stage__top, .recap-stage__bottom { position: absolute; z-index: 1; display: flex; justify-content: space-between; gap: 10px; left: 13px; right: 13px; pointer-events: none; }
 .recap-stage__top { top: 13px; align-items: start; }

@@ -20,13 +20,13 @@ import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type S
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
-interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[] }
+interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[]; /** Double-clicked orbit pivot; undefined keeps the current one. */ pivot?: Position | null }
 const firstMoment: Moment = { time: 0, event: null, chapter: null };
 type Playback = 'round' | 'highlights' | 'reel';
 type ExportStatus = { message: string; error?: boolean };
 
 export default function TeamRecap({ decoded, native, round, mapLabel, match, matchId, recorder,
-  initialEventIndex = null, initialTime = null, story, loading, error, onRetry }: {
+  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry }: {
   decoded: DecodeRound;
   round: NativeRound | null;
   native: NativePayload | null;
@@ -36,6 +36,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   recorder: string | null;
   initialEventIndex?: number | null;
   initialTime?: number | null;
+  /** Publish interactive, round-elapsed seeks and playback. Export is separate. */
+  onTime?: (time: number) => void;
   story?: CoachingStoryItem[];
   loading: boolean;
   error: string | null;
@@ -74,6 +76,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       : score.teams.some(n => n !== null) ? `Round score ${score.teams.map(n => n ?? '—').join('–')}` : 'Round score unavailable' };
 
   const [moment, setMoment] = useState<Moment>(() => {
+    // A linked event/time names the exact moment; otherwise open on the shared
+    // round cursor (clamped into this round) instead of the first highlight.
     const linked = recapInitialSelection(model, initialEventIndex, initialTime);
     if (linked.event) return { time: linked.time, event: linked.event, chapter: null };
     if (linked.time !== null) return { time: linked.time, event: null, chapter: null };
@@ -101,6 +105,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const [exporting, setExporting] = useState(false);
   const [exportStatus, setExportStatus] = useState<ExportStatus | null>(null);
   const [shareFile, setShareFile] = useState<File | null>(null);
+  const [showDownloadHelp, setShowDownloadHelp] = useState(false);
   const [progress, setProgress] = useState(0);
   const current = useRef(moment);
   const stageFrame = useRef<StageFrame>({ ...moment, overview: false });
@@ -110,6 +115,15 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const highlightClock = useRef(0);
   const explicitSeek = useRef(initialTime != null);
   const highlightPlan = useRef<HighlightPlan | null>(null);
+  // A validated linked event can establish a moment even without an explicit
+  // elapsed seed. Default framing, map re-renders and export never write back.
+  const linkedEventOnOpen = useRef(initialTime === null && initialEventIndex !== null
+    && moment.event?.sourceIndex === initialEventIndex ? moment.time : null);
+  useEffect(() => {
+    const time = linkedEventOnOpen.current;
+    linkedEventOnOpen.current = null;
+    if (time !== null) onTime?.(time);
+  }, [onTime]);
   // Bumped when a selection resets pan and zoom (the stage continues from the
   // visible camera) and on Reset camera (the stage forgets the held framing).
   const viewKey = useRef(0);
@@ -160,12 +174,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const events = onlyEliminations ? model.eliminations : model.events;
   const handleFailure = useCallback(() => { setStageFailed(true); recording.current?.abort(new Error('The 3D stage stopped while recording.')); }, []);
 
-  const update = useCallback((next: Moment, refresh = true, cinematic?: StageFrame['cinematic'], instant = false) => {
+  const update = useCallback((next: Moment, refresh = true, cinematic?: StageFrame['cinematic'], instant = false, report = false) => {
     current.current = next;
     stageFrame.current = {
       ...next, overview, instant,
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
       zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current,
+      pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
       // Preserve the current camera by default. Pause, seek and selection clear
       // it explicitly through releaseCinematic, so a background re-render or map
       // load cannot flash the selected reel back to a manual view (or the
@@ -174,7 +189,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     };
     stage?.paint();
     if (refresh) setMoment(next);
-  }, [overview, stage, floorChoice]);
+    if (report && next.time !== null) onTime?.(next.time);
+  }, [overview, stage, floorChoice, onTime]);
 
   // A reel pause or a new selection must leave the camera under manual control.
   // Otherwise the stale cinematic frame ignores drag, orbit and wheel until the
@@ -238,7 +254,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       const elapsed = Math.min(duration, from + (now - start) / 1000);
       const refresh = now - lastUi >= 60 || elapsed === duration;
       if (refresh) lastUi = now;
-      if (playing === 'round') update({ time: elapsed, event: null, chapter: null }, refresh);
+      if (playing === 'round') update({ time: elapsed, event: null, chapter: null }, refresh, undefined, false, true);
       else if (playing === 'reel') {
         const next = buildReelFrame(chosenReel, elapsed, model);
         reelTime.current = elapsed;
@@ -246,13 +262,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           time: next.time, event: next.event, chapter: next.chapter,
           featured: next.featured, caption: next.caption, takeaway: next.takeaway,
           opponent: next.opponent, aim: next.aim, cameraLabel: next.cameraLabel,
-        }, refresh || next.event !== current.current.event, next.cinematic);
+        }, refresh || next.event !== current.current.event, next.cinematic, false, true);
       } else {
         const plan = highlightPlan.current;
         const next = plan ? recapHighlightFrame(chapters, plan, elapsed) : null;
         highlightClock.current = elapsed;
         if (next) update({ time: next.time, event: next.event, chapter: next.chapter },
-          refresh || next.event !== current.current.event);
+          refresh || next.event !== current.current.event, undefined, false, true);
       }
       if (elapsed < duration) frame = requestAnimationFrame(tick);
       else { setPlaying(null); releaseCinematic(); }
@@ -275,15 +291,26 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   // A new framing request drops manual pan and zoom; the stage eases from the
   // view on screen, so the reset never jumps.
-  const reframe = () => { zoom.current = 1; pan.current = [0, 0]; viewKey.current += 1; };
+  // A double-clicked pivot is cleared by any new framing request, matching Aim.
+  const clearPivot = () => {
+    if (stageFrame.current.pivot === null) return;
+    stageFrame.current = { ...stageFrame.current, pivot: null };
+  };
+  const reframe = () => { zoom.current = 1; pan.current = [0, 0]; viewKey.current += 1; clearPivot(); };
   // Reset camera and entering Map overview restore the whole default view.
-  const resetView = () => { zoom.current = 1; pan.current = [0, 0]; orbit.current = 0; tilt.current = 0; };
+  const resetView = () => { zoom.current = 1; pan.current = [0, 0]; orbit.current = 0; tilt.current = 0; clearPivot(); };
   const currentElevation = () => clampElevation((overviewPitch + tilt.current) * RAD2DEG);
   const setElevation = (deg: number) => { tilt.current = clampElevation(deg) * DEG2RAD - overviewPitch; };
   const paintView = (instant = false) => {
     stageFrame.current = {
       ...stageFrame.current, zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, instant,
     };
+    stage?.paint();
+  };
+  // Double-clicking the map re-pivots the orbit without moving the camera.
+  const pivotStage = (point: Position) => {
+    if (exporting || !hasSpatial || stageFailed || stageFrame.current.cinematic) return;
+    stageFrame.current = { ...stageFrame.current, pivot: point };
     stage?.paint();
   };
   const navActions = useRef<CameraNavActions | null>(null);
@@ -320,7 +347,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     reelTime.current = 0;
     releaseCinematic();
     if (focus) { setOverview(false); reframe(); }
-    update({ time: next, event: null, chapter: null, ...focus });
+    update({ time: next, event: null, chapter: null, ...focus }, true, undefined, false, true);
   };
   // Frame a review cue at its exact time: its players' poses, or the located
   // eliminations they took part in at that moment when no pose is available.
@@ -336,10 +363,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setPlaying(null);
     setPlaybackOrigin(null);
     setOverview(false);
+    clearPivot();
     reelTime.current = 0;
     releaseCinematic();
     reframe();
-    update({ time: event.time, event, chapter: null });
+    update({ time: event.time, event, chapter: null }, true, undefined, false, true);
   };
   const selectAdjacent = (offset: number) => {
     if (!events.length) return;
@@ -374,7 +402,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     const plan = highlightPlan.current;
     if (!plan) return;
     const next = recapHighlightFrame(chapters, plan, highlightClock.current);
-    if (next) update({ time: next.time, event: next.event, chapter: next.chapter });
+    if (next) update({ time: next.time, event: next.event, chapter: next.chapter }, true, undefined, false, true);
     setPlaybackOrigin('highlights');
     setPlaying('highlights');
   };
@@ -388,7 +416,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       time: next.time, event: next.event, chapter: next.chapter,
       featured: next.featured, caption: next.caption, takeaway: next.takeaway,
       opponent: next.opponent, aim: next.aim, cameraLabel: next.cameraLabel,
-    }, true, next.cinematic);
+    }, true, next.cinematic, false, true);
     setPlaybackOrigin('reel');
     setPlaying('reel');
   };
@@ -425,6 +453,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setExporting(true);
     setProgress(0);
     setExportStatus(null);
+    setShowDownloadHelp(false);
     try {
       const { blob, extension } = await captureRecap({ canvas: stage.canvas, durationMs: duration * 1000, signal: controller.signal,
         beforeFrame: elapsed => {
@@ -443,15 +472,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         renderHud: (ctx, width, height) => drawHud(ctx, width, height, meta, visibleFrame, chosenReel.length, model),
       });
       controller.signal.throwIfAborted();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `siege-${meta.map.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'replay'}-r${meta.round}-team-recap.${extension}`;
-      setShareFile(new File([blob], link.download, { type: blob.type }));
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const name = `siege-${meta.map.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'replay'}-r${meta.round}-team-recap.${extension}`;
+      const file = new File([blob], name, { type: blob.type });
+      saveRecapFile(file);
+      setShareFile(file);
       setExportStatus({ message: `${extension.toUpperCase()} downloaded. Use Share for Discord or drag the file from Downloads.` });
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
@@ -471,16 +495,22 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     try {
       if (typeof ClipboardItem !== 'undefined' && ClipboardItem.supports?.(shareFile.type)) {
         await navigator.clipboard.write([new ClipboardItem({ [shareFile.type]: shareFile })]);
+        setShowDownloadHelp(false);
         setExportStatus({ message: 'Video copied. Paste it into Discord.' });
         return;
       }
+    } catch { /* Try the system share sheet when the clipboard refuses the file. */ }
+    try {
       if (navigator.canShare?.({ files: [shareFile] })) {
         await navigator.share({ files: [shareFile], title: `${meta.map} · Round ${meta.round}` });
+        setShowDownloadHelp(false);
+        setExportStatus({ message: 'Video sent to the share sheet.' });
         return;
       }
     } catch (reason) {
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
     }
+    setShowDownloadHelp(true);
     setExportStatus({ message: `This browser can’t copy video files. Drag ${shareFile.name} from Downloads into Discord.` });
   };
 
@@ -506,6 +536,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             <DownloadIcon /> Download team coaching reel
           </button>}
         {!exporting && shareFile && <button className="recap-button" type="button" onClick={() => void copyForDiscord()}>Share for Discord</button>}
+        {!exporting && showDownloadHelp && shareFile && <>
+          <button className="recap-button" type="button" onClick={() => saveRecapFile(shareFile)}>Download video again</button>
+          <span>Open your browser’s Downloads (Ctrl+J in Edge or Chrome on Windows), then choose <strong>Show in folder</strong> beside this video.</span>
+        </>}
         {exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
           : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
             : <span>{teamDuration
@@ -536,12 +570,14 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             if (!stage || exporting || !event.isPrimary || event.button < 0 || event.button > 2 || (event.target as Element).closest('button,a,input,select')) return;
             drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
               pan: event.shiftKey || event.button === 1 || event.button === 2 };
-            event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={event => {
             const previous = drag.current;
             if (!stage || exporting || previous?.id !== event.pointerId) return;
             const dx = event.clientX - previous.x, dy = event.clientY - previous.y;
+            if (!dx && !dy) return;
+            // Capture drags only; capturing clicks retargets dblclick away from the canvas.
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
             previous.x = event.clientX; previous.y = event.clientY;
             if (previous.pan) pan.current = [pan.current[0] + dx, pan.current[1] + dy];
             else {
@@ -551,8 +587,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             }
             stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current };
             stage.paint();
-          }} onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
-          {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} /></div>}
+          }} onPointerUp={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
+          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId) && drag.current?.id === event.pointerId) drag.current = null; }}
+          onPointerCancel={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
+          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
+          {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           <div className="recap-stage__top">
             <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{meta.site && <small>{meta.site}</small>}</div>
             <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
@@ -623,9 +662,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         </div>
         <div className="recap-legend" aria-label="Teams">
           {([0, 1] as const).map(team => <span key={team} style={{ '--recap-team': recapColor(team) } as CSSProperties}>
-            <i /> {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}
+            <i /> {team === 0 ? 'A' : 'B'} · {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}
           </span>)}
-          <span style={{ '--recap-team': recapColor(null) } as CSSProperties}><i /> Unknown team</span>
+          <span style={{ '--recap-team': recapColor(null) } as CSSProperties}><i /> ? · Unknown team</span>
           {round?.winner != null && (round.winner === 0 || round.winner === 1) && <strong>Round won by {teamName(native, round.winner) ?? `Team ${round.winner + 1}`}</strong>}
         </div>
       </div>
@@ -681,6 +720,17 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       </div></aside>
     </div>
   </section>;
+}
+
+function saveRecapFile(file: File) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function describe(event: RecapEvent) {

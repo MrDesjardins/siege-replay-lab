@@ -23,10 +23,12 @@ export interface MatchStripProps {
   onSpeed: (value: number) => void;
   /** Hide native playback controls when another view is active. */
   active?: boolean;
+  /** Shared round cursor reported while an external view (3D & aim, Recap) is active. */
+  cursorTime?: number | null;
 }
 
 export function MatchStrip(props: MatchStripProps) {
-  const { native, rounds, roundIndex, onSelectRound, active = true } = props;
+  const { native, round, rounds, roundIndex, onSelectRound, active = true, cursorTime = null } = props;
   const score = native.match.finalScore;
   const map = matchMap(native);
 
@@ -40,6 +42,9 @@ export function MatchStrip(props: MatchStripProps) {
         <strong className="match-strip__score">
           {score ? <><span className="match-strip__map-note">Recorder score </span>{score.us} – {score.them}</> : 'Result unavailable'}
         </strong>
+        {cursorTime !== null && <span className="match-strip__shared-clock" title="Shared round cursor">
+          {cursorTime.toFixed(2)} s elapsed · R{round.number}
+        </span>}
       </div>
 
       <div className="match-strip__rounds" role="group" aria-label="Rounds">

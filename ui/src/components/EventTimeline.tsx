@@ -82,7 +82,10 @@ export function EventTimeline({
     const x = layout.x(selectedVisible);
     const container = scrollRef.current;
     const target = x - container.clientWidth / 2;
-    container.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+    container.scrollTo({
+      left: Math.max(0, target),
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
   }, [selectedVisible, layout]);
 
   // When the filter changes, keep a selection that is still visible. If it was

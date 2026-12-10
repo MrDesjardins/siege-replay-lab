@@ -1,12 +1,13 @@
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type MutableRefObject } from 'react';
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MutableRefObject } from 'react';
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Html, Line, OrbitControls } from '@react-three/drei';
+import { CameraControls, Html, Line } from '@react-three/drei';
+import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { Map3D } from '../aim/types';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
 import { MapModel, mapBounds, type FloorState } from '../aim/theater/MapModel';
+import { visibleRecapHit } from '../roundRecap/pivot';
 import { POSITION_GAP, observedAt, samplePoint, splitRuns, type Actor, type Point, type Position } from './observations';
 
 const COLORS = { operator: '#64ddfa', gadget: '#ffb963', annotation: '#e9aefc' };
@@ -22,6 +23,8 @@ type SceneProps = {
   visible: Record<Actor['kind'], boolean>;
   positions: { actor: Actor; row: Position }[];
   followPoint: Point | null;
+  following: boolean;
+  onManualOrbit: () => void;
   tick: number;
   floorIndex: number | null;
   notes: Landmark[];
@@ -76,48 +79,63 @@ function measure(map: Map3D | null, actors: Actor[], point: Point | undefined) {
   return { center: center.toArray(), span, gridZ: bounds.min.z };
 }
 
-function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoint }: {
+function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoint, pivot, onPivot }: {
   view: ReturnType<typeof measure>;
   reset: number;
   disabled: boolean;
   actionsRef: MutableRefObject<CameraNavActions | null>;
   cameraRef: MutableRefObject<THREE.Camera | null>;
   followPoint: Point | null;
+  /** A double-clicked reference point to orbit around, or null to clear. */
+  pivot: { point: Point; nonce: number } | null;
+  onPivot: (point: Point | null) => void;
 }) {
-  const controls = useRef<OrbitControlsImpl>(null);
+  const controls = useRef<CameraControlsImpl>(null);
+  const canvas = useThree(s => s.gl.domElement);
   const camera = useThree(s => s.camera);
   const aspect = useThree(s => s.size.width / Math.max(1, s.size.height));
   const invalidate = useThree(s => s.invalidate);
   const followOffset = useMemo(() => new THREE.Vector3(), []);
   const [x, y, z] = view.center;
 
+  // Applying the pivot: keep the camera where it is and only move the orbit
+  // target, so rotate/tilt/zoom then turn around the clicked point.
+  useEffect(() => {
+    const control = controls.current;
+    if (!control || !pivot) return;
+    control.stop();
+    control.setOrbitPoint(...pivot.point);
+    control.update(0);
+    invalidate();
+  }, [pivot, invalidate]);
+
   const fitView = useCallback(() => {
     const control = controls.current;
     if (!control) return;
     const distance = view.span * 1.5 * Math.max(1, 0.95 / Math.max(0.2, aspect));
-    camera.position.set(x - distance * 0.32, y - distance * 0.45, z + distance * 0.88);
-    control.target.set(x, y, z);
-    control.update();
+    void control.setFocalOffset(0, 0, 0, false);
+    void control.setLookAt(x - distance * 0.32, y - distance * 0.45, z + distance * 0.88, x, y, z, false);
+    control.update(0);
     invalidate();
-  }, [camera, x, y, z, view.span, aspect, invalidate]);
+    onPivot(null);
+  }, [x, y, z, view.span, aspect, invalidate, onPivot]);
 
   useLayoutEffect(() => { fitView(); }, [fitView, reset]);
   useLayoutEffect(() => { cameraRef.current = camera; }, [camera, cameraRef]);
   useLayoutEffect(() => {
     const control = controls.current;
-    if (!control || !followPoint) return;
-    followOffset.set(followPoint[0], followPoint[1], followPoint[2] + 0.8).sub(control.target);
-    camera.position.add(followOffset);
-    control.target.add(followOffset);
-    control.update();
+    if (!control || !followPoint || pivot) return;
+    followOffset.set(followPoint[0], followPoint[1], followPoint[2] + 0.8);
+    void control.moveTo(followOffset.x, followOffset.y, followOffset.z, false);
+    control.update(0);
     invalidate();
-  }, [camera, fitView, followOffset, followPoint, invalidate, reset]);
+  }, [fitView, followOffset, followPoint, invalidate, pivot, reset]);
 
-  // Shift+left pans. OrbitControls picks the mouse action at pointer-down.
+  // Shift+left pans. CameraControls picks the mouse action at pointer-down.
   useLayoutEffect(() => {
     const control = controls.current;
     if (!control) return undefined;
-    const apply = (shift: boolean) => { control.mouseButtons.LEFT = shift ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE; };
+    const apply = (shift: boolean) => { control.mouseButtons.left = shift ? CameraControlsImpl.ACTION.TRUCK : CameraControlsImpl.ACTION.ROTATE; };
     apply(false);
     const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(true); };
     const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(false); };
@@ -135,50 +153,44 @@ function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoin
   useLayoutEffect(() => {
     const control = controls.current;
     if (!control) return undefined;
-    const state = () => {
-      const offset = camera.position.clone().sub(control.target);
-      const radius = Math.max(0.001, offset.length());
-      const elevation = Math.asin(THREE.MathUtils.clamp(offset.z / radius, -1, 1)) * 180 / Math.PI;
-      return { radius, elevation, azimuth: Math.atan2(offset.y, offset.x) };
-    };
-    const apply = (radius: number, elevation: number, azimuth: number) => {
-      const e = clampElevation(elevation, 3, MAX_ELEVATION_DEG) * DEG2RAD;
-      const horizontal = Math.cos(e) * radius;
-      camera.position.set(
-        control.target.x + Math.cos(azimuth) * horizontal,
-        control.target.y + Math.sin(azimuth) * horizontal,
-        control.target.z + Math.sin(e) * radius,
-      );
-      control.update();
+    const tilt = (deg: number) => {
+      const elevation = 90 - control.polarAngle / DEG2RAD;
+      void control.rotatePolarTo((90 - clampElevation(elevation + deg, 3, MAX_ELEVATION_DEG)) * DEG2RAD, false);
       invalidate();
     };
     actionsRef.current = {
-      rotateLeft: () => { const next = state(); apply(next.radius, next.elevation, next.azimuth - ROTATE_STEP_DEG * DEG2RAD); },
-      rotateRight: () => { const next = state(); apply(next.radius, next.elevation, next.azimuth + ROTATE_STEP_DEG * DEG2RAD); },
-      tiltUp: () => { const next = state(); apply(next.radius, next.elevation + TILT_STEP_DEG, next.azimuth); },
-      tiltDown: () => { const next = state(); apply(next.radius, next.elevation - TILT_STEP_DEG, next.azimuth); },
-      zoomIn: () => { const next = state(); apply(Math.max(2, next.radius / ZOOM_STEP), next.elevation, next.azimuth); },
-      zoomOut: () => { const next = state(); apply(Math.min(view.span * 10, next.radius * ZOOM_STEP), next.elevation, next.azimuth); },
-      topView: () => { const next = state(); apply(next.radius, MAX_ELEVATION_DEG, next.azimuth); },
+      rotateLeft: () => { void control.rotate(-ROTATE_STEP_DEG * DEG2RAD, 0, false); invalidate(); },
+      rotateRight: () => { void control.rotate(ROTATE_STEP_DEG * DEG2RAD, 0, false); invalidate(); },
+      tiltUp: () => tilt(TILT_STEP_DEG),
+      tiltDown: () => tilt(-TILT_STEP_DEG),
+      zoomIn: () => { void control.dollyTo(control.distance / ZOOM_STEP, false); invalidate(); },
+      zoomOut: () => { void control.dollyTo(control.distance * ZOOM_STEP, false); invalidate(); },
+      topView: () => tilt(90),
       fitView,
-      northUp: () => { const next = state(); apply(next.radius, next.elevation, -Math.PI / 2); },
+      northUp: () => { void control.rotateAzimuthTo(0, false); invalidate(); },
     };
     return () => { actionsRef.current = null; };
-  }, [actionsRef, camera, fitView, invalidate, view.span]);
+  }, [actionsRef, fitView, invalidate]);
 
-  return <OrbitControls ref={controls} minDistance={2} maxDistance={view.span * 10}
-    enableDamping={false} enabled={!disabled} minPolarAngle={0} maxPolarAngle={Math.PI * 0.49}
-    zoomToCursor screenSpacePanning
-    mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }}
-    touches={{ ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }} />;
+  return <CameraControls ref={controls} domElement={canvas} minDistance={2} maxDistance={view.span * 10}
+    enabled={!disabled} minPolarAngle={0} maxPolarAngle={Math.PI * 0.49} dollyToCursor
+    mouseButtons={{ left: CameraControlsImpl.ACTION.ROTATE, middle: CameraControlsImpl.ACTION.TRUCK, right: CameraControlsImpl.ACTION.TRUCK, wheel: CameraControlsImpl.ACTION.DOLLY }}
+    touches={{ one: CameraControlsImpl.ACTION.TOUCH_ROTATE, two: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK,
+      three: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK }} />;
 }
 
 export default function CustomScene(props: SceneProps & { reset: number }) {
-  const { map, actors, notes, reset, onFailure, onReady } = props;
+  const { map, actors, notes, reset, onFailure, onReady, following, onManualOrbit, floorIndex } = props;
   const annotation = notes.find(note => note.point)?.point ?? undefined;
   const view = useMemo(() => measure(map, actors, annotation), [map, actors, annotation]);
   const navActions = useRef<CameraNavActions | null>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
+  const [pivot, setPivot] = useState<{ point: Point; nonce: number } | null>(null);
+  const onPivot = useCallback((point: Point | null) => {
+    setPivot(previous => point ? { point, nonce: (previous?.nonce ?? 0) + 1 } : null);
+  }, []);
+  const repivot = useCallback((point: Point) => { onPivot(point); onManualOrbit(); }, [onPivot, onManualOrbit]);
+  useLayoutEffect(() => { if (following) onPivot(null); }, [following, onPivot]);
   const compassDirection = useMemo(() => new THREE.Vector3(), []);
   const getCompassAngle = useMemo(() => () => {
     const camera = cameraRef.current;
@@ -195,8 +207,8 @@ export default function CustomScene(props: SceneProps & { reset: number }) {
         <color attach="background" args={['#0a1322']} />
         <hemisphereLight args={['#cdeaff', '#29485c', 2.1]} />
         <directionalLight position={[-70, -35, 100]} color="#dae9ff" intensity={2.4} />
-        <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} actionsRef={navActions} cameraRef={cameraRef} followPoint={props.followPoint} />
-        <StaticReference map={map} floorIndex={props.floorIndex} onPick={props.onPick} view={view} />
+        <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} actionsRef={navActions} cameraRef={cameraRef} followPoint={props.followPoint} pivot={pivot} onPivot={onPivot} />
+        <StaticReference map={map} floorIndex={floorIndex} onPick={props.onPick} view={view} onPivot={repivot} />
         {actors.map(actor => <ActorPath key={actor.id} actor={actor} visible={props.visible[actor.kind]} />)}
         {props.positions.map(({ actor, row }) => actor.kind === 'operator'
           ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} />
@@ -243,8 +255,9 @@ function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Poi
   </group>;
 }
 
-const StaticReference = memo(function StaticReference({ map, floorIndex, onPick, view }: Pick<SceneProps, 'map' | 'floorIndex' | 'onPick'> & { view: ReturnType<typeof measure> }) {
+const StaticReference = memo(function StaticReference({ map, floorIndex, onPick, onPivot, view }: Pick<SceneProps, 'map' | 'floorIndex' | 'onPick'> & { onPivot: (point: Point) => void; view: ReturnType<typeof measure> }) {
   const geometry = useRef<THREE.Group>(null);
+  const grid = useRef<THREE.Mesh>(null);
   const floorStates = useMemo<FloorState[]>(() => map?.floors.map((_, index) => floorIndex === null ? 'below' : index === floorIndex ? 'active' : 'hidden') ?? [], [map, floorIndex]);
   const size = view.span * 1.6;
   const [x, y] = view.center;
@@ -256,16 +269,23 @@ const StaticReference = memo(function StaticReference({ map, floorIndex, onPick,
     event.stopPropagation();
     onPick(hit.point.toArray());
   } : undefined;
+  const repivot = !onPick ? (event: ThreeEvent<MouseEvent>) => {
+    const hit = map ? visibleRecapHit(event.intersections, geometry.current)
+      : event.intersections.find(({ object }) => object === grid.current);
+    if (!hit) return;
+    event.stopPropagation();
+    onPivot(hit.point.toArray());
+  } : undefined;
 
-  return map ? <group onClick={pick}>
+  return map ? <group onClick={pick} onDoubleClick={repivot}>
     <MapModel map={map} floorStates={floorStates} cutaway={false} geometryRef={geometry} showInterior={false} />
-  </group> : <group position={[x, y, view.gridZ]} onClick={pick}>
+  </group> : <group position={[x, y, view.gridZ]} onClick={pick} onDoubleClick={repivot}>
     <gridHelper args={[size, Math.round(THREE.MathUtils.clamp(size / 2, 8, 100)), '#334d68', '#273b52']}
       rotation={[Math.PI / 2, 0, 0]} />
-    {onPick && <mesh visible={false} userData={{ customGridPick: true }}>
+    <mesh ref={grid} visible={false} userData={{ customGridPick: true }}>
       <planeGeometry args={[size, size]} />
       <meshBasicMaterial side={THREE.DoubleSide} />
-    </mesh>}
+    </mesh>
   </group>;
 });
 

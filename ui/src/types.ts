@@ -26,6 +26,7 @@ export interface MatchSummary {
   /** Roster seen by the current decode or the Aim index, when one exists. */
   players?: string[] | null;
   decodedFiles?: string[];
+  fileRevisions?: Record<string, string>;
   changedFiles?: string[];
   /** Review rounds decoded from the current files, not the Aim index. */
   reviewRounds?: number;
@@ -69,6 +70,7 @@ export interface DecodeRound {
   roundLab?: RoundLabData;
   number: number;
   customInspection?: boolean;
+  fileRevision?: string;
   inspectionRevision?: string;
   site?: string | null;
   players?: RoundPlayer[] | string[];
@@ -127,6 +129,8 @@ export interface Coverage {
 
 export interface DecodeResponse {
   files?: string[];
+  /** Canonical filename the service verified against a requested revision. */
+  revisionFile?: string;
   id: string;
   name: string;
   players: string[];
@@ -173,6 +177,7 @@ export interface ReviewRound {
 }
 
 export interface ReviewResponse {
+  fileRevisions?: Record<string, string>;
   player: string;
   rounds: ReviewRound[];
   stats?: MatchBriefingStats;
@@ -591,6 +596,7 @@ export interface NativeMatchMeta {
 }
 
 export interface NativePayload {
+  fileRevisions?: Record<string, string>;
   schema: string;
   extractor?: string;
   source?: string;
@@ -1171,6 +1177,7 @@ export interface CoachingTeamAggregate {
 }
 
 export interface CoachingResponse {
+  fileRevisions?: Record<string, string>;
   schema: string;
   matchId?: string | null;
   matchKey?: string | null;

@@ -14,17 +14,27 @@ export interface ReviewLink {
   matchId: string;
   round: number | null;
   player: string | null;
+  /** One exact replay file, used with a revision and Live Review. */
   file: string | null;
+  /** A multi-file selected scope, kept so Back/Forward and reloads reuse it. */
+  files: string[] | null;
   workspace: ReviewWorkspace | null;
   mapView: ReviewMapView | null;
   /** Stable `event_index` from the decoded feed, not an array position. */
   eventIndex: number | null;
+  noEvent?: true;
   /** Round-elapsed seconds for supported (non-Custom) playback. */
   t: number | null;
   /** Raw Custom inspection tick, kept separate from elapsed round seconds. */
   tick: number | null;
+  /** Explicit embedded Aim choice, bound to a player and exact replay revision. */
+  encounter: number | null;
+  invalidEncounter?: true;
   /** Opaque server revision for the exact replay file a Live link was built from. */
   revision: string | null;
+  /** Names the file bound to a revision without narrowing a multi-file scope. */
+  revisionFile?: string;
+  invalidScope?: true;
   recap: boolean;
 }
 
@@ -36,9 +46,7 @@ export function canonicalWorkspace(workspace: ReviewWorkspace): ReviewWorkspace 
 }
 
 function safeFile(value: string | null): string | null {
-  if (!value) return null;
-  const name = value.trim();
-  return name && !/[\\/\0]/.test(name) && /\.rec$/i.test(name) ? name : null;
+  return value && !/[\\/\0]/.test(value) && /\.rec$/i.test(value) ? value : null;
 }
 
 function safeText(value: string | null, maximum = 128): string | null {
@@ -68,31 +76,56 @@ function safeRevision(value: string | null): string | null {
   return value && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
 }
 
+/** New links repeat `files`; accept the earlier comma-delimited spelling too. */
+function safeFileList(values: string[]): string[] | null {
+  const parts = values.length === 1 ? values[0].split(',') : values;
+  const names = parts.map(safeFile);
+  if (names.some(name => name === null)) return null;
+  const distinct = [...new Set(names as string[])];
+  return distinct.length > 1 ? distinct : null;
+}
+
 export function reviewHref({
-  matchId, round, player, file, workspace, mapView, eventIndex, t, tick, revision, recap,
+  matchId, round, player, file, files, workspace, mapView, eventIndex, noEvent, t, tick, encounter, invalidEncounter, revision, revisionFile, recap,
 }: {
   matchId: string;
   round?: number | null;
   player?: string | null;
   file?: string | null;
+  files?: readonly string[] | null;
   workspace?: ReviewWorkspace | null;
   mapView?: ReviewMapView | null;
   eventIndex?: number | null;
+  noEvent?: boolean;
   t?: number | null;
   tick?: number | null;
+  encounter?: number | null;
+  invalidEncounter?: boolean;
   revision?: string | null;
+  revisionFile?: string | null;
   recap?: boolean;
 }): string {
   const params = new URLSearchParams({ match: matchId });
   if (round !== null && round !== undefined) params.set('round', String(round));
   if (player) params.set('player', player);
+  const scope = [...new Set(files ?? [])];
   if (file) params.set('file', file);
+  else if (scope.length > 1) scope.forEach(name => params.append('files', name));
   if (workspace && workspace !== 'replay') params.set('workspace', canonicalWorkspace(workspace));
   if (mapView && mapView !== 'native') params.set('map', mapView);
   if (eventIndex !== null && eventIndex !== undefined) params.set('event', String(eventIndex));
+  else if (noEvent) params.set('event', 'none');
   if (t !== null && t !== undefined) params.set('t', String(t));
   if (tick !== null && tick !== undefined) params.set('tick', String(tick));
   if (file && revision && safeRevision(revision)) params.set('revision', revision.toLowerCase());
+  else if (!file && revisionFile && scope.includes(revisionFile) && revision && safeRevision(revision)) {
+    params.set('revisionFile', revisionFile);
+    params.set('revision', revision.toLowerCase());
+  }
+  if (invalidEncounter) params.set('encounter', 'invalid');
+  else if (round && player && params.has('revision') && typeof encounter === 'number' && Number.isSafeInteger(encounter) && encounter > 0) {
+    params.set('encounter', String(encounter));
+  }
   if (recap) params.set('view', 'recap');
   return `#review?${params}`;
 }
@@ -120,20 +153,56 @@ export function parseReviewLink(hash: string): ReviewLink | null {
   const mapView = REVIEW_MAP_SLUGS.includes(mapValue as ReviewMapView)
     ? mapValue as ReviewMapView : null;
   const file = safeFile(params.get('file'));
+  const files = file ? null : safeFileList(params.getAll('files'));
+  const namedRevision = safeFile(params.get('revisionFile'));
+  // Decode canonicalizes filenames, including the revision target, against
+  // its own case-insensitive inventory and rejects a target outside the scope.
+  const revisionFile = namedRevision && files ? namedRevision : undefined;
+  const revision = file || revisionFile ? safeRevision(params.get('revision')) : null;
+  const invalidScope = (params.has('file') && !file) || (params.has('files') && !files)
+    || (params.has('revision') && !revision) || (params.has('revisionFile') && !(revisionFile && revision));
+  const player = safeText(params.get('player'));
+  const encounter = safeIndex(params.get('encounter'));
+  const validEncounter = encounter !== null && encounter > 0 && round && player && revision && !invalidScope;
   return {
     matchId,
     round,
-    player: safeText(params.get('player')),
+    player,
     file,
+    files,
     workspace,
     mapView,
     eventIndex: safeIndex(params.get('event')),
+    ...(params.get('event') === 'none' ? { noEvent: true } : {}),
     t: safePlayhead(params.get('t')),
     tick: safeTick(params.get('tick')),
-    // A revision is meaningful only for the one exact file it was read from.
-    revision: file ? safeRevision(params.get('revision')) : null,
+    encounter: validEncounter ? encounter : null,
+    ...(params.has('encounter') && !validEncounter ? { invalidEncounter: true } : {}),
+    revision,
+    ...(revisionFile ? { revisionFile } : {}),
+    ...(invalidScope ? { invalidScope: true } : {}),
     recap: params.get('view') === 'recap' || workspace === 'recap',
   };
+}
+
+/** Only a context link can reuse the current view without applying a target. */
+export function isReviewContextLink(link: ReviewLink): boolean {
+  return !link.invalidScope && link.round === null && !link.file && !link.files
+    && !link.revision && link.eventIndex === null && !link.noEvent && link.t === null && link.tick === null
+    && link.encounter === null && !link.invalidEncounter;
+}
+
+/** File selection sent to Decode. Pass named scopes intact so missing files fail closed. */
+export function reviewLinkFiles(link: Pick<ReviewLink, 'file' | 'files'>, fallback: readonly string[]): string[] {
+  return link.file ? [link.file] : [...(link.files ?? fallback)];
+}
+
+/** Keep the requested scope and bind elapsed/event/tick to its target file. */
+export function reviewFileScope(files: readonly string[] | undefined, index: number, revision?: string | null) {
+  const target = files?.[index];
+  return files && files.length > 1
+    ? { files, revisionFile: target, revision }
+    : { file: target, revision };
 }
 
 /** Backwards-compatible shape for callers that only need the round target. */
@@ -145,6 +214,7 @@ export function parseReviewRound(hash: string) {
     round: link.round ?? undefined,
     player: link.player,
     file: link.file,
+    files: link.files,
     recap: link.recap,
     workspace: link.workspace,
     mapView: link.mapView,

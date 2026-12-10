@@ -4,28 +4,34 @@ import { errorText, getEngagement, getMap3D, getMatch, getStatus, importMatches,
 import { Theater } from '../aim/EngagementView';
 import { aimHref } from '../aim/route';
 import type { AimMatch, AimStatus, Map3D, PlayableEngagement } from '../aim/types';
-import { movingActors, replay3DChoices, samePlayer, type Replay3DChoice, type TeammateEncounter } from '../lib/replay3d';
+import { movingActors, replay3DChoices, resolveReplay3DChoice, samePlayer, type Replay3DChoice, type TeammateEncounter } from '../lib/replay3d';
 import type { DecodeEvent } from '../types';
 import '../aim/aim.css';
 
 type Index = { status: AimStatus; match?: AimMatch; needsUpdate?: boolean; missing?: boolean };
 
-export default function Replay3D({ matchId, round, player, event }: {
+export default function Replay3D({ matchId, round, player, event, file, fileRevision, time, onTime, selectedEncounter, onEncounter }: {
   matchId: string;
   round: number;
   player: string | null;
   event: DecodeEvent | undefined;
+  file: string | null;
+  fileRevision: string | null;
+  /** The shared round cursor from Match Review, in round-elapsed seconds. */
+  time?: number | null;
+  /** Reports the encounter clock back so Replay and Coaching follow it. */
+  onTime?: (t: number) => void;
+  selectedEncounter: number | 'invalid' | null;
+  onEncounter: (id: number) => void;
 }) {
   const [index, setIndex] = useState<Index | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [selection, setSelection] = useState<{ event: DecodeEvent | undefined; id: number } | null>(null);
   const match = index?.match;
   const choices = useMemo(() => match && player ? replay3DChoices(match, matchId, round, player, event) : [],
     [match, matchId, round, player, event]);
-  const current = (selection?.event === event && choices.find((entry) => entry.engagement.id === selection?.id))
-    || (event ? choices.find((entry) => entry.reason === 'selected event') : choices[0]);
+  const current = resolveReplay3DChoice(choices, selectedEncounter, Boolean(event));
 
   useEffect(() => {
     if (!player) return;
@@ -35,7 +41,11 @@ export default function Replay3D({ matchId, round, player, event }: {
       try {
         const [status, inventory] = await Promise.all([getStatus(), listMatches()]);
         if (!active) return;
-        if (!inventory.matches.some(item => item.id === matchId)) throw new Error('The source replay is no longer in the replay folder.');
+        const saved = inventory.matches.find(item => item.id === matchId);
+        if (!saved) throw new Error('The source replay is no longer in the replay folder.');
+        if (file && fileRevision && saved.fileRevisions?.[file] !== fileRevision) {
+          throw new Error('This replay file changed since it was decoded. Reopen the selected files before sharing an Aim moment.');
+        }
         const pending = status.pending?.some((entry) => entry.matchId === matchId);
         if (status.importing || pending) {
           setIndex({ status, needsUpdate: pending });
@@ -58,7 +68,7 @@ export default function Replay3D({ matchId, round, player, event }: {
     };
     void check();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [matchId, player, revision]);
+  }, [matchId, player, revision, file, fileRevision]);
 
   const refresh = () => {
     setIndex(null);
@@ -93,19 +103,22 @@ export default function Replay3D({ matchId, round, player, event }: {
               {updating ? 'Starting…' : importFailure ? 'Retry indexing this match' : 'Index this match'}
             </button>
           </> : match && !choices.length ? <p>No encounters are indexed for {player} in round {round}. Try another round or review player.</p> : null}
+        {match && selectedEncounter !== null && !current && <p role="alert">
+          The requested encounter is unavailable for this replay revision, round and player. Choose an indexed encounter to continue.
+        </p>}
         {choices.length > 0 && <>
           <label className="replay-3d__choice">Encounter
-            <select value={current?.engagement.id ?? ''} onChange={(change) => setSelection({ event, id: Number(change.target.value) })}>
+            <select value={current?.engagement.id ?? ''} onChange={(change) => onEncounter(Number(change.target.value))}>
               {!current && <option value="">Choose an indexed encounter</option>}
               {choices.map(({ engagement, reason }) => <option value={engagement.id} key={engagement.id}>
                 {engagement.clock ?? 'Clock unknown'} · {engagement.enemy || 'Opponent unknown'} · {reason}
               </option>)}
             </select>
           </label>
-          <p>{current?.reason === 'selected event' ? 'Matched the selected timeline event by players, outcome and clock.'
-            : selection?.event === event && selection?.id === current?.engagement.id ? 'Showing your chosen encounter for this player and round.'
+          {(current || selectedEncounter === null) && <p>{current?.reason === 'selected event' ? 'Matched the selected timeline event by players, outcome and clock.'
+            : selectedEncounter !== null && selectedEncounter === current?.engagement.id ? 'Showing your chosen encounter for this player and round.'
               : event ? 'No unique match for the selected timeline event. Choose an indexed encounter for this player and round.'
-                : 'Showing an indexed encounter for this player and round.'}</p>
+                : 'Showing an indexed encounter for this player and round.'}</p>}
         </>}
         <div className="replay-3d__actions">
           {current && <a className="btn btn--primary" href={aimHref({ view: 'engagement', id: current.engagement.id,
@@ -118,13 +131,15 @@ export default function Replay3D({ matchId, round, player, event }: {
         </p>
       </div>
       {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
-        player={player} players={index.status.players} match={match} onRefresh={refresh} />}
+        player={player} players={index.status.players} match={match} onRefresh={refresh}
+        sharedTime={file && fileRevision ? time ?? null : null} onSharedTime={file && fileRevision ? onTime : undefined} />}
     </section>
   );
 }
 
-function IndexedEncounter({ choice, player, players, match, onRefresh }: {
+function IndexedEncounter({ choice, player, players, match, onRefresh, sharedTime, onSharedTime }: {
   choice: Replay3DChoice; player: string; players: AimStatus['players']; match: AimMatch; onRefresh: () => void;
+  sharedTime: number | null; onSharedTime?: (t: number) => void;
 }) {
   const [detail, setDetail] = useState<PlayableEngagement | null>(null);
   const [map, setMap] = useState<Map3D | null | undefined>(undefined);
@@ -171,6 +186,7 @@ function IndexedEncounter({ choice, player, players, match, onRefresh }: {
     <Theater key={`${teammates.length}:${target?.detail.engagement.id ?? row.id}`} detail={target?.detail ?? detail} match={target?.match ?? match}
       map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded
       initialEvent={Boolean(target) || choice.reason === 'selected event'} source={target ? { id: source, chosen: target.chosen } : undefined}
+      sharedTime={sharedTime} onSharedTime={onSharedTime}
       onOpenTeammate={openTeammate} />
   </>;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { isSameEncounterMoment, movingActors, playableTeammate, replay3DChoices, teammateRows } from '../src/lib/replay3d.ts';
+import { isSameEncounterMoment, movingActors, playableTeammate, replay3DChoices, resolveReplay3DChoice, teammateRows } from '../src/lib/replay3d.ts';
 import { aimHref, parseAimHash } from '../src/aim/route.ts';
 import { activeFloor, DEFAULT_TRACK_VIEW, zoomTrack } from '../src/aim/theater/view.ts';
 import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../src/lib/replayFloorPlan.ts';
@@ -34,6 +34,16 @@ test('a clock or actor match in the wrong kill direction cannot masquerade as th
   const current = match([kill, death]);
   assert.equal(replay3DChoices(current, matchId, 7, player, event)[0].reason, 'death');
   assert.equal(replay3DChoices(current, matchId, 7, player, { ...event, clock: '2:02' })[0].reason, 'selected event');
+});
+
+test('an unavailable or ambiguous requested encounter does not switch to the event default', () => {
+  const event = { kind: 'Kill', clock: '2:01', actor: player, target: kill.enemy };
+  const choices = replay3DChoices(match([kill, death]), matchId, 7, player, event);
+  assert.equal(resolveReplay3DChoice(choices, null, true).engagement.id, kill.id);
+  assert.equal(resolveReplay3DChoice(choices, death.id, true).engagement.id, death.id);
+  assert.equal(resolveReplay3DChoice(choices, 451, true), undefined);
+  assert.equal(resolveReplay3DChoice(choices, 'invalid', false), undefined);
+  assert.equal(resolveReplay3DChoice([...choices, choices[0]], kill.id, true), undefined);
 });
 
 test('a repeated clock with ambiguous participants keeps the death fallback', () => {

@@ -891,8 +891,6 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 250px;
-  overflow-y: auto;
   margin: 0 -4px;
   padding: 0 4px;
 }
@@ -3332,14 +3330,16 @@ kbd {
 .map-pan-surface { overflow: hidden; }
 .map-pan-surface:active, .native-canvas-wrap canvas:active { cursor: grabbing; }
 .match-library-day { margin: .7rem 0 1rem; }
-.match-library-day h3 { margin: 0 0 .4rem; font-size: .9rem; color: var(--text); }
+.match-library-day h3 { position: sticky; top: 0; z-index: 1; margin: 0 0 .4rem; padding: .3rem 0; font-size: .9rem; color: var(--text); background: var(--panel); }
 .match-library-day h3 small { color: var(--muted); font-weight: normal; }
 .welcome.welcome--library { max-width: none; gap: .75rem; }
 .welcome--library .welcome__brand { margin: 0; }
 .welcome--library .welcome__lede { margin-bottom: 0; }
-.replay-library__columns { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 1fr); gap: 1rem; align-items: start; }
-.replay-library__matches { max-height: min(58dvh, 38rem); overflow: auto; scrollbar-gutter: stable; padding: .2rem .45rem; border: 1px solid var(--line); border-radius: 8px; }
-.replay-library__columns .file-block { margin-top: 0; min-width: 0; }
+/* Match list and file scope share one scroll region so day headings flow with
+   the inventory and the primary round action stays with the selected match. */
+.replay-library__columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; align-items: start; }
+.replay-library__matches { max-height: min(72dvh, 44rem); overflow: auto; scrollbar-gutter: stable; padding: .2rem .45rem; border: 1px solid var(--line); border-radius: 8px; }
+.replay-library__columns .file-block { margin-top: 0; min-width: 0; border-top: none; padding-top: 0; }
 .replay-library__columns .file-block > .btn { margin-bottom: .75rem; }
 .review-setup .replay-library { min-width: 0; }
 .library-index { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1rem; padding: .8rem; margin-bottom: .9rem; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
@@ -3365,10 +3365,17 @@ kbd {
 @media (max-width: 660px) {
   .replay-library__columns { grid-template-columns: minmax(0, 1fr); }
   .replay-library__columns .file-block { grid-row: 1; }
-  .replay-library__matches { max-height: 36dvh; }
+  /* One page scroll on narrow screens: do not trap the match inventory in a
+     second scroll region under the round controls. */
+  .replay-library__matches { max-height: none; overflow: visible; padding-right: .45rem; }
 }
 .library-file-status { margin-inline-start: auto; font-size: .73rem; color: var(--muted); white-space: nowrap; }
-.library-file-status.is-ready { color: var(--success); }
+.library-file-status.is-ready, .library-file-status--current { color: var(--success); }
+.library-file-status--changed { color: var(--warning); }
+.scope-summary--current { border-color: color-mix(in srgb, var(--success) 45%, var(--line)); }
+.scope-summary--changed, .scope-summary--new { border-color: color-mix(in srgb, var(--warning) 45%, var(--line)); }
+.match-item__scope { display: block; margin-top: 3px; font-size: .72rem; color: var(--muted); }
+.match-item__scope.scope-summary--current { color: var(--success); }
 .library-progress { height: 7px; overflow: hidden; border-radius: 999px; background: var(--line); margin: .45rem 0; min-width: min(16rem, 100%); }
 .library-progress > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), var(--success)); transition: width .35s ease; }
 .library-progress--pending > span { width: 35%; animation: library-progress-sweep 1.35s ease-in-out infinite; }

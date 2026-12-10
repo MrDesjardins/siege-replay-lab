@@ -246,6 +246,20 @@ export function recapFloor(point: Position, floors: NativeFloor[]) {
   return floors.find(floor => point[2] >= floor.zMin && point[2] <= floor.zMax)?.name ?? null;
 }
 
+/**
+ * Player-name labels stay readable for every tracked pose in the interactive
+ * stage, including when the camera has tightened onto an event (the old view
+ * faded bystanders until their names disappeared). The scripted highlight reel
+ * still labels only its featured/chapter players, and never labels the player
+ * whose first-person camera is in use.
+ */
+export function recapLabelPolicy({ cinematic, povSelf, heroOrChapter }: {
+  cinematic: boolean; povSelf: boolean; heroOrChapter: boolean;
+}): { visible: boolean; opacity: number } {
+  if (cinematic) return { visible: !povSelf && heroOrChapter, opacity: 1 };
+  return { visible: true, opacity: 1 };
+}
+
 export interface Chapter { event: RecapEvent; offset: number; duration: number; lead: number; start: number | null }
 
 export function recapChapters(events: RecapEvent[]): Chapter[] {

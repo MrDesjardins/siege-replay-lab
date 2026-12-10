@@ -2,6 +2,24 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-09 — Preserve the shot when choosing an orbit center
+
+- **Decision.** Set the manual orbit center from a visible reference surface without changing the current shot. In Custom, a manual pivot turns off operator follow; re-enabling follow returns control to the operator track. Recap labels are packed on screen with event participants first and team codes alongside color.
+- **Why.** A double-click selects the point for the next orbit, and should not interrupt inspection by reframing. Moving labels in screen space leaves the recorded poses untouched. See the [camera and label check](reviews/review-5.md#camera-and-label-follow-up).
+- **Revisit when** dense or cross-floor scenes show ambiguous label placement or reference hits, or feedback calls for keeping follow active during manual orbit.
+
+## 2026-12-09 — Keep the selected decode scope and exact elapsed moment
+
+- **Decision.** The latest verified decode snapshot supplies Decode Maps readiness. Opening ready files reuses only that snapshot’s parsed files; the browser keeps its decode only when the latest scope and file revisions match. An exact review link binds its target file revision without narrowing a multi-file selection. A shared cursor belongs to the active decoded round; an encounter seeds from it only inside the clip window and publishes only on seek or playback. Custom 3D stays on raw ticks.
+- **Why.** Identical filenames and round numbers recur across saved matches. Separate browser and service snapshots, or clamping a round time to an encounter, can make an unchanged-looking link show the wrong evidence. See [the Match Review walkthrough](MATCH_REVIEW.md#match-context-and-views).
+- **Revisit when** the service can serve independent review snapshots per tab, or raw Custom ticks have a validated conversion to round-elapsed time.
+
+## 2026-12-09 — Compare time to align by saved match
+
+- **Decision.** [Aim Compare](AIM_REVIEW.md#compare-time-to-align) uses a common saved-match axis and defaults to matches shared by all selected players. An explicit all-histories mode shows unmatched games. Keep missing readings as gaps, label small samples, and report measured duel counts. Label full-history medians and intervals separately from the shared-match chart.
+- **Why.** Matching by ID controls the saved match, but not the rounds, opponents, side, or distance of each measured duel. In the [five-profile feasibility check](reviews/review-5.md#aim-comparison-feasibility-check), every candidate shared matches with the primary player, but the five-way overlap was empty. A common axis and an explicit cohort choice make that distinction visible.
+- **Revisit when** the data can separate detected from fallback anchors and support a matched duel cohort, or the existing overview requests become too slow for several profiles. Until then, the metric describes recorded heading alignment after a stored anchor; it does not establish reaction time.
+
 ## 2026-12-08 — Separate "looking at contact" from "heading at elimination"; centre the silhouette head on the target
 
 - **Decision.** Aim plots heading and pitch paired at contact or at the elimination anchor under `tierA/7`. Hollow markers show contact, filled markers show elimination, and a ring shows the kill-feed headshot flag. Each phase has independent coverage and bounds. The elimination pairing selects the latest yaw tick up to 100 ms before the anchor so it can use the victim's track before its death cutoff. Labels give the heading record layout and acknowledge that body-layout records can hold view rotation. The silhouette centres a one-head-width ellipse on the target at the enemy's estimated eye level and scales with the selected range. Unknown pitch uses a dashed, dimmed 3D ray. Held yaw uses its own orange dashed ray. The target paper defaults to **Both** when it has an elimination marker and at most 80 drawable fights. The match dartboard starts at **Both**.

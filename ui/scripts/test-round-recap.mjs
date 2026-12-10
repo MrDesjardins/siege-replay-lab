@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildRecapRound, recapChapters, recapFrame,
-  recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapPoses, recapTeamScore,
+  recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLabelPolicy, recapPoses, recapTeamScore,
 } from '../src/roundRecap/model.ts';
 import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
@@ -236,6 +236,18 @@ test('the summary checks this browser’s H.264 encoder instead of assuming MP4'
     if (saved.MediaRecorder === undefined) delete globalThis.MediaRecorder;
     else globalThis.MediaRecorder = saved.MediaRecorder;
   }
+});
+
+test('tracked player names stay readable in interactive action framing and only the POV self is hidden', () => {
+  // Interactive stage: every tracked pose keeps its name, even a bystander while
+  // the camera is tightened onto an event.
+  assert.deepEqual(recapLabelPolicy({ cinematic: false, povSelf: false, heroOrChapter: false }), { visible: true, opacity: 1 });
+  assert.deepEqual(recapLabelPolicy({ cinematic: false, povSelf: true, heroOrChapter: true }), { visible: true, opacity: 1 });
+  // The scripted reel still labels only its featured/chapter players, and never
+  // the first-person camera subject.
+  assert.deepEqual(recapLabelPolicy({ cinematic: true, povSelf: false, heroOrChapter: true }), { visible: true, opacity: 1 });
+  assert.deepEqual(recapLabelPolicy({ cinematic: true, povSelf: false, heroOrChapter: false }), { visible: false, opacity: 1 });
+  assert.deepEqual(recapLabelPolicy({ cinematic: true, povSelf: true, heroOrChapter: true }), { visible: false, opacity: 1 });
 });
 
 test('recorder-perspective score only maps to team colors when the recorder’s team is known', () => {

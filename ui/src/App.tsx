@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
   decodeMatch, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch,
 } from './api';
@@ -38,7 +38,8 @@ import { AppHeader, type AppMode } from './components/AppHeader';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
 import { LiveReview } from './live/LiveReview';
-import { parseReviewLink, reviewHref, type ReviewMapView, type ReviewWorkspace } from './live/reviewLink';
+import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewMapView, type ReviewWorkspace } from './live/reviewLink';
+import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { MatchPicker } from './components/MatchPicker';
 import { MatchGallery } from './components/MatchGallery';
 import { groupMatches, matchDisplay } from './lib/matchLibrary';
@@ -58,9 +59,11 @@ import { NativeReplay } from './components/NativeReplay';
 import { NativeCoaching } from './components/NativeCoaching';
 import { OperatorIcon } from './components/OperatorIcon';
 import {
-  eventPosition, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
+  eventPosition, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
   roundDuration, sampleAt,
 } from './lib/nativeTracks';
+import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
+import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewDecode } from './lib/roundReadiness';
 import { PracticeNotebook } from './components/PracticeNotebook';
 import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
@@ -80,6 +83,21 @@ const CustomInspector = lazy(() => import('./custom/CustomInspector'));
 const EMPTY_EVENTS: DecodeEvent[] = [];
 const EMPTY_PERSONAL: PersonalEvent[] = [];
 const EMPTY_INSIGHTS: Insight[] = [];
+const eventElapsed = (event: NativeEvent | null) => event && (event.type !== 'kill' && event.type !== 'death' || isTrustedEliminationTime(event))
+  ? event.t : null;
+type DecodedRound = DecodeResponse['rounds'][number];
+const roundNumberAt = (round: DecodedRound, index: number) => typeof round.number === 'number' ? round.number : index + 1;
+const routeScope = (decode: DecodeResponse, index: number, player: string | null) => {
+  const round = decode.rounds[index];
+  return JSON.stringify([decode.id, roundNumberAt(round, index), player, decode.files,
+    decode.rounds.map(item => item.fileRevision), index]);
+};
+const defaultEventIndex = (round: DecodedRound, player: string | null) => {
+  const events = round.events ?? EMPTY_EVENTS;
+  if (!events.length) return null;
+  const index = player ? events.findIndex(event => isInvolved(event, player)) : -1;
+  return index >= 0 ? index : 0;
+};
 
 const REVIEW_WORKSPACES = [
   ['Replay', 'Replay', 'Watch the round and inspect individual events.'],
@@ -132,6 +150,7 @@ export default function App() {
   const [matchesLoading, setMatchesLoading] = useState(true);
   const [matchesError, setMatchesError] = useState<string | null>(null);
   const [inventoryForHash, setInventoryForHash] = useState<string | null>(null);
+  const [historyTraversal, setHistoryTraversal] = useState(0);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
 
@@ -149,6 +168,9 @@ export default function App() {
   const [reviewMode, setReviewMode] = useState<ReviewMode>('Replay');
   const [mapView, setMapView] = useState<MapView>('Native');
   const [selectedEvent, setSelectedEvent] = useState<number | null>(null);
+  const [aimEncounter, setAimEncounter] = useState<number | 'invalid' | null>(null);
+  const [routeSeek, setRouteSeek] = useState<{ round: DecodedRound; t: number } | null>(null);
+  const [playbackRevision, setPlaybackRevision] = useState(0);
   const [override, setOverride] = useState<EventDetailOverride | null>(null);
 
   const [encounter, setEncounter] = useState<EncounterResponse | null>(null);
@@ -160,16 +182,17 @@ export default function App() {
   const [nativeError, setNativeError] = useState<string | null>(null);
   const [coachingResult, setCoachingResult] = useState<{ decode: DecodeResponse; native: NativePayload; player: string; data?: CoachingResponse; error?: string } | null>(null);
   const [coachingRetry, setCoachingRetry] = useState(0);
-  const [nativeTime, setNativeTime] = useState(0);
+  const [cursor, setCursor] = useState<{ round: DecodeResponse['rounds'][number]; t: number } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
   const [nativeSpeed, setNativeSpeed] = useState(1);
   const [nativeFloor, setNativeFloor] = useState<string | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<NativeEvent | null>(null);
   const [nativeFocus, setNativeFocus] = useState<string | null>(null);
-  const [linkedTick, setLinkedTick] = useState<{ round: number; tick: number } | null>(null);
-  const [linkedTarget, setLinkedTarget] = useState<{ round: number; eventIndex: number | null; t: number | null } | null>(null);
-  const [linkedRevision, setLinkedRevision] = useState<{ file: string; revision: string } | null>(null);
+  const [linkedTick, setLinkedTick] = useState<{ round: DecodeResponse['rounds'][number]; tick: number } | null>(null);
+  const resumeMoments = useRef(new WeakMap<DecodedRound, ReviewMoment>());
+  const [recapSeed, setRecapSeed] = useState<{ round: DecodeResponse['rounds'][number]; eventIndex: number } | null>(null);
   const [evidenceView, setEvidenceView] = useState<'timeline' | 'detail' | 'pov'>('timeline');
+
   const handleFocusOnMap = useCallback((name: string) => {
     setNativeFocus(name);
     setLocatedEvent(null);
@@ -186,39 +209,56 @@ export default function App() {
   const cueStore = usePracticeCues();
 
   const decodeSeq = useRef(0);
+  const inventorySeq = useRef(0);
   const openedReviewLink = useRef<string | null>(null);
+  const [reviewHistory] = useState(() => createReviewHistory(window));
+  useEffect(() => {
+    const onPopState = () => {
+      const currentHash = window.location.hash;
+      if (openedReviewLink.current !== currentHash || !reviewHistory.movedWithinHash(currentHash)) return;
+      openedReviewLink.current = null;
+      setInventoryForHash(null);
+      setNativePlaying(false);
+      setHistoryTraversal(value => value + 1);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [reviewHistory]);
   const fileSelectionMatch = useRef<MatchSummary | null>(null);
   const reviewSeq = useRef(0);
   const encounterSeq = useRef(0);
   const nativeSeq = useRef(0);
-  const nativeTimeRef = useRef(0);
   const blueprintReference = useRef<HTMLDetailsElement>(null);
-  const pendingNativeJump = useRef<{ round: number; t: number | null; players: string[]; floor: string | null; event?: NativeEvent | null } | null>(null);
-  const pendingNoteSelection = useRef<{ round: number; eventIndex: number | null } | null>(null);
+  const pendingNativeJump = useRef<{ round: number; players: string[]; floor: string | null; event?: NativeEvent | null } | null>(null);
 
   const loadMatches = useCallback(async () => {
+    const sequence = ++inventorySeq.current;
     setMatchesLoading(true);
     setMatchesError(null);
     try {
       const data = await listMatches();
+      if (sequence !== inventorySeq.current) return null;
       setMatches(data.matches);
       setSelectedMatchId((previous) => {
         if (previous && data.matches.some((match) => match.id === previous)) return previous;
         return groupMatches(data.matches)[0]?.[1][0]?.id ?? null;
       });
+      return data.matches;
     } catch (error) {
-      setMatchesError(errorMessage(error));
+      if (sequence === inventorySeq.current) setMatchesError(errorMessage(error));
+      return null;
     } finally {
-      setMatchesLoading(false);
+      if (sequence === inventorySeq.current) setMatchesLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (appMode !== 'Review' && appMode !== 'Decode') return;
+    if (appMode === 'Review' && openedReviewLink.current === hash) return;
     let active = true;
     void loadMatches().then(() => { if (active) setInventoryForHash(hash); });
     return () => { active = false; setInventoryForHash(null); };
-  }, [appMode, hash, loadMatches]);
+  }, [appMode, hash, historyTraversal, loadMatches]);
 
   const selectedMatch = useMemo(
     () => matches?.find((match) => match.id === selectedMatchId) ?? null,
@@ -235,7 +275,6 @@ export default function App() {
     decodeSeq.current += 1;
     reviewSeq.current += 1;
     encounterSeq.current += 1;
-    pendingNoteSelection.current = null;
     setDecode(null);
     setDecodeError(null);
     setDecoding(false);
@@ -245,6 +284,8 @@ export default function App() {
     setReviewLoading(false);
     setRoundIndex(0);
     setSelectedEvent(null);
+    setAimEncounter(null);
+    setRouteSeek(null);
     setOverride(null);
     setEncounter(null);
     setEncounterLoading(false);
@@ -254,15 +295,14 @@ export default function App() {
     setNativeLoading(false);
     setNativeError(null);
     setCoachingResult(null);
-    setNativeTime(0);
+    setCursor(null);
     setNativePlaying(false);
     setNativeFloor(null);
     setNativeFocus(null);
     setNativeHighlight([]);
     setSelectedFinding(null);
     setLinkedTick(null);
-    setLinkedTarget(null);
-    setLinkedRevision(null);
+    setRecapSeed(null);
     pendingNativeJump.current = null;
   }, []);
 
@@ -277,7 +317,7 @@ export default function App() {
     setEncounterLoading(false);
   }, [roundIndex, selectedMatchId]);
 
-  const loadReview = useCallback(async (matchId: string, name: string) => {
+  const loadReview = useCallback(async (decoded: DecodeResponse, name: string) => {
     const sequence = reviewSeq.current + 1;
     reviewSeq.current = sequence;
     setReviewLoading(true);
@@ -285,8 +325,9 @@ export default function App() {
     setReview(null);
     setOverride(null);
     try {
-      const data = await reviewMatch(matchId, name);
+      const data = await reviewMatch(decoded.id, name);
       if (sequence !== reviewSeq.current) return;
+      if (!matchesDecodeSnapshot(decoded, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
       setReview(data);
     } catch (error) {
       if (sequence !== reviewSeq.current) return;
@@ -296,15 +337,16 @@ export default function App() {
     }
   }, []);
 
-  const loadNative = useCallback(async (matchId: string) => {
+  const loadNative = useCallback(async (decoded: DecodeResponse) => {
     const sequence = nativeSeq.current + 1;
     nativeSeq.current = sequence;
     setNative(null);
     setNativeLoading(true);
     setNativeError(null);
     try {
-      const data = await fetchNative(matchId);
+      const data = await fetchNative(decoded.id);
       if (sequence !== nativeSeq.current) return;
+      if (!matchesDecodeSnapshot(decoded, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
       setNative(data);
       setNativeFocus((previous) => previous ?? data.match.recordingPlayer ?? data.players[0]?.name ?? null);
     } catch (error) {
@@ -324,49 +366,47 @@ export default function App() {
     const key = { decode, native, player };
     setCoachingResult(null);
     fetchCoaching(decode.id, player)
-      .then((data) => { if (active) setCoachingResult({ ...key, data }); })
+      .then((data) => {
+        if (!active) return;
+        if (!matchesDecodeSnapshot(decode, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
+        setCoachingResult({ ...key, data });
+      })
       .catch((error) => { if (active) setCoachingResult({ ...key, error: errorMessage(error) }); });
     return () => { active = false; };
   }, [decode, native, selectedMatch?.id, player, coachingRetry]);
 
-  const handleDecode = useCallback(async (target?: {
-    round?: number | null; player: string | null; file: string | null;
-    workspace?: ReviewWorkspace | null; mapView?: ReviewMapView | null;
-    eventIndex?: number | null; t?: number | null; tick?: number | null; revision?: string | null;
-    preserveScope?: boolean; recap?: boolean;
-  }) => {
+  const handleDecode = useCallback(async (target?: ReviewLink, currentOnly = false) => {
     if (!selectedMatch) return;
-    // A deep link names an exact replay file so the round it shows is the one
-    // Live Review read, even when a newer save exists in the same folder. A
-    // round-only link keeps the current partial file selection instead of
-    // widening it to every file.
-    const files = target
-      ? (target.file ? [target.file]
-        : target.preserveScope ? selectedMatch.files.filter((file) => selectedFiles.has(file))
-          : selectedMatch.files)
-      : selectedMatch.files.filter((file) => selectedFiles.has(file));
-    if (files.length === 0) return;
+    const files = target ? reviewLinkFiles(target, decode?.id === target.matchId
+      ? decode.files ?? selectedMatch.files : selectedMatch.files) : [...selectedFiles];
+    if (!files.length && !target) return;
     resetDecodedState();
     const sequence = decodeSeq.current;
+    const requestHash = window.location.hash;
     setDecoding(true);
     try {
-      const decodedFiles = files;
-      const data = await decodeMatch(selectedMatch.id, files, target?.revision ?? null);
-      if (sequence !== decodeSeq.current) return;
-      const index = target?.round ? data.rounds.findIndex(round => round.number === target.round) : 0;
-      if (index === -1) throw new Error(`Round ${target?.round} is no longer available in this replay.`);
-      const linkedRound = data.rounds[index];
-      const linkedNumber = typeof linkedRound?.number === 'number' ? linkedRound.number : index + 1;
-      setDecode(data);
+      if (target?.invalidScope) throw new Error('This link does not name a valid replay file scope or revision.');
+      const data = await decodeMatch(selectedMatch.id, files, target?.revision,
+        { revisionFile: target?.revisionFile, currentOnly });
+      if (sequence !== decodeSeq.current || requestHash !== window.location.hash) return;
+      const decodedFiles = data.files ?? files;
+      // The service has exactly one latest snapshot per match, even if other
+      // scopes still have parser cache entries.
       setMatches(previous => previous?.map(match => match.id === selectedMatch.id ? {
         ...match,
         decodedFiles,
-        changedFiles: match.changedFiles?.filter(file => !decodedFiles.includes(file)),
+        changedFiles: [],
         reviewRounds: decodedFiles.length,
       } : match) ?? previous);
+      const index = decodedReviewIndex(data, decodedFiles, target);
+      if (index < 0) {
+        throw new Error(`Round ${target?.round ?? ''} is not uniquely available in the requested replay scope.`);
+      }
+      const linkedRound = data.rounds[index];
+      const linkedNumber = typeof linkedRound.number === 'number' ? linkedRound.number : index + 1;
+      setDecode(data);
       setSelectedFiles(new Set(decodedFiles));
       setRoundIndex(index);
-      setSelectedEvent(null);
       setOverride(null);
       setReview(null);
       setReviewError(null);
@@ -375,35 +415,34 @@ export default function App() {
           ? data.recordingPlayer
           : (data.players[0] ?? null);
       setPlayer(preferred);
+      const eventIndex = target?.eventIndex == null ? defaultEventIndex(linkedRound, preferred)
+        : (linkedRound.events ?? []).findIndex(event => event.event_index === target.eventIndex);
+      setSelectedEvent(!target?.noEvent && eventIndex !== null && eventIndex >= 0 ? eventIndex : null);
       setNativeFocus(preferred);
-      if (preferred) void loadReview(selectedMatch.id, preferred);
-      void loadNative(selectedMatch.id);
+      if (preferred) void loadReview(data, preferred);
+      void loadNative(data);
       if (target) {
         if (target.workspace) setReviewMode(WORKSPACE_BY_SLUG[target.workspace]);
         else if (target.recap) setReviewMode('Team Recap');
         if (target.mapView) setMapView(MAP_VIEW_BY_SLUG[target.mapView]);
-        if (target.tick !== null && target.tick !== undefined) setLinkedTick({ round: linkedNumber, tick: target.tick });
-        if (target.eventIndex !== null && target.eventIndex !== undefined) {
-          const position = (linkedRound?.events ?? []).findIndex(event => event.event_index === target.eventIndex);
-          pendingNoteSelection.current = { round: linkedNumber, eventIndex: position >= 0 ? position : null };
+        const restored = reviewHistory.restore(requestHash, routeScope(data, index, preferred));
+        const tick = restored ? restored.tick : target.tick;
+        const elapsed = restored ? restored.t : target.t;
+        if (tick !== null && linkedRound.inspectionRevision) setLinkedTick({ round: linkedRound, tick });
+        if (elapsed !== null) setRouteSeek({ round: linkedRound, t: elapsed });
+        if ((!restored || restored.t === target.t) && target.eventIndex !== null && target.recap) {
+          setRecapSeed({ round: linkedRound, eventIndex: target.eventIndex });
         }
-        if (target.t !== null && target.t !== undefined) {
-          pendingNativeJump.current = { round: linkedNumber, t: target.t, players: [], floor: null };
-        }
-        setLinkedTarget((target.eventIndex !== null && target.eventIndex !== undefined)
-          || (target.t !== null && target.t !== undefined)
-          ? { round: linkedNumber, eventIndex: target.eventIndex ?? null, t: target.t ?? null }
-          : null);
-        setLinkedRevision(target.revision && target.file
-          ? { file: target.file, revision: target.revision } : null);
+        setAimEncounter(target.invalidEncounter || (target.encounter !== null && preferred !== target.player) ? 'invalid' : target.encounter);
       }
-      if (window.location.hash === '#decode' || !window.location.hash) {
+      if (!target && (window.location.hash === '#decode' || !window.location.hash)) {
         const nextHash = reviewHref({
           matchId: selectedMatch.id,
           round: linkedNumber,
           player: preferred,
-          file: decodedFiles.length === 1 ? decodedFiles[0] : null,
-          revision: decodedFiles.length === 1 ? target?.revision ?? null : null,
+          ...reviewFileScope(decodedFiles, index, linkedRound.fileRevision),
+          workspace: SLUG_BY_WORKSPACE[reviewMode],
+          mapView: SLUG_BY_MAP_VIEW[mapView],
         });
         // Mark the route we just generated. Otherwise the hash effect below
         // treats it as an external deep link and decodes the whole match again.
@@ -413,66 +452,183 @@ export default function App() {
     } catch (error) {
       if (sequence !== decodeSeq.current) return;
       setDecodeError(errorMessage(error));
+      if (currentOnly) void loadMatches();
     } finally {
       if (sequence === decodeSeq.current) setDecoding(false);
     }
-  }, [loadNative, loadReview, resetDecodedState, selectedFiles, selectedMatch]);
+  }, [decode, loadMatches, loadNative, loadReview, mapView, resetDecodedState, reviewHistory, reviewMode, selectedFiles, selectedMatch]);
+  // The route effect must not re-run just because a view switch produced a new
+  // callback identity; that race decoded an already-open link again.
+  const handleDecodeRef = useRef(handleDecode);
+  handleDecodeRef.current = handleDecode;
 
-  useEffect(() => {
-    const link = parseReviewLink(hash);
-    if (!link) { openedReviewLink.current = null; return; }
-    if (inventoryForHash !== hash || matchesLoading || !matches || matchesError || openedReviewLink.current === hash) return;
-    if (link.round === null && !link.file && !link.revision && link.eventIndex == null && link.t == null && link.tick == null && decode?.id === link.matchId) {
-      // A match-only link keeps the round, player and playhead already on
-      // screen; it may still change which workspace is open.
-      openedReviewLink.current = hash;
-      if (link.workspace) setReviewMode(WORKSPACE_BY_SLUG[link.workspace]);
-      if (link.mapView) setMapView(MAP_VIEW_BY_SLUG[link.mapView]);
-      if (link.player && link.player !== player) {
-        setPlayer(link.player);
-        setNativeFocus(link.player);
-        void loadReview(link.matchId, link.player);
+  /**
+   * Move within the already-decoded round without dropping the selected file
+   * scope. The generated hash is marked opened first so the route effect does
+   * not treat it as an external deep link and re-decode every file.
+   */
+  function reviewScopeHref(partial?: {
+    workspace?: ReviewMode; mapView?: MapView; roundIndex?: number;
+    eventIndex?: number | null; t?: number | null; player?: string | null; tick?: number | null;
+    encounter?: number | null;
+  }): string | null {
+    if (!decode) return null;
+    const rounds = decode.rounds;
+    const nextIndex = partial?.roundIndex ?? roundIndex;
+    const entry = rounds[nextIndex];
+    if (!entry) return null;
+    const number = roundNumberAt(entry, nextIndex);
+    const nextWorkspace = partial?.workspace ?? reviewMode;
+    const nextMapView = partial?.mapView ?? mapView;
+    const sameRound = nextIndex === roundIndex;
+    const nextPlayer = partial?.player !== undefined ? partial.player : player;
+    const samePerspective = sameRound && nextPlayer === player;
+    const defaultEvent = defaultEventIndex(entry, nextPlayer);
+    const moments = resumeMoments.current.get(entry);
+    const eventIndex = partial?.eventIndex !== undefined ? partial.eventIndex
+      : nextWorkspace === 'Team Recap' ? (recapSeed?.round === entry ? recapSeed.eventIndex : null)
+        : samePerspective ? selectedSourceIndex : defaultEvent === null ? null : entry.events?.[defaultEvent]?.event_index;
+    return reviewHref({
+      matchId: decode.id,
+      round: number,
+      player: nextPlayer,
+      ...reviewFileScope(decode.files, nextIndex, entry.fileRevision),
+      workspace: SLUG_BY_WORKSPACE[nextWorkspace],
+      mapView: SLUG_BY_MAP_VIEW[nextMapView],
+      eventIndex,
+      noEvent: nextWorkspace !== 'Team Recap' && eventIndex === null,
+      t: partial?.t !== undefined ? partial.t : moments?.t ?? (sameRound ? reviewCursor : null),
+      tick: entry.inspectionRevision ? partial?.tick ?? moments?.tick ?? (linkedTick?.round === entry ? linkedTick.tick : null) : null,
+      encounter: partial?.encounter !== undefined ? partial.encounter
+        : samePerspective && typeof aimEncounter === 'number' ? aimEncounter : null,
+      invalidEncounter: partial?.encounter === undefined && samePerspective && aimEncounter === 'invalid',
+    });
+  }
+
+  const navigateReview = (partial?: Parameters<typeof reviewScopeHref>[0]) => {
+    if (partial && (openedReviewLink.current !== window.location.hash || !parseReviewLink(window.location.hash))) return;
+    const href = reviewScopeHref(partial);
+    if (!href) return;
+    reviewHistory.checkpoint();
+    setNativePlaying(false);
+    if (window.location.hash === href) {
+      if (partial?.t !== undefined) {
+        const nextTime = boundedCursor(partial.t, nativeRound ? nativeDuration : null);
+        if (decodeRound && nextTime !== null) {
+          setNativeTime(nextTime);
+          setPlaybackRevision(previous => previous + 1);
+        }
       }
       return;
     }
+    if (partial && ((partial.roundIndex ?? roundIndex) !== roundIndex || (partial.player ?? player) !== player)) {
+      setNativeHighlight([]);
+      setSelectedFinding(null);
+      setLocatedEvent(null);
+      setNativeFloor(null);
+    }
+    const link = parseReviewLink(href);
+    try { window.history.pushState(null, '', href); } catch { window.location.hash = href; return; }
+    if (link && decode) applyReviewRoute(link, decode, partial?.roundIndex ?? roundIndex, href, partial ?? {});
+    // Keep the selected surface mounted during this same-document transition.
+    // The native hashchange still handles links and browser traversal.
+    window.dispatchEvent(new Event('hashchange'));
+  };
+
+  function applyReviewRoute(link: ReviewLink, data: DecodeResponse, index: number, incomingHash: string,
+    partial?: Parameters<typeof reviewScopeHref>[0]) {
+    const round = data.rounds[index];
+    const context = isReviewContextLink(link);
+    const nextPlayer = link.player && data.players.includes(link.player) ? link.player : player;
+    const changedPlayer = nextPlayer !== player;
+    const changedRound = index !== roundIndex;
+    const workspace = link.workspace ? WORKSPACE_BY_SLUG[link.workspace] : link.recap ? 'Team Recap' : context ? reviewMode : 'Replay';
+    const view = link.mapView ? MAP_VIEW_BY_SLUG[link.mapView] : context ? mapView : 'Native';
+    const restored = partial ? null : reviewHistory.restore(incomingHash, routeScope(data, index, nextPlayer));
+    const elapsed = restored ? restored.t : link.t;
+    const tick = restored ? restored.tick : link.tick;
+
+    setNativePlaying(false);
+    if (!partial) {
+      setNativeHighlight([]);
+      setSelectedFinding(null);
+      setLocatedEvent(null);
+      setNativeFloor(null);
+    }
+    if (changedPlayer) {
+      setPlayer(nextPlayer);
+      setNativeFocus(nextPlayer);
+      if (nextPlayer) void loadReview(data, nextPlayer);
+    }
+    setReviewMode(workspace);
+    setMapView(view);
+    setRoundIndex(index);
+    if (!context || changedPlayer) {
+      const position = link.eventIndex === null ? defaultEventIndex(round, nextPlayer)
+        : (round.events ?? []).findIndex(event => event.event_index === link.eventIndex);
+      setSelectedEvent(link.noEvent || position === -1 ? null : position);
+      setOverride(null);
+      setAimEncounter(link.invalidEncounter || (link.encounter !== null && link.player !== nextPlayer) ? 'invalid' : link.encounter);
+      setRecapSeed((!restored || restored.t === link.t) && link.recap && link.eventIndex !== null ? { round, eventIndex: link.eventIndex } : null);
+    }
+    if (!context || restored) {
+      setRouteSeek(elapsed === null ? null : { round, t: elapsed });
+      setCursor(null);
+      setLinkedTick(tick !== null && round.inspectionRevision ? { round, tick } : null);
+    }
+    if (!partial || changedRound || changedPlayer || workspace !== reviewMode || view !== mapView
+      || partial.t !== undefined || partial.eventIndex !== undefined) setPlaybackRevision(previous => previous + 1);
+    openedReviewLink.current = incomingHash;
+  }
+  const applyReviewRouteRef = useRef(applyReviewRoute);
+  applyReviewRouteRef.current = applyReviewRoute;
+
+  const openSelectedReview = async () => {
+    if (!selectedMatch || !reviewScope(selectedMatch, selectedFiles).ready) return;
+    const requestHash = window.location.hash;
+    const sequence = decodeSeq.current;
+    const fresh = (await loadMatches())?.find(match => match.id === selectedMatch.id);
+    if (requestHash !== window.location.hash || sequence !== decodeSeq.current) return;
+    if (!fresh || !reviewScope(fresh, selectedFiles).ready) {
+      setDecodeError('The selected files are no longer review ready. Review the file selection and decode it again.');
+      return;
+    }
+    if (verifiedReviewDecode(decode, fresh, selectedFiles)) navigateReview();
+    else void handleDecode(undefined, true);
+  };
+
+  useEffect(() => {
+    const link = parseReviewLink(hash);
+    if (!link) {
+      // A generated hash can already be in the browser while React is still
+      // rendering the previous Decode route. Keep its marker until hashchange.
+      if (window.location.hash === hash) openedReviewLink.current = null;
+      return;
+    }
+    if (inventoryForHash !== hash || matchesLoading || !matches || matchesError || openedReviewLink.current === hash) return;
     if (!matches.some(match => match.id === link.matchId)) {
+      resetDecodedState();
       setDecodeError('The saved match is no longer available.');
       openedReviewLink.current = hash;
       return;
     }
     if (selectedMatchId !== link.matchId) { setSelectedMatchId(link.matchId); return; }
+    if (isReviewContextLink(link) && decode && selectedMatch && verifiedReviewDecode(decode, selectedMatch, decode.files ?? [])) {
+      applyReviewRouteRef.current(link, decode, roundIndex, hash);
+      return;
+    }
     openedReviewLink.current = hash;
     setReviewMode(link.workspace ? WORKSPACE_BY_SLUG[link.workspace] : link.recap ? 'Team Recap' : 'Replay');
     setMapView(link.mapView ? MAP_VIEW_BY_SLUG[link.mapView] : 'Native');
-    if (link.file) setSelectedFiles(new Set([link.file]));
-    void handleDecode({
-      round: link.round, player: link.player, file: link.file,
-      workspace: link.workspace, mapView: link.mapView,
-      eventIndex: link.eventIndex, t: link.t, tick: link.tick, revision: link.revision,
-      preserveScope: !link.file && decode?.id === link.matchId, recap: link.recap,
-    });
-  }, [decode?.id, handleDecode, hash, inventoryForHash, loadReview, matches, matchesError, matchesLoading, player, selectedMatch, selectedMatchId]);
+    void handleDecodeRef.current(link);
+  }, [decode, hash, historyTraversal, inventoryForHash, matches, matchesError, matchesLoading, resetDecodedState, roundIndex, selectedMatch, selectedMatchId]);
 
   const handleSelectMatch = useCallback((match: MatchSummary) => {
     setSelectedMatchId(match.id);
     setSelectedFiles(new Set(match.files));
   }, []);
 
-  const handlePickPlayer = useCallback(
-    (name: string) => {
-      if (!selectedMatch || name === player) return;
-      pendingNoteSelection.current = null;
-      setPlayer(name);
-      setNativeFocus(name);
-      setNativePlaying(false);
-      setNativeHighlight([]);
-      setSelectedFinding(null);
-      setSelectedEvent(null);
-      setOverride(null);
-      void loadReview(selectedMatch.id, name);
-    },
-    [loadReview, selectedMatch, player],
-  );
+  const handlePickPlayer = (name: string) => { if (decode?.players.includes(name) && name !== player) navigateReview({ player: name }); };
 
   const reviewByNumber = useMemo(() => {
     const map = new Map<number, ReviewRound>();
@@ -531,39 +687,116 @@ export default function App() {
     };
   }, [coaching?.player, coachingRound, cueRoundRevision, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
-  const nativeVisible = appMode === 'Review' && Boolean(nativeRound)
+  const activeLink = parseReviewLink(hash);
+  const showGallery = appMode === 'Review' && (!decode || hash === '#review'
+    || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
+  const nativeVisible = appMode === 'Review' && !showGallery && Boolean(nativeRound)
     && (reviewMode === 'Coaching'
       || (reviewMode === 'Replay' && replayHasTracks && mapView !== '3D & aim'));
+  // The decoded round object identifies a particular file in one verified
+  // decode. Round numbers alone recur across files, revisions and matches.
+  const requestedTime = cursorForRound(routeSeek, decodeRound);
+  const reviewCursor = boundedCursor(cursorForRound(cursor, decodeRound) ?? requestedTime, nativeRound ? nativeDuration : null);
+  const invalidTime = requestedTime !== null && !nativeLoading && reviewCursor === null;
+  const nativeTime = nativeRound ? reviewCursor ?? nativeDuration / 2 : 0;
+  const nativeTimeRef = useRef(nativeTime);
+  nativeTimeRef.current = nativeTime;
+  const recordMoment = useCallback((round: DecodedRound, moment: Partial<ReviewMoment>) => {
+    if (hash !== window.location.hash || openedReviewLink.current !== hash) return false;
+    const previous = resumeMoments.current.get(round);
+    resumeMoments.current.set(round, { t: null, tick: null, ...previous, ...moment });
+    reviewHistory.capture(moment);
+    return true;
+  }, [hash, reviewHistory]);
+  const setNativeTime = useCallback((value: number | ((previous: number) => number)) => {
+    if (!decodeRound || !nativeRound) return;
+    const next = normalizeCursor(clamp(typeof value === 'function' ? value(nativeTimeRef.current) : value, 0, nativeDuration));
+    if (next === null || !recordMoment(decodeRound, { t: next })) return;
+    nativeTimeRef.current = next;
+    setRouteSeek(null);
+    setCursor({ round: decodeRound, t: next });
+    setRecapSeed(null);
+  }, [decodeRound, nativeRound, nativeDuration, recordMoment]);
+  const handleSharedTime = useCallback((value: number | null) => {
+    const time = boundedCursor(value, nativeRound ? nativeDuration : null);
+    if (!decodeRound || time === null || !recordMoment(decodeRound, { t: time })) return;
+    setRouteSeek(null);
+    setCursor(previous => previous?.round === decodeRound && previous.t === time ? previous : { round: decodeRound, t: time });
+    setRecapSeed(null);
+  }, [decodeRound, nativeRound, nativeDuration, recordMoment]);
+  const handleCustomTick = useCallback((tick: number) => {
+    if (!decodeRound?.inspectionRevision || !recordMoment(decodeRound, { tick })) return;
+    setLinkedTick(previous => previous?.round === decodeRound && previous.tick === tick ? previous : { round: decodeRound, tick });
+  }, [decodeRound, recordMoment]);
+
+  const opened = openedReviewLink.current === hash && !showGallery && activeLink?.matchId === decode?.id;
+  const entrySeed = useRef<ReviewMoment>({ t: null, tick: null });
+  entrySeed.current = { t: requestedTime ?? reviewCursor, tick: linkedTick && linkedTick.round === decodeRound ? linkedTick.tick : null };
+  useLayoutEffect(() => {
+    if (!opened || !decode || !decodeRound || !decode.files?.length || decode.rounds.some(round => !round.fileRevision)) {
+      reviewHistory.leave();
+      return;
+    }
+    reviewHistory.open(hash, routeScope(decode, roundIndex, player), entrySeed.current);
+  }, [opened, hash, decode, decodeRound, roundIndex, player, reviewHistory]);
+
+  useLayoutEffect(() => {
+    if (!opened || !decodeRound) return;
+    // Keep the per-round workspace return separate from the browser entry.
+    resumeMoments.current.set(decodeRound, { t: reviewCursor, tick: entrySeed.current.tick });
+  }, [opened, hash, decodeRound, reviewCursor, linkedTick]);
+
+  useEffect(() => {
+    const save = () => reviewHistory.checkpoint();
+    const timer = window.setInterval(save, 1500);
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', save);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', save);
+    };
+  }, [reviewHistory]);
 
   useEffect(() => {
     if (!nativeRound) {
       setLocatedEvent(null);
-      setNativeTime(0);
       setNativePlaying(false);
       setNativeHighlight([]);
       return;
     }
-    const duration = roundDuration(nativeRound);
     const pending = pendingNativeJump.current;
     if (pending && pending.round === nativeRound.number) {
       pendingNativeJump.current = null;
-      if (pending.t !== null) setNativeTime(clamp(pending.t, 0, duration));
-      else setNativeTime((previous) => clamp(previous, 0, duration));
       setNativeHighlight(pending.players);
       setNativeFloor(pending.floor);
       setLocatedEvent(pending.event ?? null);
     } else {
       setLocatedEvent(null);
-      setNativeTime(duration / 2);
       setNativeHighlight([]);
       setNativeFloor(null);
     }
     setNativePlaying(false);
-  }, [native?.cacheKey, nativeRound?.number, nativeRound]);
+  }, [nativeRound]);
+
+  // Only a visible round-wide transport initializes the native default. Do
+  // not publish a zero/midpoint while an elapsed link or a bounded view opens.
+  useEffect(() => {
+    if (!nativeVisible || !decodeRound || requestedTime !== null) return;
+    setCursor(previous => previous?.round === decodeRound ? previous : { round: decodeRound, t: nativeDuration / 2 });
+  }, [decodeRound, nativeDuration, nativeVisible, requestedTime]);
 
   useEffect(() => {
-    nativeTimeRef.current = nativeTime;
-  }, [nativeTime]);
+    setCursor(previous => previous?.round === decodeRound ? previous : null);
+    setRecapSeed(previous => previous?.round === decodeRound ? previous : null);
+    setLinkedTick(previous => previous?.round === decodeRound ? previous : null);
+  }, [decodeRound]);
+  useEffect(() => {
+    setNativePlaying(false);
+  }, [decodeRound, appMode, reviewMode, mapView]);
+  useEffect(() => {
+    if (reviewMode !== 'Team Recap') setRecapSeed(null);
+  }, [reviewMode]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 640px)');
@@ -579,15 +812,14 @@ export default function App() {
       return;
     }
     if (!nativePlaying || !nativeRound) return;
-    const duration = roundDuration(nativeRound);
+    let time = nativeTimeRef.current;
     let previous: number | null = null;
     let frame = 0;
     const tick = (now: number) => {
       if (previous !== null) {
-        const next = Math.min(duration, nativeTimeRef.current + ((now - previous) * nativeSpeed) / 1000);
-        nativeTimeRef.current = next;
-        setNativeTime(next);
-        if (next >= duration) {
+        time = Math.min(nativeDuration, time + ((now - previous) * nativeSpeed) / 1000);
+        setNativeTime(time);
+        if (time >= nativeDuration) {
           setNativePlaying(false);
           return;
         }
@@ -597,7 +829,9 @@ export default function App() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [nativePlaying, nativeSpeed, nativeRound, nativeVisible]);
+    // The driver owns playback once started; each animation callback updates
+    // the same round cursor, and switching views cancels the driver.
+  }, [nativePlaying, nativeSpeed, nativeRound, nativeDuration, nativeVisible, setNativeTime, reviewMode, mapView]);
 
   const playerAbsentInRound = Boolean(decodeRound && review && !reviewRound);
 
@@ -647,9 +881,8 @@ export default function App() {
         const position = events.findIndex(
           (entry) => entry.event_index === data.sourceEventIndex,
         );
-        if (position >= 0) {
-          setSelectedEvent(position);
-          setOverride(null);
+      if (position >= 0) {
+          selectEventRef.current(position);
         }
       } catch (error) {
         if (sequence !== encounterSeq.current) return;
@@ -757,26 +990,8 @@ export default function App() {
   }, [rounds.length]);
 
   useEffect(() => {
-    setOverride(null);
-    const pending = pendingNoteSelection.current;
-    if (pending && pending.round === currentRoundNumber) {
-      pendingNoteSelection.current = null;
-    }
-    if (events.length === 0) {
-      setSelectedEvent(null);
-      return;
-    }
-    if (pending && pending.round === currentRoundNumber) {
-      setSelectedEvent(pending.eventIndex === null ? null : clamp(pending.eventIndex, 0, events.length - 1));
-      return;
-    }
-    const involved = player ? events.findIndex((event) => isInvolved(event, player)) : -1;
-    setSelectedEvent(involved >= 0 ? involved : 0);
-  }, [events, player, currentRoundNumber]);
-
-  useEffect(() => {
     const onKeyDown = (nativeEvent: KeyboardEvent) => {
-      if (appMode !== 'Review') return;
+      if (appMode !== 'Review' || showGallery) return;
       if (nativeEvent.defaultPrevented || nativeEvent.altKey || nativeEvent.ctrlKey || nativeEvent.metaKey) {
         return;
       }
@@ -809,8 +1024,7 @@ export default function App() {
         const targetIndex = Number(nativeEvent.key) - 1;
         if (targetIndex < rounds.length) {
           nativeEvent.preventDefault();
-          setNativePlaying(false);
-          setRoundIndex(targetIndex);
+          handleSelectRound(targetIndex);
         }
         return;
       }
@@ -827,25 +1041,44 @@ export default function App() {
       if (nativeEvent.key === 'ArrowLeft' || nativeEvent.key === 'ArrowRight') {
         if (rounds.length === 0) return;
         nativeEvent.preventDefault();
-        setRoundIndex((previous) =>
-          clamp(previous + (nativeEvent.key === 'ArrowRight' ? 1 : -1), 0, rounds.length - 1),
-        );
+        handleSelectRound(clamp(roundIndex + (nativeEvent.key === 'ArrowRight' ? 1 : -1), 0, rounds.length - 1));
       } else if (reviewMode !== 'Team Recap' && reviewMode !== 'Custom Inspect' && (nativeEvent.key === 'ArrowUp' || nativeEvent.key === 'ArrowDown') && events.length > 0) {
         nativeEvent.preventDefault();
-        setOverride(null);
-        setSelectedEvent((previous) => {
-          const base = previous ?? 0;
-          return clamp(base + (nativeEvent.key === 'ArrowDown' ? 1 : -1), 0, events.length - 1);
-        });
+        handleSelectEvent(clamp((selectedEvent ?? 0) + (nativeEvent.key === 'ArrowDown' ? 1 : -1), 0, events.length - 1));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [appMode, events.length, rounds.length, nativeDuration, nativeVisible, reviewMode]);
+  });
 
   const handleSelectEvent = (index: number) => {
+    if (!events[index]) return;
+    navigateReview({ eventIndex: events[index].event_index, encounter: null });
     setSelectedEvent(index);
+    setAimEncounter(null);
     setOverride(null);
+  };
+  const selectEventRef = useRef(handleSelectEvent);
+  selectEventRef.current = handleSelectEvent;
+  const handleSelectRound = (index: number, workspace = reviewMode) => {
+    if (index < 0 || index >= rounds.length || (index === roundIndex && workspace === reviewMode)) return;
+    navigateReview({ roundIndex: index, workspace });
+  };
+
+  const nativeRoundFor = (index: number) => {
+    const target = decode?.rounds[index];
+    if (!target || roundIndexFor(target.number) !== index) return null;
+    const matches = native?.rounds.filter(round => round.number === target.number);
+    return matches?.length === 1 ? matches[0] : null;
+  };
+
+  const placeNativeJump = (targetIndex: number, round: NonNullable<typeof nativeRound>, players: string[], floor: string | null, event?: NativeEvent | null) => {
+    if (targetIndex !== roundIndex) pendingNativeJump.current = { round: round.number, players, floor, event };
+    else {
+      setNativeHighlight(players);
+      setNativeFloor(floor);
+      setLocatedEvent(event ?? null);
+    }
   };
 
   const jumpToEvidence = (targetIndex: number, sourceIndex: number | undefined) => {
@@ -855,41 +1088,20 @@ export default function App() {
       targetRound.events?.findIndex(event => event.event_index === sourceIndex) ?? -1;
     if (sourceIndex !== undefined && position < 0) return;
     const decoded = position >= 0 ? targetRound.events?.[position] : undefined;
-    setReviewMode('Replay');
-    setNativePlaying(false);
     setTimelineRevision(previous => previous + 1);
-    if (targetIndex === roundIndex) {
-      if (position >= 0) handleSelectEvent(position);
-    } else {
-      pendingNoteSelection.current = position >= 0 ? { round: targetRound.number, eventIndex: position } : null;
-      setRoundIndex(targetIndex);
-    }
     // A feed jump seeks only when the decoded event resolves to exactly one
     // native event by participant, direction and timestamp. A near match keeps
     // the playhead where it is rather than landing on the wrong moment.
-    const nativeTarget = decoded && native
-      ? native.rounds.find((entry) => entry.number === targetRound.number) ?? null
-      : null;
+    const nativeTarget = decoded ? nativeRoundFor(targetIndex) : null;
     const matched = nativeTarget && decoded ? nativeEventForFeed(nativeTarget, decoded) : null;
-    if (native && nativeTarget && matched && Number.isFinite(matched.t)) {
+    const time = boundedCursor(eventElapsed(matched), nativeTarget ? roundDuration(nativeTarget) : null);
+    navigateReview({ workspace: 'Replay', roundIndex: targetIndex, eventIndex: sourceIndex, encounter: null,
+      ...(time !== null ? { t: time, mapView: 'Native' } : {}) });
+    if (nativeTarget && matched && time !== null) {
       const players = [...new Set([matched.killer, matched.victim]
         .filter((name): name is string => Boolean(name)))];
-      setMapView('Native');
       setSelectedFinding(null);
-      setLocatedEvent({ ...matched });
-      if (targetIndex === roundIndex) {
-        setNativeTime(clamp(matched.t, 0, roundDuration(nativeTarget)));
-        setNativeHighlight(players);
-        setNativeFloor(null);
-      } else {
-        pendingNativeJump.current = {
-          round: nativeTarget.number,
-          t: matched.t,
-          players,
-          floor: null,
-          event: { ...matched },
-        };
-      }
+      placeNativeJump(targetIndex, nativeTarget, players, null, { ...matched });
     } else {
       setNativeHighlight([]);
       setLocatedEvent(null);
@@ -898,7 +1110,7 @@ export default function App() {
   };
 
   const seekNativeEvent = (event: NativeEvent) => {
-    if (!native || !nativeRound || !Number.isFinite(event.t)) return;
+    if (!native || !nativeRound || boundedCursor(eventElapsed(event), nativeDuration) === null) return;
     setNativePlaying(false);
     setNativeTime(clamp(event.t, 0, nativeDuration));
     setNativeFloor(null);
@@ -908,16 +1120,28 @@ export default function App() {
   };
 
   const handleNativeMarker = (event: NativeEvent) => {
-    seekNativeEvent(event);
-    if (reviewMode !== 'Replay' || !nativeRound) return;
+    if (boundedCursor(eventElapsed(event), nativeRound ? nativeDuration : null) === null) {
+      if (reviewMode === 'Replay' && nativeRound) {
+        const feedIndex = events.findIndex(entry => nativeEventForFeed(nativeRound, entry) === event);
+        if (feedIndex >= 0) handleSelectEvent(feedIndex);
+      }
+      setNativePlaying(false);
+      return;
+    }
+    if (reviewMode !== 'Replay' || !nativeRound) { seekNativeEvent(event); return; }
     const linked = events.flatMap((entry, index) => nativeEventForFeed(nativeRound, entry) === event ? [index] : []);
-    if (linked.length === 1) handleSelectEvent(linked[0]);
+    if (linked.length === 1) navigateReview({ eventIndex: events[linked[0]].event_index, t: event.t, encounter: null });
+    else seekNativeEvent(event);
+    setLocatedEvent({ ...event });
   };
 
   const showSelectedEventOnMap = () => {
-    if (!selectedNativeEvent || !selectedEventFloor) return;
-    setMapView('Native');
-    seekNativeEvent(selectedNativeEvent);
+    if (!selectedNativeEvent || !selectedEventFloor || boundedCursor(eventElapsed(selectedNativeEvent), nativeDuration) === null) return;
+    navigateReview({ mapView: 'Native', t: selectedNativeEvent.t });
+    setNativeFloor(null);
+    setSelectedFinding(null);
+    setNativeHighlight([]);
+    setLocatedEvent({ ...selectedNativeEvent });
     requestAnimationFrame(() => {
       const map = document.getElementById('replay-native-map') ?? document.getElementById('replay-viewport');
       map?.focus({ preventScroll: true });
@@ -926,7 +1150,7 @@ export default function App() {
   };
 
   const browseFloorPlans = () => {
-    setMapView('Blueprint');
+    navigateReview({ mapView: 'Blueprint' });
     requestAnimationFrame(() => {
       const reference = blueprintReference.current;
       if (!reference || reference.hidden) return;
@@ -959,15 +1183,11 @@ export default function App() {
 
   const handleSelectCoachingRound = (number: number) => {
     const index = roundIndexFor(number);
-    if (index < 0) return;
-    setNativePlaying(false);
-    setNativeHighlight([]);
-    setSelectedFinding(null);
-    setRoundIndex(index);
+    handleSelectRound(index);
   };
 
   const floorForJump = (targetIndex: number, t: number | null, players: string[]): string | null => {
-    const target = native?.rounds.find((entry) => entry.number === rounds[targetIndex]?.number);
+    const target = nativeRoundFor(targetIndex);
     if (!target || t === null || players.length === 0) return null;
     // Only the finding's own subject is a valid floor anchor. Never walk on to
     // another highlighted player just because this one has no sample.
@@ -1004,16 +1224,16 @@ export default function App() {
     });
   };
 
-  const handleCoachingJump = (item: CoachingFinding) => {
+  const handleCoachingJump = (item: CoachingFinding, nextPlayer = player) => {
     if (!native) return;
     const number = item.jump.round;
     const targetIndex = number === null ? roundIndex : roundIndexFor(number);
-    const targetRound = number === null ? nativeRound : native.rounds.find((entry) => entry.number === number);
+    const targetRound = nativeRoundFor(targetIndex);
     if (targetIndex < 0 || !targetRound) return;
     // Resolve the finding's own event first; its timestamp is the single time
     // reference shared by the map, the card and the jump.
     const event = nativeEventFor(targetRound, item.jump.eventId);
-    const t = event?.t ?? item.jump.t;
+    const t = boundedCursor(event ? eventElapsed(event) : item.jump.t, roundDuration(targetRound));
     const players = item.jump.players;
     const eventFloor = eventPosition(event?.victimPos, native.bounds.floors)?.floor;
     // Prefer the coaching finding's own floor: it is computed from the trusted
@@ -1022,34 +1242,19 @@ export default function App() {
     const victimFloor = typeof item.evidence?.victimFloor === 'string'
       ? item.evidence.victimFloor
       : (item.jump.floor ?? null);
-    setReviewMode('Coaching');
-    setSelectedFinding(item.category === 'positioning' ? null : item.id);
-    setLocatedEvent(null);
-    setNativePlaying(false);
-    setNativeHighlight(players);
     const floor = victimFloor ?? (eventFloor === 'Outside' ? null : eventFloor)
       ?? floorForJump(targetIndex, t, event?.victim ? [event.victim] : players.slice(0, 1));
-    if (targetIndex !== roundIndex) {
-      pendingNativeJump.current = {
-        round: targetRound.number,
-        t,
-        players,
-        floor,
-      };
-      setRoundIndex(targetIndex);
-    } else if (t !== null) {
-      setNativeTime(clamp(t, 0, nativeDuration));
-      setNativeFloor(floor);
-    } else {
-      // No timestamp means no honest seek: keep the playhead where it is.
-      setNativeFloor(floor);
-    }
+    // No timestamp means no honest seek: keep the target round's cursor, if any.
+    navigateReview({ workspace: 'Coaching', roundIndex: targetIndex, player: nextPlayer,
+      ...(t !== null ? { t } : {}) });
+    setSelectedFinding(item.category === 'positioning' ? null : item.id);
+    placeNativeJump(targetIndex, targetRound, players, floor);
     requestAnimationFrame(() => focusNativeWorkspace());
   };
 
   const cueUnavailable = (cue: PracticeCue) => {
     if (!coaching || !native) return 'Coaching data is not ready.';
-    const target = native.rounds.find(round => round.number === cue.round);
+    const target = nativeRoundFor(roundIndexFor(cue.round));
     if (!target || roundIndexFor(cue.round) < 0) return 'This round is not in the current decode.';
     if (cue.revision && cue.revision !== (cue.revision.startsWith('file:') ? cueRevisionFor(cue.round) : native.cacheKey)) return 'The saved replay revision could not be verified for this cue.';
     if (!decode?.players.includes(cue.player)) return 'The saved player is not available in this decode.';
@@ -1058,8 +1263,9 @@ export default function App() {
   };
   const openPracticeCue = (cue: PracticeCue) => {
     if (cue.matchId !== (selectedMatch?.id ?? decode?.id ?? '') || cueUnavailable(cue)) return;
-    const finding = coaching?.rounds.find(round => round.number === cue.round)?.findings.find(item => item.id === cue.findingId);
-    if (player !== cue.player) handlePickPlayer(cue.player);
+    const finding = coaching?.player === cue.player
+      ? coaching.rounds.find(round => round.number === cue.round)?.findings.find(item => item.id === cue.findingId)
+      : undefined;
     handleCoachingJump(finding ?? {
       id: `cue:${cue.id}`,
       category: cue.category,
@@ -1080,33 +1286,21 @@ export default function App() {
         eventId: cue.eventId,
         floor: null,
       },
-    });
+    }, cue.player);
   };
 
   const handleTeamDeath = (number: number, death: CoachingDeath) => {
     if (!native || !Number.isFinite(death.t)) return;
     const index = roundIndexFor(number);
-    const round = native.rounds.find((entry) => entry.number === number);
+    const round = nativeRoundFor(index);
     if (index < 0 || !round) return;
     const event = nativeEventFor(round, death.eventId);
-    const t = event?.t ?? death.t;
+    const t = boundedCursor(event ? eventElapsed(event) : death.t, roundDuration(round));
+    if (t === null) return;
     const eventFloor = eventPosition(event?.victimPos, native.bounds.floors)?.floor;
     const floor = event ? null : [eventFloor, death.victimFloor].find((value) => value && value !== 'Outside')
       ?? floorForJump(index, t, [death.victim]);
     const players = [...new Set([death.victim, death.killer, death.nearestSameFloorTeammate].filter((name): name is string => Boolean(name)))];
-    setNativePlaying(false);
-    setNativeHighlight(players);
-    setSelectedFinding(null);
-    setLocatedEvent(event ? { ...event } : null);
-    setMapView('Native');
-    setReviewMode('Replay');
-    if (index === roundIndex) {
-      setNativeFloor(floor);
-      setNativeTime(clamp(t, 0, nativeDuration));
-    } else {
-      pendingNativeJump.current = { round: number, t, players, floor, event };
-      setRoundIndex(index);
-    }
     const decoded = decode?.rounds[index];
     const participantsMatch = (item: DecodeEvent) => ['kill', 'death'].includes(item.kind.toLowerCase())
       && item.actor === death.killer && item.target === death.victim;
@@ -1115,71 +1309,39 @@ export default function App() {
     const matchingEvents = decoded?.events?.flatMap((item, position) => participantsMatch(item)
       && death.clock && item.clock === death.clock ? [position] : []) ?? [];
     const position = feedPosition >= 0 ? feedPosition : matchingEvents.length === 1 ? matchingEvents[0] : null;
-    if (index === roundIndex) {
-      setSelectedEvent(position);
-      setOverride(null);
-    } else {
-      pendingNoteSelection.current = { round: number, eventIndex: position };
-    }
+    navigateReview({ workspace: 'Replay', mapView: 'Native', roundIndex: index, t, encounter: null,
+      eventIndex: position === null ? null : decoded?.events?.[position]?.event_index ?? null });
+    setSelectedFinding(null);
+    placeNativeJump(index, round, players, floor, event);
     requestAnimationFrame(() => document.getElementById('match-strip')?.focus());
   };
 
-  const handleOpenNote = useCallback(
-    (note: PracticeNote) => {
-      if (!decode) return;
-      const targetRoundIndex = decode.rounds.findIndex((entry, index) => {
-        const number = typeof entry.number === 'number' ? entry.number : index + 1;
-        return number === note.round;
-      });
-      if (targetRoundIndex < 0) return;
-      const targetEvents = decode.rounds[targetRoundIndex].events ?? EMPTY_EVENTS;
-      const position = targetEvents.findIndex((entry) => entry.event_index === note.sourceIndex);
-      if (position < 0) return;
-      setReviewMode('Replay');
-      setTimelineRevision(previous => previous + 1);
-      focusRoundEvidence();
-
-      const changesPlayer =
-        note.player !== player && decode.players.includes(note.player);
-      pendingNoteSelection.current = { round: note.round, eventIndex: position };
-      setOverride(null);
-      if (changesPlayer) {
-        setPlayer(note.player);
-        setNativeFocus(note.player);
-        if (selectedMatch) void loadReview(selectedMatch.id, note.player);
-      }
-      if (targetRoundIndex !== roundIndex) {
-        setRoundIndex(targetRoundIndex);
-      } else if (!changesPlayer) {
-        setSelectedEvent(position);
-        pendingNoteSelection.current = null;
-      }
-    },
-    [decode, focusRoundEvidence, loadReview, player, roundIndex, selectedMatch],
-  );
+  const handleOpenNote = (note: PracticeNote) => {
+    if (!decode) return;
+    const targetRoundIndex = roundIndexFor(note.round);
+    if (targetRoundIndex < 0 || !decode.rounds[targetRoundIndex].events?.some(entry => entry.event_index === note.sourceIndex)) return;
+    navigateReview({ workspace: 'Replay', roundIndex: targetRoundIndex, eventIndex: note.sourceIndex,
+      player: note.player && decode.players.includes(note.player) ? note.player : player, encounter: null });
+    setTimelineRevision(previous => previous + 1);
+    focusRoundEvidence();
+  };
 
   const handleSelectPersonal = (link: PersonalLink) => {
     if (link.eventIndex !== null) {
-      setSelectedEvent(link.eventIndex);
-      setOverride(null);
+      handleSelectEvent(link.eventIndex);
     } else {
+      navigateReview({ eventIndex: null, encounter: null });
       setSelectedEvent(null);
       setOverride({ personal: link.personal, insight: link.insight });
     }
   };
 
   const handlePrevEvent = () => {
-    setOverride(null);
-    setSelectedEvent((previous) =>
-      previous === null ? null : clamp(previous - 1, 0, events.length - 1),
-    );
+    if (selectedEvent !== null) handleSelectEvent(Math.max(0, selectedEvent - 1));
   };
 
   const handleNextEvent = () => {
-    setOverride(null);
-    setSelectedEvent((previous) =>
-      previous === null ? 0 : clamp(previous + 1, 0, events.length - 1),
-    );
+    handleSelectEvent(selectedEvent === null ? 0 : Math.min(events.length - 1, selectedEvent + 1));
   };
 
   const roster = normalizePlayers(decodeRound?.players);
@@ -1204,7 +1366,7 @@ export default function App() {
       selectedFiles={selectedFiles}
       decoding={decoding}
       decodeError={decodeError}
-      hasDecoded={decode !== null}
+      onOpenDecoded={() => void openSelectedReview()}
       onRetryMatches={() => void loadMatches()}
       onSelect={handleSelectMatch}
       onToggleFile={(file) =>
@@ -1221,6 +1383,14 @@ export default function App() {
     />
   );
 
+  const saveBeforeFollowingLink = (event: MouseEvent<HTMLDivElement>) => {
+    if (!opened || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+    if (!link || link.target && link.target !== '_self' || link.hasAttribute('download') || link.hash === window.location.hash) return;
+    reviewHistory.checkpoint();
+    setNativePlaying(false);
+  };
+
   if (appMode === 'Live') {
     return (
       <div className="app app--live">
@@ -1234,24 +1404,12 @@ export default function App() {
 
   if (appMode === 'Aim') {
     const route = parseAimHash(hash);
-    const comingFromReplay = decode !== null && (route.view === 'engagement' || route.view === 'match') && route.matchId === decode.id;
     const trendsHref = aimHref({ view: 'home', player: route.view === 'invalid' ? player : route.player ?? player });
-    const backFile = decode?.files?.[roundIndex] ?? null;
+    const backHref = reviewScopeHref();
     return (
       <div className="app app--aim">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={hash}>
-           {comingFromReplay && <a onClick={(event) => {
-             if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-               openedReviewLink.current = event.currentTarget.hash;
-             }
-           }} href={reviewHref({
-             matchId: decode!.id, round: indexedRound ?? undefined, player,
-             workspace: SLUG_BY_WORKSPACE[reviewMode], mapView: SLUG_BY_MAP_VIEW[mapView],
-             file: backFile,
-             eventIndex: selectedEvent !== null ? events[selectedEvent]?.event_index ?? null : null,
-             t: nativeRound ? nativeTime : null,
-             revision: linkedRevision && linkedRevision.file === backFile ? linkedRevision.revision : null,
-           })} className="btn btn--ghost">
+        <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined}>
+           {backHref && <a href={backHref} className="btn btn--ghost">
             Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
           </a>}
           {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
@@ -1269,27 +1427,24 @@ export default function App() {
   }
 
   return (
-    <div className="app" data-shortcut-scope>
+    <div className="app" data-shortcut-scope onClickCapture={saveBeforeFollowingLink}>
       <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref}>
         {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
       </AppHeader>
 
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
-          {appMode === 'Review' && (!decode || hash === '#review') ? (
+          {showGallery ? (
             <MatchGallery matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} />
           ) : !decode || appMode === 'Decode' ? (
             <div className="welcome welcome--library">
               <div className="welcome__brand">
                 <p className="eyebrow">Replay library</p>
                 <h1>{appMode === 'Decode' ? 'Decode Maps' : 'Open a saved match'}</h1>
-                <p className="welcome__lede">
-                  Choose a match and its rounds, then decode them to start reviewing.
-                </p>
+                <p className="welcome__lede">Choose a match and its saved rounds. Open review-ready files or decode the selected files.</p>
               </div>
 
               {matchPicker}
-              {decode && <a className="btn btn--ghost" href={`#review?${new URLSearchParams({ match: decode.id })}`}>Continue to Match Review · Round {roundNumber}</a>}
 
               {decoding ? (
                 <div className="welcome__phase" role="status">
@@ -1328,7 +1483,11 @@ export default function App() {
                 <label>Match
                   <select value={selectedMatch?.id ?? ''} onChange={(event) => {
                     const match = matches?.find((item) => item.id === event.currentTarget.value);
-                    if (match) window.location.hash = `#review?${new URLSearchParams({ match: match.id })}`;
+                    if (match) {
+                      reviewHistory.checkpoint();
+                      setNativePlaying(false);
+                      window.location.hash = reviewHref({ matchId: match.id });
+                    }
                   }}>
                     {!selectedMatch && <option value="">Choose a match</option>}
                      {groupMatches(matches ?? []).map(([day, entries]) => <optgroup key={day} label={day}>
@@ -1356,12 +1515,8 @@ export default function App() {
                   time={nativeTime}
                   playing={nativePlaying}
                   speed={nativeSpeed}
-                  onSelectRound={(index) => {
-                    setNativePlaying(false);
-                    setNativeHighlight([]);
-                    setSelectedFinding(null);
-                    setRoundIndex(index);
-                  }}
+                  cursorTime={reviewMode === 'Custom Inspect' ? null : reviewCursor}
+                  onSelectRound={handleSelectRound}
                   onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
                   onEvent={handleNativeMarker}
                   onPlaying={setNativePlaying}
@@ -1417,7 +1572,7 @@ export default function App() {
                   <button
                     type="button"
                     className="btn btn--ghost btn--icon"
-                    onClick={() => setRoundIndex((previous) => clamp(previous - 1, 0, rounds.length - 1))}
+                    onClick={() => handleSelectRound(roundIndex - 1)}
                     disabled={roundIndex <= 0}
                     aria-label="Previous round"
                   >
@@ -1429,7 +1584,7 @@ export default function App() {
                   <button
                     type="button"
                     className="btn btn--ghost btn--icon"
-                    onClick={() => setRoundIndex((previous) => clamp(previous + 1, 0, rounds.length - 1))}
+                    onClick={() => handleSelectRound(roundIndex + 1)}
                     disabled={roundIndex >= rounds.length - 1}
                     aria-label="Next round"
                   >
@@ -1442,10 +1597,7 @@ export default function App() {
                 rounds={rounds}
                 selectedIndex={roundIndex}
                 reviewReady={review !== null}
-                onSelect={(index) => {
-                  setRoundIndex(index);
-                  setOverride(null);
-                }}
+                 onSelect={handleSelectRound}
               />
               </div>
               ) : null}
@@ -1459,7 +1611,7 @@ export default function App() {
                       type="button"
                       className="btn btn--ghost"
                       onClick={() => {
-                        if (selectedMatch && player) void loadReview(selectedMatch.id, player);
+                        if (decode && player) void loadReview(decode, player);
                       }}
                     >
                       Retry review
@@ -1473,28 +1625,36 @@ export default function App() {
                   {REVIEW_WORKSPACES.map(([mode, label, hint]) => mode === 'Custom Inspect' && !decodeRound?.customInspection ? null : <button key={mode}
                     type="button" className="btn btn--ghost" aria-pressed={reviewMode === mode}
                     aria-describedby={reviewMode === mode ? 'review-workspace-hint' : undefined}
-                    title={hint} onClick={() => { setReviewMode(mode); setNativePlaying(false); }}>{label}</button>)}
+                    title={hint} onClick={() => {
+                      if (mode === reviewMode) return;
+                      navigateReview({ workspace: mode });
+                    }}>{label}</button>)}
                 </nav>
                 <p className="workspace-hint" id="review-workspace-hint">{REVIEW_WORKSPACES.find(([mode]) => mode === reviewMode)?.[2]}</p>
               </div>
+              {invalidTime && <p className="inline-status" role="status">The linked elapsed time is outside this round’s supported playback range.</p>}
 
               {reviewMode === 'Custom Inspect' && decodeRound && (
                 decodeRound.inspectionRevision ? (
                   <Suspense fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
-                    <CustomInspector matchId={decode.id} round={decodeRound.number}
-                      revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === currentRoundNumber ? linkedTick.tick : null} />
+                    <CustomInspector key={playbackRevision} matchId={decode.id} round={decodeRound.number}
+                      revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === decodeRound ? linkedTick.tick : null}
+                      onTick={handleCustomTick} />
                   </Suspense>
                 ) : <div className="inline-status">Select a Custom round to inspect its raw snapshot ticks.</div>
               )}
-              {reviewMode === 'Team Recap' && (decodeRound ? (
+              {reviewMode === 'Team Recap' && (decodeRound ? nativeLoading ? (
+                <div className="inline-status" role="status">Loading round tracks for Team Recap…</div>
+              ) : (
                 <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
-                  <TeamRecap key={`${decode.id}:${roundIndex}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
+                  <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
                     decoded={decodeRound} round={nativeRound} native={nativeRound ? native : null}
                      mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
-                    initialEventIndex={linkedTarget?.round === currentRoundNumber ? linkedTarget.eventIndex : null}
-                    initialTime={linkedTarget?.round === currentRoundNumber ? linkedTarget.t : null}
+                    initialEventIndex={recapSeed?.round === decodeRound ? recapSeed.eventIndex : null}
+                    initialTime={reviewCursor}
+                    onTime={nativeRound ? handleSharedTime : undefined}
                     story={coachingRound?.story}
-                    loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode.id)} />
+                    loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode)} />
                 </Suspense>
               ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
 
@@ -1512,7 +1672,7 @@ export default function App() {
                       message={nativeError}
                       action={
                         <button type="button" className="btn btn--ghost"
-                          onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode.id); }}>
+                          onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode); }}>
                           Retry native decode
                         </button>
                       }
@@ -1540,7 +1700,7 @@ export default function App() {
                         finding={selectedFindingItem}
                          chrome={false}
                          transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                       {coaching && coachingRound && (
                         <NativeCoaching
@@ -1590,8 +1750,7 @@ export default function App() {
                   )}
                   {coaching && <NativeTeamComparison coaching={coaching}
                     onSelectRound={(number) => {
-                      handleSelectCoachingRound(number);
-                      setReviewMode('Coaching');
+                      handleSelectRound(roundIndexFor(number), 'Coaching');
                       // The clicked button unmounts with Team analysis; move focus to the map.
                       requestAnimationFrame(() => focusNativeWorkspace());
                     }} />}
@@ -1609,7 +1768,10 @@ export default function App() {
                     <div className="review-modes" role="group" aria-label="Replay display">
                       {REPLAY_VIEWS.map(([view, hint]) => <button key={view} type="button" className="btn btn--ghost"
                         aria-pressed={mapView === view} aria-controls="replay-viewport" aria-describedby={mapView === view ? 'replay-view-hint' : undefined}
-                        title={hint} onClick={() => setMapView(view)}>{view}</button>)}
+                        title={hint} onClick={() => {
+                          if (view === mapView) return;
+                           navigateReview({ mapView: view });
+                        }}>{view}</button>)}
                     </div>
                     <div className="workspace-hint replay-views__hint" id="replay-view-hint">
                       {REPLAY_VIEWS.map(([view, hint]) => <span key={view} aria-hidden={mapView !== view}
@@ -1617,10 +1779,16 @@ export default function App() {
                     </div>
                   </div>
                   <div className="replay-viewport" id="replay-viewport" role="region" aria-label={`${mapView} replay display`} tabIndex={-1}>
-                  {mapView === '3D & aim' ? indexedRound !== null ? (
+                   {mapView === '3D & aim' ? requestedTime !== null && nativeLoading ? (
+                     <div className="inline-status" role="status">Checking the linked round time…</div>
+                   ) : indexedRound !== null ? (
                     <Suspense fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
-                      <Replay3D key={JSON.stringify([decode.id, indexedRound, player])}
-                        matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent} />
+                      <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
+                        matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
+                        file={decode.files?.[roundIndex] ?? null} fileRevision={decodeRound?.fileRevision ?? null}
+                        time={reviewCursor} onTime={handleSharedTime}
+                        selectedEncounter={aimEncounter}
+                        onEncounter={id => navigateReview({ encounter: id })} />
                     </Suspense>
                   ) : <div className="inline-status">This round has no unique round number in the decode. Choose another round to look up encounters in Aim.</div>
                    : native && nativeRound && replayHasTracks ? (
@@ -1647,7 +1815,7 @@ export default function App() {
                         chrome={false}
                          display={mapView}
                          transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                     </div>
                    ) : (
@@ -1657,7 +1825,7 @@ export default function App() {
                        ) : nativeError ? (
                          <>
                            <span role="alert">Native tracks are unavailable: {nativeError}</span>
-                           <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode.id)}>Retry native decode</button>
+                            <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode)}>Retry native decode</button>
                          </>
                        ) : (
                          <span role="status">No native tracks are available for round {roundNumber}.</span>

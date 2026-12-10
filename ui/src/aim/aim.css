@@ -358,6 +358,11 @@
   font-size: 12px;
 }
 
+.aim-trend-card .aim-seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 /* ---------- cards ---------- */
 
 .aim-card {
@@ -1120,6 +1125,40 @@
   background: var(--panel-3);
   color: var(--text);
 }
+
+.aim-compare {
+  --aim-compare-bg: #151e2d;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aim-compare-roster, .aim-compare-picker, .aim-compare-cohort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.aim-compare-roster { list-style: none; padding: 0; }
+.aim-compare-roster li { display: inline-flex; gap: 0.45rem; align-items: center; min-width: 0; }
+.aim-compare-roster svg { flex: none; }
+.aim-compare-picker { align-items: end; margin-block: 1rem; }
+.aim-compare-picker .aim-field { flex: 1 1 12rem; min-width: 0; }
+.aim-compare-picker input, .aim-compare-picker select { width: 100%; min-width: 0; }
+.aim-compare-picker input {
+  padding: 8px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+}
+.aim-compare-chart { overflow-x: auto; background: var(--aim-compare-bg); color: #edf3ff; border-radius: 0.5rem; }
+.aim-compare-chart svg { display: block; }
+.aim-compare-chart text { fill: currentColor; font-size: 11px; }
+.aim-compare-grid { stroke: currentColor; opacity: 0.24; }
+.aim-compare .aim-table caption { text-align: left; padding-block: 0.5rem; }
+.aim-compare .aim-table th, .aim-compare .aim-table td { min-width: 8rem; }
+.aim-compare .aim-table small { display: block; font-weight: normal; }
 
 .aim-table-wrap {
   overflow-x: auto;
@@ -2255,6 +2294,7 @@
 
 .aim-root--embedded { min-height: 0; min-width: 0; }
 .aim-theater-embedded { display: grid; gap: 12px; min-width: 0; }
+.aim-shared-cursor-note { margin: 0 0 .5rem; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--muted); font-size: .8rem; }
 .aim-theater-embedded .aim-theater-layout {
   grid-template-columns: minmax(0, 1fr);
   /* Analysis follows the scrubber so charts stay next to the timeline. */

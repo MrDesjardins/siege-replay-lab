@@ -4,6 +4,7 @@ import { LockIcon } from '../components/Icons';
 import { pendingCount } from './AimHub';
 import { AimSilhouette, InfoTip, IntervalBar, Sparkline, TrendChart, mapsByMatch } from './charts';
 import { errorText, getOverview } from './data';
+import { AimCompare } from './AimCompare';
 import {
   dateLabel,
   deg,
@@ -47,11 +48,12 @@ const TABS = [
   { key: 'overview', label: 'Overview & trends' },
   { key: 'aim', label: 'Projected aim' },
   { key: 'context', label: 'Context' },
+  { key: 'compare', label: 'Compare' },
 ] as const;
 type AnalysisTab = (typeof TABS)[number]['key'];
 
 function isAnalysisTab(value: string | undefined): value is AnalysisTab {
-  return value === 'overview' || value === 'aim' || value === 'context';
+  return TABS.some(item => item.key === value);
 }
 
 export function AimHome({
@@ -60,9 +62,11 @@ export function AimHome({
   map,
   range,
   tab,
+  compare,
   onPlayer,
   onFilters,
   onTab,
+  onCompare,
   onImport,
   importFeedback,
 }: {
@@ -71,9 +75,11 @@ export function AimHome({
   map: string;
   range: AimRange;
   tab?: string;
+  compare?: readonly string[];
   onPlayer: (name: string) => void;
   onFilters: (filters: { map: string; range: AimRange }) => void;
   onTab: (tab: AnalysisTab) => void;
+  onCompare: (profiles: string[]) => void;
   onImport: () => void;
   importFeedback?: ReactNode;
 }) {
@@ -90,12 +96,12 @@ export function AimHome({
   const browseTrigger = useRef<HTMLButtonElement>(null);
   const browseDialog = useRef<HTMLDialogElement>(null);
   const activeTab: AnalysisTab = isAnalysisTab(tab) ? tab : 'overview';
-  const selection = JSON.stringify([player, map, range]);
+  const days = RANGES.find((r) => r.key === range)?.days;
+  const since = days ? new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10) : null;
+  const selection = JSON.stringify([player, map, range, since]);
 
   useEffect(() => {
     let live = true;
-    const days = RANGES.find((r) => r.key === range)?.days;
-    const since = days ? new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10) : null;
     getOverview({ player, map: map || null, since })
       .then((next) => {
         if (!live) return;
@@ -114,7 +120,7 @@ export function AimHome({
     return () => {
       live = false;
     };
-  }, [player, map, range, selection, attempt]);
+  }, [player, map, since, selection, attempt]);
 
   const currentPlayer = status.players.find((p) => p.profileId === player || p.name === player || p.aliases?.includes(player ?? ''));
   // Keep the last chart visible while only the map/time filter changes; a
@@ -211,6 +217,45 @@ export function AimHome({
       </p>
     : null;
 
+  const tabs = (
+    <nav key="aim-analysis-tabs" className="aim-tabs aim-analysis-tabs" role="tablist" aria-label="Analysis">
+      {TABS.map((item, index) => <button key={item.key} type="button" role="tab" id={`aim-tab-${item.key}`}
+        aria-selected={activeTab === item.key} aria-controls={`aim-panel-${item.key}`}
+        className={activeTab === item.key ? 'is-active' : ''} tabIndex={activeTab === item.key ? 0 : -1}
+        onClick={() => onTab(item.key)} onKeyDown={(event) => {
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1
+            : event.key === 'ArrowRight' ? (index + 1) % TABS.length
+              : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : null;
+          if (next === null) return;
+          event.preventDefault();
+          document.getElementById(`aim-tab-${TABS[next].key}`)?.focus();
+          onTab(TABS[next].key);
+        }}>{item.label}</button>)}
+    </nav>
+  );
+  if (activeTab === 'compare') return (
+    <div className="aim-page">
+      <header className="aim-hero">
+        <div className="aim-hero__text">
+          <p className="eyebrow">Aim review</p>
+          <h2>{currentPlayer?.name ?? data?.player ?? player ?? 'Aim analysis'}</h2>
+          {playerHistory}
+        </div>
+        {filters}
+      </header>
+      {tabs}
+      {TABS.filter(item => item.key !== 'compare').map(item => <div key={item.key} id={`aim-panel-${item.key}`}
+        role="tabpanel" aria-labelledby={`aim-tab-${item.key}`} hidden />)}
+      {error && <ErrorBanner title="Could not load the primary overview" message={error}
+        action={<button type="button" className="btn btn--ghost" onClick={() => setAttempt(n => n + 1)}>Retry primary player</button>} />}
+      {importFeedback}
+      <div id="aim-panel-compare" role="tabpanel" aria-labelledby="aim-tab-compare">
+        <AimCompare roster={status.players} primary={player} tokens={compare ?? []}
+          overview={stale ? null : data} primaryError={error} map={map} since={since} onChange={onCompare} />
+      </div>
+    </div>
+  );
+
   if (!data) {
     // Loading or failed for the current selection: keep the filters so another choice is one click away.
     return (
@@ -223,16 +268,17 @@ export function AimHome({
           </div>
           {filters}
         </header>
+        {tabs}
         {error ? (
           <ErrorBanner title="Could not load this aim overview" message={error}
             action={<button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>Retry</button>} />
         ) : (
-          <>
+          <div id={`aim-panel-${activeTab}`} role="tabpanel" aria-labelledby={`aim-tab-${activeTab}`}>
             <div className="aim-kpis">
               {Array.from({ length: 5 }, (_, i) => <div key={i} className="aim-card aim-skel aim-skel--card" />)}
             </div>
             <div className="aim-skel aim-skel--block" />
-          </>
+          </div>
         )}
         {importFeedback}
       </div>
@@ -302,21 +348,8 @@ export function AimHome({
         action={<button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>Retry</button>} /> : null}
       {importFeedback}
 
-      <nav className="aim-tabs aim-analysis-tabs" role="tablist" aria-label="Analysis">
-        {TABS.map((item) => <button key={item.key} type="button" role="tab" id={`aim-tab-${item.key}`}
-          aria-selected={activeTab === item.key} aria-controls={`aim-panel-${item.key}`}
-          className={activeTab === item.key ? 'is-active' : ''} tabIndex={activeTab === item.key ? 0 : -1}
-          onClick={() => onTab(item.key)} onKeyDown={(event) => {
-            const index = TABS.indexOf(item);
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1
-              : event.key === 'ArrowRight' ? (index + 1) % TABS.length
-                : event.key === 'ArrowLeft' ? (index + TABS.length - 1) % TABS.length : null;
-            if (next === null) return;
-            event.preventDefault();
-            document.getElementById(`aim-tab-${TABS[next].key}`)?.focus();
-            onTab(TABS[next].key);
-          }}>{item.label}</button>)}
-      </nav>
+      {tabs}
+      <div id="aim-panel-compare" role="tabpanel" aria-labelledby="aim-tab-compare" hidden />
 
       <div id="aim-panel-overview" role="tabpanel" aria-labelledby="aim-tab-overview" hidden={activeTab !== 'overview'}>
         <section className="aim-kpis" aria-label="Key aim indicators">

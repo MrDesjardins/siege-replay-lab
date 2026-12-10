@@ -13,6 +13,7 @@ import { aimHref, engagementMatchesRoute, navigateAim, parseAimHash } from './ro
 import { fightContext } from './theater/fightContext';
 import { aimProgression, alignThresholdDeg, bestAlignmentSample, coverageBands, type AimProgression } from './theater/evidence';
 import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
+import { usableInWindow } from '../lib/sharedCursor';
 import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
 import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, pitchTelemetryLabel, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
@@ -145,11 +146,15 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
     returnTo={returnTo} source={from ? { id: from, chosen: Boolean(chosen), returnTo } : undefined} />;
 }
 
-export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false }: {
+export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false,
+  sharedTime = null, onSharedTime }: {
   detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null;
   roundScope?: number; players: AimStatus['players']; embedded?: boolean; initialEvent?: boolean; source?: { id: number; chosen: boolean; returnTo?: string };
   returnTo?: string; onOpenTeammate?: (target: TeammateEncounter, chosen: boolean) => void;
   matchUnavailable?: boolean;
+  /** Match Review's shared round cursor, applied only when this window permits it. */
+  sharedTime?: number | null;
+  onSharedTime?: (t: number) => void;
 }) {
   const e = detail.engagement;
   // A match return keeps the validated round scope, player, filter and focus.
@@ -167,8 +172,24 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const context = useMemo(() => fightContext(detail), [detail]);
   const { t0, t1, contactT, killT } = detail.window;
   const start = initialEvent ? killT ?? e.t : contactT ?? e.t;
-  const clock = useMemo(() => new PlaybackClock(t0, t1, Math.max(t0, Math.min(t1, start))), [t0, t1, start]);
+  // Opening from Match Review hands this stage the shared round cursor only when
+  // that time genuinely falls inside this encounter's playback window. Outside
+  // it, the encounter opens on its own contact/kill anchor and the caller shows
+  // an explicit outside-window state instead of a clamped, misleading seek.
+  const transfer = sharedTime === null ? null : usableInWindow(sharedTime, t0, t1);
+  // The theater is keyed by encounter. A round-cursor echo must not recreate
+  // its clock or interrupt playback.
+  const [initialSharedTime] = useState(() => transfer?.kind === 'inside' ? transfer.t : null);
+  const clock = useMemo(() => new PlaybackClock(t0, t1,
+    initialSharedTime ?? Math.max(t0, Math.min(t1, start))), [t0, t1, start, initialSharedTime]);
   useClockDriver(clock);
+  // Report the encounter's own clock back to Match Review so Replay, Coaching
+  // and Native follow the same moment. While the cursor is outside the window
+  // the stage reports only what the user actually seeks here.
+  useEffect(() => {
+    if (!embedded || !onSharedTime) return undefined;
+    return clock.subscribeTime(onSharedTime);
+  }, [embedded, onSharedTime, clock]);
   const [preset, setPreset] = useState<CameraPreset>('orbit');
   const [presetNonce, setPresetNonce] = useState(0);
   const [floorMode, setFloorMode] = useState<FloorMode>('auto');
@@ -586,6 +607,13 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
         </div>
         <div className="aim-theater-playback" onKeyDown={embedded ? onKey : undefined}>
+          {embedded && sharedTime !== null && transfer?.kind === 'outside' && (
+            <p className="aim-shared-cursor-note" role="status">
+              The Match Review moment {sharedTime.toFixed(1)} s is outside this encounter&rsquo;s{' '}
+              {transfer.windowStart.toFixed(1)}&ndash;{transfer.windowEnd.toFixed(1)} s window. The stage shows its own encounter time;
+              seek or play here to move the shared cursor into this window.
+            </p>
+          )}
           <div className="aim-panel-toggles" role="group" aria-label="Panels under the replay">
             <span>Show</span>
             {PANELS.filter((p) => p.key !== 'story' || storyAvailable).map((p) => (

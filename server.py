@@ -406,8 +406,9 @@ def _build_decode(match: Match, files: Sequence[ReplayFile], raw_rounds: Sequenc
     recording = _find_recording_player(raw_rounds)
     rounds = _build_rounds(raw_rounds, recording)
     for item, round_view in zip(files, rounds, strict=True):
+        round_view["fileRevision"] = _inspection_revision(item)
         if round_view["customInspection"]:
-            round_view["inspectionRevision"] = _inspection_revision(item)
+            round_view["inspectionRevision"] = round_view["fileRevision"]
     return {
         "id": match.id,
         "name": match.name,
@@ -425,9 +426,11 @@ def _inspection_revision(item: ReplayFile) -> str:
     return hashlib.sha256(repr(item.fingerprint()).encode()).hexdigest()
 
 
-def _with_cached(result: dict, cached: bool) -> dict:
+def _with_cached(result: dict, cached: bool, *, revision_file: str | None = None) -> dict:
     out = dict(result)
     out["cached"] = bool(cached)
+    if revision_file is not None:
+        out["revisionFile"] = revision_file
     return out
 
 
@@ -540,6 +543,7 @@ class ReplayLibrary:
                 "name": match.name,
                 "files": [item.name for item in match.files],
                 "decodedFiles": decoded,
+                "fileRevisions": {item.name: _inspection_revision(item) for item in match.files},
                 "changedFiles": [item.name for item in match.files if item.name in stale],
                 "playedAt": datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat() if played else None,
                 # These come only from the in-memory decode snapshot. Without a
@@ -568,19 +572,23 @@ class ReplayLibrary:
             raise ApiError(400, "files must be a non-empty array of .rec file names; omit it to decode all")
         if any(not isinstance(name, str) for name in files):
             raise ApiError(400, "every entry in files must be a string")
-        by_name = {item.name.casefold(): item for item in match.files}
+        exact = {item.name: item for item in match.files}
+        folded: dict[str, list[ReplayFile]] = {}
+        for item in match.files:
+            folded.setdefault(item.name.casefold(), []).append(item)
         requested = set()
         unknown = []
         for name in files:
-            key = name.casefold()
-            if not name or "\x00" in name or key not in by_name:
+            candidates = folded.get(name.casefold(), [])
+            item = exact.get(name) or (candidates[0] if len(candidates) == 1 else None)
+            if item is None:
                 unknown.append(name)
             else:
-                requested.add(key)
+                requested.add(item.name)
         if unknown:
             listed = ", ".join(repr(name) for name in unknown)
             raise ApiError(400, f"unknown or unavailable replay file(s): {listed}")
-        return [item for item in match.files if item.name.casefold() in requested]
+        return [item for item in match.files if item.name in requested]
 
     def _seal(self, match: Match, selected: Sequence[ReplayFile]) -> list[ReplayFile]:
         """Re-resolve the selected files so a swap cannot redirect a decode."""
@@ -882,19 +890,34 @@ class ReplayLibrary:
         selected = self._seal(match, list(match.files))
         return selected, tuple(self._parse(item) for item in selected)
 
-    def decode(self, match_id: str, files=None, revision: str | None = None) -> dict:
+    def decode(self, match_id: str, files=None, revision: str | None = None,
+               *, revision_file: str | None = None, current_only: bool = False) -> dict:
         with self._lock:
             matches = self._scan()
             match = self._find(matches, match_id)
             selected = self._seal(match, self._select(match, files))
+            source = None
             if revision is not None:
-                if not isinstance(revision, str) or len(selected) != 1:
-                    raise ApiError(400, "revision requires exactly one replay file")
-                if _inspection_revision(selected[0]) != revision:
+                if revision_file is None:
+                    if len(selected) != 1:
+                        raise ApiError(400, "revision requires exactly one replay file or a revisionFile in the selected scope")
+                    source = selected[0]
+                else:
+                    source = next((item for item in selected if item.name == revision_file), None)
+                    if source is None and isinstance(revision_file, str):
+                        same_name = [item for item in selected if item.name.casefold() == revision_file.casefold()]
+                        source = same_name[0] if len(same_name) == 1 else None
+                if not isinstance(revision, str) or source is None:
+                    raise ApiError(400, "revision must identify one selected replay file")
+                if _inspection_revision(source) != revision:
                     raise ApiError(
                         409,
                         "the replay file changed since this link was created; reopen the round",
                     )
+            prior = self._last.get(match.id)
+            reusable = {item.fingerprint(): raw for item, raw in zip(prior.files, prior.raw_rounds, strict=True)} if prior else {}
+            if current_only and any(item.fingerprint() not in reusable for item in selected):
+                raise ApiError(409, "the selected files are no longer review ready; refresh the library and decode them")
             fingerprint = tuple(item.fingerprint() for item in selected)
             key = (match.id, tuple(item.name for item in selected))
 
@@ -902,10 +925,8 @@ class ReplayLibrary:
             if entry is not None and entry.fingerprint == fingerprint:
                 self._cache.move_to_end(key)
                 self._last[match.id] = entry.snapshot
-                return _with_cached(entry.snapshot.result, True)
+                return _with_cached(entry.snapshot.result, True, revision_file=source.name if source else None)
 
-            prior = self._last.get(match.id)
-            reusable = {item.fingerprint(): raw for item, raw in zip(prior.files, prior.raw_rounds, strict=True)} if prior else {}
             raw_rounds = tuple(reusable[item.fingerprint()] if item.fingerprint() in reusable else self._parse(item) for item in selected)
             result = _build_decode(match, selected, raw_rounds)
             snapshot = _Snapshot(tuple(selected), raw_rounds, result)
@@ -914,15 +935,15 @@ class ReplayLibrary:
             while len(self._cache) > MAX_CACHE_ENTRIES:
                 self._cache.popitem(last=False)
             self._last[match.id] = snapshot
-            return _with_cached(result, False)
+            return _with_cached(result, False, revision_file=source.name if source else None)
 
     # -- review -----------------------------------------------------------
 
     def _stale_files(self, match: Match, snapshot: _Snapshot) -> list[str]:
-        current = {item.name.casefold(): item for item in match.files}
+        current = {item.name: item for item in match.files}
         changed = []
         for item in snapshot.files:
-            latest = current.get(item.name.casefold())
+            latest = current.get(item.name)
             if latest is None or latest.path != item.path or latest.size != item.size or latest.mtime_ns != item.mtime_ns:
                 changed.append(item.name)
         return changed
@@ -969,6 +990,7 @@ class ReplayLibrary:
                 raise ApiError(404, f"player {canonical!r} is absent from every decoded round")
 
             body = {"player": canonical, "rounds": rounds,
+                    "fileRevisions": {item.name: _inspection_revision(item) for item in snapshot.files},
                     "stats": build_match_stats(snapshot.raw_rounds, canonical),
                     "teamReview": build_team_review(snapshot.raw_rounds, canonical)}
             if absent:
@@ -1057,7 +1079,8 @@ class ReplayLibrary:
                 numbers = {item.get("number") for item in payload.get("rounds", [])}
                 if round_number not in numbers:
                     raise ApiError(404, f"round {round_number} is not in the native payload")
-            return native_tracks.split_payload(payload, round_number)
+            return {**native_tracks.split_payload(payload, round_number),
+                    "fileRevisions": {item.name: _inspection_revision(item) for item in snapshot.files}}
 
     def custom_inspect(self, match_id: str, round_number: int, revision: str) -> dict:
         """Inspect exactly one decoded Custom round on its snapshot tick axis."""
@@ -1075,7 +1098,7 @@ class ReplayLibrary:
                 raise ApiError(422, "raw pose inspection is only available for saved Custom rounds")
             if revision != _inspection_revision(item):
                 raise ApiError(409, "this tab's replay revision is no longer decoded; reopen the round")
-            current = next(file for file in match.files if file.name.casefold() == item.name.casefold())
+            current = next(file for file in match.files if file.name == item.name)
             sealed, = self._seal(match, [current])
             if sealed != item:
                 raise ApiError(409, "the replay file changed since the last decode; decode again")
@@ -1154,6 +1177,7 @@ class ReplayLibrary:
         except (KeyError, TypeError, ValueError) as exc:
             raise ApiError(500, f"coaching failed: {exc}")
         result["heatmapRegistration"] = payload.get("coachingFloorRegistration")
+        result["fileRevisions"] = payload["fileRevisions"]
         if round_number is not None:
             numbers = {item.get("number") for item in result.get("rounds", [])}
             if round_number not in numbers:
@@ -1800,7 +1824,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method not allowed")
             body = self._read_json()
             result = self.server.library.decode(
-                match_id, body.get("files"), body.get("revision")
+                match_id, body.get("files"), body.get("revision"),
+                revision_file=body.get("revisionFile"), current_only=body.get("currentOnly") is True,
             )
             self._send_json(200, result)
         elif action == "encounters":

@@ -1,5 +1,5 @@
 import { Component, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
-import { Canvas, useFrame, useThree, type RootState } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
@@ -9,7 +9,8 @@ import type { NativeFloor } from '../types';
 import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
 import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, stepView, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
-import { recapFloor, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
+import { visibleRecapHit } from './pivot';
+import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
 
 export const recapColor = (team: Team) => team === 0 ? '#65ddfc' : team === 1 ? '#ffac65' : '#c4b5fd';
 export function hasRecapMap(map: Map3D | null): map is Map3D {
@@ -30,6 +31,8 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   viewKey?: number;
   /** Changes on Reset camera: forget the held framing and ease back to the map view. */
   viewReset?: number;
+  /** Double-clicked map point to orbit around without moving the camera. */
+  pivot?: Position | null;
   cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
@@ -41,7 +44,7 @@ class StageBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function RecapStage({ model, map, floors, frame, showInterior, onReady, onFailure }: {
+export function RecapStage({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: {
   model: RecapRound;
   map: Map3D | null;
   floors: NativeFloor[];
@@ -49,13 +52,14 @@ export function RecapStage({ model, map, floors, frame, showInterior, onReady, o
   showInterior: boolean;
   onReady: (stage: StageHandle | null) => void;
   onFailure: () => void;
+  onPivot?: (point: Position) => void;
 }) {
   useEffect(() => { if (typeof WebGL2RenderingContext === 'undefined') onFailure(); }, [onFailure]);
   return <StageBoundary onFailure={onFailure}>
     <Canvas orthographic frameloop="demand" dpr={[1, 1.75]}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: false }}
       camera={{ up: [0, 0, 1], near: 0.1, far: 1500 }}>
-      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} onReady={onReady} onFailure={onFailure} />
+      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
     </Canvas>
   </StageBoundary>;
 }
@@ -106,7 +110,7 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
 
 type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrite'>;
 
-function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: Parameters<typeof RecapStage>[0]) {
+function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
   const bearing = useMemo(() => {
@@ -123,6 +127,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
   const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
     camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
+  const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
   const floorMaterials = useMemo(() => new WeakMap<THREE.Material, FloorMaterial>(), []);
   const floorStates = useMemo(() => map?.floors.map(() => 'below' as const) ?? [], [map]);
   const tokens = useRef(new Map<string, TokenParts>());
@@ -131,6 +136,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
   // events; only Reset camera, a new round or a new selection replaces it.
   const view = useRef<CameraView | null>(null);
   const lastFinal = useRef<CameraView | null>(null);
+  const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number; pan: [number, number]; zoom: number } | null>(null);
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
   const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
@@ -138,7 +144,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
   const pendingFrame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(pendingFrame.current), []);
   useEffect(() => {
-    view.current = null; lastFinal.current = null; follow.current = null;
+    view.current = null; lastFinal.current = null; follow.current = null; manualPivot.current = null;
     Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [] });
   }, [model]);
   const rig = useMemo(makeRig, []);
@@ -242,6 +248,16 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
+    const zoom = moment.zoom ?? 1;
+    const pivot = !cinematic ? moment.pivot ?? null : null;
+    if (!pivot) manualPivot.current = null;
+    else if (manualPivot.current?.point !== pivot && lastFinal.current) {
+      // Store the current look-target offset in camera coordinates. Reapplying
+      // it at the new pivot preserves the shot until the next orbit input.
+      const offset = new THREE.Vector3().fromArray(lastFinal.current.center).sub(points.scratch.fromArray(pivot));
+      offset.applyQuaternion(camera.quaternion.clone().invert());
+      manualPivot.current = { point: pivot, offset, height: lastFinal.current.height * zoom, pan: moment.pan ?? [0, 0], zoom };
+    }
     const target: CameraView = focused ?? { center: [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
@@ -258,6 +274,9 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       lastFinal.current = null;
       to.copy(mapInfo.center);
       to.z += 0.8;
+    } else if (manualPivot.current) {
+      to.fromArray(manualPivot.current.point);
+      worldHeight = manualPivot.current.height;
     } else {
       const next = exportFrame || instant ? { view: target, settled: true } : stepView(view.current, target, dt);
       view.current = next.view;
@@ -302,7 +321,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       shot.updateProjectionMatrix();
       renderCamera = shot;
     } else {
-      worldHeight /= moment.zoom ?? 1;
+      worldHeight /= zoom;
       camera.left = -worldHeight * aspect / 2;
       camera.right = -camera.left;
       camera.top = worldHeight / 2;
@@ -322,15 +341,23 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       const pitch = clampElevation((overviewPitch + (moment.tilt ?? 0)) * RAD2DEG) * DEG2RAD;
       const rightX = -Math.sin(angle), rightY = Math.cos(angle);
       const [panX, panY] = moment.pan ?? [0, 0];
+      const [basePanX, basePanY] = manualPivot.current?.pan ?? [0, 0];
+      const zoomRatio = manualPivot.current ? zoom / manualPivot.current.zoom : 1;
+      const panDeltaX = panX - basePanX * zoomRatio, panDeltaY = panY - basePanY * zoomRatio;
       const m = worldHeight / Math.max(1, height);
       // Translate along the camera's screen axes instead of the floor plane,
       // so drag and cursor-anchored zoom remain exact at an oblique angle.
       const upZ = Math.cos(pitch), upXY = -Math.sin(pitch);
-      to.x += (-rightX * panX + Math.cos(angle) * upXY * panY) * m;
-      to.y += (-rightY * panX + Math.sin(angle) * upXY * panY) * m;
-      to.z += upZ * panY * m;
+      to.x += (-rightX * panDeltaX + Math.cos(angle) * upXY * panDeltaY) * m;
+      to.y += (-rightY * panDeltaX + Math.sin(angle) * upXY * panDeltaY) * m;
+      to.z += upZ * panDeltaY * m;
       camera.position.set(Math.cos(angle) * Math.cos(pitch), Math.sin(angle) * Math.cos(pitch), Math.sin(pitch)).multiplyScalar(wideDistance).add(to);
       camera.lookAt(to);
+      if (manualPivot.current) {
+        scratch.copy(manualPivot.current.offset).applyQuaternion(camera.quaternion);
+        camera.position.add(scratch);
+        to.add(scratch);
+      }
       camera.updateProjectionMatrix();
       lastFinal.current = { center: [to.x, to.y, to.z], height: worldHeight };
     }
@@ -366,6 +393,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       bearing.computeLineDistances();
     }
     for (const token of tokens.current.values()) token.group.visible = false;
+    const labels: { token: TokenParts; priority: number }[] = [];
     for (const pose of poses) {
       if (selectedFloor && recapFloor(pose.point, floors) !== selectedFloor) continue;
       const token = tokens.current.get(pose.player.name);
@@ -391,12 +419,53 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
       token.heading.visible = token.body.visible && pose.heading !== null;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
-      const labelOpacity = !cinematic && !emphasized ? 1 - amount : 1;
-      token.label.material.opacity = labelOpacity;
-      token.label.visible = cinematic ? cinematic.pov?.name !== pose.player.name && (hero || Boolean(chapterPlayer)) : labelOpacity > 0.001;
-      token.label.position.z = cinematic ? 2.14 : 2.62;
-      token.label.scale.set(cinematic ? 3.4 : 7.5, cinematic ? 0.71 : 1.56, 1);
+      const label = recapLabelPolicy({
+        cinematic: Boolean(cinematic), povSelf: cinematic?.pov?.name === pose.player.name,
+        heroOrChapter: Boolean(hero || chapterPlayer),
+      });
+      token.label.material.opacity = label.opacity;
+      token.label.visible = label.visible;
+      if (cinematic) {
+        token.label.position.set(0, 0, 2.14);
+        token.label.scale.set(3.4, 0.71, 1);
+      }
+      if (!cinematic) labels.push({ token, priority: pose.result ? 2 : emphasized ? 1 : 0 });
       token.material.opacity = anchors.length && !emphasized ? 1 - 0.54 * amount : 1;
+    }
+    if (labels.length) {
+      // Pack labels in screen space, with event participants getting the spot
+      // nearest their marker. Camera-relative offsets do not alter track poses.
+      camera.updateMatrixWorld();
+      const { anchor, right, up } = labelScratch;
+      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      const mx = (camera.right - camera.left) / width, my = worldHeight / height;
+      const boxW = 122, boxH = 23;
+      const occupied: { x: number; y: number; w: number }[] = [];
+      labels.sort((a, b) => b.priority - a.priority);
+      for (const { token } of labels) {
+        token.group.updateMatrixWorld(true);
+        anchor.setFromMatrixPosition(token.group.matrixWorld).project(camera);
+        const x = (anchor.x + 1) * width / 2, y = (1 - anchor.y) * height / 2;
+        if (x < 0 || x > width || y < 0 || y > height || width < boxW || height < boxH) { token.label.visible = false; continue; }
+        const w = token.labelWidth;
+        const px = THREE.MathUtils.clamp(x, w / 2, width - w / 2);
+        const baseY = THREE.MathUtils.clamp(y - 22, boxH / 2, height - boxH / 2);
+        let py: number | undefined;
+        for (let i = 0; i <= 2 * Math.ceil(height / boxH); i++) {
+          const offset = (i === 0 ? 0 : (i % 2 ? -1 : 1) * Math.ceil(i / 2) * boxH);
+          const trial = baseY + offset;
+          if (trial < boxH / 2 || trial > height - boxH / 2) continue;
+          if (occupied.every(o => Math.abs(o.y - trial) >= boxH || Math.abs(o.x - px) >= (o.w + w) / 2 + 3)) { py = trial; break; }
+        }
+        if (py === undefined) { token.label.visible = false; continue; }
+        occupied.push({ x: px, y: py, w });
+        const scale = token.group.scale.x;
+        token.label.position.copy(anchor.setFromMatrixPosition(token.group.matrixWorld)
+          .addScaledVector(right, (px - x) * mx).addScaledVector(up, (y - py) * my));
+        token.group.worldToLocal(token.label.position);
+        token.label.scale.set(boxW * mx / scale, 25 * my / scale, 1);
+      }
     }
     root.gl.render(root.scene, renderCamera);
     // Keep drawing until the eased camera and fades come to rest.
@@ -417,10 +486,17 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure }: 
     <directionalLight ref={rim} visible={false} position={[28, 52, 36]} intensity={0.9} color="#fac9a2" />
     <gridHelper args={[mapInfo.span * 2.1, divisions, '#3c556d', '#213448']} rotation={[Math.PI / 2, 0, 0]}
       position={[mapInfo.center.x, mapInfo.center.y, mapInfo.ground]} />
-    {map ? <MapModel map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} />
-      : <group ref={geometry}>{[...new Set(levels)].filter(z => z > mapInfo.ground + 0.4).map(z =>
-        <gridHelper key={z} args={[mapInfo.span * 1.06, Math.max(8, Math.round(divisions / 2)), '#354b62', '#23374d']}
-          rotation={[Math.PI / 2, 0, 0]} position={[mapInfo.center.x, mapInfo.center.y, z]} />)}</group>}
+    <group onDoubleClick={onPivot ? (event: ThreeEvent<MouseEvent>) => {
+      const hit = visibleRecapHit(event.intersections, geometry.current);
+      if (!hit) return;
+      event.stopPropagation();
+      onPivot([hit.point.x, hit.point.y, hit.point.z]);
+    } : undefined}>
+      {map ? <MapModel map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} />
+        : <group ref={geometry}>{[...new Set(levels)].filter(z => z > mapInfo.ground + 0.4).map(z =>
+          <gridHelper key={z} args={[mapInfo.span * 1.06, Math.max(8, Math.round(divisions / 2)), '#354b62', '#23374d']}
+            rotation={[Math.PI / 2, 0, 0]} position={[mapInfo.center.x, mapInfo.center.y, z]} />)}</group>}
+    </group>
     {model.players.map(player => <Token key={player.name} player={player} tokens={tokens} rig={rig} />)}
   </>;
 }
@@ -435,6 +511,7 @@ interface TokenParts {
   heading: THREE.Mesh;
   look: THREE.Group;
   label: THREE.Sprite;
+  labelWidth: number;
   material: THREE.MeshBasicMaterial;
 }
 
@@ -484,31 +561,34 @@ function Token({ player, tokens, rig }: { player: RecapPlayer; tokens: RefObject
   const label = useRef<THREE.Sprite>(null);
   const material = useRef<THREE.MeshBasicMaterial>(null);
   const color = recapColor(player.team);
-  const texture = useMemo(() => {
+  const { texture, labelWidth } = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 384;
     canvas.height = 80;
     const ctx = canvas.getContext('2d');
+    let labelWidth = 122;
     if (ctx) {
-      ctx.font = '600 31px system-ui';
+      const name = `${player.team === null ? '?' : player.team === 0 ? 'A' : 'B'} · ${player.name}`;
+      ctx.font = '600 37px system-ui';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const width = Math.min(380, ctx.measureText(player.name).width + 44);
+      const width = Math.min(380, ctx.measureText(name).width + 32);
+      labelWidth *= width / 384;
       ctx.fillStyle = '#091221'; ctx.beginPath(); ctx.roundRect((384 - width) / 2, 10, width, 60, 9); ctx.fill();
       ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = '#f6fbff'; ctx.fillText(player.name, 192, 40, 350);
+      ctx.fillStyle = '#f6fbff'; ctx.fillText(name, 192, 40, 350);
     }
     const result = new THREE.CanvasTexture(canvas);
     result.colorSpace = THREE.SRGBColorSpace;
-    return result;
-  }, [player.name, color]);
+    return { texture: result, labelWidth };
+  }, [player.name, player.team, color]);
   useEffect(() => () => texture.dispose(), [texture]);
   useEffect(() => {
     if (!group.current || !marker.current || !figure.current || !highlight.current || !body.current || !victim.current || !heading.current || !look.current || !label.current || !material.current) return;
     const map = tokens.current;
     map?.set(player.name, { group: group.current, marker: marker.current, figure: figure.current, highlight: highlight.current,
-      body: body.current, victim: victim.current, heading: heading.current, look: look.current, label: label.current, material: material.current });
+      body: body.current, victim: victim.current, heading: heading.current, look: look.current, label: label.current, labelWidth, material: material.current });
     return () => { map?.delete(player.name); };
-  }, [player.name, tokens]);
+  }, [player.name, labelWidth, tokens]);
 
   return <group ref={group} visible={false}>
     <group ref={look} visible={false} position={[0.2, 0, 1.52]}>

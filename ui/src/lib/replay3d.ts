@@ -52,6 +52,15 @@ export function replay3DChoices(
 
 const rank: Record<Replay3DChoice['reason'], number> = { 'selected event': 0, death: 1, elimination: 2, 'close contact': 3 };
 
+/** An explicit request never falls through to the automatic selection. */
+export function resolveReplay3DChoice(choices: readonly Replay3DChoice[], selected: number | 'invalid' | null, hasEvent: boolean) {
+  if (selected !== null) {
+    const matching = choices.filter(entry => entry.engagement.id === selected);
+    return matching.length === 1 ? matching[0] : undefined;
+  }
+  return hasEvent ? choices.find(entry => entry.reason === 'selected event') : choices[0];
+}
+
 export function movingActors(detail: EngagementDetail): string[] {
   const window = detail.window;
   if (!window || !Number.isFinite(window.t0) || !Number.isFinite(window.t1) || window.t0 >= window.t1) return [];

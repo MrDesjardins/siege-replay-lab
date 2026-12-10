@@ -3,6 +3,22 @@ import test from 'node:test';
 import { focusAmount, focusFrame, MAX_STEP, MIN_FOCUS_HEIGHT, stepView } from '../src/roundRecap/camera.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
+import { Group, Mesh, MeshBasicMaterial } from 'three';
+import { visibleRecapHit } from '../src/roundRecap/pivot.ts';
+
+test('the closest visible map floor wins over hidden ancestors, fully faded surfaces and player tokens', () => {
+  const map = new Group(), hiddenFloor = new Group(), nested = new Group();
+  const hidden = new Mesh(), faded = new Mesh(undefined, new MeshBasicMaterial({ opacity: 0 })), visible = new Mesh();
+  hiddenFloor.visible = false;
+  nested.add(hidden);
+  hiddenFloor.add(nested);
+  map.add(hiddenFloor, faded, visible);
+  const hits = [new Mesh(), hidden, faded, visible].map(object => ({ object }));
+  assert.equal(visibleRecapHit(hits, map), hits[3]);
+  assert.equal(visibleRecapHit(hits.slice(0, 3), map), undefined);
+  map.visible = false;
+  assert.equal(visibleRecapHit(hits, map), undefined);
+});
 
 test('a cinematic chapter selects the credited killer for either participant and requires the killer anchor', () => {
   const kill = { result: 'kill', actor: 'A', actorTeam: 0, target: 'B', targetTeam: 1, time: 91, actorPosition: [3, 6, 0] };

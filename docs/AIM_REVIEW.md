@@ -66,6 +66,14 @@ Use these acceptance checks before broadening the decoder:
 3. **Firing and hits:** the existing `0x22`/`0x23` walker in [scan_positions.py](../research/scan_positions.py) counts record lengths; the next useful research step is a per-property, per-handle trace. Correlate candidate in-game ammo/fire changes with counted shots and reloads in the reference video, then verify on another match. A shot count alone cannot distinguish a hit from a miss. Add recoil metrics only when weapon state, timing and the measured view response are independently supported.
 4. **Entities and world state:** require a player-still/drone-moving control before naming entities or attaching them to a player. Only introduce spatial anchors for objective or world-state events when the event's own location or an independently verified actor/location join is available.
 
+## Compare time to align
+
+Open **Aim → Compare** and add up to four indexed players alongside the primary player. Search by current name, previous name, or profile ID. The map and date filters apply to every player. Home links preserve the selections as repeated `compare=` parameters and use profile IDs where available.
+
+**Shared matches** shows only exact saved match IDs present for every selection. **All histories** shows the union. A missing timing measurement breaks the line; the table distinguishes no timed duels, a match absent from a player's history, and unavailable data. Each measured match shows its median and timed-duel count; counts below the index threshold (normally five) are anecdotal. The separate **Full filtered history** table shows each player's history median, 90% confidence interval, sample count, and any suppression reason. A failed overview prevents the shared cohort from being determined; All histories can still show available results.
+
+The metric measures recorded heading alignment from mixed detected and fallback anchors in won and lost duels. Sharing a match does not imply sharing rounds or facing equivalent opponents, distances, or sides. See the [saved-index check](reviews/review-5.md#aim-comparison-feasibility-check).
+
 ## How to test
 
 From the repo root, run `npm.cmd --prefix ui ci` once, then `npm.cmd --prefix ui run dev`. Open [the synthetic Coastline engagement](http://localhost:5173/?aimFixtures=1#aim/engagement/1?player=demo-comet&match=synthetic-01). It needs no API, replay directory, or local reference map assets. `?aimFixtures=1` is available only in the development server.

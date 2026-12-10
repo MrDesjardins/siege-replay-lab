@@ -3,6 +3,7 @@ import test from 'node:test';
 import { distanceBandOrder, mapLabel, mapThumb } from '../src/aim/format.ts';
 import { applyPlotFilters, directionalSummaries, plotClipping, plotCoverageText, plotOptions } from '../src/aim/plot.ts';
 import { aimHref, engagementMatchesRoute, parseAimHash } from '../src/aim/route.ts';
+import { buildCompareModel, resolveCompare } from '../src/aim/compare.ts';
 import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
 import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
 import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
@@ -16,6 +17,54 @@ const point = (engagementId, band, head, vertical, extra = {}) => ({
   distanceM: 6, distanceBand: band, motion: 'moving', role: 'peeker',
   contactSource: 'detected', horizontalErrorHead: head, verticalErrorHead: vertical,
   horizontalErrorDeg: head, verticalErrorDeg: vertical, ...extra,
+});
+
+test('compare home links retain filters, trim and cap selections without leaking into match links', () => {
+  const compare = [' ', ' P ', ' Ada ', 'ada', 'B+', 'C.', 'D', 'E'];
+  const route = { view: 'home', player: 'p', map: 'kanal', range: '7', tab: 'compare', compare };
+  assert.deepEqual(parseAimHash(aimHref(route)), { ...route, compare: ['Ada', 'B+', 'C.', 'D'] });
+  assert.equal(parseAimHash('#aim/match/m1?compare=Ada').compare, undefined);
+  assert.equal(parseAimHash('#aim/engagement/1?compare=Ada').compare, undefined);
+});
+
+test('compare resolves profile IDs and renames without picking ambiguous aliases or duplicating primary', () => {
+  const roster = [
+    { profileId: 'p', name: 'Primary', aliases: ['OldPrimary'] },
+    { profileId: 'a', name: 'Ada', aliases: ['OldAda', 'Shared'] },
+    { profileId: 'b', name: 'Bo', aliases: ['Shared'] },
+  ];
+  assert.deepEqual(resolveCompare('oldprimary', [' P ', ' oldAda ', 'A', 'shared', 'Unknown', 'unknown'], roster), {
+    primaryProfile: roster[0], profiles: [roster[1]], unavailable: ['shared', 'Unknown'],
+  });
+});
+
+test('compare uses exact IDs and time-to-align match points; keeps zero, sample counts and missing states distinct', () => {
+  const make = (id, trend, summary) => ({ id, name: id, overview: {
+    recent: trend.filter(row => row.member !== false).map(({ matchId, date }) => ({ matchId, playedAt: date, name: 'Duplicate label' })),
+    thresholds: { kpiMinN: 5 }, kpis: [{ key: 'time_to_align_ms', trend, ...summary }],
+  } });
+  const A = make('a', [
+    { matchId: 'm2', date: '2026-12-02', value: 0, n: 1 },
+    { matchId: 'm1', date: '2026-12-01', value: 200, n: 5 },
+    { matchId: 'foreign', date: '2026-12-04', value: 999, n: 99, member: false },
+  ], { value: 195, n: 6, lo: 0, hi: 201 });
+  const B = make('b', [
+    { matchId: 'm3', date: '2026-12-02', value: 400, n: 4 },
+    { matchId: 'm2', date: '2026-12-02', value: null, n: 0 },
+  ], { value: null, n: 4, reason: 'Need 5' });
+  const C = make('c', [{ matchId: 'm1', date: '2026-12-01', value: 175, n: 5 }]);
+  const shared = buildCompareModel([A, B], 'shared');
+  assert.deepEqual(shared.rows.map(row => row.match.matchId), ['m2']);
+  assert.deepEqual(shared.rows[0].cells, [{ value: 0, n: 1, state: 'small-sample' }, { value: null, n: 0, state: 'no-timed-duels' }]);
+  assert.deepEqual(shared.summaries.map(({ matches, n, value, lo, hi, reason }) => [matches, n, value, lo, hi, reason]),
+    [[2, 6, 195, 0, 201, null], [2, 4, null, null, null, 'Need 5']]);
+  assert.deepEqual(buildCompareModel([A, B, C], 'shared').rows, []);
+  const failed = { id: 'bad', name: 'bad', error: 'offline' };
+  assert.deepEqual(buildCompareModel([A, B, failed], 'shared').rows, []);
+  const all = buildCompareModel([A, B, failed], 'all');
+  assert.equal(all.incomplete, true);
+  assert.deepEqual(all.rows.map(row => row.match.matchId), ['m1', 'm2', 'm3']);
+  assert.deepEqual(all.rows[0].cells.map(cell => cell.state), ['measured', 'not-in-history', 'unavailable']);
 });
 
 test('human map labels are not keyed as slugs or shown as Unlisted map', () => {

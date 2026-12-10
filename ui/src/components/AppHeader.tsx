@@ -10,10 +10,11 @@ export interface AppHeaderProps {
   selectedMatch: MatchSummary | null;
   mode?: AppMode;
   aimHref: string;
+  reviewHref?: string;
   children?: ReactNode;
 }
 
-export function AppHeader({ selectedMatch, mode = 'Review', aimHref, children }: AppHeaderProps) {
+export function AppHeader({ selectedMatch, mode = 'Review', aimHref, reviewHref = '#review', children }: AppHeaderProps) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -30,7 +31,7 @@ export function AppHeader({ selectedMatch, mode = 'Review', aimHref, children }:
         {(['Decode', 'Review', 'Aim', 'Live'] as const).map((item) => (
           <a
             key={item}
-            href={item === 'Decode' ? '#decode' : item === 'Review' ? '#review' : item === 'Aim' ? aimHref : LIVE_HREF}
+            href={item === 'Decode' ? '#decode' : item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : LIVE_HREF}
             className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
             aria-current={mode === item ? 'page' : undefined}
           >

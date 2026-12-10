@@ -10,7 +10,7 @@ import {
 } from './observations';
 import './CustomInspector.css';
 
-interface Props { matchId: string; round: number; revision: string; initialTick?: number | null }
+interface Props { matchId: string; round: number; revision: string; initialTick?: number | null; onTick?: (tick: number) => void }
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, '') ?? '';
 const EMPTY_COORDS: [string, string, string] = ['', '', ''];
 const axes = ['X', 'Y', 'Z'] as const;
@@ -31,10 +31,10 @@ async function requestInspection({ matchId, round, revision }: Props, signal: Ab
 export default function CustomInspector(props: Props) {
   // Explicit remount resets the selected tick, scene and notes before the next
   // round's request completes; never render a prior round while loading.
-  return <InspectionLoader key={JSON.stringify([props.matchId, props.round, props.revision, props.initialTick ?? null])} {...props} />;
+  return <InspectionLoader key={JSON.stringify([props.matchId, props.round, props.revision])} {...props} />;
 }
 
-function InspectionLoader({ matchId, round, revision, initialTick }: Props) {
+function InspectionLoader({ matchId, round, revision, initialTick, onTick }: Props) {
   const [data, setData] = useState<Inspection | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -53,7 +53,7 @@ function InspectionLoader({ matchId, round, revision, initialTick }: Props) {
       <h2>Custom 3D</h2>
       <p>Round {round} · raw snapshot ticks · no HUD or elapsed-time alignment.</p>
     </header>
-    {data ? <Inspector data={data} matchId={matchId} revision={revision} initialTick={initialTick} /> : error
+    {data ? <Inspector data={data} matchId={matchId} revision={revision} initialTick={initialTick} onTick={onTick} /> : error
       ? <div className="custom-inspect__unavailable"><p role="alert">{error}</p>
         <button type="button" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</button></div>
       : <p role="status">Reading raw tick observations…</p>}
@@ -72,14 +72,19 @@ function loadNotes(key: string): Landmark[] {
   }
 }
 
-function Inspector({ data, matchId, revision, initialTick }: { data: Inspection; matchId: string; revision: string; initialTick?: number | null }) {
+function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props, 'round'> & { data: Inspection }) {
   const id = useId();
   const [first, last] = data.ticks;
   const primary = primaryOperator(data.actors);
   const firstOperatorTick = primary?.positions[0][0] ?? first;
-  const [tick, setTick] = useState(() => typeof initialTick === 'number' && Number.isSafeInteger(initialTick) ? Math.max(first, Math.min(last, initialTick)) : firstOperatorTick);
+  const [tick, setTick] = useState(() => typeof initialTick === 'number' && Number.isSafeInteger(initialTick) && initialTick >= first && initialTick <= last ? initialTick : firstOperatorTick);
   const tickRef = useRef(tick);
-  tickRef.current = tick;
+  const updateTick = useCallback((next: number) => {
+    if (next === tickRef.current) return;
+    tickRef.current = next;
+    setTick(next);
+    onTick?.(next);
+  }, [onTick]);
   const [playing, setPlaying] = useState(false);
   const [follow, setFollow] = useState(Boolean(primary));
   const [map, setMap] = useState<Map3D | null>(null);
@@ -123,14 +128,14 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     const advance = (now: number) => {
       if (previousTime !== undefined) cursor += Math.min(now - previousTime, 100) / 1000 * PREVIEW_TICKS_PER_SECOND;
       previousTime = now;
-      setTick(Math.min(last, Math.floor(cursor)));
+      updateTick(Math.min(last, Math.floor(cursor)));
       if (cursor < last) frame = requestAnimationFrame(advance);
       else setPlaying(false);
     };
     frame = requestAnimationFrame(advance);
     return () => cancelAnimationFrame(frame);
-  }, [last, playing]);
-  const seek = (at: number) => { setPlaying(false); setTick(at); };
+  }, [last, playing, updateTick]);
+  const seek = (at: number) => { setPlaying(false); updateTick(at); };
 
   const actors = useMemo(() => data.actors.filter(actor => visible[actor.kind]), [data.actors, visible]);
   const gadgetBursts = useMemo(() => new Map(data.actors.filter(actor => actor.kind === 'gadget')
@@ -181,6 +186,7 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     setText(''); setCoords(EMPTY_COORDS); setPick(false);
   }
 
+  const onManualOrbit = useCallback(() => setFollow(false), []);
   const transport = <div className="custom-inspect__scrub">
       <label htmlFor={`${id}-seek`}>Raw tick <output htmlFor={`${id}-seek`}>{tick.toLocaleString()}</output></label>
       <input id={`${id}-seek`} type="range" min={first} max={last} value={tick} disabled={first === last}
@@ -189,7 +195,7 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
       <div className="custom-inspect__actions">
         <button type="button" disabled={first === last || pick} onClick={() => {
           if (playing) return setPlaying(false);
-          if (tick >= last) { tickRef.current = firstOperatorTick; setTick(firstOperatorTick); }
+           if (tick >= last) updateTick(firstOperatorTick);
           setPlaying(true);
         }}>{playing ? 'Pause preview' : 'Play raw ticks'}</button>
         <button type="button" disabled={previous === null} onClick={() => previous !== null && seek(previous)}>Previous sample</button>
@@ -226,14 +232,14 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
     <div className="custom-inspect__view" data-picking={pick && allowPick}>
       {sceneStatus === 'failed' ? <p className="custom-inspect__fallback" role="status">WebGL unavailable. Scrub raw samples, inspect pitch, or type landmark coordinates below.</p>
         : <CustomScene map={map} actors={data.actors} visible={visible} positions={positions} floorIndex={floorIndex} tick={tick}
-           followPoint={followed && !pick ? samplePoint(followed) : null}
+           following={follow} onManualOrbit={onManualOrbit} followPoint={followed && !pick ? samplePoint(followed) : null}
            notes={notes} reset={reset} onPick={pick && allowPick ? onPick : null} onFailure={onFailure} onReady={onReady} />}
     </div>
     {transport}
     <p className="custom-inspect__caption">
       {mapLoading ? 'Loading the registered map reference…' : map ? 'Static blueprint reference only. Floor selection affects the reference, not the samples.'
         : 'Grid only · no aligned map reference available.'}
-      {sceneStatus === 'ready' && (pick ? ' Click a reference surface, or press Escape to cancel.' : ' Drag to orbit, scroll to zoom, right-drag to pan.')}
+      {sceneStatus === 'ready' && (pick ? ' Click a reference surface, or press Escape to cancel.' : ' Drag to orbit, scroll to zoom, right-drag to pan · double-click the map to orbit around that point.')}
       {notes.some(note => note.point) && ' Purple wireframe diamonds are user annotations.'}
     </p>
     <div className="custom-inspect__samples">
@@ -296,7 +302,7 @@ function Inspector({ data, matchId, revision, initialTick }: { data: Inspection;
           {note.point && <div className="custom-inspect__caption">User point: <code>{note.point.map(value => value.toFixed(3)).join(', ')} m</code></div>}
         </div>
         <div className="custom-inspect__actions">
-          <button type="button" disabled={note.tick < first || note.tick > last} onClick={() => setTick(note.tick)}>Tick {note.tick.toLocaleString()}</button>
+           <button type="button" disabled={note.tick < first || note.tick > last} onClick={() => seek(note.tick)}>Tick {note.tick.toLocaleString()}</button>
           <button type="button" aria-label={`Remove landmark: ${note.text}`} onClick={() => writeNotes(notes.filter(value => value.id !== note.id), 'Landmark removed.')}>Remove</button>
         </div>
       </li>)}</ul>}

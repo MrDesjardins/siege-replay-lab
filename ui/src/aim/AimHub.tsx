@@ -128,6 +128,7 @@ export default function AimHub() {
     body = <EngagementView key={JSON.stringify([route.id, route.matchId, route.round, route.player, route.from, route.chosen, route.at, refreshKey])} id={route.id} browse={route.browse} player={route.player ?? null}
       matchId={route.matchId} roundScope={route.round} from={route.from} chosen={route.chosen} at={route.at} returnTo={route.returnTo} players={status.players} />;
   } else {
+    const home = route.view === 'home' ? route : { view: 'home' as const };
     body = (
       <AimHome
         key={refreshKey}
@@ -136,15 +137,17 @@ export default function AimHub() {
         map={route.view === 'home' ? route.map ?? '' : ''}
         range={route.view === 'home' ? route.range ?? 'all' : 'all'}
         tab={route.view === 'home' ? route.tab : undefined}
+        compare={home.compare}
         onPlayer={(name) => {
-          window.location.hash = aimHref({ view: 'home', player: name, map: route.view === 'home' ? route.map : undefined, range: route.view === 'home' ? route.range : undefined, tab: route.view === 'home' ? route.tab : undefined });
+          window.location.hash = aimHref({ ...home, player: name });
         }}
         onFilters={(next) => {
-          window.location.hash = aimHref({ view: 'home', player: activePlayer, map: next.map || undefined, range: next.range, tab: route.view === 'home' ? route.tab : undefined });
+          window.location.hash = aimHref({ ...home, player: activePlayer, map: next.map || undefined, range: next.range });
         }}
         onTab={(tab) => {
-          window.location.hash = aimHref({ view: 'home', player: activePlayer, map: route.view === 'home' ? route.map : undefined, range: route.view === 'home' ? route.range : undefined, tab });
+          window.location.hash = aimHref({ ...home, player: activePlayer, tab });
         }}
+        onCompare={(compare) => { window.location.hash = aimHref({ ...home, player: activePlayer, tab: 'compare', compare }); }}
         onImport={() => void startImport()}
         importFeedback={<ImportFeedback status={status} error={importError} onRetry={() => void startImport(true)} />}
       />

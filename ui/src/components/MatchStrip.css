@@ -39,6 +39,13 @@
   white-space: nowrap;
 }
 
+.match-strip__shared-clock {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cyan, #4cc9f0);
+  white-space: nowrap;
+}
+
 .match-strip__rounds {
   display: flex;
   gap: 4px;

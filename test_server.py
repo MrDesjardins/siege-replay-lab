@@ -258,6 +258,40 @@ class ApiTest(ServerTestBase):
         self.assertTrue(again["cached"])
         self.assertEqual(self._call_count(), 2)
 
+    def test_open_current_scope_uses_only_the_latest_verified_snapshot(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}/decode"
+        one, two = ["R01.rec"], ["R02.rec"]
+        self.assertEqual(self._json("POST", route, {"files": one, "currentOnly": True})[0], 409)
+        self.assertEqual(self._call_count(), 0)
+        self.assertEqual(self._json("POST", route, {"files": one + two})[0], 200)
+        status, _, opened = self._json("POST", route, {"files": two, "currentOnly": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(opened["files"], two)
+        self.assertEqual(self._call_count(), 2)
+        self.assertEqual(self._matches()["Match-A"]["decodedFiles"], two)
+        # The prior whole-match cache is no longer the current review snapshot.
+        self.assertEqual(self._json("POST", route, {"files": one + two, "currentOnly": True})[0], 409)
+        (self.match_a / two[0]).write_bytes(b"R6REC R02 replaced")
+        self.assertEqual(self._json("POST", route, {"files": two, "currentOnly": True})[0], 409)
+        self.assertEqual(self._matches()["Match-A"]["changedFiles"], two)
+        self.assertEqual(self._call_count(), 2)
+
+    def test_revision_bound_round_preserves_multifile_scope_and_rejects_replacement(self):
+        match = self._matches()["Match-A"]
+        route = f"/api/matches/{match['id']}/decode"
+        files = ["R01.rec", "R02.rec"]
+        target = {"files": files, "revisionFile": files[1], "revision": match["fileRevisions"][files[1]]}
+        status, _, payload = self._json("POST", route, target)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["files"], files)
+        self.assertEqual(payload["rounds"][1]["fileRevision"], target["revision"])
+        self.assertEqual(self._json("POST", route, {**target, "files": [files[0]]})[0], 400)
+        self.assertEqual(self._json("POST", route, {**target, "files": [*files, "R99.rec"]})[0], 400)
+        (self.match_a / files[1]).write_bytes(b"R6REC R02 replaced")
+        self.assertEqual(self._json("POST", route, target)[0], 409)
+        self.assertEqual(self._call_count(), 2)
+
     def test_decode_revision_binds_the_exact_file(self):
         match_id = self._matches()["Match-A"]["id"]
         route = f"/api/matches/{match_id}/decode"
@@ -668,6 +702,46 @@ class NativeApiTest(ServerTestBase):
             )
             self.assertEqual(status, 200)
 
+    def test_derived_evidence_reports_the_exact_scope_and_current_file_stamps(self):
+        match_id = self._matches()["Match-A"]["id"]
+        route = f"/api/matches/{match_id}"
+
+        def decode(files, **target):
+            status, _, data = self._json("POST", route + "/decode", {"files": files, **target})
+            self.assertEqual(status, 200, data)
+            self.assertEqual(data["files"], [name.upper().replace(".REC", ".rec") for name in files])
+            return data, {name: entry["fileRevision"] for name, entry in zip(data["files"], data["rounds"], strict=True)}
+
+        def check_evidence(expected):
+            for endpoint in ("review?player=Alice", "native", "coaching?player=Alice"):
+                status, _, payload = self._json("GET", f"{route}/{endpoint}")
+                self.assertEqual(status, 200, payload)
+                self.assertEqual(payload["fileRevisions"], expected, endpoint)
+
+        with mock.patch.object(server.native_tracks, "build_payload", return_value=self._fake_native()), \
+                mock.patch.object(server, "build_coaching", side_effect=lambda *_: {"schema": "siege-coaching/1", "rounds": []}):
+            data, single = decode(["r01.REC"])
+            check_evidence(single)
+            exact, _ = decode(["r01.rec"], revision=single["R01.rec"])
+            self.assertEqual(exact["revisionFile"], data["files"][0])
+            multi, expanded = decode(["R01.rec", "r02.rec"], revision=single["R01.rec"], revisionFile="r01.REC")
+            self.assertEqual(multi["revisionFile"], "R01.rec")
+            self.assertEqual(expanded["R01.rec"], single["R01.rec"])
+            check_evidence(expanded)
+            self.assertEqual(self._json("POST", route + "/decode", {
+                "files": ["R02.rec"], "revision": single["R01.rec"], "revisionFile": "r01.REC",
+            })[0], 400)
+
+            changed = self.match_a / "R01.rec"
+            changed.write_bytes(changed.read_bytes() + b"changed")
+            self.assertEqual(self._json("POST", route + "/decode", {
+                "files": ["R01.rec", "R02.rec"], "revision": expanded["R01.rec"], "revisionFile": "r01.rec",
+            })[0], 409)
+            _, refreshed = decode(["R01.rec", "R02.rec"])
+            self.assertNotEqual(refreshed["R01.rec"], expanded["R01.rec"])
+            self.assertEqual(refreshed["R02.rec"], expanded["R02.rec"])
+            check_evidence(refreshed)
+
     def test_calibration_round_trip_and_validation(self):
         match_id = self._decode()
         route = (
@@ -740,7 +814,7 @@ class CustomInspectApiTest(ServerTestBase):
             self.assertEqual(self._json("GET", base + "/custom-inspect?round=2&revision=older")[0], 409)
             status, _, data = self._json("GET", base + f"/custom-inspect?round=2&revision={revision}")
             self.assertEqual(status, 200)
-            load.assert_called_once_with(directory / "R02.rec")
+            load.assert_called_once_with((directory / "R02.rec").resolve())
             self.assertEqual(set(data), {"round", "ticks", "floorMap", "actors", "timebase"})
             self.assertEqual((data["round"], data["ticks"], data["floorMap"], data["timebase"]),
                              (2, [7, 1000], "lair", "raw_ticks"))

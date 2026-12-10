@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MAX_COMPARE_PLAYERS } from './compare.ts';
 import type { EngagementDetail } from './types';
 
 export type AimRange = 'all' | '30' | '7';
@@ -38,7 +39,7 @@ function validReturnHash(back: string, origin: {
 
 /** Lightweight hash routes so Aim views are refreshable and shareable. */
 export type AimRoute =
-  | { view: 'home'; player?: string | null; map?: string | null; range?: AimRange; tab?: string }
+  | { view: 'home'; player?: string | null; map?: string | null; range?: AimRange; tab?: string; compare?: readonly string[] }
   | { view: 'match'; matchId: string; round?: number; player?: string | null; filter?: AimMatchFilter; focus?: number }
   | { view: 'engagement'; id: number; browse?: 'contacts' | 'all'; player?: string | null; matchId?: string; round?: number; from?: number; chosen?: boolean; at?: number; returnTo?: string }
   | { view: 'invalid' };
@@ -75,7 +76,10 @@ export function parseAimHash(hash = window.location.hash): AimRoute {
     const map = params.get('map');
     const tab = params.get('tab');
     const parts = path.split('/').map(decodeURIComponent);
-    if (path === '#aim' || path === '#aim/') return { view: 'home', player, map, range, tab: tab ?? undefined };
+    if (path === '#aim' || path === '#aim/') {
+      const compare = compareTokens(params.getAll('compare'), player);
+      return { view: 'home', player, map, range, tab: tab ?? undefined, ...(compare.length ? { compare } : {}) };
+    }
     if (parts[1] === 'match' && parts[2] && parts.length <= 4 && (!parts[3] || /^r[1-9]\d*$/.test(parts[3]))) {
       const round = parts[3] ? Number(parts[3].slice(1)) : undefined;
       const filterValue = params.get('filter');
@@ -106,6 +110,16 @@ export function parseAimHash(hash = window.location.hash): AimRoute {
   return { view: 'invalid' };
 }
 
+function compareTokens(tokens: readonly string[], player?: string | null): string[] {
+  const seen = new Set(['', player?.trim().toLowerCase() ?? '']);
+  return tokens.map(token => token.trim()).filter(token => {
+    const key = token.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, MAX_COMPARE_PLAYERS);
+}
+
 export function aimHref(route: AimRoute): string {
   if (route.view === 'invalid') return '#aim';
   const query = new URLSearchParams();
@@ -113,6 +127,7 @@ export function aimHref(route: AimRoute): string {
   if (route.view === 'home' && route.map) query.set('map', route.map);
   if (route.view === 'home' && route.range) query.set('range', route.range);
   if (route.view === 'home' && route.tab) query.set('tab', route.tab);
+  if (route.view === 'home') for (const token of compareTokens(route.compare ?? [], route.player)) query.append('compare', token);
   if (route.view === 'engagement' && route.matchId) query.set('match', route.matchId);
   if (route.view === 'engagement' && route.round) query.set('round', String(route.round));
   if (route.view === 'match' && route.filter) query.set('filter', route.filter);
