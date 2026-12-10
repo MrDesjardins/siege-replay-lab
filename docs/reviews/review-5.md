@@ -45,7 +45,7 @@ On December 9 the rebuilt UI and restarted local service were checked against sa
 
 The production build was also checked in Edge with two independent Kanal clients (R1 and R1+R2). The R1 client preserved its exact filename, revision, and `111.50 s` after the other client decoded the larger scope and the first client changed players. A separate run paused Recap on switching to Coaching, restored the expected positions on Back/Forward, returned from Aim to `121.27 s`, rejected `t=86400` as a shared seek, and preserved Custom raw tick `93` across navigation and reload.
 
-Still open: the full Decode UI matrix at both widths, Tracks round trips, explicit misses on `2848` and `2862`, saved untimed findings, and the visual, touch, and footage checks. These observations do not update the baseline scores.
+The [December 10 follow-up](#recorded-evidence-browser-validation-2026-12-10) covers Tracks, the two Aim misses, an untimed finding and parts of the Decode matrix. Visual, touch and footage checks remain open. These observations do not update the baseline scores.
 
 ## Camera and label follow-up
 
@@ -58,3 +58,60 @@ On December 9, five unfiltered requests to the local [Aim overview endpoint](../
 The [Compare tab](../AIM_REVIEW.md#compare-time-to-align) uses those per-match trends, retains unmeasured matches as gaps, and separates the full-history KPI from the chart cohort. The KPI mixes detected and fallback contact anchors; it measures recorded heading alignment and cannot establish reaction time or like-for-like performance.
 
 An Edge automation pass at 1440×900 and 390×844 used the same saved index. Searching and adding `Nuclear.Fridge` yielded 10 shared rows, including anecdotal and untimed samples. Full filtered history showed 452 ms (31 timed duels across 25 matches) for `noSleep_rb6` and 518 ms (31 across 10) for `Nuclear.Fridge`. The five-player link showed no shared matches; switching to All histories showed 25 match rows and five history summaries. At 390 px the page did not overflow; the chart and both tables scrolled within their own regions. A simulated HTTP 503 for one comparison player blocked the shared result, kept the remaining series available in All histories, and recovered on retry. This pass measured DOM layout and interaction, not visual contrast, physical touch, independent footage or a new UX score.
+
+## Recorded-evidence browser validation (2026-12-10)
+
+**Scope and method.** Edge automation used `ui/node_modules/playwright-core` against the existing production UI at `127.0.0.1:8876`; the checkout was not rebuilt. The primary fixtures were build `10050079` Kanal R1 (`f5c36e8056ba3265`, folder `Match-2026-12-05_19-45-53-48640`) and Lair R4 (`5a6ff235289aeb6e`, folder `Match-2026-12-05_23-11-40-48640`). The fresh inventory check used a separate Lair match; the isolated API fixture used copies of two Custom captures. The browser scripts need the local replay library, the existing Kanal Aim index, and current R1-only Kanal and R4-only Lair decode scopes for the ready paths. Scripts and results are local artifacts under ignored `out/`. The original Ubisoft files were not modified. No new live capture, independent footage or UX score was produced.
+
+### Exact revision and shared cursor
+
+The opened route was produced through the inventory: **Decode Maps** → Kanal → **None** → **Round 1** → **Open Match Review · 1 of 6 files**. The initial route check verified `file=Match-2026-12-05_19-45-53-48640-R01.rec`, `revision=3f06c22b03076d459f7c4c4e7a331d7bbabbdea3caca1cfa13f9d28322757dbc`, round 1 and `noSleep_rb6`. At both 1440×900 and 390×844 it opened at `111.5 s`. Native → Blueprint → Tracks → Coaching → 3D Team Recap kept the cursor within 0.1 s at every step; Blueprint quantized the URL seed to `111.52` while the slider stayed `111.5`. The four Back stops logged Coaching → Tracks → Blueprint → Native, with the cursor checked at each stop. Four Forward steps landed on Recap, where the cursor was checked again. This sampled one elapsed moment and verified exact file and revision on the initial open. No page errors were recorded.
+
+- Script: `node out/replay-evidence-validation.cjs`; results: `out/replay-evidence-results.json` (both widths PASS).
+
+### Aim window boundaries at `111.5 s`
+
+The saved index gave `2848` a window of `105.588–108.138` (detected contact `107.088`), `2849` a window of `109.738–113.188` (contact `111.238`), and `2862` a window of `217.488–220.550` (contact `218.988`, kill `220.05`). At both widths:
+
+- Selecting `2848` or `2862` in **3D & aim** produced the explicit note `The Match Review moment 111.5 s is outside this encounter’s 105.6–108.1 s window` (and `217.5–220.6` for `2862`). The route `encounter` value and the **Open encounter in Aim** link path included the selected ID. The link was not opened and the embedded stage clock was not sampled for either miss.
+- The `2849` positive control showed no outside note. Its engagement clock opened at `1.78 s` from the `109.738 s` window start, or `111.518 s` on the shared clock (displayed as `111.5 s`).
+- Returning to **Native** after either miss showed the round slider at `111.5 s`; after `2862` the route seed was also checked (`t=111.52`).
+
+These observations verify the outside-window message and the returned round time. They do not test aiming accuracy.
+
+- Script: `node out/replay-evidence-validation.cjs`; results: `out/replay-evidence-results.json`.
+
+### Decode readiness and fail-closed paths
+
+Observed inventory states at both widths:
+
+- **Fresh:** `Lair · 8:33 PM` showed `4 of 4 replay files selected · 4 not decoded`, all four file rows **Not decoded**, and the primary action **Decode 4 of 4 files**.
+- **Partial:** Kanal showed one **Review ready** file and five **Not decoded** files (`6 of 6 replay files selected · 5 not decoded`, primary action **Decode 6 of 6 files**). The exact number of ready files depends on the last decode snapshot; this pass left Kanal at its R1-only snapshot.
+- **Ready:** LairY10 R4 with only Round 4 selected showed `1 of 4 replay files selected · ready in this decode` and **Open Match Review · 1 of 4 files**.
+
+Fail-closed checks, separating synthetic inputs from real on-disk changes:
+
+- **Synthetic revision and filename, real service/UI outcomes.** A browser link with R1 and a fabricated all-zero revision showed the gallery alert `the replay file changed since this link was created; reopen the round` and **Open Decode Maps**, with no replay slider. A link naming `NoSuch-R01.rec` showed `unknown or unavailable replay file(s): 'NoSuch-R01.rec'` and no replay slider. Direct requests returned `409` for the stale revision and `400` for the missing name. A `currentOnly` request for R2 returned `409` (`no longer review ready`); for R1 it returned `200` with `cached: true` and the R1-only file list. The revision came from the inventory.
+- **On-disk changes, isolated API fixture.** `python out/decode-fixture-validation.py` recreates `out/fixture-root` and `out/fixture-cache` on each run and starts a separate service on port `8892`. It copies R01 from each of `Match-2026-12-06_19-40-46-55884` and `Match-2026-12-06_19-24-32-55884` (`138,489` and `149,259` bytes). After decoding both copies, appending one byte to R01 made the inventory report `decodedFiles: [R02]` and `changedFiles: [R01]`. Re-decoding both copies returned HTTP `502` (`unexpected EOF`). Restoring R01 and decoding both cleared `changedFiles`. Removing R02 left only R01 in the inventory response's `files` and `decodedFiles`, with `changedFiles: []`. Removing R01 removed the match from the inventory. The fixture did not check the internal snapshot after deletion, reopen a previously valid link, or test the browser's **Changed** and parser-failure states.
+
+- Scripts: `node out/decode-readiness-validation.cjs` (`out/decode-readiness-results.json`), `python out/decode-fixture-validation.py` (`out/decode-fixture-results.json`).
+
+### Untimed Coaching finding
+
+On Kanal R1, **Coaching → Findings → Whole round** showed 17 findings and 2 `operator_gap` findings with `t: null`, `clock: null` and the card labels `Your team (attack) has no listed pick for Electronic intel` and `Enemy (defense) has no listed pick for Information`. At both widths, selecting the first of those cards left the native cursor at `111.5 s`, and the detail rendered **Show on map** with no clock suffix. Clicking it also kept the cursor at `111.5 s` (route `t=111.52`) and produced no linked-elapsed-time warning.
+
+- Script: `node out/recap-findings-validation.cjs`; results: `out/recap-findings-results.json` (both widths PASS).
+
+### Production recap export, playback, and labels
+
+Export and preview ran at 1440×900 on LairY10 R4 with only Round 4 selected. The export plan showed `6 of 6 usable chapters · 72s · MP4 · 6/6 timed · 6/6 located · floors 1F, 2F`, plus an untimed chapter (`The.Haliban → bibifootmassage`, no verified replay time or position anchor). Selecting **None**, then the first and last usable chapters (`ECHOTBH → joecho4a` and `bibifootmassage → Glxar`), gave `2 of 6 usable chapters · 24s · MP4`.
+
+The UI downloaded `siege-lairy10-r4-team-recap.mp4` at `5,875,364` bytes. `ffprobe` reported H.264, `1280×720`, `24.000 s`, `720` frames; the independent review decoded the whole file with `ffmpeg -v error -xerror -i <file> -f null -`. In a 1280×720 Edge tab, the local MP4 played from the start to `1.2185 s`; after a seek to `23.6 s` it reached `24.0 s` with `ended: true`. **Preview selected** showed `SELECTED REEL 1 / 2` with `ECHOTBH eliminated joecho4a`, then `SELECTED REEL 2 / 2` with `bibifootmassage eliminated Glxar`. Independent OCR of the encoded frames at `0.5 s` and `23.5 s` identified the matching highlight numbers and names, with minor character substitutions on `joecho4a`. This checked the two sampled moments; uninterrupted browser playback and the OS Downloads/Discord handoff remain open.
+
+The label probe used the stage's `buildRecapRound`/`recapPoses` model in checkout source. Lair R4 had 10 of 10 players eligible for a label at `62.5 s`; the nine modelled elimination chapters (eight timed, one untimed) had 3, 7, 5, 3, 4, 3, 2, 2 and 0 eligible poses respectively. A 1440×900 stage screenshot was taken after requesting `62.5 s`, without reading back the stage clock. Visible labels after packing and culling were not counted. Run the label probe last or on a separate service: its all-files Lair decode can replace the R4-only snapshot.
+
+- Scripts: `node out/recap-video-validation.cjs` (`out/recap-video-results.json`, `out/recap-evidence/`), `node out/recap-preview-chapters.cjs` (`out/recap-preview-results.json`), and `node --experimental-strip-types out/recap-label-count.mjs` (`out/recap-label-count.json`).
+
+### Results, unrun cases, and blockers
+
+All final script assertions passed. Next checks include visible dense labels, independent footage, a fresh in-game Live save, physical touch, contrast, and an independent UX score. These observations do not update the [baseline scores](#independent-baseline-scores).

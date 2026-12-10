@@ -66,7 +66,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 - **Observed:** A round appears only after Siege writes a readable replay. Unknown container formats can stay in retry. The header now distinguishes waiting from a displayed round whose source file was removed or changed after it was read, disables links for that source, and binds each readable link to the server's file revision so a changed file is rejected rather than opened. A fresh in-game save was not available for the 2026-12-07 fixture pass. Clip download or sharing still requires compatible browser capabilities, but the chapter-selection summary now probes the browser's actual H.264 encoder support and falls back to MediaRecorder or "Unavailable" before promising a container. See [Live Review](LIVE_REVIEW.md) and [Team Recap](ROUND_RECAP.md).
 - **Impact:** The last readable review can remain on screen after a round finishes; its stale/removed source is named, but the new-save transition is not independently observed. Export/share behavior can vary by browser.
-- **Next check:** Verify a fresh save and exact-round link, then open a downloaded clip made from a chapter subset and check the moving scene and selected first/final chapters.
+- **Next check:** Verify a fresh save and exact-round link, then check uninterrupted browser playback and the OS Downloads/Discord handoff. The [Lair subset export](reviews/review-5.md#production-recap-export-playback-and-labels) already played at the beginning and after a seek near the end in Edge, and sampled encoded frames identified both selected chapters.
 
 ## Guided encounter authoring and map catalogue need a browser pass
 
