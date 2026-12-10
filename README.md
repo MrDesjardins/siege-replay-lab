@@ -12,6 +12,21 @@ Scrub from contact to elimination and switch among orbit, tactical, reconstructe
 
 ![3D encounter on Coastline showing two tracked fighters, heading overlays, camera controls, and an evidence panel](docs/screenshots/encounter-review.png)
 
+### Switch cameras at the same replay moment
+
+The Three.js theater renders the same contact from eye level, overhead, and behind the tracked player. The floor plan, player poses, and heading overlays stay tied to the replay moment. **Your view** uses reconstructed pose and an assumed eye height.
+
+**Your view** shows where the opponent sits relative to the player’s recorded heading and observed pitch.
+
+![Reconstructed player-eye view with an opponent avatar, textured floor plan, and heading and pitch readout](docs/screenshots/encounter-your-view.png)
+
+**Tactical** shows both players and their headings against the floor plan. **Chase** shows the same setup from behind the player.
+
+<p>
+  <img src="docs/screenshots/encounter-tactical.png" alt="Tactical overhead view of both fighters and their heading rays on Coastline" width="49%">
+  <img src="docs/screenshots/encounter-chase.png" alt="Chase camera behind the tracked player, looking toward the opponent" width="49%">
+</p>
+
 ### Compare contact and elimination headings
 
 Filter by side, operator, distance, or movement. Hollow markers show recorded heading at contact, filled markers show heading at the elimination, and rings identify headshots reported by the kill feed. The silhouette uses an equal-eye-height model. The replay provides no bullet-impact coordinates. [Read the measurement and coverage rules](docs/AIM_API.md#6a-looking-at-contact-vs-heading-at-elimination-tiera7).
