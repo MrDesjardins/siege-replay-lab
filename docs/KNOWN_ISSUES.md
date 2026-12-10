@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Aim shows recorded headings, not shots
+
+- **Expected:** Users want to see where they were *shooting* relative to the enemy's body, separate from where they were *looking*.
+- **Observed:** Aim shows the recorded heading and observed pitch at first contact and at the elimination anchor, plus the kill feed's headshot flag. Shot, fire, hit and impact data are unavailable in Aim. The extractor's `pawn_heading` can fall back to view rotation for body-layout records such as `b803`. The full-rate track keeps the record name and drops the rotation field used. View-layout records include `b801` and `38xx`. Camera agreement during lean, peek and turns is unverified.
+- **Impact:** A marker is a heading, never a bullet position. The elimination marker is outcome time: kill-feed times can trail the actual shot by up to about a second, so the player may have turned since. The silhouette head outline assumes a standing target at equal eye height; stance, lean and the real eye offset are not decoded, so a crouched target's head would sit lower and the outline can mislead there. Left/right handedness is also unverified. When pitch is unrecorded the 3D ray is drawn dashed and level for drawing only.
+- **Next check:** Carry the rotation field used through extraction into the stored track. Compare recorded heading and pitch with the visible crosshair in annotated stationary-target footage, including holds on the target and to either side and the stance and lean controls. See [the Custom capture checklist](CUSTOM_MATCH_CAPTURE.md#2-movement-pitch-and-drone--one-separate-round).
+
 ## Replay health coverage varies by build and timing
 
 - **Expected:** A replay health readout needs verified current HP for the selected player at the playhead.

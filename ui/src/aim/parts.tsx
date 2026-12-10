@@ -72,7 +72,7 @@ const tradeable = (e: EngagementSummary) => isFight(e) || eventClass(e) === 'pos
 
 /** True when the engine fell back to a fixed 2 s pre-kill anchor instead of a detected contact. */
 export const estimatedContact = (e: EngagementSummary) => e.contactSource === 'fallback';
-export const AIM_FALLBACK_LABEL = 'Aim 2 s before kill (est.)';
+export const AIM_FALLBACK_LABEL = 'Heading 2 s before kill (est.)';
 
 /**
  * The two rows of one mutual kill: same match, round and player, the same opponent, the player
@@ -171,20 +171,20 @@ export function EngagementCard({ e, pair, mutual = false, selected = false, focu
             {mutual ? <span>Mutual kill · traded with <strong>{e.enemy}</strong></span> : null}
             {death ? <><a href={link(kill)}>Kill · {kill.clock ?? '—'}</a><a href={link(death)}>Death · {death.clock ?? '—'}{death.enemy !== kill.enemy ? ` vs ${death.enemy}` : ''}</a></>
               : <span>{e.playerKilled && !e.playerDied ? 'Enemy teammate answered this kill' : e.playerDied && !e.playerKilled ? 'Teammate answered this death' : 'Kill and death in the same exchange'}</span>}
-            {deathSide.facingKiller != null ? <span>{deathSide.facingKiller ? 'Facing killer' : 'Looking away'} before death</span> : null}
+            {deathSide.facingKiller != null ? <span>{deathSide.facingKiller ? 'Facing killer' : 'Heading more than 30° off the killer'} before death</span> : null}
           </span>
         ) : null}
       </span>
-      <span className={`aim-eng__err aim-eng__err--${errClass}`} title={err === null ? aimReason : `Horizontal crosshair offset (+ = right)${estimatedContact(e) ? '; no contact detected, measured 2 s before the kill' : ''}`}>
-        <span className="aim-eng__err-label">{estimatedContact(e) ? AIM_FALLBACK_LABEL.toLowerCase() : 'aim at contact'}</span>
+      <span className={`aim-eng__err aim-eng__err--${errClass}`} title={err === null ? aimReason : `Horizontal offset of the recorded heading (+ = right), not a shot${estimatedContact(e) ? '; no contact detected, measured 2 s before the kill' : ''}`}>
+        <span className="aim-eng__err-label">{estimatedContact(e) ? AIM_FALLBACK_LABEL.toLowerCase() : 'looking at contact'}</span>
         {err !== null ? <strong>{signedDeg(err)}</strong> : null}
         {e.verticalErrorDeg != null && <span className="aim-eng__err-sub">{verticalDeg(e.verticalErrorDeg)} vertical (est.)</span>}
         {err !== null && e.playerKilled && e.horizontalErrorKillDeg != null && <span className="aim-eng__err-sub"
-          title="Horizontal offset at the elimination anchor">→ {signedDeg(e.horizontalErrorKillDeg)} at kill</span>}
+          title="Horizontal offset of the recorded heading at the elimination anchor (outcome time, not the shot; the kill feed can trail the shot by about a second)">→ {signedDeg(e.horizontalErrorKillDeg)} heading at elimination{e.headshot === true ? ' · kill feed: headshot' : ''}</span>}
         <span className="aim-eng__err-sub">
           {err === null ? aimReason : e.timeToAlignMs !== null ? `${e.timeToAlignMs} ms align` : e.horizontalErrorHead !== null ? `${Math.abs(e.horizontalErrorHead).toFixed(1)} heads` : null}
         </span>
-        {!traded && playerDied(e) && e.facingKiller != null ? <span className="aim-eng__err-sub">{e.facingKiller ? 'Facing killer' : 'Looking away'} before death</span> : null}
+        {!traded && playerDied(e) && e.facingKiller != null ? <span className="aim-eng__err-sub">{e.facingKiller ? 'Facing killer' : 'Heading more than 30° off the killer'} before death</span> : null}
         {onFocus ? (
           <button
             type="button"

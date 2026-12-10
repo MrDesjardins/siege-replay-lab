@@ -62,7 +62,7 @@ test('directional summaries are descriptive, counted and threshold-gated', () =>
   assert.equal(summaries[0].level, 2);
   assert.equal(summaries[0].medianHead, -0.6);
   assert.match(plotCoverageText({ total: 5, plotted: 4, missingHorizontal: 1, missingPaired: 2 }, 3, 10), /4 of 5 duels/);
-  assert.match(plotCoverageText({ total: 5, plotted: 4, missingHorizontal: 1, missingPaired: 2 }, 3, 10, 2), /3 match.*2 are inside.*no usable horizontal projection/);
+  assert.match(plotCoverageText({ total: 5, plotted: 4, missingHorizontal: 1, missingPaired: 2 }, 3, 10, 2), /3 fights match.*2 contact markers are inside.*no usable horizontal projection/);
   assert.deepEqual(directionalSummaries([...points, point(5, '0-5 m', 1, 1, { contactSource: 'fallback' })], 3)
     .filter((summary) => summary.band === '0-5 m').map(({ source, n }) => [source, n]), [['detected', 3], ['fallback', 1]]);
 });

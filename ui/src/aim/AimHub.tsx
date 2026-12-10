@@ -207,7 +207,7 @@ function ImportGate({ status, error, onImport, onRetry }: { status: AimStatus; e
           <h2 id="aim-gate-title">Import your matches</h2>
           <p>
             {status.matchesInRoot > 0
-              ? `${status.matchesInRoot} match${status.matchesInRoot === 1 ? '' : 'es'} found in your replay folder. Import them once to measure crosshair placement, duel outcomes and trends across all of them.`
+              ? `${status.matchesInRoot} match${status.matchesInRoot === 1 ? '' : 'es'} found in your replay folder. Import them once to measure recorded-heading placement, duel outcomes and trends across all of them.`
               : 'No replays were found in the configured replay folder yet. Play a match with replay recording on, then import.'}
           </p>
           <div className="aim-gate__actions">

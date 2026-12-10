@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { AimPlotPoint, RollingPoint, SeriesPoint, TrendPoint } from './types';
-import { dateLabel, headshotCoverage, mapLabel, matchRolling, signedDeg, verticalDeg } from './format';
+import { dateLabel, headingSourceText, headshotCoverage, headshotLabel, mapLabel, matchRolling, signedDeg, verticalDeg } from './format';
+import { contactMarkerLabel, dartboardData, ELIMINATION_NOT_COMPUTED, hasContactPoint, phaseCounts, plotPointRead, selectPhaseMarkers, type DartboardFight } from './plot';
+import { HEAD_RX, HEAD_RY, plotPosition, REGION_TEXT, silhouetteGeometry, silhouetteRegion } from './silhouette';
 
 /* ------------------------------------------------------------------ */
 /* Info tooltip: compact caveats instead of walls of text              */
@@ -280,15 +282,80 @@ export function TrendChart({ series, onOpen }: { series: TrendSeries; onOpen?: (
 }
 
 /* ------------------------------------------------------------------ */
+/* Looking vs elimination: two distinct data points per fight           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * No fire, hit or impact data is decoded. Every point is a recorded heading
+ * (pawn-record heading: body-layout records may hold a view-rotation fallback) paired with observed pitch, sampled at one of two
+ * instants: first contact ("looking") or the elimination anchor ("heading at
+ * elimination": outcome time, which can trail the actual shot by about a
+ * second). Neither is a shot.
+ */
+export type AimPhaseMode = 'contact' | 'elimination' | 'both';
+
+export const PHASE_MODE_LABEL: Record<AimPhaseMode, string> = {
+  contact: 'Looking at contact', elimination: 'Heading at elimination', both: 'Both',
+};
+
+export const PHASE_NOT_A_SHOT = 'Markers show recorded heading and observed pitch. Shot and hit data are unavailable.';
+
+/** Counts are per instant; `null` means the instant was not computed for these rows (shown as a dash). */
+export function PhaseModeToggle({ mode, onChange, counts }: {
+  mode: AimPhaseMode; onChange: (mode: AimPhaseMode) => void; counts: Record<AimPhaseMode, number | null>;
+}) {
+  return (
+    <div className="aim-match-filter" role="group" aria-label="Which instant to plot">
+      {(['contact', 'elimination', 'both'] as const).map((value) => (
+        <button key={value} type="button" aria-pressed={mode === value} onClick={() => onChange(value)}
+          title={counts[value] === null ? ELIMINATION_NOT_COMPUTED : undefined}>
+          {PHASE_MODE_LABEL[value]} <span>{counts[value] ?? '—'}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function PhaseLegend({ eliminationCount }: { eliminationCount?: number | null }) {
+  return (
+    <div className="aim-dart-legend aim-phase-legend" aria-label="Marker key">
+      <span><svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true" className="aim-mark aim-mark--contact aim-mark--won"><circle r="4.6" /></svg> hollow = looking at contact</span>
+      <span><svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true" className="aim-mark aim-mark--elimination aim-mark--won"><circle r="4.6" /></svg> filled = heading at elimination{eliminationCount == null ? '' : ` (${eliminationCount})`}</span>
+      <span><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" className="aim-mark aim-mark--elimination aim-mark--won"><circle r="3.4" /><circle r="7" className="aim-mark__hs" /></svg> ring = kill feed says headshot</span>
+      <span>◆ won · ● lost · ▲ traded · dashed edge = fallback anchor</span>
+    </div>
+  );
+}
+
+function PhaseMark({ outcome, phase, r, headshot = false }: {
+  outcome: string; phase: 'contact' | 'elimination'; r: number; headshot?: boolean;
+}) {
+  return (
+    <>
+      {phase === 'elimination' && headshot ? <circle r={r + 3.6} className="aim-mark__hs" /> : null}
+      {outcome === 'won' ? <path d={`M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`} />
+        : outcome === 'traded' ? <path d={`M 0 ${-r} L ${r} ${r * 0.8} L ${-r} ${r * 0.8} Z`} />
+        : <circle r={r} />}
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Aim offsets: separate complete 2D samples from horizontal-only      */
 /* ------------------------------------------------------------------ */
 
-export interface DartShot {
+export interface DartShot extends DartboardFight {
   id: number;
-  head: number; // signed head-widths, positive = right
+  /** Looking-at-contact offset in signed head-widths (positive = right); null when contact was not measured. */
+  head: number | null;
   vertical?: number | null; // signed head widths, positive = above
   outcome: string;
   label: string;
+  contactSource: AimPlotPoint['contactSource'];
+  /** Heading and pitch at the elimination anchor (outcome time, not a shot): gap-checked same-tick point only. */
+  kill?: { head: number; vertical?: number | null; label: string; headshot?: boolean | null } | null;
+  /** False for rows stored before tierA/7: they have no elimination point at all (not "zero"). */
+  killComputed?: boolean;
 }
 
 export function Dartboard({
@@ -306,29 +373,51 @@ export function Dartboard({
   const c = size / 2;
   const scale = (size / 2 - 36) / range;
   const clamp = (n: number) => Math.max(-range, Math.min(range, n));
-  const complete = shots.filter((s) => s.vertical != null && Number.isFinite(s.vertical));
-  const partial = shots.filter((s) => s.vertical == null || !Number.isFinite(s.vertical));
+  const data = dartboardData(shots, range);
+  const hasVertical = data.fullFights > 0;
   const [requested, setRequested] = useState<'full' | 'horizontal' | null>(null);
-  const isFull = complete.length > 0 && (requested ?? 'full') === 'full';
-  const shown = isFull ? complete : shots;
+  const [phase, setPhase] = useState<AimPhaseMode>('both');
+  const isFull = hasVertical && (requested ?? 'full') === 'full';
+  // Contact and elimination markers are chosen independently; a connector needs both.
+  const selection = isFull ? data.full : data.horizontal;
+  const contactOf = new Map(selection.contact.map((m) => [m.item, m]));
+  const killOf = new Map(selection.elimination.map((m) => [m.item, m]));
+  const linked = new Set(selection.linked);
+  const shown = shots.filter((s) => contactOf.has(s) || killOf.has(s));
+  const showContact = phase !== 'elimination';
+  const showElimination = phase !== 'contact';
   const drawOrder = selected == null ? shown : [...shown.filter((s) => s.id !== selected), ...shown.filter((s) => s.id === selected)];
-  const clipped = shown.filter((s) => Math.abs(s.head) > range || (isFull && Math.abs(s.vertical!) > range)).length;
-  const centred = shown.filter((s) => Math.abs(s.head) <= 0.5 && (!isFull || Math.hypot(s.head, s.vertical!) <= 0.5)).length;
+  const notComputed = shots.length - data.checked;
+  const eliminationUnavailable = shots.length > 0 && data.checked === 0;
+  const counts = phaseCounts(selection);
+  const toggleCounts: Record<AimPhaseMode, number | null> = {
+    contact: counts.contact, elimination: eliminationUnavailable ? null : counts.elimination, both: counts.both,
+  };
+  const centred = isFull ? data.insideHeadOutline : data.insideHeadWidth;
   const plotTop = 30;
   const extent = size - 72;
   const middle = isFull ? plotTop + extent / 2 : 46;
   const horizontalHeight = 88;
   const height = isFull ? size : horizontalHeight;
   const ticks = [-6, -4, -2, 0, 2, 4, 6];
+  // On the left/right line the two instants would overlap, so they sit either side of it.
+  const lane = (phaseName: 'contact' | 'elimination') => isFull ? 0 : phaseName === 'contact' ? -7 : 7;
+  const yOf = (vertical: number | null) => (isFull ? middle - clamp(vertical ?? 0) * scale : middle);
+  const contactNoVertical = data.horizontal.contact.length - data.full.contact.length;
+  const pinned = [
+    selection.beyond.contact ? `${selection.beyond.contact} contact` : '',
+    selection.beyond.elimination ? `${selection.beyond.elimination} elimination` : '',
+  ].filter(Boolean);
   return (
     <div className="aim-dart">
-      {complete.length ? <div className="aim-match-filter" role="group" aria-label="Aim plot axes">
-        <button type="button" aria-pressed={isFull} onClick={() => setRequested('full')}>Both axes <span>{complete.length}</span></button>
-        <button type="button" aria-pressed={!isFull} onClick={() => setRequested('horizontal')}>Left/right <span>{shots.length}</span></button>
+      {hasVertical ? <div className="aim-match-filter" role="group" aria-label="Aim plot axes">
+        <button type="button" aria-pressed={isFull} onClick={() => setRequested('full')}>Both axes <span>{data.fullFights} fights</span></button>
+        <button type="button" aria-pressed={!isFull} onClick={() => setRequested('horizontal')}>Left/right <span>{data.horizontalFights} fights</span></button>
       </div> : null}
-      <p className="aim-footnote">{centred} of {shown.length} {isFull ? 'within the centre ring' : 'within half a head-width left/right'}.</p>
+      <PhaseModeToggle mode={phase} onChange={setPhase} counts={toggleCounts} />
+      <p className="aim-footnote">{centred} of {selection.contact.length} opening markers were {isFull ? 'inside the head outline' : 'within half a head-width left/right'}.</p>
       <svg viewBox={`0 0 ${size} ${height}`} className="aim-dart__svg" role="group"
-        aria-label={`${isFull ? 'Horizontal and estimated vertical' : 'Horizontal'} crosshair offset for ${shown.length} fights`}>
+        aria-label={`${isFull ? 'Horizontal and estimated vertical' : 'Horizontal'} recorded heading offset for ${shown.length} fights, at contact and at elimination`}>
         {ticks.map((r) => {
           const x = c + r * scale;
           const y = middle - r * scale;
@@ -341,51 +430,78 @@ export function Dartboard({
             </>}
           </g>;
         })}
-        {isFull ? <circle cx={c} cy={middle} r={scale / 2} className="aim-dart__head" /> : <line x1={36} x2={size - 36} y1={middle} y2={middle} className="aim-dart__axis" />}
+        {isFull ? <ellipse cx={c} cy={middle} rx={HEAD_RX * scale} ry={HEAD_RY * scale} className="aim-dart__head" /> : <line x1={36} x2={size - 36} y1={middle} y2={middle} className="aim-dart__axis" />}
         {isFull && <text x={c} y={16} className="aim-axis" textAnchor="middle">↑ High / ↓ Low (estimated)</text>}
         <text x={36} y={height - 5} className="aim-axis">← Left</text>
         <text x={size - 36} y={height - 5} className="aim-axis" textAnchor="end">Right →</text>
         <text x={c} y={height - 5} className="aim-axis" textAnchor="middle">Head-widths</text>
-        {drawOrder.map((s) => {
-          const px = c + clamp(s.head) * scale;
-          const cy = isFull ? middle - clamp(s.vertical!) * scale : middle;
+        {phase === 'both' && drawOrder.map((s) => {
+          const cm = contactOf.get(s);
+          const km = killOf.get(s);
+          if (!linked.has(s) || !cm || !km) return null;
+          return <line key={`link-${s.id}`} aria-hidden="true" className="aim-phase-link"
+            x1={c + clamp(cm.head) * scale} y1={yOf(cm.vertical) + lane('contact')}
+            x2={c + clamp(km.head) * scale} y2={yOf(km.vertical) + lane('elimination')} />;
+        })}
+        {drawOrder.flatMap((s) => {
+          const marks: ReactNode[] = [];
           const r = selected === s.id ? 7 : 5.2;
-          return (
-              <g
-                key={s.id}
-                transform={`translate(${px} ${cy})`}
-                className={`aim-dart__shot aim-dart__shot--${s.outcome}${selected === s.id ? ' is-selected' : ''}`}
-                role={onSelect ? 'button' : undefined}
-                tabIndex={onSelect ? 0 : undefined}
-                aria-label={s.label}
-                onClick={() => onSelect?.(s.id)}
-                onKeyDown={(ev) => {
-                  if (onSelect && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); onSelect(s.id); }
-                }}
-              >
+          const interact = (label: string) => ({
+            role: onSelect ? 'button' : undefined,
+            tabIndex: onSelect ? 0 : undefined,
+            'aria-label': label,
+            onClick: () => onSelect?.(s.id),
+            onKeyDown: (ev: KeyboardEvent<SVGGElement>) => {
+              if (onSelect && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); onSelect(s.id); }
+            },
+          });
+          const cm = contactOf.get(s);
+          if (showContact && cm) {
+            marks.push(
+              <g key={`c-${s.id}`} transform={`translate(${c + clamp(cm.head) * scale} ${yOf(cm.vertical) + lane('contact')})`}
+                className={`aim-mark aim-mark--contact aim-mark--${s.outcome}${s.contactSource === 'fallback' ? ' is-fallback' : ''}${selected === s.id ? ' is-selected' : ''}`} {...interact(s.label)}>
                 <title>{s.label}</title>
-                {s.outcome === 'won' ? <path d={`M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`} />
-                  : s.outcome === 'traded' ? <path d={`M 0 ${-r} L ${r} ${r * .8} L ${-r} ${r * .8} Z`} />
-                  : <circle r={r} />}
-              </g>
-          );
+                <PhaseMark outcome={s.outcome} phase="contact" r={r} />
+              </g>);
+          }
+          const km = killOf.get(s);
+          if (showElimination && km && s.kill) {
+            marks.push(
+              <g key={`k-${s.id}`} transform={`translate(${c + clamp(km.head) * scale} ${yOf(km.vertical) + lane('elimination')})`}
+                className={`aim-mark aim-mark--elimination aim-mark--${s.outcome}${selected === s.id ? ' is-selected' : ''}`} {...interact(s.kill.label)}>
+                <title>{s.kill.label}</title>
+                <PhaseMark outcome={s.outcome} phase="elimination" r={r} headshot={s.kill.headshot === true} />
+              </g>);
+          }
+          return marks;
         })}
       </svg>
       <p className="aim-dart__lock">
-        {isFull ? `${complete.length} of ${shots.length} plotted fights have both axes. Vertical offset assumes equal eye heights.`
-          : partial.length ? `${partial.length} of these fights have no matching vertical measurement for the 2D plot. Dot height has no meaning on this view.`
-          : 'This view shows left/right only.'}{clipped ? ` ${clipped} ${clipped === 1 ? 'dot is' : 'dots are'} pinned to the plot edge beyond 6 widths.` : ''}
+        {isFull ? `${selection.contact.length} of ${shots.length} fights have both contact axes. Vertical offset assumes equal eye heights.`
+          : contactNoVertical ? `${contactNoVertical} of these fights have no matching vertical measurement for the 2D plot. Dot height has no meaning on this view.`
+          : 'This view shows left/right only.'}{pinned.length ? ` ${pinned.join(' and ')} ${pinned.length === 1 && (selection.beyond.contact + selection.beyond.elimination) === 1 ? 'marker is' : 'markers are'} pinned to the plot edge beyond 6 widths.` : ''}
       </p>
-      {onSelect && <details><summary>See the exact offsets for these {shown.length} fights</summary><ul className="aim-dart-values">
-        {shown.map((s) => <li key={s.id}><button className="aim-chip-link" type="button" onClick={() => onSelect(s.id)}>{s.label}</button></li>)}
+      <p className="aim-footnote">
+        {PHASE_NOT_A_SHOT} The elimination heading is read at outcome time, which can trail the actual shot by about a second.
+        {' '}{eliminationUnavailable ? ELIMINATION_NOT_COMPUTED
+          : `${selection.measured.elimination} of ${data.checked} checked fights have a paired elimination heading.`}
+        {notComputed > 0 && !eliminationUnavailable ? ` Elimination points were not computed for ${notComputed} fights. Re-import to tierA/7 to check them.` : ''}
+        {' '}Head outline assumes a standing target at equal eye height; stance and lean are not in the replay data.
+      </p>
+      <PhaseLegend />
+      {data.horizontalFights === 0 && <p className="aim-muted">No fights with a plottable left/right offset in this selection.</p>}
+      {onSelect && shown.length > 0 && <details><summary>See the exact offsets for these {shown.length} fights</summary><ul className="aim-dart-values">
+        {shown.map((s) => <li key={s.id}><button className="aim-chip-link" type="button" onClick={() => onSelect(s.id)}>{contactOf.has(s) ? s.label : 'No contact reading'}{s.kill && killOf.has(s) ? `${contactOf.has(s) ? ' — ' : ' · '}${s.kill.label}` : ''}</button></li>)}
       </ul></details>}
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Target-paper silhouette: signed placement at contact, not shots      */
+/* Target-paper silhouette: looking at contact vs heading at elimination */
 /* ------------------------------------------------------------------ */
+
+const AUTO_BOTH_MAX = 80;
 
 export function AimSilhouette({
   points,
@@ -393,70 +509,132 @@ export function AimSilhouette({
   onSelect,
   range = 4,
   size = 320,
+  eliminationComputed = true,
 }: {
   points: AimPlotPoint[];
   selected?: number | null;
   onSelect?: (engagementId: number) => void;
   range?: number;
   size?: number;
+  /** False when the overview predates tierA/7: the elimination count is then "not computed", not 0. */
+  eliminationComputed?: boolean;
 }) {
+  const clipId = useId();
   const height = Math.round(size * 1.08);
   const cx = size / 2;
   const cy = height * 0.48;
   const scale = (size / 2 - 38) / range;
-  const shown = points.filter((point) =>
-    Number.isFinite(point.horizontalErrorHead) && Number.isFinite(point.verticalErrorHead)
-      && Math.abs(point.horizontalErrorHead) <= range && Math.abs(point.verticalErrorHead) <= range);
+  const geometry = silhouetteGeometry(cx, cy, scale);
+  // Contact and elimination markers are chosen independently; a connector needs both.
+  const selection = selectPhaseMarkers(points, plotPointRead, { range, needVertical: true, outside: 'omit' });
+  const contactOf = new Map(selection.contact.map((m) => [m.item, m]));
+  const killOf = new Map(selection.elimination.map((m) => [m.item, m]));
+  const linked = new Set(selection.linked);
+  const shown = points.filter((p) => contactOf.has(p) || killOf.has(p));
+  const counts = phaseCounts(selection);
+  // Two markers per fight get crowded; default to contact alone on big selections.
+  const [requested, setRequested] = useState<AimPhaseMode | null>(null);
+  const mode: AimPhaseMode = requested ?? (counts.elimination && counts.both <= AUTO_BOTH_MAX ? 'both' : 'contact');
   const drawOrder = selected == null ? shown : [...shown.filter((p) => p.engagementId !== selected), ...shown.filter((p) => p.engagementId === selected)];
   const rings = Array.from({ length: range }, (_, i) => i + 1);
-  const describe = (point: AimPlotPoint) =>
-    `Round ${point.round} vs ${point.enemyOp ?? 'unknown operator'} · ${point.distanceBand ?? 'distance unavailable'} · `
-    + `${point.horizontalErrorHead.toFixed(2)} horizontal, ${point.verticalErrorHead.toFixed(2)} vertical head-widths · `
-    + (point.horizontalErrorDeg == null || point.verticalErrorDeg == null ? '' : `${signedDeg(point.horizontalErrorDeg)}, ${verticalDeg(point.verticalErrorDeg)} · `)
+  const where = (h: number, v: number) => REGION_TEXT[silhouetteRegion(h, v)];
+  const sourceText = (source: string | null | undefined) => headingSourceText(source);
+  const degText = (h: number | null, v: number | null) =>
+    h == null || v == null ? '' : `${signedDeg(h)}, ${verticalDeg(v)} · `;
+  const describeContact = (point: AimPlotPoint, head: number, vertical: number) =>
+    `${contactMarkerLabel(point.contactSource)} · round ${point.round} vs ${point.enemyOp ?? 'unknown operator'} · ${point.distanceBand ?? 'distance unavailable'} · `
+    + `${head.toFixed(2)} horizontal, ${vertical.toFixed(2)} vertical head-widths · `
+    + degText(point.horizontalErrorDeg, point.verticalErrorDeg)
+    + `${where(head, vertical)} (standing target, equal eye height) · `
     + (point.t == null ? '' : `${point.t.toFixed(3)} s elapsed · `)
-    + (point.yawSource ? `heading source ${point.yawSource} · ` : '')
-    + `${point.contactSource === 'fallback' ? 'fallback anchor' : point.contactSource === 'detected' ? 'detected contact' : 'contact source unknown'} · ${point.outcome}`;
+    + `${sourceText(point.yawSource)}, observed view pitch · `
+    + `${point.contactSource === 'fallback' ? 'fallback anchor' : point.contactSource === 'detected' ? 'detected contact' : 'contact source unknown'} · ${point.outcome} · not a shot`;
+  const describeKill = (point: AimPlotPoint) => {
+    const kill = point.kill!;
+    return `Heading at elimination · round ${point.round} vs ${point.enemyOp ?? 'unknown operator'} · `
+      + `${kill.horizontalErrorHead.toFixed(2)} horizontal, ${kill.verticalErrorHead.toFixed(2)} vertical head-widths · `
+      + degText(kill.horizontalErrorDeg, kill.verticalErrorDeg)
+      + `${where(kill.horizontalErrorHead, kill.verticalErrorHead)} (standing target, equal eye height) · `
+      + (kill.t == null ? '' : `${kill.t.toFixed(3)} s elapsed · `)
+      + `${sourceText(kill.yawSource)}, observed view pitch · ${headshotLabel(point.headshot)} · ${point.outcome} · outcome time, not a shot`;
+  };
+  const toggleCounts: Record<AimPhaseMode, number | null> = {
+    contact: counts.contact, elimination: eliminationComputed ? counts.elimination : null, both: counts.both,
+  };
+  const showContact = mode !== 'elimination';
+  const showElimination = mode !== 'contact';
+  const plotBottom = height - 36;
   return (
     <div className="aim-silhouette">
+      <PhaseModeToggle mode={mode} onChange={setRequested} counts={toggleCounts} />
       <svg viewBox={`0 0 ${size} ${height}`} className="aim-silhouette__svg" role="group"
-        aria-label={`Target-paper plot of ${shown.length} fights by projected heading and pitch offset, in head-widths`}>
-        <path d={`M${cx - 31} ${cy - 62}a31 34 0 1 0 62 0a31 34 0 1 0 -62 0`} className="aim-silhouette__head" />
-        <path d={`M${cx - 28} ${cy - 22}C${cx - 82} ${cy - 10} ${cx - 104} ${cy + 54} ${cx - 111} ${cy + 126}`
-          + `L${cx + 111} ${cy + 126}C${cx + 104} ${cy + 54} ${cx + 82} ${cy - 10} ${cx + 28} ${cy - 22}Z`}
-          className="aim-silhouette__body" />
-        {rings.map((ring) => <circle key={ring} cx={cx} cy={cy} r={ring * scale} className={ring === 1 ? 'aim-silhouette__headring' : 'aim-silhouette__ring'} />)}
-        <line x1={38} x2={size - 38} y1={cy} y2={cy} className={rings.length ? 'aim-silhouette__axis' : 'aim-silhouette__axis'} />
-        <line x1={cx} x2={cx} y1={32} y2={height - 36} className="aim-silhouette__axis" />
+        aria-label={`Target-paper plot of ${counts.both} fights by recorded heading and pitch offset, in head-widths, at contact and at elimination`}>
+        <defs><clipPath id={clipId}><rect x={0} y={28} width={size} height={plotBottom - 28} /></clipPath></defs>
+        <g clipPath={`url(#${clipId})`}>
+          <path d={geometry.bodyPath} className="aim-silhouette__body" />
+        </g>
+        <path d={geometry.headPath} className="aim-silhouette__head" />
+        {rings.map((ring) => <circle key={ring} cx={cx} cy={cy} r={ring * scale} className="aim-silhouette__ring" />)}
+        <line x1={38} x2={size - 38} y1={cy} y2={cy} className="aim-silhouette__axis" />
+        <line x1={cx} x2={cx} y1={32} y2={plotBottom} className="aim-silhouette__axis" />
         <text x={cx} y={20} textAnchor="middle" className="aim-axis">↑ High</text>
         <text x={cx} y={height - 18} textAnchor="middle" className="aim-axis">↓ Low</text>
         <text x={24} y={cy + 4} className="aim-axis">← Left</text>
         <text x={size - 24} y={cy + 4} textAnchor="end" className="aim-axis">Right →</text>
-        <text x={cx + 8} y={cy - 10} className="aim-axis">Target</text>
-        <text x={cx} y={height - 4} textAnchor="middle" className="aim-axis">Head-widths from target · ±{range}</text>
-        {drawOrder.map((point) => {
-          const x = cx + point.horizontalErrorHead * scale;
-          const y = cy - point.verticalErrorHead * scale;
+        <text x={cx + HEAD_RX * scale + 6} y={cy - 4} className="aim-axis">Head (target)</text>
+        <text x={cx} y={height - 4} textAnchor="middle" className="aim-axis">Head-widths from head centre · ±{range}</text>
+        {mode === 'both' && drawOrder.map((point) => {
+          if (!linked.has(point) || !point.kill || !hasContactPoint(point)) return null;
+          const a = plotPosition(cx, cy, scale, point.horizontalErrorHead, point.verticalErrorHead);
+          const b = plotPosition(cx, cy, scale, point.kill.horizontalErrorHead, point.kill.verticalErrorHead);
+          return <line key={`link-${point.engagementId}`} aria-hidden="true" x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+            className={`aim-phase-link${selected === point.engagementId ? ' is-selected' : ''}`} />;
+        })}
+        {drawOrder.flatMap((point) => {
+          const marks: ReactNode[] = [];
           const r = selected === point.engagementId ? 7 : 5;
           const fallback = point.contactSource === 'fallback';
-          return (
-            <g key={point.engagementId} transform={`translate(${x} ${y})`}
-              className={`aim-silhouette__shot aim-silhouette__shot--${point.outcome}${fallback ? ' is-fallback' : ''}${selected === point.engagementId ? ' is-selected' : ''}`}
-              role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined}
-              aria-label={describe(point)} onClick={() => onSelect?.(point.engagementId)}
-              onKeyDown={(event) => {
-                if (onSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelect(point.engagementId); }
-              }}>
-              <title>{describe(point)}</title>
-              {point.outcome === 'won' ? <path d={`M 0 ${-r} L ${r} 0 L 0 ${r} L ${-r} 0 Z`} />
-                : point.outcome === 'traded' ? <path d={`M 0 ${-r} L ${r} ${r * 0.8} L ${-r} ${r * 0.8} Z`} />
-                : <circle r={r} />}
-            </g>
-          );
+          const interact = (label: string) => ({
+            role: onSelect ? 'button' : undefined, tabIndex: onSelect ? 0 : undefined,
+            'aria-label': label, onClick: () => onSelect?.(point.engagementId),
+            onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+              if (onSelect && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onSelect(point.engagementId); }
+            },
+          });
+          if (showContact && contactOf.has(point) && hasContactPoint(point)) {
+            const p = plotPosition(cx, cy, scale, point.horizontalErrorHead, point.verticalErrorHead);
+            const label = describeContact(point, point.horizontalErrorHead, point.verticalErrorHead);
+            marks.push(
+              <g key={`c-${point.engagementId}`} transform={`translate(${p.x} ${p.y})`}
+                className={`aim-silhouette__shot aim-mark aim-mark--contact aim-mark--${point.outcome}${fallback ? ' is-fallback' : ''}${selected === point.engagementId ? ' is-selected' : ''}`}
+                {...interact(label)}>
+                <title>{label}</title>
+                <PhaseMark outcome={point.outcome} phase="contact" r={r} />
+              </g>);
+          }
+          if (showElimination && point.kill && killOf.has(point)) {
+            const p = plotPosition(cx, cy, scale, point.kill.horizontalErrorHead, point.kill.verticalErrorHead);
+            marks.push(
+              <g key={`k-${point.engagementId}`} transform={`translate(${p.x} ${p.y})`}
+                className={`aim-silhouette__shot aim-mark aim-mark--elimination aim-mark--${point.outcome}${selected === point.engagementId ? ' is-selected' : ''}`}
+                {...interact(describeKill(point))}>
+                <title>{describeKill(point)}</title>
+                <PhaseMark outcome={point.outcome} phase="elimination" r={r} headshot={point.headshot === true} />
+              </g>);
+          }
+          return marks;
         })}
       </svg>
+      <PhaseLegend eliminationCount={eliminationComputed ? counts.elimination : null} />
       <p className="aim-footnote">
-        Each point pairs decoded horizontal heading (often body heading) with estimated vertical alignment at the same tick. One head-width is about 25 cm at the target’s range.
-        Left/right assumes a right-handed replay coordinate frame; that convention is not independently verified. The vertical estimate assumes equal eye height. Points do not show a crosshair or bullet impact.
+        <strong>Looking</strong> (hollow) is the recorded heading and observed pitch when contact began. <strong>Heading at elimination</strong> (filled) is the same reading at the end of the fight, as the kill feed reports it; feed times can trail the actual shot by about a second.
+        {' '}Neither is where a shot landed: shots, hits and impacts are not in the replay data.
+        {' '}The kill feed only says whether the kill was a headshot (ring), not where it hit.
+      </p>
+      <p className="aim-footnote">
+        Heading comes from a pawn record that may be body yaw or a view-rotation fallback, so it is not a verified camera direction; the tooltip names the record. One head-width is about 25 cm at the target’s range; the head outline is one head-width wide, centred on the enemy’s eye height.
+        {' '}It assumes a standing target at equal eye height; stance and lean are not in the replay data, so a crouched target’s head would sit lower, and the torso is decorative.
+        {' '}Left/right assumes a right-handed replay coordinate frame that is not independently verified.
       </p>
     </div>
   );

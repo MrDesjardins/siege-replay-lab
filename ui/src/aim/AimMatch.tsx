@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBanner, SkeletonLines } from '../components/Feedback';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { sideLabel, sideTone } from '../lib/format';
-import { Dartboard, InfoTip } from './charts';
+import { Dartboard, InfoTip, type DartShot } from './charts';
 import { errorText, getMatch } from './data';
-import { dateLabel, deg, fightRange, headshotCoverage, mapLabel, mapThumb, signedDeg, verticalDeg } from './format';
+import { dateLabel, deg, fightRange, headingSourceText, headshotCoverage, headshotLabel, mapLabel, mapThumb, signedDeg, verticalDeg } from './format';
 import { Breadcrumbs, EngagementCard, ExcludedChip, ValidationChip, combineTrades, eventClass, isContact, isFight, type TradeCard } from './parts';
 import { HealthBar } from '../components/HealthBar';
 import { aimHref, navigateAim, type AimMatchFilter } from './route';
+import { contactMarkerLabel, dartboardElimination } from './plot';
 import { chooseVisibleResult, resultCtaLabel } from './selection';
 import type { AimMatch, EngagementSummary } from './types';
 
@@ -47,16 +48,32 @@ export function AimMatchView({ matchId, round, player, filter: requestedFilter, 
   }, [data, round]);
 
   const shots = useMemo(
-    () =>
-      (data?.rounds.flatMap((r) => combineTrades(r.engagements).map(({ e }) => e)) ?? [])
-        .filter((e) => (!round || e.round === round) && isFight(e) && !e.excluded && e.horizontalErrorHead !== null)
-        .map((e) => ({
+    () => {
+      const finite = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value);
+      const out: DartShot[] = [];
+      for (const { e } of (data?.rounds.flatMap((r) => combineTrades(r.engagements)) ?? [])) {
+        if ((round && e.round !== round) || !isFight(e) || e.excluded) continue;
+        const hasContact = finite(e.horizontalErrorHead);
+        const kill = dartboardElimination(e);
+        out.push({
           id: e.id,
-          head: e.horizontalErrorHead!,
+          head: hasContact ? e.horizontalErrorHead! : null,
           vertical: e.plotVerticalErrorHead,
           outcome: e.outcome,
-          label: `R${e.round} · ${e.clock ?? 'clock unavailable'} vs ${e.enemy} · ${e.outcome}: ${signedDeg(e.horizontalErrorDeg)} (${Math.abs(e.horizontalErrorHead!).toFixed(1)} widths)${e.plotVerticalErrorHead != null && e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} (${Math.abs(e.plotVerticalErrorHead).toFixed(1)} widths, estimated)` : ''}`,
-        })),
+          contactSource: e.contactSource ?? null,
+          killComputed: e.killPlotComputed === true,
+          // Degrees and widths both come from the same yaw tick as the plotted point.
+          label: hasContact
+            ? `${contactMarkerLabel(e.contactSource ?? null)} · R${e.round} · ${e.clock ?? 'clock unavailable'} vs ${e.enemy} · ${e.outcome}: ${signedDeg(e.horizontalErrorDeg)} (${Math.abs(e.horizontalErrorHead!).toFixed(1)} widths)${e.plotVerticalErrorHead != null && e.plotVerticalErrorDeg != null ? ` · ${verticalDeg(e.plotVerticalErrorDeg)} (${Math.abs(e.plotVerticalErrorHead).toFixed(1)} widths, estimated)` : ' · vertical not paired at this tick'} · ${headingSourceText(e.yawSource ?? e.plotYawSource)} · not a shot`
+            : `No contact reading · R${e.round} vs ${e.enemy} · ${e.outcome}`,
+          kill: kill ? {
+            ...kill,
+            label: `Heading at elimination · R${e.round} vs ${e.enemy} · ${signedDeg(e.plotKillHorizontalErrorDeg)} (${Math.abs(kill.head).toFixed(1)} widths)${e.plotKillVerticalErrorDeg != null ? ` · ${verticalDeg(e.plotKillVerticalErrorDeg)} (${Math.abs(kill.vertical).toFixed(1)} widths, estimated)` : ''} · ${headingSourceText(e.plotKillYawSource ?? e.killYawSource)}, same tick, at outcome time · ${e.playerKilled ? headshotLabel(e.headshot) : 'not your kill'} · not a shot`,
+          } : null,
+        });
+      }
+      return out;
+    },
     [data, round],
   );
 
@@ -86,7 +103,6 @@ export function AimMatchView({ matchId, round, player, filter: requestedFilter, 
   const grouped = data.rounds.map((r) => ({ ...r, cards: combineTrades(r.engagements) }));
   const visibleRounds = round ? grouped.filter((r) => r.round === round) : grouped;
   const cards = visibleRounds.flatMap((r) => r.cards);
-  const aimEligible = cards.filter(({ e }) => isFight(e) && !e.excluded).length;
   const lost = (e: EngagementSummary) => isFight(e) && e.outcome === 'lost';
   const count = { losses: cards.filter(({ e }) => lost(e)).length, fights: cards.filter(({ e }) => isFight(e)).length,
     contacts: visibleRounds.flatMap((r) => r.engagements).filter(isContact).length, all: cards.length };
@@ -302,25 +318,21 @@ export function AimMatchView({ matchId, round, player, filter: requestedFilter, 
             <header className="aim-card__head">
               <div>
                 <p className="eyebrow">{round ? `Round ${round}` : 'Whole match'} · opening aim</p>
-                <h3 id="aim-dart-title">Where was your crosshair at contact?</h3>
+                <h3 id="aim-dart-title">Looking at contact and heading at elimination</h3>
               </div>
               <InfoTip label="About the dartboard">
-                The offset uses the selected contact or a fallback two seconds before elimination. It does not measure where bullets landed. Vertical offset is relative to the enemy at an assumed equal eye height.
+                Hollow markers are the recorded heading and observed pitch when contact began (or a fallback two seconds before elimination). Filled markers are the same reading at the elimination, which can trail the actual shot by about a second. Neither measures where a bullet landed: shots and hits are not in the replay data. Vertical offset is relative to the enemy at an assumed equal eye height.
               </InfoTip>
             </header>
-            <p className="aim-muted">Each dot is a fight’s opening offset, before any correction. <strong>0 means centred; 1 head-width means roughly 25 cm</strong> of offset at the enemy’s distance. Select a dot to see how the heading moved up to the elimination.</p>
+            <p className="aim-muted">Hollow markers show the opening heading. Filled markers show heading at elimination. A faint line joins the two when both are available. <strong>0 means centred and 1 head-width means roughly 25 cm</strong> of offset at the enemy’s distance. Select a marker to see how the heading moved.</p>
             {shots.length ? (
               <Dartboard shots={shots} selected={hoverShot} onSelect={(id) => navigateAim({ view: 'engagement', id, matchId, player: perspective, round,
                 returnTo: aimHref({ view: 'match', matchId, round, player: perspective, filter, focus: id }) })} />
             ) : (
-              <p className="aim-muted">No fights with a plottable left/right offset in this selection.</p>
+              <p className="aim-muted">No eligible fights in this selection.</p>
             )}
-            {aimEligible > shots.length && <p className="aim-footnote">{aimEligible - shots.length} of {aimEligible} fights are off this scale or missing heading or position samples. Open the fight card for its coverage.</p>}
             <div className="aim-dart-legend" aria-hidden="true">
-              <span><i className="aim-dot aim-dot--won" /> ◆ won</span>
-              <span><i className="aim-dot aim-dot--lost" /> ○ lost</span>
-              <span><i className="aim-dot aim-dot--traded" /> ▲ traded</span>
-              <span><i className="aim-dart-legend__head" /> centred on target</span>
+              <span><i className="aim-dart-legend__head" /> head outline, standing target at equal eye height</span>
             </div>
           </section>
         </aside>

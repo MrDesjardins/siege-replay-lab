@@ -4,7 +4,7 @@ import {
   buildRecapRound, recapChapters, recapFrame,
   recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapPoses, recapTeamScore,
 } from '../src/roundRecap/model.ts';
-import { coachChapters, coachFrame, TEAMMATE_SECONDS } from '../src/roundRecap/coachReel.ts';
+import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
 import { buildReelFrame } from '../src/roundRecap/reelFrame.ts';
 import { recapFormatLabel } from '../src/roundRecap/clip.ts';
@@ -15,6 +15,17 @@ const packet = (type, feedIndex, t, killer, victim, extra = {}) => ({ type, feed
 const track = (...samples) => samples.map(([t, x]) => [t, x, 4, 2, null]);
 const decoded = (events = []) => ({ number: 4, players: [player('A', 0), player('B', 1), player('C', 1)], events });
 const native = (events = [], tracks = {}) => ({ number: 4, players: [], durationSeconds: 240, tracks, events });
+
+test('coach export keeps vertical degrees unavailable without a same-tick value', () => {
+  const chapter = { featured: 'A', event: { actor: 'A', target: 'B', time: 100 } };
+  const fight = {
+    playerKilled: true, enemy: 'B', t: 100, contactSource: 'detected', distanceM: 5,
+    horizontalErrorDeg: 3, minAbsError2sDeg: 1, verticalErrorDeg: 7, plotVerticalErrorHead: 0.5,
+  };
+  const caption = (row) => withAimCaption(chapter, { rounds: [{ round: 4, engagements: [row] }] }, 4);
+  assert.deepEqual(caption(fight).aim, { x: 3, y: null, distance: 5 });
+  assert.equal(caption({ ...fight, plotVerticalErrorDeg: 0 }).aim.y, 0);
+});
 
 test('coaching includes a featured player’s death even if they also got a kill, and replays the lead-in twice', () => {
   const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105), entry('Kill', 1, 'C', 'A', 100)]), null);

@@ -73,11 +73,41 @@ export function deg(value: number | null | undefined, digits = 1): string {
   return num(value, digits, '°');
 }
 
-/** Contract: positive means the crosshair is right of the target. */
+/** Contract: positive means the recorded heading is right of the target. */
 export function sideOfError(value: number | null | undefined): 'left' | 'right' | 'on' | null {
   if (value === null || value === undefined || !Number.isFinite(value)) return null;
   if (Math.abs(value) < 0.05) return 'on';
   return value > 0 ? 'right' : 'left';
+}
+
+export type HeadingKind = 'body-layout' | 'view-layout' | 'unknown';
+
+/**
+ * Which pawn record layout supplied a heading (research/native/extract.py
+ * `pawn_heading`). b803/b003/b807/bc03/b802/b002 normally carry the body
+ * rotation but can fall back to the view rotation, and the stored track keeps
+ * only the record name, so a "body-layout record" does NOT establish body yaw.
+ * b801 and the 38xx variants are view-layout records. Whether body yaw equals
+ * where the camera points is not verified either way.
+ */
+export function headingKind(record: string | null | undefined): HeadingKind {
+  const code = record?.trim().toLowerCase();
+  if (!code) return 'unknown';
+  if (['b803', 'b003', 'b807', 'bc03', 'b802', 'b002'].includes(code)) return 'body-layout';
+  if (code === 'b801' || code.startsWith('38')) return 'view-layout';
+  return 'unknown';
+}
+
+/** The kill feed's headshot flag for an elimination: an outcome flag, never a hit location. */
+export function headshotLabel(headshot: boolean | null | undefined): string {
+  return headshot === true ? 'kill feed: headshot' : headshot === false ? 'kill feed: not a headshot' : 'kill feed headshot flag unknown';
+}
+
+/** "body-layout record b803", "view-layout record b801" or "heading (record unknown)". */
+export function headingSourceText(record: string | null | undefined): string {
+  const kind = headingKind(record);
+  if (kind === 'unknown') return record ? `heading (record ${record})` : 'heading (record unknown)';
+  return `${kind} record ${record}${kind === 'body-layout' ? ' (may hold a view-rotation fallback)' : ''}`;
 }
 
 export function signedDeg(value: number | null | undefined): string {

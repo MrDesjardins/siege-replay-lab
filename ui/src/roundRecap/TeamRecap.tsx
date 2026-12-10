@@ -562,7 +562,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           {noPoses && !stageFailed && <p className="recap-stage__notice">{moment.time === null ? 'No verified time. No player positions shown.' : 'No player positions available at this time.'}</p>}
           <div className="recap-stage__bottom">
             <div className="recap-stage__event">
-              {moment.cameraLabel && <small>{moment.cameraLabel}{moment.cameraLabel.endsWith('HEADING ONLY') ? ' · visibility not reconstructed' : ''}</small>}
+              {moment.cameraLabel && <small>{moment.cameraLabel}{moment.cameraLabel.endsWith('HEADING ONLY') ? ' · pitch not recorded (drawn level) · visibility not reconstructed' : ''}</small>}
               {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
                  <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
                 : <><strong>{moment.time === null ? 'No verified round time' : `${fmtSeconds(moment.time)} elapsed`}</strong><small>{stageFailed ? 'Event feed available' : mapLoading ? 'Checking map registration…' : geometryLabel}</small></>}
@@ -764,7 +764,7 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
     reticle.moveTo(x, y - 14); reticle.lineTo(x, y - 5); reticle.moveTo(x, y + 5); reticle.lineTo(x, y + 14);
     ctx.strokeStyle = '#0a1522'; ctx.lineWidth = 5; ctx.stroke(reticle);
     ctx.strokeStyle = '#ffe16a'; ctx.lineWidth = 2; ctx.stroke(reticle);
-    text('Heading only · visibility not reconstructed', x + 20, y - 12, 14, '#ffe16a', 320, 750);
+    text('Recorded heading only · pitch not recorded (drawn level)', x + 20, y - 12, 14, '#ffe16a', 420, 750);
   }
   const timelineX = 45, timelineW = width - 90, timelineY = height - 36;
   const timeline = (t: number) => timelineX + Math.max(0, Math.min(1, t / Math.max(1, duration))) * timelineW;

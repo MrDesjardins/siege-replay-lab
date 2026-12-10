@@ -200,6 +200,124 @@ class MetricTests(unittest.TestCase):
         self.assertIsNone(m["plot_vertical_error_head"])
         self.assertIn("same yaw sample", m["reasons"]["plotVerticalErrorHead"])
 
+    def test_kill_plot_pairs_heading_and_pitch_at_one_yaw_tick_at_the_end(self):
+        p = ae.Track([[1, 0, 0, 0, 10, "b803", True, 45],
+                      [1.2, 0, 0, 0, 10, "b803", True, None],
+                      [1.4, 0, 0, 0, 10, "b803", True, 30],
+                      [1.5, 0, 0, 0, None, None, True, None]])
+        e = ae.Track([[1, 4, 0, 3], [1.2, 4, 0, 3], [1.4, 4, 0, 3], [1.5, 4, 0, 3]])
+        for end_t in (1.4, 1.45, 1.5):
+            with self.subTest(end_t=end_t):
+                m = ae.compute_metrics(p, e, 1, end_t)
+                self.assertEqual((m["plot_kill_t"], m["plot_kill_vertical_error_deg"], m["plot_kill_yaw_source"]),
+                                 (1.4, -6.87, "b803"))
+                self.assertEqual(m["plot_kill_vertical_error_head"], -2.41)
+                self.assertEqual(m["horizontal_error_kill_head"], -2.82)
+                self.assertTrue(m["paired_kill_gap_checked"])
+                self.assertNotIn("plotKillVerticalErrorHead", m["reasons"])
+
+    def test_kill_plot_is_missing_across_a_position_gap(self):
+        p = [[1, 0, 0, 0, 10, "b803", True, 45],
+             [1.4, 0, 0, 0, 10, "b803", True, 30],
+             [1.45, 0, 0, 0, None, None, True, None]]
+        e = [[1, 4, 0, 3], [1.4, 4, 0, 3], [1.45, 4, 0, 3]]
+        gap = [[1.42, None, None, None]]
+        for player_rows, enemy_rows in ((p[:-1] + gap + p[-1:], e), (p, e[:-1] + gap + e[-1:])):
+            with self.subTest(player_has_gap=len(player_rows) > len(p)):
+                m = ae.compute_metrics(ae.Track(player_rows), ae.Track(enemy_rows), 1, 1.45)
+                self.assertIsNone(m["plot_kill_vertical_error_head"])
+                self.assertNotIn("plot_kill_t", m)
+                self.assertIn("same yaw sample", m["reasons"]["plotKillVerticalErrorHead"])
+
+    def test_kill_plot_requires_both_positions_at_the_elimination_anchor(self):
+        p = [[1, 0, 0, 0, 10, "b803", True, 30]]
+        e = [[1, 4, 0, 3]]
+        for player_rows, enemy_rows in ((p, e + [[1.05, 4, 0, 3]]), (p + [[1.05, 0, 0, 0, None]], e)):
+            m = ae.compute_metrics(ae.Track(player_rows), ae.Track(enemy_rows), 1, 1.05)
+            self.assertIsNone(m["plot_kill_vertical_error_head"])
+            self.assertIsNone(m["horizontal_error_kill_deg"])
+            self.assertEqual(m["reasons"]["plotKillVerticalErrorHead"], "no position for one player at elimination")
+
+    def test_kill_plot_requires_an_exact_pitch_row_at_the_yaw_tick(self):
+        p = ae.Track([[1, 0, 0, 0, 10, "b803", True, 45],
+                      [1.37, 0, 0, 0, None, None, True, 30],
+                      [1.4, 0, 0, 0, 10, "b801", True, None]])
+        e = ae.Track([[1, 4, 0, 3], [1.37, 4, 0, 3], [1.4, 4, 0, 3]])
+        m = ae.compute_metrics(p, e, 1, 1.4)
+        self.assertIsNone(m["plot_kill_vertical_error_head"])
+        self.assertEqual(m["vertical_error_kill_deg"], -6.87)
+        self.assertIn("yaw sample", m["reasons"]["plotKillVerticalErrorHead"])
+        # the heading record is still known although the vertical did not pair
+        s = ae.engagement_summary({"metrics": m})
+        self.assertEqual((s["yawSource"], s["killYawSource"]), ("b803", "b801"))
+        # the contact point is unaffected and still pairs at its own tick
+        self.assertEqual(m["plot_t"], 1)
+
+    def test_kill_plot_never_uses_a_yaw_tick_after_the_end(self):
+        # The victim track is clipped at the death anchor, as in a real round.
+        p = ae.Track([[1, 0, 0, 0, 10, "b803", True, 45],
+                      [1.45, 0, 0, 0, 10, "b803", True, 30]])
+        e = ae.Track([[1, 4, 0, 3], [1.4, 4, 0, 3], [1.45, 4, 0, 3]], 1.4)
+        m = ae.compute_metrics(p, e, 1, 1.4)
+        self.assertNotIn("plot_kill_t", m)
+        self.assertIsNone(m["plot_kill_vertical_error_head"])
+        self.assertIsNone(m["horizontal_error_kill_deg"])
+        self.assertIsNone(m["horizontal_error_kill_head"])
+        self.assertEqual(m["reasons"]["horizontalErrorKillDeg"], "no yaw sample within 100 ms at or before elimination")
+        self.assertEqual(m["reasons"]["plotKillVerticalErrorHead"], m["reasons"]["horizontalErrorKillDeg"])
+
+    def test_facing_reason_names_the_death_lead_in(self):
+        p = ae.Track([[1, 0, 0, 0, None], [1.5, 0, 0, 0, None], [2, 0, 0, 0, None]])
+        e = ae.Track([[1, 4, 0, 0], [1.5, 4, 0, 0], [2, 4, 0, 0]])
+        m = ae.compute_metrics(p, e, 1, 2, player_died=True, died_to_enemy=True)
+        self.assertEqual(m["reasons"]["facingKiller"], "no yaw sample within 100 ms of death − 0.5 s")
+
+    def test_kill_yaw_picks_the_latest_sample_at_or_before_the_end_not_the_nearest(self):
+        # The sample at 1.42 is nearer to the kill at 1.4 but lies after the
+        # clipped victim track; the earlier 1.33 sample must be used for both
+        # the horizontal kill error and the plot point.
+        p = ae.Track([[1, 0, 0, 0, 10, "b803", True, 45],
+                      [1.33, 0, 0, 0, 10, "b803", True, 30],
+                      [1.42, 0, 0, 0, 40, "b803", True, 20]])
+        e = ae.Track([[1, 4, 0, 3], [1.33, 4, 0, 3], [1.4, 4, 0, 3], [1.42, 4, 0, 3]], 1.4)
+        m = ae.compute_metrics(p, e, 1, 1.4)
+        self.assertEqual((m["plot_kill_t"], m["plot_kill_vertical_error_deg"]), (1.33, -6.87))
+        self.assertEqual((m["horizontal_error_kill_deg"], m["horizontal_error_kill_head"]), (-10, -2.82))
+        self.assertEqual(m["plot_kill_vertical_error_head"], -2.41)
+        self.assertEqual((m["plot_kill_horizontal_error_head"], m["plot_kill_horizontal_error_deg"]), (-2.82, -10))
+        self.assertNotIn("horizontalErrorKillDeg", m["reasons"])
+        self.assertNotIn("plotKillVerticalErrorHead", m["reasons"])
+
+    def test_kill_yaw_older_than_100_ms_is_not_used(self):
+        p = ae.Track([[1, 0, 0, 0, 10, "b803", True, 45], [1.25, 0, 0, 0, 10, "b803", True, 30],
+                      [1.4, 0, 0, 0, None, None, True, None]])
+        e = ae.Track([[1, 4, 0, 3], [1.4, 4, 0, 3]], 1.4)
+        m = ae.compute_metrics(p, e, 1, 1.4)
+        self.assertIsNone(m["horizontal_error_kill_deg"])
+        self.assertIn("100 ms", m["reasons"]["horizontalErrorKillDeg"])
+        self.assertNotIn("one player", m["reasons"]["horizontalErrorKillDeg"])
+
+    def test_elimination_plot_is_not_produced_for_a_proximity_only_contact(self):
+        def pawn(rows):
+            return [row + ["b803", True, 0.0] for row in rows]
+        rnd = duel_round()
+        rnd["tracks"] = {name: pawn(rows) for name, rows in rnd["tracks"].items()}
+        engs, _ = ae.build_round_engagements(rnd, {}, contacts_for=["A", "E"])
+        prox = [e for e in engs if e["confidence"] == "proximity_only"]
+        anchored = [e for e in engs if e["confidence"] == "kill_anchored"]
+        self.assertTrue(prox and anchored)
+        for e in prox:
+            m = e["metrics"]
+            self.assertIsNone(m["plot_kill_vertical_error_head"])
+            self.assertNotIn("plot_kill_t", m)
+            self.assertIn("proximity-only", m["reasons"]["plotKillVerticalErrorHead"])
+            s = ae.engagement_summary(e)
+            self.assertIsNone(s["plotKillVerticalErrorHead"])
+            self.assertIsNone(s["plotKillHorizontalErrorHead"])
+        won = next(e for e in anchored if e["player"] == "A" and e["enemy"] == "B")
+        self.assertIsNotNone(won["metrics"]["plot_kill_t"])
+        self.assertTrue(ae.engagement_summary(won)["killPlotComputed"])
+
     def flick(self, yaw_ok=lambda t: True, overshoot=False):
         def yaw(t):
             if t < 5.0:
@@ -474,6 +592,30 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(a_kill["outcome"], "traded")
         self.assertEqual(len([e for e in engs if e["confidence"] == "kill_anchored"]), 4)
 
+    def test_reciprocal_elimination_does_not_reuse_the_earlier_death_tick(self):
+        rnd = duel_round()
+        for name, last, x, yaw in (("A", 10, 0, 5), ("B", 10.185, 10, 185)):
+            rnd["tracks"][name] = [row + ["b803", True, 3]
+                                   for row in track(7, 10, static(x, 0), const(yaw), step=0.05)]
+            if last > 10:
+                rnd["tracks"][name].append([last, x, 0, 0, yaw, "b803", True, 3])
+        rnd["events"] = [kill(10, "B", "A"), kill(10.185, "A", "B")]
+        rows, _ = ae.build_round_engagements(rnd, {}, player="A", contacts_for=[])
+        first = next(row for row in rows if row["metrics"]["player_died"])
+        second = next(row for row in rows if row["metrics"]["player_killed"])
+        earlier, later = map(ae.engagement_summary, (first, second))
+        self.assertEqual((earlier["endT"], earlier["plotKillT"]), (10, 10))
+        self.assertEqual(later["endT"], 10.185)
+        self.assertEqual(second["metrics"]["event_class"], "posthumous")
+        self.assertIs(later["killPlotComputed"], True)
+        for key in ("plotKillT", "plotKillVerticalErrorHead", "plotKillVerticalErrorDeg", "plotKillYawSource",
+                    "plotKillHorizontalErrorHead", "plotKillHorizontalErrorDeg",
+                    "horizontalErrorKillHead", "horizontalErrorKillDeg", "killYawSource"):
+            self.assertIsNone(later[key], key)
+        self.assertIn("at elimination", later["reasons"]["plotKillVerticalErrorHead"])
+        self.assertIsNotNone(later["plotT"])
+        self.assertIsNotNone(later["minAbsError2sDeg"])
+
     def test_missing_pose_does_not_erase_named_killer_and_standalone_death_clips(self):
         rnd = duel_round()
         rnd["tracks"]["C"] = []
@@ -701,7 +843,7 @@ class ViewTests(unittest.TestCase):
                 "facingKiller", "maxYawGapMs", "reasons"}
         self.assertTrue(keys <= set(es[0]))
         texts = [f["text"] for f in d["feedback"]]
-        self.assertIn("Caught looking away in 1 of 1 deaths (round 1)", texts)
+        self.assertIn("Heading more than 30° off the killer half a second before 1 of 1 measured deaths (round 1)", texts)
         for f in d["feedback"]:
             self.assertIn(f["tone"], ("good", "warn", "info"))
             self.assertTrue(f["engagementIds"])
@@ -766,6 +908,7 @@ class ViewTests(unittest.TestCase):
         self.assertEqual([k["key"] for k in o["kpis"]],
                          ["duel_win", "headshot_rate", "facing_at_death", "abs_horizontal_error_deg",
                           "time_to_align_ms", "opening_duel_win"])
+        self.assertEqual(o["kpis"][3]["label"], "Heading offset at contact")
         duel = o["kpis"][0]
         self.assertIsNone(duel["value"])          # n = 2 < 5
         self.assertIn("not enough evidence", duel["reason"])
@@ -786,7 +929,13 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(o["plot"]["points"], [])
         self.assertEqual(o["plot"]["coverage"],
                          {"total": o["totals"]["engagements"], "plotted": 0,
-                          "missingHorizontal": 1, "missingPaired": 1})
+                          "missingHorizontal": 1, "missingPaired": 1, "killPlotted": 0, "killNotComputed": 0})
+
+    def test_contact_feedback_names_the_recorded_heading_offset(self):
+        row = {"id": 1, "round_no": 2, "metrics": {"event_class": "duel",
+               "contact_source": "detected", "abs_horizontal_error_deg": 46}}
+        self.assertEqual(ae.match_feedback([row])[0]["text"],
+                         "Heading more than 45° off the opponent at contact in 1 duel (round 2)")
 
     def test_target_paper_plot_is_paired_and_distance_groups_run_near_to_far(self):
         def row(i, band, **metrics):
@@ -798,7 +947,11 @@ class ViewTests(unittest.TestCase):
             row(1, "20-40 m", horizontal_error_head=2.0, plot_vertical_error_head=0.5, paired_contact_gap_checked=True,
                 contact_source="detected", player_side="Attack", player_op="Ash", player_team=0,
                 plot_t=1.25, plot_vertical_error_deg=2, vertical_error_deg=-5, plot_distance_band="5-10 m",
-                plot_distance_m=8, plot_motion="slow", plot_yaw_source="b803"),
+                plot_distance_m=8, plot_motion="slow", plot_yaw_source="b803",
+                horizontal_error_kill_head=0.4, horizontal_error_kill_deg=1.5, paired_kill_gap_checked=True,
+                plot_kill_horizontal_error_head=0.4, plot_kill_horizontal_error_deg=1.5,
+                kill_t=2.6, plot_kill_t=2.5, plot_kill_vertical_error_head=-0.3, plot_kill_vertical_error_deg=-1.1,
+                plot_kill_yaw_source="b801"),
             row(2, "0-5 m", horizontal_error_head=-0.5, plot_vertical_error_head=-1.0, paired_contact_gap_checked=True,
                 contact_source="fallback", player_side="Defense", player_op="Doc", player_team=1),
             row(3, "10-20 m", plot_vertical_error_head=0.5, paired_contact_gap_checked=True),
@@ -810,7 +963,8 @@ class ViewTests(unittest.TestCase):
                            rows, [{"round_no": 1, "player": "A"}])
         o = ae.overview(store, "A")
         plot = o["plot"]
-        self.assertEqual(plot["coverage"], {"total": 4, "plotted": 2, "missingHorizontal": 1, "missingPaired": 1})
+        self.assertEqual(plot["coverage"], {"total": 4, "plotted": 2, "missingHorizontal": 1, "missingPaired": 1,
+                                         "killPlotted": 1, "killNotComputed": 3})
         self.assertEqual([(p["distanceBand"], p["horizontalErrorHead"], p["verticalErrorHead"], p["contactSource"])
                           for p in plot["points"]],
                          [("5-10 m", 2.0, 0.5, "detected"), (None, -0.5, -1.0, "fallback")])
@@ -819,8 +973,97 @@ class ViewTests(unittest.TestCase):
                          (1.25, 2, 8, "slow", "b803"))
         self.assertIsNone(legacy["t"])
         self.assertIsNone(legacy["verticalErrorDeg"])
+        self.assertEqual(first["kill"], {"t": 2.5, "horizontalErrorHead": 0.4, "verticalErrorHead": -0.3,
+                                         "horizontalErrorDeg": 1.5, "verticalErrorDeg": -1.1, "yawSource": "b801"})
+        self.assertIsNone(legacy["kill"])
+        self.assertIsNone(first["headshot"])
         self.assertEqual([r["value"] for r in next(g for g in o["breakdowns"] if g["key"] == "distance_band")["rows"]],
                          ["0-5 m", "5-10 m", "10-20 m", "20-40 m"])
+
+    def test_engagement_summary_exposes_only_gap_checked_elimination_points(self):
+        base = {"horizontal_error_head": 2.0, "plot_vertical_error_head": 0.5, "paired_contact_gap_checked": True}
+        new = {"metrics": {**base, "horizontal_error_kill_head": 0.4, "horizontal_error_kill_deg": 1.5,
+                           "paired_kill_gap_checked": True, "kill_t": 2.6,
+                           "plot_kill_t": 2.5, "plot_kill_horizontal_error_head": 0.4,
+                           "plot_kill_horizontal_error_deg": 1.5, "plot_kill_vertical_error_head": -0.3,
+                           "plot_kill_vertical_error_deg": -1.1, "plot_kill_yaw_source": "b801",
+                           "plot_vertical_error_deg": 2, "plot_yaw_source": "b803", "plot_t": 1.25},
+               "headshot": 1}
+        s = ae.engagement_summary(new)
+        self.assertEqual((s["killPlotComputed"], s["plotKillHorizontalErrorHead"], s["plotKillHorizontalErrorDeg"],
+                          s["plotKillVerticalErrorHead"], s["plotKillVerticalErrorDeg"], s["plotKillT"],
+                          s["plotKillYawSource"], s["horizontalErrorKillHead"]),
+                         (True, 0.4, 1.5, -0.3, -1.1, 2.5, "b801", 0.4))
+        self.assertEqual((s["plotVerticalErrorDeg"], s["plotYawSource"], s["plotT"]), (2, "b803", 1.25))
+        self.assertIs(s["headshot"], True)
+        # A tierA/6 row has the raw kill-instant horizontal but no gap-checked plot point.
+        old = {"metric_version": "tierA/6",
+               "metrics": {**base, "pitch_deg": 2.0, "horizontal_error_kill_head": 0.4, "horizontal_error_kill_deg": 1.5}}
+        s = ae.engagement_summary(old)
+        self.assertFalse(s["killPlotComputed"])
+        self.assertIsNone(s["plotKillHorizontalErrorHead"])
+        self.assertIsNone(s["plotKillVerticalErrorHead"])
+        self.assertEqual(s["horizontalErrorKillHead"], 0.4)
+        self.assertEqual(s["reasons"]["plotKillVerticalErrorHead"],
+                         "not computed in this index version (re-import to tierA/7)")
+        # Stray plot_kill values without the gap-check flag are never exposed.
+        stray = {"metrics": {**base, "plot_kill_vertical_error_head": -0.3, "plot_kill_horizontal_error_head": 0.4,
+                             "plot_kill_t": 2.5, "plot_kill_yaw_source": "b801"}}
+        s = ae.engagement_summary(stray)
+        self.assertIsNone(s["plotKillVerticalErrorHead"])
+        self.assertIsNone(s["plotKillHorizontalErrorHead"])
+        self.assertIsNone(s["plotKillT"])
+        self.assertIsNone(s["plotKillYawSource"])
+        self.assertIn("not computed in this index version", s["reasons"]["plotKillVerticalErrorHead"])
+
+    def test_overview_kill_point_needs_vertical_gap_check_and_carries_the_feed_headshot_flag(self):
+        def row(i, headshot, **metrics):
+            return {"player": "A", "enemy": "B", "round_no": 1, "t_start": i, "headshot": headshot,
+                    "confidence": "kill_anchored", "outcome": "won",
+                    "metrics": {"event_class": "duel", "player_killed": True, "distance_band": "5-10 m",
+                                "horizontal_error_head": 1.0, "plot_vertical_error_head": 0.5,
+                                "paired_contact_gap_checked": True, **metrics}}
+        kill_fields = {"horizontal_error_kill_head": 0.4, "horizontal_error_kill_deg": 1.5,
+                       "plot_kill_horizontal_error_head": 0.4, "plot_kill_horizontal_error_deg": 1.5,
+                       "kill_t": 2.6, "plot_kill_t": 2.5, "plot_kill_vertical_error_deg": -1.1}
+        rows = [
+            row(1, 1, **kill_fields, paired_kill_gap_checked=True, plot_kill_vertical_error_head=-0.3),
+            row(2, 0, **kill_fields, paired_kill_gap_checked=True, plot_kill_vertical_error_head=-0.3),
+            row(3, None, **kill_fields, paired_kill_gap_checked=True, plot_kill_vertical_error_head=-0.3),
+            row(4, True, **kill_fields, paired_kill_gap_checked=True, plot_kill_vertical_error_head=None),  # vertical missing
+            dict(row(5, True, **kill_fields, plot_kill_vertical_error_head=-0.3), metric_version="tierA/6"),
+            row(6, True, **kill_fields, paired_kill_gap_checked=False, plot_kill_vertical_error_head=-0.3),
+            row(7, True, **kill_fields, paired_contact_gap_checked=False,
+                paired_kill_gap_checked=True, plot_kill_vertical_error_head=-0.3),
+            row(8, True, horizontal_error_kill_head=0.4, paired_kill_gap_checked=True,
+                kill_t=2.6, plot_kill_t=2.5, plot_kill_vertical_error_head=-0.3),  # paired horizontal missing
+            row(9, True, **{**kill_fields, "plot_kill_t": None}, paired_kill_gap_checked=True,
+                plot_kill_vertical_error_head=-0.3),
+            row(10, True, **{**kill_fields, "plot_kill_t": math.inf}, paired_kill_gap_checked=True,
+                plot_kill_vertical_error_head=-0.3),
+            row(11, True, **{**kill_fields, "kill_t": None}, paired_kill_gap_checked=True,
+                plot_kill_vertical_error_head=-0.3),
+            row(12, True, **{**kill_fields, "kill_t": 2.685}, paired_kill_gap_checked=True,
+                plot_kill_vertical_error_head=-0.3),
+        ]
+        store = AimStore(":memory:")
+        self.addCleanup(store.close)
+        store.import_match({"match_id": "k", "map": "bank"}, [{"round_no": 1, "validated": True}],
+                           rows, [{"round_no": 1, "player": "A"}])
+        o = ae.overview(store, "A")
+        points = sorted(o["plot"]["points"], key=lambda p: p["engagementId"])
+        self.assertIs(points[0]["headshot"], True)
+        self.assertIs(points[1]["headshot"], False)
+        self.assertIsNone(points[2]["headshot"])
+        self.assertEqual([p["kill"] is not None for p in points],
+                         [True, True, True, False, False, False, True, False, False, False, False, False])
+        self.assertEqual(points[0]["kill"]["verticalErrorHead"], -0.3)
+        self.assertIsNone(points[6]["horizontalErrorHead"])
+        self.assertIsNone(points[6]["verticalErrorHead"])
+        self.assertEqual(points[6]["kill"]["horizontalErrorHead"], 0.4)
+        self.assertEqual(o["plot"]["coverage"]["killPlotted"], 4)
+        self.assertEqual(o["plot"]["coverage"]["killNotComputed"], 2)
+        self.assertEqual(o["plot"]["coverage"]["plotted"], 11)
 
     def test_vertical_bias_requires_paired_aim_at_a_detected_contact(self):
         def row(i, **metrics):

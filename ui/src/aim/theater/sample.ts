@@ -1,7 +1,14 @@
 import type { EngagementActor, EngagementDetail, Map3D, PositionSample, SeriesPoint, TrackSample } from '../types';
+import { verticalDeg } from '../format.ts';
 
 export const EYE_HEIGHT = 1.6; // assumed standing: stance isn't decoded
 export const HEAD_WIDTH = 0.25;
+
+export function pitchTelemetryLabel(pose: Pick<Pose, 'pitch' | 'pitchEvidence'>): string {
+  if (pose.pitch == null) return 'Pitch unknown';
+  const pitch = verticalDeg(pose.pitch);
+  return pose.pitchEvidence === 'interpolated' ? `View pitch ${pitch} · interpolated for camera` : `Observed view pitch ${pitch}`;
+}
 
 export type PositionEvidence = 'observed' | 'resampled' | 'interpolated' | 'unknown';
 export const POSITION_EVIDENCE_LABEL: Record<PositionEvidence, string> = {
@@ -21,6 +28,11 @@ export interface Pose {
   /** true when the yaw is held from an earlier row without a close bracket */
   yawGap: boolean;
   yawEvidence: 'sample' | 'interpolated' | 'held' | null;
+}
+
+export function headingRayStyle(pose: Pick<Pose, 'yawGap' | 'pitch'>): 'held-yaw' | 'unknown-pitch' | 'solid' {
+  if (pose.yawGap) return 'held-yaw';
+  return pose.pitch == null ? 'unknown-pitch' : 'solid';
 }
 
 function lowerIndex(track: TrackSample[], t: number): number {
@@ -221,7 +233,7 @@ export function bearing(from: { x: number; y: number }, to: { x: number; y: numb
   return (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
 }
 
-/** Signed horizontal error, positive = crosshair right of the target. */
+/** Signed horizontal error, positive = recorded heading right of the target. */
 export function yawError(me: Pose, target: Pose): number | null {
   if (me.yaw === null) return null;
   return wrap(bearing(me, target) - me.yaw);
