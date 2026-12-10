@@ -22,7 +22,7 @@ Filter by side, operator, distance, or movement. Hollow markers show recorded he
 
 Compare players on the exact saved matches they share, or switch to all histories. This demo shows how the comparison reports missing timing data while keeping the shared matches visible. [Explore Aim Compare](docs/AIM_REVIEW.md#compare-time-to-align).
 
-![Aim Compare with two fictional players, the Shared matches filter, and explicit unavailable timing values](docs/screenshots/aim-compare.png)
+![Aim Compare with two fictional players, the Shared matches filter, and explicit unavailable timing values](docs/screenshots/player-comparison.png)
 
 ### Find a round worth reviewing
 
