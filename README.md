@@ -10,7 +10,7 @@ A local replay workbench for Rainbow Six Siege X. Open saved `.rec` rounds, repl
 
 Scrub from contact to elimination and switch among orbit, tactical, reconstructed player views, and chase. The evidence panel connects heading samples, floor differences, and nearby teammate positions to replay time. [Explore the encounter workflow](docs/AIM_REVIEW.md).
 
-![3D encounter on Coastline showing two tracked fighters, heading overlays, camera controls, and an evidence panel](docs/screenshots/encounter-review.png)
+![3D encounter on Coastline showing six tracked players, extruded walls and partitions, heading overlays, and an evidence panel](docs/screenshots/encounter-review.png)
 
 ### Switch cameras at the same replay moment
 
@@ -20,10 +20,10 @@ The Three.js theater renders the same contact from eye level, overhead, and behi
 
 ![Reconstructed player-eye view with an opponent avatar, textured floor plan, and heading and pitch readout](docs/screenshots/encounter-your-view.png)
 
-**Tactical** shows both players and their headings against the floor plan. **Chase** shows the same setup from behind the player.
+**Tactical** shows all six tracked players at contact. Solid walls and striped breakable partitions frame the scene, and the four players outside the selected encounter are dimmed. **Chase** shows the same setup from behind the player.
 
 <p>
-  <img src="docs/screenshots/encounter-tactical.png" alt="Tactical overhead view of both fighters and their heading rays on Coastline" width="49%">
+  <img src="docs/screenshots/encounter-tactical.png" alt="Tactical overhead view of six tracked players inside solid walls and striped breakable partitions" width="49%">
   <img src="docs/screenshots/encounter-chase.png" alt="Chase camera behind the tracked player, looking toward the opponent" width="49%">
 </p>
 
@@ -53,7 +53,7 @@ Filter by side, site, or stack members to see how often your team converted an o
 
 ![Team and opponent review showing opening-pick conversion, stack filters, and opponent operator picks](docs/screenshots/team-opponent-review.png)
 
-The gallery uses fictional players and synthetic replay data. The Match Review panels are from an earlier layout.
+The gallery uses fictional players and synthetic replay data. The 3D demo uses schematic walls over a Coastline floor plan. The Match Review panels are from an earlier layout.
 
 ## From a saved round to a review
 

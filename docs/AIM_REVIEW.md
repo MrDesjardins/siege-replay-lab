@@ -78,6 +78,8 @@ The metric measures recorded heading alignment from mixed detected and fallback 
 
 From the repo root, run `npm.cmd --prefix ui ci` once, then `npm.cmd --prefix ui run dev`. Open [the synthetic Coastline engagement](http://localhost:5173/?aimFixtures=1#aim/engagement/1?player=demo-comet&match=synthetic-01). It needs no API, replay directory, or local reference map assets. `?aimFixtures=1` is available only in the development server.
 
+At contact the fixture shows two fighters and four supporting players, including one on a different floor. Orbit and Tactical show all six with **Show other players on stage** enabled. The solid walls and breakable partitions are schematic fixture geometry. The [README captures](../README.md#switch-cameras-at-the-same-replay-moment) use the optional Coastline floor texture.
+
 1. Pause on an early moment, step forward and back, and read the horizontal and vertical offsets for each player. Confirm that a missing axis is marked unavailable, a zero is shown as zero, and the scale doesn't change when switching players or moments. Check that the coverage strip leaves the known gaps blank, marks observed pitch rows only, and shows the death cutoff.
 2. In the fight brief, use **Show** on each heading sample and confirm the playhead lands on that timestamp in the same clock. Check that measured height, support counts and setup distance appear only where the paired rows exist.
 3. Open **Measurements** and seek the best live paired sample when available. The stored peak-turn and overshoot results have no seek buttons; confirm an unavailable result retains its reason.

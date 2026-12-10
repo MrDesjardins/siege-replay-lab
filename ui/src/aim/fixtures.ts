@@ -120,17 +120,26 @@ function detail(engagement: EngagementSummary): EngagementDetail {
       : [t, 3, 0.4 - i / 160, 0, 165, sparse || engagement.id === 2 ? null : i % 2 === 0 ? 0.8 : null];
   }).filter((row) => isComet || !eliminated || row[0] <= end);
   const comet = engagement.player === player;
-  const crossFloor = [{ name: 'SilverWren', team: 0, side: 'Attack', operator: 'Sledge', role: comet ? 'teammate' : 'opponent',
-    track: [[end - .5, -2, 1, 3.2, null], [end - .3, -1.7, 1.2, 3.2, null], [end - .1, -1.5, 1.2, 3.2, null]] as TrackSample[], deathT: null },
-  { name: 'VioletMoth', team: 1, side: 'Defense', operator: 'Mute', role: comet ? 'opponent' : 'teammate',
-    track: [[end - .5, 2, 0, 0, null], [end - .3, 2, 0, 0, null]] as TrackSample[], deathT: end - .3 }];
+  const supportingTrack = (x: number, y: number, z: number, yaw: number, deathT: number | null = null) =>
+    track(true).filter(([t]) => deathT == null || t <= deathT).map(([t], i): TrackSample =>
+      [t, x + i * 0.007, y, z, yaw]);
+  const supportingActors = [
+    { name: 'SilverWren', team: 0, side: 'Attack', operator: 'Sledge', role: comet ? 'teammate' : 'opponent',
+      track: supportingTrack(-5.5, 1.8, 3.2, 20), deathT: null },
+    { name: 'VioletMoth', team: 1, side: 'Defense', operator: 'Mute', role: comet ? 'opponent' : 'teammate',
+      track: supportingTrack(5.4, -2.2, 0, 175, end - .3), deathT: end - .3 },
+    { name: 'SlateFinch', team: 0, side: 'Attack', operator: 'Thermite', role: comet ? 'teammate' : 'opponent',
+      track: supportingTrack(-5.8, 1.4, 0, -10), deathT: null },
+    { name: 'AmberRook', team: 1, side: 'Defense', operator: 'Bandit', role: comet ? 'opponent' : 'teammate',
+      track: supportingTrack(5.7, 2.1, 0, 195), deathT: null },
+  ];
   return {
     engagement, map: sparse ? referenceInfo.map : info.map, mapName: sparse ? referenceInfo.mapName : info.mapName,
     window: { t0, t1, contactT, killT: eliminated ? end : null },
     actors: [
       { ...roster[0], team: 0, side: 'Attack', operator: 'Ash', role: comet ? 'player' : 'enemy', track: track(true), deathT: null },
       { ...roster[1], team: 1, side: 'Defense', operator: 'Smoke', role: comet ? 'enemy' : 'player', track: track(false), deathT: eliminated ? end : null },
-      ...(!sparse && eliminated ? crossFloor : []),
+      ...(!sparse && eliminated ? supportingActors : []),
     ],
     events: !eliminated ? [] : [
       ...(!sparse ? [
@@ -154,7 +163,17 @@ export const demoMap: Map3D = {
   floors: [
     { name: '1F', sheet: 1, zBase: 0, height: 3, zBand: [-0.5, 2.5], image: '/blueprints/coastline-1.jpg',
       imageCorners: [[-9, 6], [9, 6], [9, -6], [-9, -6]], footprint: [[-9, 6], [9, 6], [9, -6], [-9, -6]],
-      hatches: [], walls: [{ a: [-9, -5], b: [9, -5], kind: 'solid', thickness: 0.3 }, { a: [0, 2], b: [0, 5], kind: 'breakable', thickness: 0.2 }] },
+      hatches: [], walls: [
+        { a: [-9, -5], b: [9, -5], kind: 'solid', thickness: 0.3 },
+        { a: [-9, 5], b: [9, 5], kind: 'solid', thickness: 0.3 },
+        { a: [-8, -5], b: [-8, 5], kind: 'solid', thickness: 0.3 },
+        { a: [8, -5], b: [8, 5], kind: 'solid', thickness: 0.3 },
+        { a: [0, 2], b: [0, 5], kind: 'breakable', thickness: 0.2 },
+        { a: [-6.5, 2.8], b: [-2, 2.8], kind: 'solid', thickness: 0.25 },
+        { a: [2, -3], b: [6, -3], kind: 'breakable', thickness: 0.2 },
+        { a: [6, -3], b: [6, -5], kind: 'solid', thickness: 0.25 },
+        { a: [4, 2.8], b: [8, 2.8], kind: 'solid', thickness: 0.25 },
+      ] },
     { name: '2F', sheet: 2, zBase: 3, height: 0.5, zBand: [2.5, 4], footprint: [], hatches: [], walls: [] },
   ],
   outside: { zBase: -0.3 },
