@@ -6,54 +6,41 @@ A local replay workbench for Rainbow Six Siege X. Open saved `.rec` rounds, repl
 
 ## Screenshots
 
-### Reconstruct a fight in 3D
+### See the whole fight
 
-Scrub from contact to elimination and switch among orbit, tactical, reconstructed player views, and chase. The evidence panel connects heading samples, floor differences, and nearby teammate positions to replay time. [Explore the encounter workflow](docs/AIM_REVIEW.md).
+This saved **Clubhouse** round shows two fighters on opposite sides of an exterior wall, with other tracked players around the building. The Three.js theater combines textured floor plans, extruded walls, openings, and breakable partitions with replay tracks. Scrub from contact to elimination and watch the distance, elevation, heading, and available health update alongside the scene. [Walk through an encounter](docs/AIM_REVIEW.md).
 
-![3D encounter on Coastline showing six tracked players, extruded walls and partitions, heading overlays, and an evidence panel](docs/screenshots/encounter-review.png)
+![Clubhouse replay at contact with detailed 3D rooms, solid and breakable walls, tracked players, a health label, and a synchronized evidence panel](docs/screenshots/encounter-review.png)
 
-### Switch cameras at the same replay moment
+### See what each camera reveals
 
-The Three.js theater renders the same contact from eye level, overhead, and behind the tracked player. The floor plan, player poses, and heading overlays stay tied to the replay moment. **Your view** uses reconstructed pose and an assumed eye height.
+Pull back in **Orbit** to follow supporting players, flatten the scene in **Tactical** to read the floor plan, or switch to **Your view** for a reconstructed eye-level perspective. This view uses an assumed eye height and the available replay pose. The map geometry is approximate, and the heading overlays can pass through walls.
 
-**Your view** shows where the opponent sits relative to the player’s recorded heading and observed pitch.
-
-![Reconstructed player-eye view with an opponent avatar, textured floor plan, and heading and pitch readout](docs/screenshots/encounter-your-view.png)
-
-**Tactical** shows all six tracked players at contact. Solid walls and striped breakable partitions frame the scene, and the four players outside the selected encounter are dimmed. **Chase** shows the same setup from behind the player.
+![Wide Clubhouse Orbit view showing the room layout and supporting player tracks](docs/screenshots/clubhouse-orbit.png)
 
 <p>
-  <img src="docs/screenshots/encounter-tactical.png" alt="Tactical overhead view of six tracked players inside solid walls and striped breakable partitions" width="49%">
-  <img src="docs/screenshots/encounter-chase.png" alt="Chase camera behind the tracked player, looking toward the opponent" width="49%">
+  <img src="docs/screenshots/encounter-tactical.png" alt="Tactical view of the Clubhouse encounter with heading overlays and player positions" width="49%">
+  <img src="docs/screenshots/encounter-your-view.png" alt="Reconstructed eye-level Clubhouse view through a window just before elimination" width="49%">
 </p>
 
-### Compare contact and elimination headings
+### Turn a match library into a practice plan
 
-Filter by side, operator, distance, or movement. Hollow markers show recorded heading at contact, filled markers show heading at the elimination, and rings identify headshots reported by the kill feed. The silhouette uses an equal-eye-height model. The replay provides no bullet-impact coordinates. [Read the measurement and coverage rules](docs/AIM_API.md#6a-looking-at-contact-vs-heading-at-elimination-tiera7).
+One saved library produced **99 duels from 25 matches**. The trend view shows how results changed over time, and the practice cards link back to the individual fights behind each pattern. [Explore Aim trends and practice cues](docs/AIM_REVIEW.md).
 
-![Heading placement chart showing paired contact and elimination markers around a scaled silhouette](docs/screenshots/heading-placement.png)
+![Aim Overview showing 99 duels across 25 saved matches, a rolling win-rate chart, and practice cues linked to example fights](docs/screenshots/saved-match-trends.png)
 
-### Compare players across shared matches
+### Compare contact, elimination, and shared matches
 
-Compare players on the exact saved matches they share, or switch to all histories. This demo shows how the comparison reports missing timing data while keeping the shared matches visible. [Explore Aim Compare](docs/AIM_REVIEW.md#compare-time-to-align).
+The placement plot shows where recorded heading pointed at contact and near elimination, relative to a modeled target. Kill-feed headshots have a separate ring. Use **Compare** to line up two players on the exact saved matches they share and see time-to-align estimates with their sample counts. [Measurement rules](docs/AIM_API.md#6a-looking-at-contact-vs-heading-at-elimination-tiera7) · [Aim Compare](docs/AIM_REVIEW.md#compare-time-to-align).
 
-![Aim Compare with two fictional players, the Shared matches filter, and explicit unavailable timing values](docs/screenshots/player-comparison.png)
+<details>
+<summary>See the saved-match placement plot and two-player comparison</summary>
 
-### Find a round worth reviewing
+![Placement plot with recorded contact and elimination observations and summaries by distance](docs/screenshots/heading-placement.png)
 
-Start with player stats and review prompts, then open the event that prompted the question. Use the round timeline to switch between personal, teammate, and objective events while preserving source order. [Explore Match Review](docs/MATCH_REVIEW.md).
+![Aim Compare showing two players, a time-to-align chart, and sample counts across shared saved matches](docs/screenshots/player-comparison.png)
 
-![Match briefing with player stats and clickable prompts for a death while ahead and an opening pick](docs/screenshots/match-briefing.png)
-
-![Round timeline with event markers and personal, teammate, and objective filters](docs/screenshots/round-timeline.png)
-
-### Review team openings and opponent picks
-
-Filter by side, site, or stack members to see how often your team converted an opening pick and which operators opponents brought.
-
-![Team and opponent review showing opening-pick conversion, stack filters, and opponent operator picks](docs/screenshots/team-opponent-review.png)
-
-The gallery uses fictional players and synthetic replay data. The 3D demo uses schematic walls over a Coastline floor plan. The Match Review panels are from an earlier layout.
+</details>
 
 ## From a saved round to a review
 
