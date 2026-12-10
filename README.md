@@ -18,7 +18,27 @@ Filter by side, operator, distance, or movement. Hollow markers show recorded he
 
 ![Heading placement chart showing paired contact and elimination markers around a scaled silhouette](docs/screenshots/heading-placement.png)
 
-Both screenshots show the running app with fictional players and synthetic tracks.
+### Compare players across shared matches
+
+Compare players on the exact saved matches they share, or switch to all histories. This demo shows how the comparison reports missing timing data while keeping the shared matches visible. [Explore Aim Compare](docs/AIM_REVIEW.md#compare-time-to-align).
+
+![Aim Compare with two fictional players, the Shared matches filter, and explicit unavailable timing values](docs/screenshots/aim-compare.png)
+
+### Find a round worth reviewing
+
+Start with player stats and review prompts, then open the event that prompted the question. Use the round timeline to switch between personal, teammate, and objective events while preserving source order. [Explore Match Review](docs/MATCH_REVIEW.md).
+
+![Match briefing with player stats and clickable prompts for a death while ahead and an opening pick](docs/screenshots/match-briefing.png)
+
+![Round timeline with event markers and personal, teammate, and objective filters](docs/screenshots/round-timeline.png)
+
+### Review team openings and opponent picks
+
+Filter by side, site, or stack members to see how often your team converted an opening pick and which operators opponents brought.
+
+![Team and opponent review showing opening-pick conversion, stack filters, and opponent operator picks](docs/screenshots/team-opponent-review.png)
+
+The gallery uses fictional players and synthetic replay data. The Match Review panels are from an earlier layout.
 
 ## From a saved round to a review
 
