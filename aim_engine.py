@@ -12,7 +12,7 @@ Conventions
   samples add yaw record type, an observed-position flag, and observed view pitch.
   Missing rotations are never filled for aim metrics.
 * Horizontal error is ``bearing_to_enemy - yaw`` wrapped to (-180, 180]:
-  **positive = crosshair right of the target**, assuming the native x/y frame is
+  **positive = recorded heading right of the target**, assuming the native x/y frame is
   right-handed with z up (yaw counter-clockwise).  Handedness has not been
   independently verified, so left/right *bias* is reported with that caveat and
   match feedback never names a side.
@@ -51,7 +51,7 @@ import map3d as _map3d
 from native_tracks import MAX_AIM_POSITION_GAP_SECONDS, floor_for_z, validation_summary
 
 ENGINE_VERSION = "aim_engine/7"
-METRIC_VERSION = "tierA/6"
+METRIC_VERSION = "tierA/7"
 
 # WP2.1 engagement builder
 CONTACT_DIST_M = 30.0
@@ -159,7 +159,7 @@ def wrap_deg(deg: float) -> float:
 
 
 def horizontal_error(px: float, py: float, yaw_deg: float, ex: float, ey: float) -> float:
-    """Signed horizontal error (deg): positive = crosshair right of the target."""
+    """Signed horizontal error (deg): positive = recorded heading right of the target."""
     bearing = math.degrees(math.atan2(ey - py, ex - px))
     return wrap_deg(bearing - yaw_deg)
 
@@ -386,6 +386,13 @@ class Track:
         """Nearest yaw sample ``(t, yaw)`` within ``max_dt`` seconds."""
         j = _nearest_index(self.yt, t, max_dt)
         return None if j is None else (self.yt[j], self.yv[j])
+
+    def yaw_at_or_before(self, t: float, max_dt: float) -> tuple[float, float] | None:
+        """Latest yaw sample ``(t, yaw)`` at or before ``t``, at most ``max_dt`` earlier."""
+        k = bisect.bisect_right(self.yt, t) - 1
+        if k < 0 or t - self.yt[k] > max_dt + 1e-9:
+            return None
+        return self.yt[k], self.yv[k]
 
     def pitch_near(self, t: float, *, cutoff: float) -> tuple[float, float] | None:
         """Nearest observed pitch within 100 ms, with no pose gap in between."""
@@ -774,13 +781,16 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
                     player_died: bool = False, died_to_enemy: bool = False,
                     ref_t: float | None = None, death_t: float | None = None,
                     packet_t: float | None = None, kill_victim: Track | None = None,
-                    pitch_supported: bool | None = None) -> dict[str, Any]:
+                    pitch_supported: bool | None = None,
+                    elimination_t: float | None = None) -> dict[str, Any]:
     """Tier A metrics for one engagement.  Pure: tracks + times in, values out.
 
     ``ref_t`` is the decisive instant (kill anchor, or contact start for a
-    proximity-only contact).  Every unknown value is ``None`` with a reason.
+    proximity-only contact). ``end_t`` caps the live measurement window.
+    ``elimination_t`` is the outcome anchor if it differs from that window's end.
     """
     ref_t = end_t if ref_t is None else ref_t
+    elimination_t = end_t if elimination_t is None else elimination_t
     m: dict[str, Any] = {}
     reasons: dict[str, str] = {}
 
@@ -822,34 +832,50 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
     else:
         m["role"] = "both_moving" if sp > MOVING_MPS else "both_static"
 
-    # placement at contact (instant: nearest yaw within 100 ms)
-    def instant_error(t: float) -> tuple[float | None, float | None, str | None, float | None]:
+    # placement at an instant. Contact: nearest yaw within 100 ms. Elimination
+    # (``causal``): the latest yaw sample at or before the end within 100 ms. The
+    # victim track is clipped at the death anchor, so a later tick can never pair.
+    def instant_error(t: float, anchor: str = "contact", *, causal: bool = False
+                      ) -> tuple[float | None, float | None, str | None, float | None]:
         if any(p is None for p in pos_pair(t)):
-            return None, None, "no position for one player", None
-        hit = player.yaw_near(t, INSTANT_YAW_MAX_S)
-        if hit is None:
-            return None, None, "no yaw sample within 100 ms", None
+            return None, None, f"no position for one player at {anchor}", None
+        hit = (player.yaw_at_or_before(min(t, end_t), INSTANT_YAW_MAX_S) if causal
+               else player.yaw_near(t, INSTANT_YAW_MAX_S))
+        if hit is None or (causal and t - hit[0] > INSTANT_YAW_MAX_S + 1e-9):
+            when = f"at or before {anchor}" if causal else f"of {anchor}"
+            return None, None, f"no yaw sample within 100 ms {when}", None
         pp, ee = pos_pair(hit[0])
         if pp is None or ee is None:
-            return None, None, "no position for one player", None
+            return None, None, f"no position for one player at the yaw tick selected for {anchor}", None
         d = math.hypot(ee[0] - pp[0], ee[1] - pp[1])
         return horizontal_error(pp[0], pp[1], hit[1], ee[0], ee[1]), d, None, hit[0]
 
+    def yaw_record(hit_t: float | None) -> str | None:
+        """Pawn record that supplied the yaw sample at ``hit_t`` (None when untagged)."""
+        if hit_t is None:
+            return None
+        k = bisect.bisect_left(player.t, hit_t)
+        if k < len(player.t) and player.t[k] == hit_t and len(player.samples[k]) > 5:
+            return player.samples[k][5]
+        return None
+
     err_c, d_c, why, yaw_t = instant_error(contact_t)
+    m["yaw_source"] = yaw_record(yaw_t) if err_c is not None else None
     m["horizontal_error_deg"] = _signed(err_c)
     m["abs_horizontal_error_deg"] = _r(abs(err_c)) if err_c is not None else None
     m["horizontal_error_head"] = _r(head_widths(err_c, d_c))
     if why:
-        reasons["horizontalErrorDeg"] = why + " of contact"
+        reasons["horizontalErrorDeg"] = why
         reasons["horizontalErrorHead"] = reasons["horizontalErrorDeg"]
     elif m["horizontal_error_head"] is None:
         reasons["horizontalErrorHead"] = "error of 80° or more: head-width scale undefined"
 
-    err_k, d_k, why_k, _ = instant_error(end_t)
+    err_k, d_k, why_k, kill_yaw_t = instant_error(elimination_t, "elimination", causal=True)
+    m["kill_yaw_source"] = yaw_record(kill_yaw_t) if err_k is not None else None
     m["horizontal_error_kill_deg"] = _signed(err_k)
     m["horizontal_error_kill_head"] = _r(head_widths(err_k, d_k))
     if why_k:
-        reasons["horizontalErrorKillDeg"] = why_k + " of the end"
+        reasons["horizontalErrorKillDeg"] = why_k
 
     def instant_pitch(t):
         sample = player.pitch_near(t, cutoff=end_t)
@@ -879,34 +905,65 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
 
     # The scatter pairs this with horizontalErrorHead. A separately sampled
     # vertical estimate does not establish a 2D placement point at the yaw tick.
-    plot = None
-    if (yaw_t is not None and yaw_t <= end_t + 1e-9 and m["horizontal_error_head"] is not None
-            and not any(track.crosses_gap(min(contact_t, yaw_t), max(contact_t, yaw_t))
-                        for track in (player, enemy))):
-        j = bisect.bisect_left(player.pt, yaw_t)
-        if j < len(player.pt) and player.pt[j] == yaw_t:
-            pp, ee = pos_pair(yaw_t)
-            estimate = vertical_error(pp, ee, player.pv[j])
-            if estimate is not None:
-                plot = head_widths(*estimate)
-                if plot is not None:
-                    row = player.samples[bisect.bisect_left(player.t, yaw_t)]
-                    plot_distance = math.dist(pp, ee)
-                    m.update(plot_t=yaw_t, plot_vertical_error_deg=_r(estimate[0]),
-                             plot_distance_m=_r(plot_distance), plot_distance_band=distance_band(plot_distance),
-                             plot_motion=motion_label(player.speed(yaw_t, MOTION_WINDOW_S)),
-                             plot_yaw_source=row[5] if len(row) > 5 else None)
+    def paired_plot(anchor_t: float, hit_t: float | None, head_h: float | None):
+        """Both axes at one observed yaw tick (``hit_t``) at or before the
+        measurement end, with no position gap between ``anchor_t`` and the tick
+        and an exact pitch row at the tick. Returns ``(vertical head widths,
+        details)`` or ``(None, None)``."""
+        if (hit_t is None or hit_t > end_t + 1e-9 or head_h is None
+                or any(track.crosses_gap(min(anchor_t, hit_t), max(anchor_t, hit_t))
+                       for track in (player, enemy))):
+            return None, None
+        j = bisect.bisect_left(player.pt, hit_t)
+        if j >= len(player.pt) or player.pt[j] != hit_t:
+            return None, None
+        pp, ee = pos_pair(hit_t)
+        estimate = vertical_error(pp, ee, player.pv[j])
+        if estimate is None:
+            return None, None
+        vertical = head_widths(*estimate)
+        if vertical is None:
+            return None, None
+        row = player.samples[bisect.bisect_left(player.t, hit_t)]
+        distance = math.dist(pp, ee)
+        return vertical, {"t": hit_t, "vertical_error_deg": _r(estimate[0]),
+                          "distance_m": _r(distance), "distance_band": distance_band(distance),
+                          "motion": motion_label(player.speed(hit_t, MOTION_WINDOW_S)),
+                          "yaw_source": row[5] if len(row) > 5 else None}
+
+    plot, detail = paired_plot(contact_t, yaw_t, m["horizontal_error_head"])
+    if detail is not None:
+        m.update(plot_t=detail["t"], plot_vertical_error_deg=detail["vertical_error_deg"],
+                 plot_distance_m=detail["distance_m"], plot_distance_band=detail["distance_band"],
+                 plot_motion=detail["motion"], plot_yaw_source=detail["yaw_source"])
     m["plot_vertical_error_head"] = _r(plot)
     m["paired_contact_gap_checked"] = True
     if plot is None:
         reasons["plotVerticalErrorHead"] = "no paired horizontal and vertical placement at the same yaw sample"
 
-    pitch_k, err_vk, _, why_vk = instant_pitch(end_t)
+    # Same rules at the elimination anchor (tierA/7): the player's recorded
+    # heading and pitch at one yaw tick at or before the end of the fight.
+    # This is outcome time, not a shot: no fire, hit or impact data exists, and
+    # feed times can trail the shot by about a second.
+    plot_k, detail_k = paired_plot(elimination_t, kill_yaw_t, m["horizontal_error_kill_head"])
+    if detail_k is not None:
+        m.update(plot_kill_t=_r(detail_k["t"], 3), plot_kill_vertical_error_deg=detail_k["vertical_error_deg"],
+                 plot_kill_horizontal_error_head=m["horizontal_error_kill_head"],
+                 plot_kill_horizontal_error_deg=m["horizontal_error_kill_deg"],
+                 plot_kill_yaw_source=detail_k["yaw_source"])
+    m["plot_kill_vertical_error_head"] = _r(plot_k)
+    m["paired_kill_gap_checked"] = True
+    if plot_k is None:
+        reasons["plotKillVerticalErrorHead"] = (
+            why_k if why_k else
+            "no paired horizontal and vertical placement at the same yaw sample at elimination")
+
+    pitch_k, err_vk, _, why_vk = instant_pitch(elimination_t)
     m["pitch_kill_deg"] = _r(pitch_k)
     m["vertical_error_kill_deg"] = _r(err_vk)
     m["vertical_model"] = VERTICAL_MODEL
     if why_vk:
-        reasons["verticalErrorKillDeg"] = why_vk + " (end)"
+        reasons["verticalErrorKillDeg"] = why_vk + " (elimination)"
         if pitch_k is None:
             reasons["pitchKillDeg"] = reasons["verticalErrorKillDeg"]
 
@@ -1009,11 +1066,12 @@ def compute_metrics(player: Track, enemy: Track, contact_t: float, end_t: float,
 
     # facing the killer at death - 0.5 s
     if player_died and died_to_enemy:
-        err_f, _, why_f, _ = instant_error((end_t if death_t is None else death_t) - FACING_KILLER_LEAD_S)
+        err_f, _, why_f, _ = instant_error(
+            (end_t if death_t is None else death_t) - FACING_KILLER_LEAD_S, "death − 0.5 s")
         m["facing_killer_error_deg"] = _signed(err_f)
         m["facing_killer"] = None if err_f is None else abs(err_f) <= FACING_KILLER_DEG
         if why_f:
-            reasons["facingKiller"] = why_f + " of death - 0.5 s"
+            reasons["facingKiller"] = why_f
         m["aligned_before_death"] = m["aligned"]
     else:
         m["facing_killer_error_deg"] = None
@@ -1136,7 +1194,7 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
         m = {"reasons": {key: reason for key in (
             "horizontalErrorDeg", "horizontalErrorHead", "horizontalErrorKillDeg",
             "pitchDeg", "pitchKillDeg", "verticalErrorDeg", "verticalErrorHead", "verticalErrorKillDeg",
-            "plotVerticalErrorHead",
+            "plotVerticalErrorHead", "plotKillVerticalErrorHead",
             "minAbsError2sDeg", "timeToAlignMs", "facingKiller", "peakYawSpeedDegS",
             "preAimMeanAbsDeg", "overshoot", "role", "motion", "distanceM", "elevationRel",
         )}, "non_duel_reason": non_duel_reason}
@@ -1149,9 +1207,19 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
         m = compute_metrics(ptrack, etrack, contact_t, measurement_end, player_died=player_died,
                             died_to_enemy=player_died, ref_t=ref_t, death_t=ref_t if player_died else None,
                             packet_t=distance_packet, kill_victim=ctx["tracks"].get(kill["victim"]) if kill else None,
-                            pitch_supported=rnd.get("pitchSupported"))
+                            pitch_supported=rnd.get("pitchSupported"),
+                            elimination_t=kill["anchor"] if kill else None)
         if non_duel_reason:
             m["non_duel_reason"] = non_duel_reason
+        if kill is None:
+            # A proximity-only contact has no elimination to anchor on.
+            for key in ("plot_kill_t", "plot_kill_vertical_error_deg", "plot_kill_horizontal_error_head",
+                        "plot_kill_horizontal_error_deg", "plot_kill_yaw_source", "horizontal_error_kill_head",
+                        "horizontal_error_kill_deg", "kill_yaw_source", "pitch_kill_deg", "vertical_error_kill_deg"):
+                m.pop(key, None)
+            m["plot_kill_vertical_error_head"] = None
+            for key in ("plotKillVerticalErrorHead", "horizontalErrorKillDeg", "pitchKillDeg", "verticalErrorKillDeg"):
+                m["reasons"][key] = "proximity-only contact: no elimination to anchor on"
     ev = kill["event"] if kill else None
     headshot = bool(ev.get("headshot")) if (ev and player_killed and ev.get("headshot") is not None) else None
     m.update({
@@ -1484,11 +1552,21 @@ def match_summary(store, match: Mapping[str, Any], player: str, profile_id=None)
             "version": match.get("game_version"), "validation": validation}
 
 
+def _kill_plot_at_anchor(m: Mapping[str, Any]) -> bool:
+    tick, anchor = m.get("plot_kill_t"), m.get("kill_t")
+    return (m.get("paired_kill_gap_checked") is True
+            and tick is not None and math.isfinite(tick)
+            and anchor is not None and math.isfinite(anchor)
+            and 0 <= anchor - tick <= INSTANT_YAW_MAX_S + 1e-9)
+
+
 def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
     m = row.get("metrics") or {}
     excluded = _excluded(row)
     reasons = row.get("validation_reasons") or "[]"
     metric_reasons = dict(m.get("reasons") or {})
+    kill_checked = m.get("paired_kill_gap_checked") is True
+    kill_paired = _kill_plot_at_anchor(m)
     distance_source = m.get("distance_source")
     distance_kind = m.get("distance_kind")
     if row.get("distance_m") is not None and not distance_source:
@@ -1500,6 +1578,10 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         for key in ("pitchDeg", "pitchKillDeg", "verticalErrorDeg", "verticalErrorHead", "verticalErrorKillDeg",
                     "plotVerticalErrorHead"):
             metric_reasons.setdefault(key, "no stored pitch evidence; re-import to check for tagged view pitch")
+    if row.get("metric_version") == "tierA/6" or (not kill_checked and "plotKillVerticalErrorHead" not in metric_reasons):
+        metric_reasons["plotKillVerticalErrorHead"] = "not computed in this index version (re-import to tierA/7)"
+    elif kill_checked and m.get("plot_kill_t") is not None and not kill_paired:
+        metric_reasons["plotKillVerticalErrorHead"] = "no paired yaw and pitch tick within 100 ms at or before elimination"
     return {
         "id": row.get("id"),
         "matchId": row.get("match_id"),
@@ -1535,6 +1617,22 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "verticalErrorDeg": m.get("vertical_error_deg"),
         "verticalErrorHead": m.get("vertical_error_head"),
         "plotVerticalErrorHead": m.get("plot_vertical_error_head"),
+        "plotVerticalErrorDeg": m.get("plot_vertical_error_deg"),
+        "plotT": m.get("plot_t"),
+        "plotYawSource": m.get("plot_yaw_source"),
+        # record of the horizontal yaw tick even when no vertical pair exists (tierA/7+)
+        "yawSource": m.get("yaw_source"),
+        "killYawSource": m.get("kill_yaw_source"),
+        "horizontalErrorKillHead": m.get("horizontal_error_kill_head"),
+        # Elimination plot point: present only when computed under tierA/7 rules
+        # (same yaw tick, gap-checked). Older rows never carry it.
+        "killPlotComputed": kill_checked,
+        "plotKillHorizontalErrorHead": m.get("plot_kill_horizontal_error_head") if kill_paired else None,
+        "plotKillHorizontalErrorDeg": m.get("plot_kill_horizontal_error_deg") if kill_paired else None,
+        "plotKillT": m.get("plot_kill_t") if kill_paired else None,
+        "plotKillVerticalErrorHead": m.get("plot_kill_vertical_error_head") if kill_paired else None,
+        "plotKillVerticalErrorDeg": m.get("plot_kill_vertical_error_deg") if kill_paired else None,
+        "plotKillYawSource": m.get("plot_kill_yaw_source") if kill_paired else None,
         "verticalErrorKillDeg": m.get("vertical_error_kill_deg"),
         "verticalModel": m.get("vertical_model"),
         "minAbsError2sDeg": m.get("min_abs_error_2s_deg"),
@@ -1603,7 +1701,8 @@ def match_feedback(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     if known:
         if away:
             out.append({"tone": "warn",
-                        "text": f"Caught looking away in {len(away)} of {len(known)} deaths{_rounds_text(away)}",
+                        "text": f"Heading more than {FACING_KILLER_DEG:.0f}° off the killer half a second before "
+                                f"{len(away)} of {len(known)} measured deaths{_rounds_text(away)}",
                         "engagementIds": ids(away)})
         else:
             out.append({"tone": "good",
@@ -1636,7 +1735,7 @@ def match_feedback(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
            and r["metrics"]["abs_horizontal_error_deg"] > 45]
     if far:
         out.append({"tone": "warn",
-                    "text": f"Crosshair more than 45° off the enemy at contact in {len(far)} "
+                    "text": f"Heading more than 45° off the opponent at contact in {len(far)} "
                             f"duel{'s' if len(far) != 1 else ''}{_rounds_text(far)}",
                     "engagementIds": ids(far)})
 
@@ -1957,7 +2056,7 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
         rate_kpi("headshot_rate", "Headshot rate (kills)", kills, lambda r: bool(r.get("headshot")), headshots=True),
         rate_kpi("facing_at_death", "Facing killer at death", facing_pool,
                  lambda r: bool(r["metrics"].get("facing_killer"))),
-        median_kpi("abs_horizontal_error_deg", "Crosshair error at contact", "deg", duels,
+        median_kpi("abs_horizontal_error_deg", "Heading offset at contact", "deg", duels,
                    lambda r: r["metrics"].get("abs_horizontal_error_deg")),
         median_kpi("time_to_align_ms", "Time to align", "ms", duels,
                    lambda r: r["metrics"].get("time_to_align_ms")),
@@ -1992,22 +2091,45 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
                   "equal eye heights assumed",
     }
 
-    # Additive target-paper data. Both axes must come from the same observed
-    # yaw tick at contact; otherwise the point is excluded and counted below.
+    # Additive target-paper data. Each marker requires both axes at one yaw
+    # tick. A fight can supply either marker independently.
     # Detected contacts and fallback anchors are kept as separate source labels
     # so the UI can avoid silently mixing two source instants.
     plot_points = []
     plot_missing_horizontal = 0
     plot_missing_paired = 0
+    plot_kill_not_computed = 0
     for r in duels:
         m = r["metrics"]
         horizontal = m.get("horizontal_error_head")
         vertical = m.get("plot_vertical_error_head")
-        if horizontal is None or not math.isfinite(horizontal):
+        has_horizontal = horizontal is not None and math.isfinite(horizontal)
+        has_contact = (has_horizontal and vertical is not None and math.isfinite(vertical)
+                       and m.get("paired_contact_gap_checked") is True)
+        if not has_horizontal:
             plot_missing_horizontal += 1
-            continue
-        if vertical is None or not math.isfinite(vertical) or m.get("paired_contact_gap_checked") is not True:
+        elif not has_contact:
             plot_missing_paired += 1
+        kill_checked = m.get("paired_kill_gap_checked") is True
+        if not kill_checked:
+            plot_kill_not_computed += 1
+        kill_h = m.get("plot_kill_horizontal_error_head")
+        kill_v = m.get("plot_kill_vertical_error_head")
+        kill_t = m.get("plot_kill_t")
+        kill_point = None
+        if (_kill_plot_at_anchor(m)
+                and kill_h is not None and math.isfinite(kill_h)
+                and kill_v is not None and math.isfinite(kill_v)):
+            # Heading and pitch at the elimination anchor (outcome time), never a shot.
+            kill_point = {
+                "t": kill_t,
+                "horizontalErrorHead": _r(kill_h),
+                "verticalErrorHead": _r(kill_v),
+                "horizontalErrorDeg": m.get("plot_kill_horizontal_error_deg"),
+                "verticalErrorDeg": m.get("plot_kill_vertical_error_deg"),
+                "yawSource": m.get("plot_kill_yaw_source"),
+            }
+        if not has_contact and kill_point is None:
             continue
         plot_points.append({
             "engagementId": r["id"],
@@ -2024,11 +2146,13 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
             "motion": m.get("plot_motion"),
             "role": m.get("role"),
             "contactSource": _contact_source(r),
-            "horizontalErrorHead": _r(horizontal),
-            "verticalErrorHead": _r(vertical),
-            "horizontalErrorDeg": _r(m.get("horizontal_error_deg")),
-            "verticalErrorDeg": m.get("plot_vertical_error_deg"),
-            "yawSource": m.get("plot_yaw_source"),
+            "horizontalErrorHead": _r(horizontal) if has_contact else None,
+            "verticalErrorHead": _r(vertical) if has_contact else None,
+            "horizontalErrorDeg": _r(m.get("horizontal_error_deg")) if has_contact else None,
+            "verticalErrorDeg": m.get("plot_vertical_error_deg") if has_contact else None,
+            "yawSource": m.get("plot_yaw_source") if has_contact else None,
+            "headshot": None if r.get("headshot") is None else bool(r.get("headshot")),
+            "kill": kill_point,
         })
 
     breakdowns = []
@@ -2136,9 +2260,11 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
             "points": plot_points,
             "coverage": {
                 "total": len(duels),
-                "plotted": len(plot_points),
+                "plotted": len(duels) - plot_missing_horizontal - plot_missing_paired,
                 "missingHorizontal": plot_missing_horizontal,
                 "missingPaired": plot_missing_paired,
+                "killPlotted": sum(1 for pt in plot_points if pt["kill"] is not None),
+                "killNotComputed": plot_kill_not_computed,
             },
         },
         "breakdowns": breakdowns,

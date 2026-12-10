@@ -13,12 +13,28 @@ const duel: EngagementSummary = {
   headshot: true, motion: 'moving', horizontalErrorDeg: 8, horizontalErrorHead: 3.4, minAbsError2sDeg: 1.2,
   timeToAlignMs: 180, facingKiller: null, maxYawGapMs: 40, playerDeathT: null, enemyDeathT: 76, contactSource: 'detected',
   playerKilled: true, playerDied: false,
-  pitchDeg: -3.6, verticalErrorDeg: -3.6, verticalErrorHead: -1.5, plotVerticalErrorHead: -1.5, verticalErrorKillDeg: 0.8,
+  pitchDeg: -3.6, verticalErrorDeg: -3.6, verticalErrorHead: -1.5, plotVerticalErrorHead: -1.5, plotVerticalErrorDeg: -3.6, plotYawSource: 'b803', verticalErrorKillDeg: 0.8,
+  horizontalErrorKillDeg: 1.1, horizontalErrorKillHead: 0.5, killPlotComputed: true, plotKillT: 76, plotKillHorizontalErrorHead: 0.5, plotKillHorizontalErrorDeg: 1.1, yawSource: 'b803', killYawSource: 'b803', plotKillVerticalErrorHead: 0.4, plotKillVerticalErrorDeg: 0.8, plotKillYawSource: 'b803',
+};
+const noPitchPair = {
+  pitchDeg: null, verticalErrorDeg: null, verticalErrorHead: null, plotVerticalErrorHead: null,
+  plotVerticalErrorDeg: null, plotYawSource: null, pitchKillDeg: null, verticalErrorKillDeg: null,
+  horizontalErrorKillDeg: null, horizontalErrorKillHead: null, killYawSource: null,
+  killPlotComputed: true, plotKillT: null, plotKillHorizontalErrorHead: null, plotKillHorizontalErrorDeg: null,
+  plotKillVerticalErrorHead: null, plotKillVerticalErrorDeg: null, plotKillYawSource: null,
+};
+const sparseReasons = {
+  plotVerticalErrorHead: 'no observed pitch at the opening yaw tick',
+  horizontalErrorKillDeg: 'no stored horizontal reading at the elimination anchor',
+  plotKillVerticalErrorHead: 'no stored heading and observed pitch pair at the elimination anchor',
 };
 const contact: EngagementSummary = {
   ...duel, id: 2, round: 2, t: 140, clock: '1:10', eventClass: 'contact', confidence: 'proximity_only', outcome: 'none',
   headshot: null, playerKilled: false, enemyDeathT: null, timeToAlignMs: null, excluded: true, excludedReason: 'Pawn mapping 9/10',
-  pitchDeg: null, verticalErrorDeg: null, verticalErrorHead: null, verticalErrorKillDeg: null,
+  ...noPitchPair,
+  reasons: { plotVerticalErrorHead: sparseReasons.plotVerticalErrorHead,
+    horizontalErrorKillDeg: 'proximity-only contact: no elimination to anchor on',
+    plotKillVerticalErrorHead: 'proximity-only contact: no elimination to anchor on' },
 };
 const mirror: EngagementSummary = {
   ...duel, id: 3, player: enemy, playerProfileId: 'demo-lantern', enemy: player, playerOp: 'Smoke', enemyOp: 'Ash',
@@ -28,7 +44,7 @@ const referenceInfo = { ...info, matchId: referenceMatchId, name: 'Synthetic spa
   validation: { status: 'validated' as const, excludedRounds: [], reasons: {} } };
 const reference: EngagementSummary = {
   ...mirror, id: 4, matchId: referenceMatchId, t: 112, clock: '1:53', playerDeathT: 112, contactSource: 'fallback',
-  pitchDeg: null, verticalErrorDeg: null, verticalErrorHead: null, verticalErrorKillDeg: null,
+  ...noPitchPair, reasons: sparseReasons,
 };
 const roster = [{ name: player, profileId: 'demo-comet' }, { name: enemy, profileId: 'demo-lantern' }];
 const duelRate = { mean: 0.67, lo: 0.22, hi: 0.97, n: 1, successes: 1 };
@@ -50,7 +66,7 @@ export const match: AimMatch = {
 };
 
 const referenceMirror: EngagementSummary = { ...duel, id: 5, matchId: referenceMatchId, t: 112, clock: '1:53', enemyDeathT: 112, contactSource: 'fallback',
-  pitchDeg: null, verticalErrorDeg: null, verticalErrorHead: null, verticalErrorKillDeg: null };
+  ...noPitchPair, reasons: sparseReasons };
 const matchFor = (info: AimMatch['match'], row: EngagementSummary): AimMatch => ({
   ...match, player: row.player!, match: info, rounds: [{ ...match.rounds[0], side: row.player === enemy ? 'Defense' : 'Attack', operator: row.playerOp, engagements: [row] }], feedback: [],
   summary: { ...match.summary, kills: Number(Boolean(row.playerKilled)), deaths: Number(Boolean(row.playerDied)) },
@@ -72,8 +88,10 @@ export const overview: AimOverview = {
       playerOp: duel.playerOp, enemyOp: duel.enemyOp, side: 'Attack', distanceM: duel.distanceM, distanceBand: '5-10 m',
       motion: duel.motion, role: duel.role, contactSource: 'detected', horizontalErrorHead: duel.horizontalErrorHead!,
       verticalErrorHead: duel.plotVerticalErrorHead!, horizontalErrorDeg: duel.horizontalErrorDeg,
-      verticalErrorDeg: duel.verticalErrorDeg ?? null }],
-    coverage: { total: 2, plotted: 1, missingHorizontal: 1, missingPaired: 0 },
+      verticalErrorDeg: duel.verticalErrorDeg ?? null, yawSource: 'b803', headshot: true,
+      kill: { t: 76, horizontalErrorHead: duel.horizontalErrorKillHead!, verticalErrorHead: duel.plotKillVerticalErrorHead!,
+        horizontalErrorDeg: duel.horizontalErrorKillDeg!, verticalErrorDeg: duel.plotKillVerticalErrorDeg!, yawSource: 'b803' } }],
+    coverage: { total: 2, plotted: 1, missingHorizontal: 0, missingPaired: 1, killPlotted: 1 },
   },
   recent: [{ ...info, rounds: 2, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 1 },
     { ...referenceInfo, rounds: 1, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 0 }],
@@ -99,7 +117,7 @@ function detail(engagement: EngagementSummary): EngagementDetail {
     if (isComet && !sparse && i > 7 && i < 17) return [t, null, null, null, null];
     const pitch = sparse || engagement.id === 2 || (i >= 48 && i <= 54) ? null : 1.2 + (i - 60) * 0.16;
     return isComet ? [t, -4 + i / 40, -1, 0, i >= 45 && i <= 52 ? null : 3 + i / 12, pitch]
-      : [t, 3, 0.4 - i / 160, 0, 165, sparse ? null : i % 2 === 0 ? 0.8 : null];
+      : [t, 3, 0.4 - i / 160, 0, 165, sparse || engagement.id === 2 ? null : i % 2 === 0 ? 0.8 : null];
   }).filter((row) => isComet || !eliminated || row[0] <= end);
   const comet = engagement.player === player;
   const crossFloor = [{ name: 'SilverWren', team: 0, side: 'Attack', operator: 'Sledge', role: comet ? 'teammate' : 'opponent',

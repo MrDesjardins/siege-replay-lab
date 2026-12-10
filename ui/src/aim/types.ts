@@ -162,6 +162,27 @@ export interface AimPlotCoverage {
   plotted: number;
   missingHorizontal: number;
   missingPaired: number;
+  /** Fights with a paired elimination-anchor heading (tierA/7+). */
+  killPlotted?: number;
+  /** Fights without a stored elimination-pairing check. */
+  killNotComputed?: number;
+}
+
+/**
+ * Recorded heading and observed pitch at one yaw tick at the elimination
+ * anchor (outcome time). It is not a shot, impact or crosshair: no fire or hit
+ * data exists, and feed times can trail the shot by about a second.
+ */
+export interface AimPlotKill {
+  t: number | null;
+  /** Signed head-widths; positive = recorded heading right of the target. */
+  horizontalErrorHead: number;
+  /** Signed head-widths at the same yaw tick; positive = above (equal eye height). */
+  verticalErrorHead: number;
+  horizontalErrorDeg: number | null;
+  verticalErrorDeg: number | null;
+  /** Pawn record that supplied the heading (body-layout b803 etc. may hold a view-rotation fallback; b801/38xx are view-layout). */
+  yawSource?: string | null;
 }
 
 export interface AimPlotPoint {
@@ -179,13 +200,17 @@ export interface AimPlotPoint {
   motion: string | null;
   role: string | null;
   contactSource: 'detected' | 'fallback' | null;
-  /** Signed head-widths at contact; positive = crosshair right of the target. */
-  horizontalErrorHead: number;
+  /** Signed head-widths at contact; positive = recorded heading right of the target. */
+  horizontalErrorHead: number | null;
   /** Signed head-widths at the same observed yaw tick; positive = above. */
-  verticalErrorHead: number;
+  verticalErrorHead: number | null;
   horizontalErrorDeg: number | null;
   verticalErrorDeg: number | null;
   yawSource?: string | null;
+  /** Kill-feed headshot flag for the elimination (true/false), null when unknown. Not a hit location. */
+  headshot?: boolean | null;
+  /** Heading and pitch at the elimination anchor, or null/absent when not paired. */
+  kill?: AimPlotKill | null;
 }
 
 export interface AimPlot {
@@ -246,6 +271,25 @@ export interface EngagementSummary {
   verticalErrorDeg?: number | null;
   verticalErrorHead?: number | null;
   plotVerticalErrorHead?: number | null;
+  /** Same-tick pitch estimate (deg) paired with `plotVerticalErrorHead`. */
+  plotVerticalErrorDeg?: number | null;
+  plotT?: number | null;
+  plotYawSource?: string | null;
+  /** Pawn record of the contact yaw tick, known even when no vertical paired (tierA/7+). */
+  yawSource?: string | null;
+  /** Pawn record of the elimination yaw tick (tierA/7+). */
+  killYawSource?: string | null;
+  /** Raw horizontal offset (head-widths) at the elimination instant. Not a plot point: use `plotKillHorizontalErrorHead`. */
+  horizontalErrorKillHead?: number | null;
+  /** True when the row carries tierA/7 elimination-point rules (gap-checked, same tick); false/absent for older rows. */
+  killPlotComputed?: boolean;
+  /** Elimination plot point: horizontal and vertical at one yaw tick, null unless paired and gap-checked. */
+  plotKillHorizontalErrorHead?: number | null;
+  plotKillHorizontalErrorDeg?: number | null;
+  plotKillT?: number | null;
+  plotKillVerticalErrorHead?: number | null;
+  plotKillVerticalErrorDeg?: number | null;
+  plotKillYawSource?: string | null;
   verticalErrorKillDeg?: number | null;
   pitchDeg?: number | null;
   pitchKillDeg?: number | null;

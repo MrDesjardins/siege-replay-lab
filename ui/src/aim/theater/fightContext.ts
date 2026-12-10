@@ -6,7 +6,7 @@ export interface FightSample {
   time: number;
   /** Seconds before the replay anchor (positive = before). */
   secondsBeforeAnchor: number;
-  /** Signed heading error: + = crosshair right of the opponent. */
+  /** Signed heading error: + = recorded heading right of the opponent. */
   signedDegrees: number;
   absDegrees: number;
   /** Victim foot height minus opponent foot height; + = victim higher. */

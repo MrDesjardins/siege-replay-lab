@@ -212,6 +212,12 @@ class AimServerTests(unittest.TestCase):
         self.assertEqual(status["pending"], [])
         self.assertEqual(len(status["progress"]["imported"]), 2)
 
+    def test_tiera6_index_is_pending_with_same_engine_version(self):
+        self.assertEqual(self.aim.engine.METRIC_VERSION, "tierA/7")
+        with mock.patch.object(self.aim.engine, "METRIC_VERSION", "tierA/6"):
+            self.import_all()
+        self.assertEqual([item["reason"] for item in self.aim.status()["pending"]], ["changed", "changed"])
+
     def test_fingerprint_follows_the_sealed_files_actually_parsed(self):
         queued = self.library.matches()[0]          # inventory snapshot taken when queued
         queued.files[0].path.write_bytes(b"R6REC R01 rewritten while queued")

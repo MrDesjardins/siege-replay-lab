@@ -2,6 +2,13 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-08 — Separate "looking at contact" from "heading at elimination"; centre the silhouette head on the target
+
+- **Decision.** Aim plots heading and pitch paired at contact or at the elimination anchor under `tierA/7`. Hollow markers show contact, filled markers show elimination, and a ring shows the kill-feed headshot flag. Each phase has independent coverage and bounds. The elimination pairing selects the latest yaw tick up to 100 ms before the anchor so it can use the victim's track before its death cutoff. Labels give the heading record layout and acknowledge that body-layout records can hold view rotation. The silhouette centres a one-head-width ellipse on the target at the enemy's estimated eye level and scales with the selected range. Unknown pitch uses a dashed, dimmed 3D ray. Held yaw uses its own orange dashed ray. The target paper defaults to **Both** when it has an elimination marker and at most 80 drawable fights. The match dartboard starts at **Both**.
+- **2026-12-09 follow-up.** Keep the published elimination anchor distinct from the live-track cutoff so reciprocal kills cannot inherit a reading from the earlier death. Require both fighters' tracked positions at the anchor. Keep pitch evidence independent of held yaw in the HUD. The recap export leaves Y unavailable unless vertical degrees come from the same tick as X. Revisit the anchor position rule if replay evidence establishes paired positions beyond the current observed track spans.
+- **Why.** A heading at outcome time adds context about how the fighter turned after contact. Shot, fire, hit and impact samples are unavailable, and the elimination time can trail the shot by about a second. The previous silhouette placed a fixed-size head above the target and highlighted an outer guide ring, which misregistered the head zone.
+- **Revisit when** extraction carries the rotation field used, footage verifies camera agreement, or fire, hit, impact, stance or lean evidence becomes available. Revisit the 80-fight default based on reviewer feedback.
+
 ## 2026-12-08 — Align health with snapshot playback
 
 **Decision.** Publish build `10050079` health updates with the matched snapshot tick or its equivalent on the existing playback timebase. Preserve the enclosing countdown separately. Use a numeric bar for supported HP and leave unknown intervals blank. The display withholds positive carried values after a supported elimination.

@@ -22,9 +22,9 @@ export function withAimCaption(chapter: CoachChapter, match: AimMatch, number: n
       row.playerKilled && !row.excluded && row.enemy.toLowerCase() === event.target!.toLowerCase() && Math.abs(row.t - event.time!) <= 1);
     const win = wins?.length === 1 ? wins[0] : null;
     if (win?.contactSource === 'detected' && win.horizontalErrorDeg != null && win.minAbsError2sDeg != null) return {
-      ...chapter, opponent: event.target, aim: { x: win.horizontalErrorDeg, y: win.plotVerticalErrorHead != null ? win.verticalErrorDeg ?? null : null, distance: win.distanceM },
+      ...chapter, opponent: event.target, aim: { x: win.horizontalErrorDeg, y: win.plotVerticalErrorHead != null ? win.plotVerticalErrorDeg ?? null : null, distance: win.distanceM },
       caption: `${Math.abs(win.horizontalErrorDeg).toFixed(1)}° ${win.horizontalErrorDeg >= 0 ? 'right' : 'left'} at detected contact · best ${win.minAbsError2sDeg.toFixed(1)}° before elimination.`,
-      takeaway: Math.abs(win.horizontalErrorDeg) >= 2 ? `Pre-aim more ${win.horizontalErrorDeg < 0 ? 'right' : 'left'} on this approach.` : 'Keep the initial crosshair placement; review how you held the angle.',
+      takeaway: Math.abs(win.horizontalErrorDeg) >= 2 ? `Pre-aim more ${win.horizontalErrorDeg < 0 ? 'right' : 'left'} on this approach.` : 'Keep the initial heading placement; review how you held the angle.',
     };
   }
   if (!event || event.target !== chapter.featured || !event.actor || event.time == null) return chapter;
@@ -35,7 +35,7 @@ export function withAimCaption(chapter: CoachChapter, match: AimMatch, number: n
   const hit = candidates[0];
   if (hit.facingKiller === false) return { ...chapter, caption: 'Was not facing the killer ½ s before death.', takeaway: 'Review when to turn toward that angle, or ask a teammate to watch it.' };
   if (hit.verticalErrorKillDeg != null && Number.isFinite(hit.verticalErrorKillDeg) && Math.abs(hit.verticalErrorKillDeg) >= 2) {
-    return { ...chapter, caption: `Near elimination, view was ${Math.abs(hit.verticalErrorKillDeg).toFixed(1)}° ${hit.verticalErrorKillDeg > 0 ? 'above' : 'below'} the equal-eye-height estimate.`, takeaway: `Check the original POV before practicing a ${hit.verticalErrorKillDeg > 0 ? 'lower' : 'higher'} pre-aim.` };
+    return { ...chapter, caption: `Near elimination, the recorded pitch was ${Math.abs(hit.verticalErrorKillDeg).toFixed(1)}° ${hit.verticalErrorKillDeg > 0 ? 'above' : 'below'} the equal-eye-height estimate.`, takeaway: `Check the original POV before practicing a ${hit.verticalErrorKillDeg > 0 ? 'lower' : 'higher'} pre-aim.` };
   }
   return chapter;
 }

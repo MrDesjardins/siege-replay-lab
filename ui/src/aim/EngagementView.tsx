@@ -7,7 +7,7 @@ import { PlacementPanel } from './PlacementPanel';
 import { ReplayEvents } from './ReplayEvents';
 import { SeriesChart } from './charts';
 import { FIXTURE_MODE, errorText, getEngagement, getMap3D, getMatch, isNotFound } from './data';
-import { dateLabel, deg, elevationLabel, fightRange, mapLabel, motionLabel, num, signedDeg, verticalDeg } from './format';
+import { dateLabel, deg, elevationLabel, fightRange, headingSourceText, headshotLabel, mapLabel, motionLabel, num, signedDeg, verticalDeg } from './format';
 import { AIM_FALLBACK_LABEL, Breadcrumbs, ExcludedChip, FactGrid, OutcomePill, combineTrades, estimatedContact, eventClass, isContact, isFight, isMutualTrade, playerDied, type EngagementBrowse } from './parts';
 import { aimHref, engagementMatchesRoute, navigateAim, parseAimHash } from './route';
 import { fightContext } from './theater/fightContext';
@@ -15,7 +15,7 @@ import { aimProgression, alignThresholdDeg, bestAlignmentSample, coverageBands, 
 import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
 import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
-import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
+import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, pitchTelemetryLabel, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
 import { actorAvailability, availabilityText, fighterAvailability } from './theater/availability';
 import { HealthBar } from '../components/HealthBar';
 import { activeFloor, DEFAULT_TRACK_VIEW, TRACK_CENTER, TRACK_HEIGHT, TRACK_MAX_ZOOM, TRACK_MIN_ZOOM, TRACK_WIDTH, zoomTrack } from './theater/view';
@@ -28,8 +28,8 @@ const Theater3D = lazy(() => import('./theater/Theater3D'));
 const PRESETS: { key: CameraPreset; label: string; hint: string }[] = [
   { key: 'orbit', label: 'Orbit', hint: 'Drag to orbit and tilt, right-drag or Shift+drag to pan, wheel to zoom' },
   { key: 'overhead', label: 'Tactical', hint: 'Top-down tactical view' },
-  { key: 'pov', label: 'Your view', hint: 'Reconstructed from heading, available pitch, and assumed eye height' },
-  { key: 'enemy', label: 'Enemy view', hint: "Reconstructed from the enemy's heading, available pitch, and assumed eye height" },
+  { key: 'pov', label: 'Your view', hint: 'Reconstructed from the recorded heading (a pawn-record heading, not a verified camera direction), available view pitch, and assumed eye height' },
+  { key: 'enemy', label: 'Enemy view', hint: "Reconstructed from the enemy's recorded heading (a pawn-record heading, not a verified camera direction), available view pitch, and assumed eye height" },
   { key: 'chase', label: 'Chase', hint: 'Behind your shoulder' },
 ];
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2];
@@ -333,7 +333,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const markers: Marker[] = [...new Map(events.map((ev) => [`${ev.kind}:${ev.t}`, ev])).values()]
     .filter((ev) => ev.kind !== 'feed' || !events.some((a) => a.kind === 'kill' && a.t === ev.t));
   const aimLabel = contactT === null ? 'anchor' : 'contact';
-  const aimFactLabel = contactEstimated ? AIM_FALLBACK_LABEL : `Aim at ${aimLabel}`;
+  const aimFactLabel = contactEstimated ? AIM_FALLBACK_LABEL : `Looking at ${aimLabel}`;
   // In a mutual kill the death-side row carries the pre-death facing measurement.
   const deathRow = partner && partner.playerDied && !partner.playerKilled ? partner : e;
   const support = useMemo(() => {
@@ -375,19 +375,20 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     {
       label: aimFactLabel,
       value: e.horizontalErrorDeg == null ? e.reasons?.horizontalErrorDeg ?? 'Not measured' : signedDeg(e.horizontalErrorDeg),
-      hint: `Horizontal angle between your view and the enemy. R = crosshair right of target.${contactEstimated ? ' No contact was detected, so this is read 2 s before the kill.' : ''}`,
+      hint: `Horizontal angle between your recorded heading (${headingSourceText(e.yawSource ?? e.plotYawSource)}) and the enemy. R = heading right of target.${contactEstimated ? ' No contact was detected, so this is read 2 s before the kill.' : ''}`,
       tone: e.horizontalErrorDeg === null ? 'na' : Math.abs(e.horizontalErrorDeg) <= 5 ? 'good' : Math.abs(e.horizontalErrorDeg) > 20 ? 'bad' : undefined,
     },
     ...(isFight(e) && killT !== null ? [{
-      label: 'Aim at elimination',
+      label: 'Heading at elimination',
+      // The kill feed supplies only a headshot flag for kills; shots and hits are not decoded.
       value: e.horizontalErrorKillDeg == null ? e.reasons?.horizontalErrorKillDeg ?? 'Not measured' : signedDeg(e.horizontalErrorKillDeg),
-      hint: 'Horizontal angle between your view and the enemy at the elimination anchor. Compare it with the opening offset to see whether the heading was corrected before the kill.',
+      hint: `Horizontal angle from your recorded heading (${headingSourceText(e.killYawSource ?? e.plotKillYawSource)}) to the enemy. The elimination anchor is outcome time and can trail the shot by about a second.${e.playerKilled ? ` ${headshotLabel(e.headshot)}.` : ''}`,
       tone: e.horizontalErrorKillDeg == null ? 'na' : Math.abs(e.horizontalErrorKillDeg) <= 5 ? 'good' : Math.abs(e.horizontalErrorKillDeg) > 20 ? 'bad' : undefined,
     }] : []),
-    { label: `Vertical offset at ${aimLabel} · estimated`, value: e.verticalErrorDeg == null ? 'Not measured' : verticalDeg(e.verticalErrorDeg),
-      hint: e.reasons?.verticalErrorDeg ?? 'Uses decoded viewing angle and assumes both players have the same eye height above the floor.' },
+    { label: `Vertical offset at ${aimLabel} · nearest pitch`, value: e.verticalErrorDeg == null ? 'Not measured' : verticalDeg(e.verticalErrorDeg),
+      hint: e.reasons?.verticalErrorDeg ?? 'Estimate from observed pitch within 100 ms of the anchor, assuming equal eye heights. Charts pair pitch with heading at one tick.' },
     ...(e.pitchDeg != null ? [{ label: 'Recorded pitch from level', value: verticalDeg(e.pitchDeg) }] : []),
-    ...(e.verticalErrorKillDeg != null && killT !== null ? [{ label: 'Vertical offset at elimination · estimated', value: verticalDeg(e.verticalErrorKillDeg) }] : []),
+    ...(e.verticalErrorKillDeg != null && killT !== null ? [{ label: 'Vertical offset at elimination · nearest pitch', value: verticalDeg(e.verticalErrorKillDeg), hint: 'Estimate from observed pitch within 100 ms of the elimination anchor, assuming equal eye heights. Charts pair pitch with heading at one tick.' }] : []),
     { label: 'In head-widths', value: e.horizontalErrorHead === null ? 'n/a' : `${Math.abs(e.horizontalErrorHead).toFixed(1)}`, hint: e.reasons?.horizontalErrorHead },
      { label: 'Best in last 2 s · engine summary', value: deg(e.minAbsError2sDeg), hint: 'Stored minimum horizontal error. The seekable sample below uses a separate live-pose filter and can differ.' },
     {
@@ -397,7 +398,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       tone: e.timeToAlignMs === null ? 'na' : undefined,
     },
     ...(playerDied(e)
-      ? [{ label: 'Facing killer · 0.5 s before death', value: deathRow.facingKiller == null ? deathRow.reasons?.facingKiller ?? 'Not measured' : deathRow.facingKiller ? 'Yes' : 'No — looking away', hint: 'Within 30° horizontally of the killer, 0.5 seconds before death.', tone: deathRow.facingKiller === false ? 'bad' : deathRow.facingKiller ? 'good' : 'na' }]
+      ? [{ label: 'Facing killer · 0.5 s before death', value: deathRow.facingKiller == null ? deathRow.reasons?.facingKiller ?? 'Not measured' : deathRow.facingKiller ? 'Heading within 30°' : 'Heading more than 30° off', hint: 'Horizontal offset of recorded heading from the killer, 0.5 seconds before death.', tone: deathRow.facingKiller === false ? 'bad' : deathRow.facingKiller ? 'good' : 'na' }]
       : []),
     { label: 'Longest yaw gap', value: e.maxYawGapMs === null ? 'n/a' : `${e.maxYawGapMs} ms`, hint: 'Longest time between heading samples in the window' },
     ...(isFight(e) ? [
@@ -407,7 +408,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       { label: 'Peak heading turn',
         value: e.peakYawSpeedDegS != null ? `${Math.round(e.peakYawSpeedDegS)}°/s`
            : e.reasons?.peakYawSpeedDegS ?? 'Not measured',
-        hint: e.peakYawSpeedDegS != null ? 'Largest observed heading-sample change in the engine scope. View movement, not recoil.'
+        hint: e.peakYawSpeedDegS != null ? 'Largest observed rate of change between recorded heading samples.'
            : 'No validated turn rate was stored for this engagement.' },
       { label: 'Heading overshoot',
         value: e.overshoot == null ? e.reasons?.overshoot ?? 'n/a'
@@ -630,7 +631,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
                     onClick={() => { clock.setPlaying(false); clock.seek(sample.time); }}>Show</button>
                 </li>)}
               </ul>
-              <small className="aim-muted">Observed heading rows with paired tracked positions. R = crosshair right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
+              <small className="aim-muted">Observed heading rows with paired tracked positions. R = recorded heading right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
             </dd></div> : context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
               {context.killer} was {context.peak.degrees >= 90 ? 'behind their recorded heading' : 'off their recorded heading'} at one sampled moment: <strong>{Math.round(context.peak.degrees)}° off</strong> · {Math.round(((killT ?? context.peak.time) - context.peak.time) * 1000)} ms before the replay anchor.
               {' '}<button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(context.peak!.time); }}>Show heading sample</button>
@@ -646,15 +647,15 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
                 <span>{availabilityText(availability)}</span><HealthBar health={availability.health} />
               </li>)}</ul>
             </dd></div> : null}
-            <div><dt>Aim · {contactEstimated ? '2 s before elimination' : 'opening offset'}</dt><dd>{e.horizontalErrorDeg != null ? `${signedDeg(e.horizontalErrorDeg)} horizontally` : 'Horizontal aim not measured'}{e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} vertically (est.)` : ' · no vertical estimate'}</dd></div>
-            {isFight(e) && killT !== null && e.horizontalErrorKillDeg != null && <div><dt>Aim · at elimination</dt><dd>{signedDeg(e.horizontalErrorKillDeg)} horizontally{e.verticalErrorKillDeg != null ? ` · ${verticalDeg(e.verticalErrorKillDeg)} vertically (est.)` : ' · vertical not measured'}</dd></div>}
+            <div><dt>Looking · {contactEstimated ? '2 s before elimination' : 'at contact'}</dt><dd>{e.horizontalErrorDeg != null ? `${signedDeg(e.horizontalErrorDeg)} horizontally` : 'Horizontal heading not measured'}{e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} vertically (est.)` : ' · no vertical estimate'}</dd></div>
+            {isFight(e) && killT !== null && e.horizontalErrorKillDeg != null && <div><dt>Heading · at elimination</dt><dd>{signedDeg(e.horizontalErrorKillDeg)} horizontally{e.verticalErrorKillDeg != null ? ` · ${verticalDeg(e.verticalErrorKillDeg)} vertically (nearest pitch estimate)` : ' · vertical not measured'}{e.playerKilled ? ` · ${headshotLabel(e.headshot)}` : ''}<br /><small className="aim-muted">Recorded heading at outcome time. The feed time can trail the shot by about a second.</small></dd></div>}
             <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
-            {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Facing the opponent' : 'Looking away from the opponent'}</dd></div>}
+            {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Heading within 30° of the opponent' : 'Heading more than 30° off the opponent'}</dd></div>}
             {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
           </dl>
           {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
             <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(e.playerDeathT! - .5); }}>Replay ½ second before death</button>}
-          <p className="aim-footnote">Facing shows view direction. Visibility and shot outcomes before the recorded elimination are unavailable.</p>
+          <p className="aim-footnote">Facing uses the recorded heading, a pawn-record heading that is not a verified camera direction. Visibility and shot outcomes before the recorded elimination are unavailable.</p>
         </section>
         <aside className="aim-theater-side">
           <ReplayEvents clock={clock} detail={detail} player={player} events={events} selected={selectedEvent} contexts={contexts} map={stageMap}
@@ -719,7 +720,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
            {focusView && analysisTab === 'placement' && <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />}
            {analysisTab === 'series' && <section className="aim-card" aria-label="Aim and movement charts"><EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} /></section>}
            {analysisTab === 'measurements' && <section className="aim-card" aria-label="Measurements and coverage">
-              <p className="aim-footnote">{contactEstimated ? 'Opening aim uses the fallback 2 seconds before elimination.' : `Opening aim is measured at ${aimLabel}.`} Measurements use decoded positions and view angles; visibility and bullet paths are not available.</p>
+              <p className="aim-footnote">{contactEstimated ? 'The opening reading uses the fallback 2 seconds before elimination.' : `The opening reading uses ${aimLabel}.`} Measurements use recorded headings, pitch and decoded positions.</p>
               <FactGrid facts={facts} />
               {aimEvidence && <div className="aim-evidence">
                 <h4>Sample-level evidence · same replay clock</h4>
@@ -747,7 +748,7 @@ type PanelKey = 'story' | 'placement' | 'floors' | 'coverage';
 type PanelState = Record<PanelKey, boolean>;
 const PANELS: { key: PanelKey; label: string; hint: string }[] = [
   { key: 'story', label: 'Heading summary', hint: 'Contact → elimination heading steps' },
-  { key: 'placement', label: 'Live placement', hint: 'Both crosshairs relative to the other fighter at the playhead' },
+  { key: 'placement', label: 'Live placement', hint: 'Both recorded headings relative to the other fighter at the playhead' },
   { key: 'floors', label: 'Fighter floors', hint: 'Floor and elevation of both fighters at the playhead' },
   { key: 'coverage', label: 'Coverage', hint: 'Position, heading and pitch coverage plus availability at the playhead' },
 ];
@@ -792,7 +793,7 @@ function AimStory({ progression: p, contactEstimated, enemy, won, headshot, alig
   const tone = (deg: number | null) => deg === null ? 'na' : Math.abs(deg) <= 5 ? 'good' : Math.abs(deg) > 20 ? 'bad' : 'mid';
   const verb = won && headshot ? 'headshot elimination' : 'elimination';
   const summary = corrected && p.afterWithin
-    ? `The heading started ${signedDeg(startDeg)} off ${enemy} at ${startName}, came within ${thr} ${since(p.firstWithin!.t)}, and stayed within ${p.afterWithin.maxAbsDeg.toFixed(1)}° until the ${verb}. The opening offset shows where the view started, not where it was at the ${verb}.`
+    ? `The heading started ${signedDeg(startDeg)} off ${enemy} at ${startName}, came within ${thr} ${since(p.firstWithin!.t)}, and stayed within ${p.afterWithin.maxAbsDeg.toFixed(1)}° until the ${verb}.`
     : startDeg !== null && Math.abs(startDeg) <= p.threshold
       ? `The heading was already within ${thr} of ${enemy} at ${startName}.`
       : p.firstWithin === null && p.last
@@ -808,7 +809,7 @@ function AimStory({ progression: p, contactEstimated, enemy, won, headshot, alig
         {p.widestBefore && Math.abs(p.widestBefore.deg) >= 60 && <li className={`aim-story__step aim-story__step--${tone(p.widestBefore.deg)}`}>
           <span className="aim-story__label">Before {contactEstimated ? 'start' : 'contact'} · widest</span>
           <strong>{signedDeg(p.widestBefore.deg)}</strong>
-          <small>{(p.start - p.widestBefore.t).toFixed(2)} s earlier{Math.abs(p.widestBefore.deg) >= 90 ? ' · enemy behind the view' : ''}</small>
+          <small>{(p.start - p.widestBefore.t).toFixed(2)} s earlier{Math.abs(p.widestBefore.deg) >= 90 ? ' · heading offset ≥ 90°' : ''}</small>
           <button type="button" className="btn btn--ghost" onClick={() => onSeek(p.widestBefore!.t)}>Show</button>
         </li>}
         <li className={`aim-story__step aim-story__step--${tone(startDeg)}`}>
@@ -835,7 +836,7 @@ function AimStory({ progression: p, contactEstimated, enemy, won, headshot, alig
           {p.last && <button type="button" className="btn btn--ghost" onClick={() => onSeek(p.last!.t)}>Show</button>}
         </li>
       </ol>
-      <p className="aim-footnote">Observed heading samples with paired tracked positions; gaps are not filled. Horizontal only: view pitch is missing for many samples, so aim height near the elimination can be unknown.{alignReason ? ` “Time to align” stays n/a (${alignReason}); these are sample times, not a measured reaction time.` : ''} Heading is view direction, not a shot, hit location or proof of visibility.</p>
+      <p className="aim-footnote">Observed heading samples with paired tracked positions; gaps are not filled. Horizontal only: view pitch is missing for many samples, so aim height near the elimination can be unknown.{alignReason ? ` “Time to align” stays n/a (${alignReason}); these are sample times, not a measured reaction time.` : ''} Heading is a recorded pawn heading (body-layout records may be body yaw or a view-rotation fallback), not a shot, hit location, camera direction or proof of visibility.</p>
     </section>
   );
 }
@@ -1008,12 +1009,12 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
   const err = shooter && target ? yawError(shooter, target) : null;
   return (
     <div className="aim-stage__telemetry">
-      {who?.dead ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'} eliminated</span><strong>Aim ended</strong></div> :
+      {who?.dead ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'} eliminated</span><strong>Track ended</strong></div> :
         !shooter ? <div className="aim-telemetry is-gap"><span>{enemyPov || preset === 'pov' || preset === 'chase' ? 'Neutral camera · tracked view unavailable' : 'Player position'}</span><strong>No position at this time</strong></div> :
-        shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} horizontal aim · heading unknown</span><strong>—</strong></div> :
+        shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} recorded heading · unknown</span><strong>—</strong></div> :
         <div className={`aim-telemetry${enemyPov ? ' is-enemy' : ''}${shooter.yawGap ? ' is-gap' : ''}`}>
-          <span>{enemyPov ? 'Enemy horizontal aim' : 'Player horizontal aim'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? opponent?.dead ? 'Target eliminated' : 'No target position' : signedDeg(err)}</strong>
-           {shooter.pitch == null || shooter.yawGap ? <span>Heading only · aim height unknown</span> : <span>View pitch {verticalDeg(shooter.pitch)}{shooter.pitchEvidence === 'interpolated' ? ' · interpolated for camera' : ''}</span>}
+          <span>{enemyPov ? 'Enemy heading vs target' : 'Player heading vs target'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? opponent?.dead ? 'Target eliminated' : 'No target position' : signedDeg(err)}</strong>
+           <span>{pitchTelemetryLabel(shooter)}</span>
         </div>}
     </div>
   );
@@ -1216,9 +1217,9 @@ function EngagementCharts({ clock, detail, markers, yaw }: {
   };
   return (
     <div className="aim-series-row">
-      <SeriesChart title="Horizontal aim error (+ = right)" points={series.yaw} t0={t0} t1={t1} time={clock.t}
+      <SeriesChart title="Heading error (+ = heading right of target)" points={series.yaw} t0={t0} t1={t1} time={clock.t}
         unit="degrees" symmetric signedAngle historyOnly markers={markers} gaps={gaps} onSeek={seek} format={signedDeg} />
-      {series.pitch.some(([, value]) => value !== null) && <SeriesChart title="Estimated vertical aim error (+ = high)" points={series.pitch} t0={t0} t1={t1} time={clock.t}
+      {series.pitch.some(([, value]) => value !== null) && <SeriesChart title="Estimated vertical error (+ = pitch above target)" points={series.pitch} t0={t0} t1={t1} time={clock.t}
         unit="degrees" symmetric historyOnly markers={markers} onSeek={seek} format={verticalDeg} />}
       <SeriesChart title={detail.engagement.distanceKind === 'planar' ? 'Planar separation' : 'Separation between players'} points={series.distance} t0={t0} t1={t1} time={clock.t}
         unit="metres" historyOnly markers={markers} onSeek={seek} format={(v) => `${v.toFixed(1)} m`} />
@@ -1242,7 +1243,7 @@ function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }
     <div className="aim-stage__legend" aria-label="Legend">
       <span><i className="lg lg--you" /> Player</span>
       <span><i className="lg lg--enemy" /> Enemy</span>
-      <span title={tactical ? 'Both fighters’ tracked markers and view guides draw over walls for review. This does not establish line of sight.' : 'The long line uses both heading and pitch. A short line shows heading only.'}><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> {tactical ? 'Tracked direction · through-wall overlay' : 'View direction'}</span>
+      <span title={tactical ? 'Both fighters’ tracked markers and heading guides draw over walls for review. This does not establish line of sight.' : 'Recorded pawn heading with observed view pitch. When pitch is unknown, the dashed guide shows heading only.'}><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> {tactical ? 'Tracked heading · through-wall overlay' : 'Recorded heading + view pitch · dashed = pitch unknown'}</span>
       <span><i className="lg lg--gap" /> Yaw gap (held)</span>
       <span title="Event-time track positions joined when both are available"><i className="lg lg--kill" /> Event positions</span>
       <span><i className="lg lg--breakable" /> Breakable wall</span>

@@ -21,7 +21,7 @@ import {
   weightedTrend,
   distanceBandOrder,
 } from './format';
-import { applyPlotFilters, directionalSummaries, EMPTY_PLOT_FILTERS, plotClipping, plotCoverageText, plotOptions, plotValueLabel, type PlotFilters } from './plot';
+import { applyPlotFilters, directionalSummaries, EMPTY_PLOT_FILTERS, eliminationComputed, phaseClipping, plotCoverageText, plotOptions, plotValueLabel, type PlotFilters } from './plot';
 import { aimHref, navigateAim, type AimRange } from './route';
 import { ValidationChip } from './parts';
 import type { AimOverview, AimStatus, Kpi, RateInterval } from './types';
@@ -31,9 +31,9 @@ const PRIMARY_KPIS = ['duel_win', 'headshot_rate', 'facing_at_death', 'abs_horiz
 const KPI_HELP: Record<string, string> = {
   duel_win: 'Share of your kill-anchored duels that ended with you getting the kill. Credible interval from a Beta posterior.',
   headshot_rate: 'Share of kills with a decoded headshot flag that were headshots.',
-  facing_at_death: 'Share of measured deaths where your view was within 30° horizontally of the killer, 0.5 seconds before death.',
-  abs_horizontal_error_deg: 'Median left/right angle between the crosshair and the opponent at contact. Open a fight to see pitch and an estimated high/low offset when the replay has both.',
-  time_to_align_ms: 'Median time from first contact until your view settles on the enemy. Needs ~27 Hz yaw samples.',
+  facing_at_death: 'Share of measured deaths where your recorded heading (a pawn-record heading, not a verified camera direction) was within 30° horizontally of the killer, 0.5 seconds before death.',
+  abs_horizontal_error_deg: 'Median left/right angle between your recorded heading and the opponent at contact. Open a fight to see pitch and an estimated high/low offset when the replay has both.',
+  time_to_align_ms: 'Median time from first contact until your recorded heading settles on the enemy. Needs ~27 Hz yaw samples.',
   opening_duel_win: 'Duel win rate for the first kill of each round.',
 };
 
@@ -258,8 +258,9 @@ export function AimHome({
   const filteredPlot = applyPlotFilters(plotPoints, plotFilters);
   const plotMinN = groupMinN ?? 10;
   const plotSummaries = directionalSummaries(filteredPlot, plotMinN);
-  const plotClip = plotClipping(filteredPlot, plotRange);
-  const plotCoverage = plotCoverageText(data.plot?.coverage, filteredPlot.length, plotMinN, plotClip.inside);
+  const plotClip = phaseClipping(filteredPlot, plotRange);
+  const plotEliminationComputed = eliminationComputed(data.plot?.coverage);
+  const plotCoverage = plotCoverageText(data.plot?.coverage, filteredPlot.length, plotMinN, plotClip.contact.inside, plotClip.elimination);
   const breakdownRows = !breakdown ? [] : breakdown.key === 'distance_band'
     ? [...breakdown.rows].sort((a, b) => distanceBandOrder(a.value) - distanceBandOrder(b.value) || String(a.value).localeCompare(String(b.value)))
     : breakdown.rows;
@@ -443,11 +444,11 @@ export function AimHome({
         <section className="aim-card" aria-labelledby="aim-plot-title">
           <header className="aim-card__head">
             <div>
-              <p className="eyebrow">Projected aim</p>
-              <h3 id="aim-plot-title">Crosshair at contact on target paper</h3>
+              <p className="eyebrow">Recorded heading</p>
+              <h3 id="aim-plot-title">Where you were looking, on target paper</h3>
             </div>
             <InfoTip label="About the target-paper plot">
-              Each point pairs projected heading and estimated vertical alignment at one replay tick. Heading is often body yaw; vertical assumes equal eye heights above tracked feet. Neither axis establishes where a shot landed.
+              Each marker pairs a recorded heading and an estimated vertical alignment at one replay tick, at contact (hollow) or at the elimination (filled). Heading comes from a pawn record that may be body yaw or a view-rotation fallback, not a verified camera direction; vertical assumes equal eye heights above tracked feet. Neither axis establishes where a shot landed: shots and hits are not in the replay data.
               {' '}{data.plot?.coverage ? `The points are drawn from existing duel metrics; only paired, finite samples are plotted.` : 'This overview has no additive plot block yet; re-import to add it.'}
             </InfoTip>
           </header>
@@ -504,21 +505,16 @@ export function AimHome({
               </p>
               <div className="aim-plot-layout">
                 <div className="aim-plot-side">
-                  <AimSilhouette points={filteredPlot} range={plotRange} selected={null}
+                  <AimSilhouette points={filteredPlot} range={plotRange} selected={null} eliminationComputed={plotEliminationComputed}
                     onSelect={(id) => {
                       const point = plotPoints.find((entry) => entry.engagementId === id);
                       navigateAim({ view: 'engagement', id, player: perspective, matchId: point?.matchId });
                     }} />
                   <p className="aim-footnote" role="status">{plotCoverage}</p>
-                  {plotClip.outside ? <p className="aim-footnote">{plotClip.outside} filtered {plotClip.outside === 1 ? 'point lies' : 'points lie'} outside ±{plotRange} head-widths and {plotClip.outside === 1 ? 'is' : 'are'} not drawn. Widen the plot bound to include {plotClip.outside === 1 ? 'it' : 'them'}.</p> : null}
+                  {plotClip.contact.outside ? <p className="aim-footnote">{plotClip.contact.outside} filtered contact {plotClip.contact.outside === 1 ? 'marker lies' : 'markers lie'} outside ±{plotRange} head-widths and {plotClip.contact.outside === 1 ? 'is' : 'are'} not drawn. Widen the plot bound to include {plotClip.contact.outside === 1 ? 'it' : 'them'}.</p> : null}
+                  {plotEliminationComputed && plotClip.elimination.outside ? <p className="aim-footnote">{plotClip.elimination.outside} filtered elimination {plotClip.elimination.outside === 1 ? 'marker lies' : 'markers lie'} outside ±{plotRange} head-widths and {plotClip.elimination.outside === 1 ? 'is' : 'are'} not drawn, whether or not its contact marker is.</p> : null}
                 </div>
                 <div className="aim-plot-side">
-                  <div className="aim-dart-legend">
-                    <span>◆ Won</span>
-                    <span>● Lost</span>
-                    <span>▲ Traded</span>
-                    <span>dashed edge = fallback anchor</span>
-                  </div>
                   {plotSummaries.length ? <ul className="aim-plot-summary" aria-label="Directional summaries by distance">
                     {plotSummaries.map((summary) => <li key={`${summary.band}:${summary.source}`}>
                       <strong>{summary.band} · {summary.source === 'detected' ? 'Detected' : summary.source === 'fallback' ? 'Fallback' : 'Source unknown'}</strong>
@@ -527,7 +523,7 @@ export function AimHome({
                         <span className="aim-n">n = {summary.n} · {summary.left} left / {summary.right} right / {summary.centred} near center · {summary.high} high / {summary.low} low / {summary.level} near level</span>
                       </> : <span className="aim-muted">n = {summary.n}; needs at least {plotMinN} fights before a directional summary.</span>}
                     </li>)}
-                  </ul> : <p className="aim-empty">No fights match these target-paper filters.</p>}
+                  </ul> : <p className="aim-empty">No paired contact markers match these target-paper filters.</p>}
                   <p className="aim-footnote">Summaries are descriptive medians with explicit counts. They do not establish causality, shot accuracy or a bias verdict.</p>
                 </div>
               </div>

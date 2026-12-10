@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { SeriesChart } from './charts';
 import { errorText, getEngagement, getMatch, getOverview } from './data';
-import { dateLabel, mapLabel, signedDeg, verticalDeg } from './format';
+import { dateLabel, headingSourceText, mapLabel, signedDeg, verticalDeg } from './format';
 import { aimHref } from './route';
 import { useClock, type PlaybackClock } from './theater/clock';
 import { alignMoment, anchorTime, comparisonMoment, createPlacementModel, offsetLabel, PLACEMENT_RANGE, withinWindow, type AlignmentAnchor, type PlacementReading } from './theater/placement';
@@ -28,13 +28,13 @@ export function PlacementPanel({ clock, detail, players, player, compare = true 
   return (
     <section className="aim-card aim-placement" aria-labelledby="aim-placement-title">
       <header className="aim-card__head">
-        <div><p className="eyebrow">Live placement</p><h3 id="aim-placement-title">Crosshair relative to target</h3></div>
+        <div><p className="eyebrow">Live placement</p><h3 id="aim-placement-title">Recorded heading relative to target</h3></div>
         <span className="aim-placement__scale">Fixed ±{PLACEMENT_RANGE}° · equal scales</span>
       </header>
       <PlacementMoments clock={clock} detail={detail} reference={reference} anchor={anchor} comparison={
         compare && <ReferencePicker detail={detail} player={player} players={players} anchor={anchor} onAnchor={setAnchor} onReference={setReference} />
       } />
-      <details className="aim-fight-details aim-placement__about"><summary>How placement is estimated</summary><p className="aim-footnote">Estimates use paired replay positions and equal eye offsets from tracked feet. A nearby observed pitch can snap the paired readout by up to 50 ms; pitch is never interpolated or filled between samples. “Held heading” means the last recorded heading was carried for at most the sampling gap — it is not a new observation. Placement describes view direction in the replay’s coordinate convention; visibility and bullet trajectories are unavailable.</p></details>
+      <details className="aim-fight-details aim-placement__about"><summary>How placement is estimated</summary><p className="aim-footnote">Estimates use paired replay positions and equal eye offsets from tracked feet. The readout can snap up to 50 ms to a nearby pitch observation. “Held heading” carries the last recorded heading for up to the sampling gap. Placement uses recorded pawn heading and observed view pitch. Body-layout records can contain a view-rotation fallback. Visibility, shots and bullet trajectories are unavailable.</p></details>
     </section>
   );
 }
@@ -144,11 +144,11 @@ function PlacementPlot({ role, name, target, reading, health, live = true }: { r
   const { horizontal: h, vertical: v, yawEvidence, yawRecord } = reading;
   const coord = (value: number) => Math.max(-PLACEMENT_RANGE, Math.min(PLACEMENT_RANGE, value)) * 2;
   const clipped = [h, v].some((value) => value !== null && Math.abs(value) > PLACEMENT_RANGE);
-  const describeYaw = yawEvidence === 'sample' ? `replay heading${yawRecord ? ` · record ${yawRecord}` : ''}`
+  const describeYaw = yawEvidence === 'sample' ? `replay ${yawRecord ? headingSourceText(yawRecord) : 'heading'}`
     : yawEvidence === 'interpolated' ? 'interpolated heading' : yawEvidence === 'held' ? 'held heading' : '';
   return (
     <figure className={`aim-placement__fighter aim-placement__fighter--${role}`}>
-      <figcaption><span>{role === 'player' ? 'Your crosshair' : 'Opponent’s crosshair'} · centre = on {target ?? 'the other fighter'}</span><strong>{name ?? 'Unknown fighter'} → {target ?? 'other fighter'}</strong><HealthBar health={health} /></figcaption>
+      <figcaption><span>{role === 'player' ? 'Your heading' : 'Opponent’s heading'} · centre = on {target ?? 'the other fighter'}</span><strong>{name ?? 'Unknown fighter'} → {target ?? 'other fighter'}</strong><HealthBar health={health} /></figcaption>
       <svg viewBox="0 0 200 180" role="img" aria-label={`${name ?? role}: horizontal ${h === null ? 'unavailable' : signedDeg(h)}, estimated vertical ${v === null ? 'unavailable' : verticalDeg(v)}`}>
         <rect x={40} y={24} width={120} height={120} className="aim-placement__grid" />
         {[5, 15, 30].map((r) => <circle key={r} cx={100} cy={84} r={r * 2} className="aim-placement__grid" />)}
@@ -163,11 +163,11 @@ function PlacementPlot({ role, name, target, reading, health, live = true }: { r
         {/* One axis only: a line across the whole plot, because the other axis could be anywhere on it. */}
         {h !== null && v === null && <path d={`M${100 + coord(h)} 24v120`} className="aim-placement__partial" />}
         {v !== null && h === null && <path d={`M40 ${84 - coord(v)}h120`} className="aim-placement__partial" />}
-        <text x={100} y={175} textAnchor="middle">{!live ? 'No paired reading' : h === null && v === null ? 'No axes measured' : h === null ? 'Left/right unknown' : v === null ? 'Height unknown · dashed line' : clipped ? 'Beyond scale · pinned' : 'Dot = crosshair'}</text>
+        <text x={100} y={175} textAnchor="middle">{!live ? 'No paired reading' : h === null && v === null ? 'No axes measured' : h === null ? 'Left/right unknown' : v === null ? 'Height unknown · dashed line' : clipped ? 'Beyond scale · pinned' : 'Dot = recorded heading'}</text>
       </svg>
       <dl>
         <div><dt>Horizontal</dt><dd>{h === null ? live ? 'Unavailable' : '—' : signedDeg(h)}</dd><small>{!live ? 'No paired positions at this time' : h === null ? 'No usable heading or bearing' : describeYaw}</small></div>
-        <div><dt>Vertical · est.</dt><dd>{v === null ? live ? 'Unavailable' : '—' : verticalDeg(v)}</dd><small>{!live ? '—' : v === null ? h === null ? 'No usable pitch at this time' : 'No pitch here: the crosshair is somewhere on the dashed line' : 'Pitch on this row'}</small></div>
+        <div><dt>Vertical · est.</dt><dd>{v === null ? live ? 'Unavailable' : '—' : verticalDeg(v)}</dd><small>{!live ? '—' : v === null ? h === null ? 'No usable pitch at this time' : 'No pitch here: the pitch could be anywhere along the dashed line' : 'Pitch on this row'}</small></div>
       </dl>
       <small className="aim-muted aim-placement__clip" aria-hidden={!(clipped && (h === null || v === null))}
         style={{ visibility: clipped && (h === null || v === null) ? 'visible' : 'hidden' }}>Value beyond scale · pinned</small>

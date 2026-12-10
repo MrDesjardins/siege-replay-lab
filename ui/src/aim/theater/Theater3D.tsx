@@ -23,6 +23,7 @@ import {
   floorIndexAt,
   gapThreshold,
   hasPosition,
+  headingRayStyle,
   sampleLivePose,
 } from './sample';
 import { activeFloor, type FloorMode } from './view';
@@ -489,6 +490,8 @@ function Figure({
     root.current.visible = isDead || !(firstPerson && pose.yaw !== null);
     root.current.position.set(pose.x, pose.y, pose.z);
     body.current.visible = fall < 1;
+    // pose.yaw is the recorded heading: a body record (b803 etc.) for most rows, a view record (b801/38xx) otherwise.
+    // Whether the body quaternion equals the camera yaw is unverified, so the figure is not a gaze claim.
     body.current.rotation.set(0, -fall * Math.PI / 2, THREE.MathUtils.degToRad(pose.yaw ?? 0), 'ZYX');
     body.current.position.z = fall * 0.12;
     dead.current.visible = isDead;
@@ -640,6 +643,7 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
   const cone = useRef<THREE.Mesh>(null);
   const beam = useRef<Line2>(null);
   const beamGap = useRef<Line2>(null);
+  const beamFlat = useRef<Line2>(null);
   const toEnemy = useRef<Line2>(null);
   const marker = useRef<THREE.Group>(null);
   const boxes = useRef<THREE.Group>(null);
@@ -668,13 +672,24 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
       cone.current.rotation.set(0, -pitch, yaw, 'ZYX');
       cone.current.visible = !pov;
     }
-    const solid = !me.yawGap;
+    // Unknown pitch is drawn level only because a ray needs a direction: dashed and dimmed, never solid.
+    const rayStyle = headingRayStyle(me);
+    const solid = rayStyle === 'solid';
+    const coneMaterial = cone.current?.material as THREE.MeshBasicMaterial | undefined;
+    if (coneMaterial) coneMaterial.opacity = (primary ? 0.9 : 0.43) * (solid ? 1 : 0.35);
+    if (beamFlat.current) {
+      beamFlat.current.visible = rayStyle === 'unknown-pitch' && len > 1.3;
+      if (beamFlat.current.visible) {
+        beamFlat.current.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
+        beamFlat.current.computeLineDistances();
+      }
+    }
     if (beam.current) {
       beam.current.visible = solid && len > 1.3;
       if (beam.current.visible) beam.current.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
     }
     if (beamGap.current) {
-      beamGap.current.visible = !solid && len > 1.3;
+      beamGap.current.visible = rayStyle === 'held-yaw' && len > 1.3;
       if (beamGap.current.visible) {
         beamGap.current.geometry.setPositions([start.x, start.y, start.z, end.x, end.y, end.z]);
         beamGap.current.computeLineDistances();
@@ -688,7 +703,7 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
           toEnemy.current.computeLineDistances();
         }
       }
-      // The marker shows projected aim at this range; only draw it when both axes are available.
+      // The marker is the recorded heading plus observed pitch projected to this range (not a shot); only draw it when both axes are available.
       if (marker.current) {
         marker.current.position.copy(end);
         marker.current.scale.setScalar(Math.max(0.75, dist / 8));
@@ -716,6 +731,8 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
         transparent opacity={primary || tactical ? 0.9 : 0.48} depthTest={!tactical} depthWrite={false} renderOrder={tactical ? 12 : 0} />
       <Line ref={beamGap} points={[[0, 0, 0], [1, 0, 0]]} color={GLOW.gap} lineWidth={primary ? 2.2 : 1.2} dashed dashSize={0.5}
         gapSize={0.35} toneMapped={false} transparent opacity={0.9} depthTest={!tactical} depthWrite={false} renderOrder={tactical ? 12 : 0} />
+      <Line ref={beamFlat} points={[[0, 0, 0], [1, 0, 0]]} color={color} lineWidth={primary ? 1.6 : 1.2} dashed dashSize={0.18}
+        gapSize={0.3} toneMapped={false} transparent opacity={0.5} depthTest={!tactical} depthWrite={false} renderOrder={tactical ? 12 : 0} />
       <Line ref={toEnemy} points={[[0, 0, 0], [1, 0, 0]]} color="#c8d4e2" lineWidth={1} dashed dashSize={0.25} gapSize={0.25}
         transparent opacity={0.38} depthWrite={false} />
       <group ref={marker}>

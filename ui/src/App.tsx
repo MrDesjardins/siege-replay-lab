@@ -95,7 +95,7 @@ const REPLAY_VIEWS = [
   ['Native', 'Watch the round with player heading, trails and event markers.'],
   ['Blueprint', 'Read official floor plans. Tracks appear only where a sheet is registered.'],
   ['Tracks', 'Inspect player paths on a coordinate grid. The grid does not show rooms.'],
-  ['3D & aim', 'Replay a short indexed encounter and inspect crosshair placement.'],
+  ['3D & aim', 'Replay a short indexed encounter and inspect recorded heading and pitch.'],
 ] as const;
 type MapView = typeof REPLAY_VIEWS[number][0];
 
