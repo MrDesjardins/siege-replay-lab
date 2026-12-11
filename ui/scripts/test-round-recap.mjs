@@ -74,6 +74,16 @@ test('spatial anchors require known timing and do not hold positions across gaps
   assert.deepEqual(recapPoses(model, null, model.eliminations[1]), []);
 });
 
+test('recap poses carry candidate timed stance and stay unknown before the first transition', () => {
+  const nativeRound = { ...native([], { A: track([100, 0], [101, 0], [102, 0]) }),
+    stance: { A: { raw: [[20000, 1]], timed: [[101, 1]], clockValidated: true } } };
+  const model = buildRecapRound(decoded(), nativeRound);
+  assert.equal(recapPoses(model, 100.5, null)[0].stance, null);
+  const resolved = recapPoses(model, 102, null)[0].stance;
+  assert.equal(resolved.stance, 'crouched');
+  assert.match(resolved.uncertainty, /labelled|labeled|footage/i);
+});
+
 test('a timed event with only victim position frames that evidence without borrowing a bystander for the attacker', () => {
   const model = buildRecapRound(decoded(), native([packet('kill', 0, 100, null, 'A', { victimPos: [1, 2, 3] })], { B: track([100, 7]) }));
   const [event] = model.eliminations;
@@ -215,6 +225,34 @@ test('preview and export share one cinematic reel frame', () => {
   assert.equal(context.cinematic.featured, 'A');
   assert.ok(context.cinematic.progress >= 0 && context.cinematic.progress <= 1);
   assert.equal(buildReelFrame(chapters, TEAMMATE_SECONDS + 5, model).cinematic.progress, 0.58);
+});
+
+test('the 30 fps reel reaches the located downed body before switching to POV lead-ins', () => {
+  const model = buildRecapRound(decoded(), native([
+    packet('kill', 7, 82, 'A', 'B', { victimPos: [8, 4, 2], killerPos: [2, 4, 2] }),
+  ]));
+  const chapters = [{ featured: 'A', opponent: 'B', caption: 'Review the approach.', event: model.eliminations[0] }];
+  const frames = Array.from({ length: TEAMMATE_SECONDS * 30 }, (_, i) => buildReelFrame(chapters, i / 30, model));
+  const downed = frames.filter(frame => recapPoses(model, frame.time, frame.event).some(pose => pose.result === 'victim'));
+  assert.ok(downed.length >= 10);
+  assert.ok(downed.every(frame => frame.time === 82 && frame.cameraLabel === 'ROOM CONTEXT'));
+  assert.ok(frames[120].time < 82);
+});
+
+test('preview and export caption both actors at the frame time before elimination', () => {
+  const model = buildRecapRound(decoded(), null);
+  model.players.find(player => player.name === 'A').stance = [[90, 0], [99.9, 2]];
+  model.players.find(player => player.name === 'B').stance = [[90, 1]];
+  model.deaths.set('B', 100);
+  const chapters = [{ featured: 'A', opponent: 'B', caption: 'Review the approach.',
+    event: { actor: 'A', target: 'B', time: 100 } }];
+  const lead = buildReelFrame(chapters, 2, model);
+  assert.ok(lead.time < 99.9);
+  assert.match(lead.caption, /A: Standing · candidate · held/);
+  assert.match(lead.caption, /B: Crouched · candidate · held/);
+  const elimination = buildReelFrame(chapters, 3.99, model);
+  assert.ok(elimination.time > 99.9);
+  assert.match(elimination.caption, /A: Prone · candidate/);
 });
 
 test('the summary checks this browser’s H.264 encoder instead of assuming MP4', async () => {

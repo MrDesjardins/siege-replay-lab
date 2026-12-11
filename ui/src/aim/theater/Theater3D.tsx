@@ -9,6 +9,8 @@ import { CameraNavPad, type CameraNavActions } from '../../components/CameraNavP
 import { OperatorIcon } from '../../components/OperatorIcon';
 import { HealthBar } from '../../components/HealthBar';
 import { healthAt, type HealthTrack } from '../../lib/health';
+import { STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../../lib/stance';
+import { createHumanoidFigure, humanoidHitBounds, renderStance } from '../../three/humanoid';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG, TILT_STEP_DEG, ROTATE_STEP_DEG, ZOOM_STEP } from '../../lib/cameraNav';
 import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
 import { useClock, type PlaybackClock } from './clock';
@@ -296,14 +298,20 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
     });
   }, -1);
 
+  const isMain = (actor: EngagementActor) => actor.role === 'player' || actor.role === 'enemy';
+  const isFirstPerson = (actor: EngagementActor) => (preset === 'pov' && actor.role === 'player') || (preset === 'enemy' && actor.role === 'enemy');
+  const isTactical = (actor: EngagementActor) => isMain(actor) && (preset === 'orbit' || preset === 'overhead');
+  // Fighters whose own badge already spells out the name; event labels must not repeat it.
+  const badgeNames = new Set(detail.actors.filter((actor) => actor.track.length > 0 && (isMain(actor) || showOthers) && !isFirstPerson(actor)
+    && (isTactical(actor) || hovered === actor.name || selected === actor.name)).map((actor) => actor.name));
+
   return (
     <>
-      <EventOverlay clock={clock} eventAt={eventAt} map={map} floorStates={floorStates} isolated={isolated} occluders={occluders} />
+      <EventOverlay clock={clock} eventAt={eventAt} map={map} floorMode={floorMode} floorStates={floorStates} isolated={isolated} occluders={occluders}
+        badgeNames={badgeNames} />
       {detail.actors.map((actor) => {
         if (actor.track.length === 0) return null;
-        const main = actor.role === 'player' || actor.role === 'enemy';
-        if (!main && !showOthers) return null;
-        const firstPerson = (preset === 'pov' && actor.role === 'player') || (preset === 'enemy' && actor.role === 'enemy');
+        if (!isMain(actor) && !showOthers) return null;
         return (
           <Figure
             key={actor.name}
@@ -317,8 +325,8 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
             occluders={occluders}
             hovered={hovered === actor.name}
             selected={selected === actor.name}
-            firstPerson={firstPerson}
-            tactical={main && (preset === 'orbit' || preset === 'overhead')}
+            firstPerson={isFirstPerson(actor)}
+            tactical={isTactical(actor)}
             onHover={(on) => setHovered((h) => (on ? actor.name : h === actor.name ? null : h))}
             onSelect={() => onSelect(actor)}
             onFocus={actor.role === 'player' ? () => {
@@ -346,7 +354,7 @@ const geo = {
   wedge: new THREE.ConeGeometry(0.105, 0.34, 4).rotateZ(-Math.PI / 2),
   ring: new THREE.RingGeometry(0.37, 0.41, 32),
   diamond: new THREE.RingGeometry(0.48, 0.53, 4),
-  hit: new THREE.CylinderGeometry(0.5, 0.5, 2, 8).rotateX(Math.PI / 2),
+  hit: new THREE.BoxGeometry(1, 1, 1),
   cross: new THREE.BoxGeometry(0.9, 0.12, 0.04),
 };
 
@@ -355,28 +363,6 @@ function mergeParts(parts: THREE.BufferGeometry[]) {
   parts.forEach((part) => part.dispose());
   return merged;
 }
-
-const box = (w: number, d: number, h: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, d, h).translate(x, y, z);
-const chamfer = (r1: number, r2: number, h: number, x: number, y: number, z: number) =>
-  new THREE.CylinderGeometry(r1, r2, h, 8).rotateX(Math.PI / 2).translate(x, y, z);
-
-const armor = mergeParts([
-  chamfer(0.29, 0.22, 0.51, 0, 0, 1.17).scale(0.83, 1, 1),
-  chamfer(0.15, 0.14, 0.24, 0.02, 0, 1.62),
-  box(0.19, 0.17, 0.21, 0.01, 0.29, 1.31), box(0.19, 0.17, 0.21, 0.01, -0.29, 1.31),
-  box(0.20, 0.19, 0.16, 0.03, 0.135, 0.49), box(0.20, 0.19, 0.16, 0.03, -0.135, 0.49),
-]);
-const suit = mergeParts([
-  box(0.30, 0.41, 0.19, 0, 0, 0.88), box(0.18, 0.32, 0.40, -0.22, 0, 1.18),
-  ...[-1, 1].flatMap((i) => [
-    box(0.19, 0.19, 0.33, 0, i * 0.133, 0.68), box(0.16, 0.17, 0.34, -0.015, i * 0.136, 0.26),
-    box(0.27, 0.19, 0.13, 0.025, i * 0.136, 0.07), box(0.15, 0.14, 0.36, 0.04, i * 0.30, 1.06),
-  ]),
-]);
-const trim = mergeParts([
-  box(0.027, 0.215, 0.047, 0.152, 0, 1.634), box(0.024, 0.29, 0.043, 0.215, 0, 1.26),
-  box(0.06, 0.025, 0.1, 0.075, 0.382, 1.31), box(0.06, 0.025, 0.1, 0.075, -0.382, 1.31),
-]);
 
 const softShadow = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false,
@@ -423,17 +409,21 @@ function Figure({
   const color = COLORS[role] ?? COLORS.opponent;
   const root = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
+  const badge = useRef<THREE.Group>(null);
   const dead = useRef<THREE.Group>(null);
   const identity = useRef<HTMLDivElement>(null);
   const heading = useRef<THREE.Mesh>(null);
+  const hit = useRef<THREE.Mesh>(null);
   const trail = useRef<Line2>(null);
   const gap = useMemo(() => gapThreshold(actor.track), [actor.track]);
   const deathT = useMemo(() => deathTime(detail, actor), [detail, actor]);
-  const [label, setLabel] = useState<{ yaw: number | null } | null>(null);
+  const [label, setLabel] = useState<{ yaw: number | null; stance: string | null } | null>(null);
   const showLabel = hovered || selected;
   const badgeRay = useMemo(() => new THREE.Raycaster(), []);
   const badgeOrigin = useMemo(() => new THREE.Vector3(), []);
   const badgeDirection = useMemo(() => new THREE.Vector3(), []);
+  const hitCenter = useMemo(() => new THREE.Vector3(), []);
+  const hitSize = useMemo(() => new THREE.Vector3(), []);
   const lastTrailTime = useRef<string>();
   const mat = useMemo(
     () =>
@@ -458,11 +448,18 @@ function Figure({
     [color, main, tactical],
   );
   useEffect(() => () => { mat.dispose(); darkMat.dispose(); ringMat.dispose(); }, [mat, darkMat, ringMat]);
+  // One shared Aim humanoid for every map. Only the pose changes with candidate stance.
+  const humanoid = useMemo(() => createHumanoidFigure({ suit: darkMat, armor: mat, trim: ringMat }), [mat, darkMat, ringMat]);
 
   useFrame(({ camera }) => {
     const t = clock.t;
     const isDead = deathT !== null && t >= deathT;
     const pose = isDead ? deathPose(actor.track, deathT, gap) : sampleLivePose(actor.track, t, deathT, gap);
+    const stance = isDead ? null : stanceAt(actor.stance, t);
+    // A prone pose needs a recorded heading; with neither, keep the neutral body
+    // and still label the candidate stance.
+    const displayStance = renderStance(stance?.stance, pose !== null && pose.yaw !== null);
+    const anchorHeight = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : IDENTITY_HEIGHT;
     if (!root.current || !body.current || !dead.current) return;
     const floor = pose && map ? floorAt(map, actor.track, t, deathT, gap) : null;
     const shown = Boolean(pose && (isolated === null || floor === isolated));
@@ -472,7 +469,7 @@ function Figure({
       // ghosts, aim guides and other actor overlays must not hide identity.
       if (visible && !tactical && pose && occluders.current?.length) {
         camera.getWorldPosition(badgeOrigin);
-        badgeDirection.set(pose.x, pose.y, pose.z + IDENTITY_HEIGHT).sub(badgeOrigin);
+        badgeDirection.set(pose.x, pose.y, pose.z + anchorHeight).sub(badgeOrigin);
         badgeRay.far = badgeDirection.length();
         badgeRay.set(badgeOrigin, badgeDirection.normalize());
         visible = !badgeRay.intersectObjects(occluders.current, false).length;
@@ -494,11 +491,25 @@ function Figure({
     // Whether the body quaternion equals the camera yaw is unverified, so the figure is not a gaze claim.
     body.current.rotation.set(0, -fall * Math.PI / 2, THREE.MathUtils.degToRad(pose.yaw ?? 0), 'ZYX');
     body.current.position.z = fall * 0.12;
+    // Candidate stance changes only the rendered figure: recorded XYZ, heading,
+    // floor and death precedence stay authoritative. POV/aim eye height is unchanged.
+    humanoid.setPose(displayStance);
+    if (hit.current) {
+      const bounds = humanoidHitBounds(displayStance);
+      bounds.getCenter(hitCenter);
+      bounds.getSize(hitSize);
+      hit.current.position.copy(hitCenter);
+      hit.current.scale.set(Math.max(0.35, hitSize.x), Math.max(0.3, hitSize.y), Math.max(0.3, hitSize.z));
+    }
+    if (badge.current) badge.current.position.z = anchorHeight;
     dead.current.visible = isDead;
     dead.current.scale.setScalar(0.8 + (isDead ? Math.sin(fall * Math.PI) * 0.6 : 0));
     if (heading.current) heading.current.visible = pose.yaw !== null && !isDead;
     const yaw = isDead ? null : pose.yaw;
-    if (showLabel) setLabel((l) => (l?.yaw === yaw || (l?.yaw != null && yaw != null && Math.abs(l.yaw - yaw) < 2) ? l : { yaw }));
+    const stanceLabel = stanceText(stance);
+    if (showLabel) setLabel((l) => (l?.yaw === yaw && l?.stance === stanceLabel
+      || (l !== null && l.yaw != null && yaw != null && Math.abs(l.yaw - yaw) < 2 && l.stance === stanceLabel)
+      ? l : { yaw, stance: stanceLabel }));
     // Trail: last 3 s of samples, fading into the background.
     const trailKey = `${t}:${isolated}`;
     if (trail.current && lastTrailTime.current !== trailKey) {
@@ -562,12 +573,10 @@ function Figure({
             </mesh>
           ) : null}
         <group ref={body} {...handlers}>
-          <mesh geometry={suit} material={darkMat} />
-          <mesh geometry={armor} material={mat} />
-          <mesh geometry={trim} material={ringMat} />
+          <primitive object={humanoid.root} />
+          {/* Forgiving invisible hit target that follows the posed body bounds */}
+          <mesh ref={hit} geometry={geo.hit} visible={false} />
           <mesh ref={heading} geometry={geo.wedge} material={ringMat} position={[0.49, 0, 0.07]} />
-          {/* Generous invisible hit target for hover / double-click */}
-          <mesh geometry={geo.hit} position={[0, 0, 1]} visible={false} />
         </group>
         <group ref={dead} visible={false}>
           <mesh geometry={geo.cross} rotation={[0, 0, Math.PI / 4]} position={[0, 0, 0.05]}>
@@ -580,7 +589,8 @@ function Figure({
         {/* Do not put a metre-wide billboard above the pawn. The model stays at native
             metres; this badge is a fixed CSS-pixel overlay anchored just above its head. */}
         {(main || showLabel) && !firstPerson ? (
-          <Html position={[0, 0, IDENTITY_HEIGHT]} center zIndexRange={[20, 1]} style={{ pointerEvents: 'none' }}>
+          <group ref={badge}>
+            <Html position={[0, 0, 0]} center zIndexRange={[20, 1]} style={{ pointerEvents: 'none' }}>
               <div ref={identity} className={`aim-3d-identity aim-3d-identity--${role}${tactical ? ' aim-3d-identity--tracked' : ''}`} aria-hidden="true">
                 <span className="aim-3d-identity__badge"><OperatorIcon operator={actor.operator} size={16} /></span>
                {tactical && <span className="aim-3d-identity__name">{actor.name}</span>}
@@ -588,10 +598,12 @@ function Figure({
                {showLabel && label && !tactical && <div className={`aim-3d-label aim-3d-label--${role}`}>
                 <strong>{actor.name}</strong>
                 <span>{actor.operator ?? 'Unknown operator'}
-                  {label.yaw !== null ? ` · heading ${Math.round(((label.yaw % 360) + 360) % 360)}°` : ''}</span>
+                  {label.yaw !== null ? ` · heading ${Math.round(((label.yaw % 360) + 360) % 360)}°` : ''}
+                  {label.stance && ` · ${label.stance}`}</span>
               </div>}
             </div>
-          </Html>
+            </Html>
+          </group>
         ) : null}
       </group>
     </>
@@ -755,7 +767,9 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
   );
 }
 
-function EventOverlay({ clock, eventAt, map, floorStates, isolated, occluders }: Pick<TheaterProps, 'clock' | 'eventAt' | 'map'> & { floorStates: FloorState[]; isolated: number | null; occluders: RefObject<THREE.Mesh[]> }) {
+function EventOverlay({ clock, eventAt, map, floorMode, floorStates, isolated, occluders, badgeNames }: Pick<TheaterProps, 'clock' | 'eventAt' | 'map' | 'floorMode'> & {
+  floorStates: FloorState[]; isolated: number | null; occluders: RefObject<THREE.Mesh[]>; badgeNames: Set<string>;
+}) {
   const context = useSyncExternalStore(clock.subscribe, () => eventAt(clock.t));
   if (!context?.ghosts.length) return null;
   const ghosts = isolated === null ? context.ghosts : context.ghosts.filter((ghost) => ghost.floor === isolated);
@@ -764,12 +778,15 @@ function EventOverlay({ clock, eventAt, map, floorStates, isolated, occluders }:
       color="#ffd174" dashed dashSize={0.25} gapSize={0.22} lineWidth={2} transparent opacity={0.85} depthWrite={false} />}
     {ghosts.map(({ position, name, role, floor }) => {
       const offFloor = Boolean(map && (floor === null || floorStates[floor] !== 'active'));
+      // Figure hides its badge on inactive floors, so the event label keeps the name there.
+      const badgeShown = !map || (floor === null ? typeof floorMode !== 'number' : floorStates[floor] === 'active');
+      const named = badgeShown && badgeNames.has(name);
       return <group position={position} key={role}>
         <mesh geometry={geo.ring} position={[0, 0, 0.07]} scale={1.6}>
           <meshBasicMaterial color="#ffd174" toneMapped={false} transparent opacity={offFloor ? 0.6 : 1} depthWrite={false} />
         </mesh>
         <EventLabel position={position} occluders={occluders}>
-          <div className="aim-event-3d-label">{name} · {map && floor !== null ? map.floors[floor].name : `${position[2].toFixed(1)} m`}{offFloor ? ' · off active floor' : ''}</div>
+          <div className="aim-event-3d-label">{named ? '' : `${name} · `}{map && floor !== null ? map.floors[floor].name : `${position[2].toFixed(1)} m`}{offFloor ? ' · off active floor' : ''}</div>
         </EventLabel>
       </group>;
     })}

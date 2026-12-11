@@ -15,6 +15,7 @@
 .blueprint__marker.is-interpolated { border-style: dashed; }
 .blueprint__marker.is-subject { box-shadow: 0 0 0 2px var(--text); }
 .blueprint__marker.is-highlighted { z-index: 1; box-shadow: 0 0 0 3px var(--text); }
+.blueprint__marker .blueprint__stance { position: absolute; right: -7px; bottom: -7px; background: var(--panel); border-radius: 3px; }
 .blueprint__legend { display: flex; flex-wrap: wrap; gap: .3rem; list-style: none; padding: 0; margin: .55rem 0; }
 .blueprint__legend button { display: inline-flex; align-items: center; gap: .3rem; border: 1px solid var(--line-strong); border-inline-start: 3px solid var(--marker); border-radius: .3rem; background: var(--panel-2); color: inherit; padding: .2rem .45rem; font: inherit; font-size: .8rem; overflow-wrap: anywhere; }
 .blueprint__legend button[aria-pressed="true"] { border-color: var(--marker); }

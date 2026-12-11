@@ -10,10 +10,14 @@ from unittest import mock
 
 import native_tracks
 import coaching
+from research.native import extract as native_extract
 from research.native import player_health
 from research.native.extract import (
     REC_MAGIC, cluster_floors, feedback_elapsed, find_frames, frame_end,
     plant_elapsed_from_feedback, scan_records,
+)
+from research.native.extract import (
+    clock_validated, pawn_stance, process_round, stance_tracks,
 )
 
 
@@ -106,6 +110,180 @@ class SnapshotFrameTests(unittest.TestCase):
         struct.pack_into("<H", fake, 12, 2)
         stream = snapshots + fake
         self.assertEqual(frame_end(stream, find_frames(stream)), len(snapshots))
+
+
+class StanceRecordTests(unittest.TestCase):
+    LAYOUTS = (bytes.fromhex("00400000"), bytes.fromhex("0040080030fe44a600000000"))
+
+    def test_both_observed_layouts_parse_and_unsupported_inputs_stay_unknown(self):
+        bases = {"3806": 1084, "3808": 1260}
+        for typ in ("3806", "3808"):
+            for marker in self.LAYOUTS:
+                for value in (0, 1, 2):
+                    with self.subTest(typ=typ, marker=marker.hex(), value=value):
+                        payload = b"x" * bases[typ] + marker + struct.pack("<H", value)
+                        self.assertEqual(pawn_stance(payload, typ), value)
+        marker = self.LAYOUTS[0]
+        self.assertIsNone(pawn_stance(b"x" * 1084 + marker + struct.pack("<H", 0), "3006"))
+        self.assertIsNone(pawn_stance(b"x" * 1084 + marker + struct.pack("<H", 3), "3806"))
+        self.assertIsNone(pawn_stance(b"x" * 1084 + marker, "3806"))
+        self.assertIsNone(pawn_stance(b"x" * 1084 + marker + struct.pack("<H", 0) + b"x", "3806"))
+        self.assertIsNone(pawn_stance(b"x" * 1084, "3808"))
+        self.assertIsNone(pawn_stance(b"x" * 1200 + marker + struct.pack("<H", 0), "3808"))
+
+    @staticmethod
+    def snapshot(tick, typ, body, handle=7):
+        payload = REC_MAGIC + bytes.fromhex(typ) + body
+        record = struct.pack("<III", handle, 0, 6 + len(body)) + payload
+        return struct.pack("<IIIH", tick, len(record) + 2, 0, 1) + record, len(record) + 2
+
+    def test_scan_records_collects_stance_without_any_xyz_sample(self):
+        marker = self.LAYOUTS[1]
+        parts, frames, offset = [], [], 0
+        for tick, value in ((10, 1), (11, 1), (20, 2)):
+            frame, size = self.snapshot(tick, "3806", b"\x00" * 1084 + marker + struct.pack("<H", value))
+            parts.append(frame)
+            frames.append((offset, tick, size))
+            offset += len(frame)
+        stream = b"".join(parts)
+        # The field is build-gated: without the stance scan it stays empty.
+        _, _, _, _, _, _, _, off = scan_records(stream, frames)
+        self.assertEqual(off, {})
+        pawns, _, _, _, _, _, _, stances = scan_records(stream, frames, stance=True)
+        self.assertEqual(pawns[7], [])
+        self.assertEqual(stances[7], {10: 1, 11: 1, 20: 2})
+
+    def test_conflicting_and_unsupported_samples_become_unknown_boundaries(self):
+        marker = self.LAYOUTS[0]
+        # Value 9 at the observed layout length is a known-unsupported sample.
+        bad_value = b"\x00" * 1084 + marker + struct.pack("<H", 9)
+        self.assertEqual(pawn_stance(bad_value, "3806"), None)
+        self.assertTrue(native_extract.stance_candidate(bad_value, "3806"))
+        # A different extension length is not a stance sample at all.
+        self.assertFalse(native_extract.stance_candidate(b"\x00" * 1100, "3806"))
+        good = b"\x00" * 1084 + marker + struct.pack("<H", 1)
+        self.assertTrue(native_extract.stance_candidate(good, "3806"))
+
+    def test_track_collapses_repeats_and_only_times_a_validated_clock(self):
+        raw = {7: {10: 1, 11: 1, 20: 2}}
+        raw_only = stance_tracks(raw, {7: "A"}, to_sec=lambda tick: tick / 10, clock_validated=False)
+        self.assertEqual(raw_only["A"]["raw"], [[10, 1], [20, 2]])
+        self.assertIsNone(raw_only["A"]["timed"])
+        self.assertFalse(raw_only["A"]["clockValidated"])
+        timed = stance_tracks(raw, {7: "A"}, to_sec=lambda tick: tick / 10, clock_validated=True)
+        self.assertEqual(timed["A"]["timed"], [[1.0, 1], [2.0, 2]])
+        self.assertTrue(timed["A"]["clockValidated"])
+
+    def test_track_preserves_unknown_boundaries_and_collapses_repeats(self):
+        raw = {7: {10: 1, 11: None, 12: None, 20: 1}}
+        out = stance_tracks(raw, {7: "A"}, to_sec=lambda tick: tick / 10, clock_validated=False)
+        self.assertEqual(out["A"]["raw"], [[10, 1], [11, None], [20, 1]])
+
+    def test_coverage_gap_inserts_an_unknown_boundary(self):
+        raw = {7: {10: 1, 80: 1}}
+        out = stance_tracks(raw, {7: "A"}, to_sec=lambda tick: tick / 10, clock_validated=False,
+                            frame_ticks=list(range(0, 20)) + list(range(80, 120)))
+        self.assertEqual(out["A"]["raw"], [[10, 1], [20, None], [80, 1]])
+
+    def test_unique_owner_map_avoids_ties_duplicates_and_fallback(self):
+        votes = {
+            1: {10: 5},
+            2: {10: 3, 20: 3},   # tie -> dropped
+            3: {30: 2},
+            4: {30: 2},          # duplicate name -> both dropped
+            5: {},               # no vote -> dropped
+        }
+        mapping = native_extract.unique_owner_map([1, 2, 3, 4, 5], votes, {10: "A", 20: "B", 30: "C"})
+        self.assertEqual(mapping, {1: "A"})
+
+    def test_clock_validation_needs_enough_consistent_phase_anchors(self):
+        def fit(anchors, phase, a=0.004):
+            return {"a": a, "b": 0.0, "tps": 1.0 / a, "anchors": anchors, "phase": phase, "reset": None}
+
+        prep = [(0, 0, 45), (0, 2500, 35), (0, 5000, 25), (0, 11250, 0)]
+        action = [(0, 11500, 179), (0, 30000, 105), (0, 32500, 95), (0, 35000, 85)]
+        good = fit(prep + action, ["prep"] * len(prep) + ["action"] * len(action))
+        self.assertTrue(clock_validated(good))
+        # A transition must be bracketed by anchors of its own phase.
+        self.assertTrue(clock_validated(good, [5000, 30000]))
+        self.assertFalse(clock_validated(good, [99999]))
+        # Too few anchors, action-only or prep-only rounds cannot publish.
+        self.assertFalse(clock_validated(fit(prep + action, ["prep"] * 2 + ["action"] * 6)))
+        self.assertFalse(clock_validated(fit(action, ["action"] * len(action))))
+        self.assertFalse(clock_validated(fit(prep, ["prep"] * len(prep))))
+        # Duplicated anchors cannot publish.
+        duplicated = fit(prep + action, ["prep"] * len(prep) + ["action"] * len(action))
+        duplicated["anchors"] = [(0, 0, 45), (0, 0, 45)] + prep[2:] + action
+        self.assertFalse(clock_validated(duplicated))
+        self.assertFalse(clock_validated(native_extract.clock_fit([
+            (0, 0, 45), (1, 2200, 35), (2, 4400, 25), (3, 9900, 0),
+            (4, 9900, 180), (5, 12100, 170), (6, 14300, 160),
+        ])))
+        planted = fit(prep + action + [(0, 36000, 45)], ["prep"] * 4 + ["action"] * 4 + ["postplant"])
+        self.assertFalse(clock_validated(planted, [35500]))
+        # A plausible rate that does not fit the anchors cannot publish.
+        self.assertFalse(clock_validated(fit(prep + action, ["prep"] * len(prep) + ["action"] * len(action), a=0.008)))
+        # A sparse or prep-only clock with a missing action group cannot publish.
+        self.assertFalse(clock_validated(fit(prep, ["prep"] * len(prep))))
+
+
+class StanceRoundWiringTests(unittest.TestCase):
+    @staticmethod
+    def frame(tick, payload, handle=7):
+        record = struct.pack("<III", handle, 0, len(payload)) + payload
+        return struct.pack("<IIIH", tick, len(record) + 2, 0, 1) + record, len(record) + 2
+
+    def build(self, timed):
+        marker = StanceRecordTests.LAYOUTS[0]
+        parts, frames, offset = [], [], 0
+        for tick in range(51):
+            # A >=200-byte pawn record votes directly for player id 42.
+            body = b"\x00" * 192 + struct.pack("<Q", 42)
+            frame, size = self.frame(tick, REC_MAGIC + bytes.fromhex("b803") + body)
+            parts.append(frame)
+            frames.append((offset, tick, size))
+            offset += len(frame)
+        frame, size = self.frame(30, REC_MAGIC + bytes.fromhex("3806") + b"\x00" * 1084
+                                  + marker + struct.pack("<H", 1))
+        parts.append(frame)
+        frames.append((offset, 30, size))
+        stream = b"".join(parts)
+        prep = [(0, 0, 45), (0, 2500, 35), (0, 5000, 25), (0, 11250, 0)]
+        action = [(0, 11500, 179), (0, 30000, 105), (0, 32500, 95), (0, 35000, 85)]
+        anchors = prep + action if timed else [(0, 0, 45), (0, 2500, 35), (0, 30000, 105)]
+        phase = (["prep"] * len(prep) + ["action"] * len(action)) if timed else ["prep", "prep", "action"]
+        clock = {"a": 0.004, "b": 0.0, "tps": 250.0, "anchors": anchors,
+                 "phase": phase, "reset": None}
+        raw = {"players": [{"id": 42, "username": "A", "teamIndex": 0}], "teams": [{}, {}],
+               "codeVersion": 10050079, "matchFeedback": []}
+        with (mock.patch.object(native_extract, "load_stream", return_value=stream),
+              mock.patch.object(native_extract, "find_frames", return_value=frames),
+              mock.patch.object(native_extract, "clock_fit", return_value=clock)):
+            return process_round(None, raw, 1, [], full=True)
+
+    def test_validated_clock_exposes_raw_and_timed_stance(self):
+        out = self.build(timed=True)
+        self.assertEqual(out["stance"]["A"]["raw"], [[30, 1]])
+        self.assertEqual(out["stance"]["A"]["timed"], [[0.12, 1]])
+
+    def test_sparse_clock_keeps_raw_and_leaves_timed_unknown(self):
+        out = self.build(timed=False)
+        self.assertEqual(out["stance"]["A"]["raw"], [[30, 1]])
+        self.assertIsNone(out["stance"]["A"]["timed"])
+
+    def test_custom_keeps_an_unnamed_handle_with_only_stance(self):
+        from research.native import pose_probe
+
+        marker = StanceRecordTests.LAYOUTS[0]
+        body = REC_MAGIC + bytes.fromhex("3806") + bytes(1084) + marker + struct.pack("<H", 1)
+        stream, size = self.frame(30, body)
+        with mock.patch.object(native_extract, "find_frames", return_value=[(0, 30, size)]):
+            actor = pose_probe.inspect(stream, build=10050079)["actors"][0]
+            self.assertEqual(actor["stance"], [[30, 1]])
+            self.assertEqual(actor["positions"], [])
+            self.assertNotIn("name", actor)
+            self.assertFalse(pose_probe.inspect(stream, build=None)["actors"])
+            self.assertEqual(pose_probe.summarize(stream, build=10050079)["pawnCandidates"][0]["stanceByTick"], [[30, 1]])
 
 
 class FeedbackClockTests(unittest.TestCase):

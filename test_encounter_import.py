@@ -114,6 +114,22 @@ class SyntheticImportTest(unittest.TestCase):
         self.assertEqual(result["decodedMap"], "Test Map")
         self.assertEqual(result["decodedBuild"], "test-build")
 
+    def test_optional_annotation_stance_round_trips_and_rejects_bad_values(self):
+        document = fixture()
+        document["spatial"]["subject"]["samples"][0]["stance"] = "Crouched"
+        result = import_fixture(document)
+        samples = result["spatial"]["tracks"][0]["samples"]
+        self.assertEqual(samples[0]["stance"], "crouched")
+        self.assertIsNone(samples[1]["stance"])
+        for bad in (True, 1, "later", ["standing"], 0):
+            document = fixture()
+            document["spatial"]["subject"]["samples"][0]["stance"] = bad
+            with self.assertRaises(EncounterImportError):
+                import_fixture(document)
+        document = fixture()
+        document["spatial"]["subject"]["samples"][0]["stance"] = None
+        self.assertIsNone(import_fixture(document)["spatial"]["tracks"][0]["samples"][0]["stance"])
+
     def test_raw_map_alias_and_blueprint_title_agree_during_registration(self):
         document = fixture()
         document["match"]["map"] = "Coastline"

@@ -8,6 +8,7 @@ import {
   MAX_ELEVATION_DEG,
   MIN_ELEVATION_DEG,
   northUpAzimuth,
+  orbitDragDelta,
   polarToElevation,
   wrapDegrees,
 } from '../src/lib/cameraNav.ts';
@@ -57,6 +58,15 @@ test('polar and elevation conversions round-trip', () => {
   }
   near(elevationToPolar(90), 0);
   near(elevationToPolar(0), Math.PI / 2);
+});
+
+test('Z-up orbit drags follow Aim direction and scale with viewport height', () => {
+  const [right, up] = orbitDragDelta(50, -25, 400);
+  near(right, -Math.PI / 4);
+  near(up, -Math.PI / 8);
+  const [left, down] = orbitDragDelta(-100, 50, 800);
+  near(left, -right);
+  near(down, -up);
 });
 
 test('azimuth and degree wrapping stay in their documented ranges', () => {

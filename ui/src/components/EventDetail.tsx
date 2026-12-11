@@ -8,7 +8,9 @@ import { ChevronLeftIcon, ChevronRightIcon, CrosshairIcon } from './Icons';
 import { EmptyNote } from './Feedback';
 import { EventNoteEditor } from './PracticeNotebook';
 import { HealthBar } from './HealthBar';
+import { StanceGlyph } from './StanceGlyph';
 import type { HealthReading } from '../lib/health';
+import type { StanceReading } from '../lib/stance';
 
 export interface EventDetailOverride {
   personal: PersonalEvent;
@@ -28,6 +30,7 @@ export interface EventDetailProps {
   notebook?: PracticeNotesStore | null;
   mapLocation?: { label: string; floor: string | null; onShow: () => void };
   eventHealth?: (name: string) => HealthReading | null;
+  eventStance?: (name: string) => StanceReading | null;
   onOpenSourceIndex?: (sourceIndex: number) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -71,6 +74,7 @@ export function EventDetail({
   notebook = null,
   mapLocation,
   eventHealth,
+  eventStance,
   onOpenSourceIndex,
   onPrev,
   onNext,
@@ -165,6 +169,7 @@ export function EventDetail({
                 <OperatorIcon operator={operator} size={39} />
                 <span><small>{index === 0 ? 'Elimination' : 'Eliminated'}</small><strong>{name}</strong><small>{operator ?? 'Unknown operator'}</small>
                   <HealthBar health={name ? eventHealth?.(name) ?? null : null} />
+                  <StanceGlyph reading={name ? eventStance?.(name) ?? null : null} />
                 </span>
               </div>;
             })}

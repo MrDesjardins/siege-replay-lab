@@ -4,6 +4,7 @@ import type {
   SpatialRoundData,
   SpatialSample,
 } from '../types';
+import { stanceFromValue, type Stance } from './stance.ts';
 
 /**
  * The only spatial contract this UI knows how to render. Services publishing a
@@ -121,6 +122,8 @@ export interface PlotPoint {
   t: number;
   x: number;
   y: number;
+  /** An annotation's own stance value, if present; null stays unknown. */
+  stance?: Stance | null;
 }
 
 /**
@@ -147,7 +150,7 @@ export function buildFloorRuns(track: SpatialActorTrack, floor: number): PlotPoi
       continue;
     }
     if (current.length > 0 && sample.t <= lastT) flush();
-    current.push({ t: sample.t, x: sample.x, y: sample.y });
+    current.push({ t: sample.t, x: sample.x, y: sample.y, stance: stanceFromValue(sample.stance)?.stance ?? null });
     lastT = sample.t;
   }
   flush();

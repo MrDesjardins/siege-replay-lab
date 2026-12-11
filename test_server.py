@@ -815,7 +815,7 @@ class CustomInspectApiTest(ServerTestBase):
             status, _, data = self._json("GET", base + f"/custom-inspect?round=2&revision={revision}")
             self.assertEqual(status, 200)
             load.assert_called_once_with((directory / "R02.rec").resolve())
-            self.assertEqual(set(data), {"round", "ticks", "floorMap", "actors", "timebase"})
+            self.assertEqual(set(data), {"round", "ticks", "floorMap", "actors", "timebase", "stanceUncertainty"})
             self.assertEqual((data["round"], data["ticks"], data["floorMap"], data["timebase"]),
                              (2, [7, 1000], "lair", "raw_ticks"))
             pawn, gadget = data["actors"]

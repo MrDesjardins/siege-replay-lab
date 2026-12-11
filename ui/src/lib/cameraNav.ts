@@ -78,3 +78,12 @@ export function elevationToPolar(elevationDeg: number): number {
 export function polarToElevation(polarRad: number): number {
   return 90 - polarRad * RAD2DEG;
 }
+
+/** Match Aim's CameraControls orbit convention for an explicit Z-up camera.
+ * CameraControls uses previous-minus-current pointer deltas and scales both
+ * axes by canvas height. World elevation runs opposite to its polar angle.
+ */
+export function orbitDragDelta(dx: number, dy: number, canvasHeight: number): Vec2 {
+  const radiansPerPixel = 2 * Math.PI / Math.max(1, canvasHeight);
+  return [-dx * radiansPerPixel, dy * radiansPerPixel];
+}

@@ -213,7 +213,7 @@ class AimServerTests(unittest.TestCase):
         self.assertEqual(len(status["progress"]["imported"]), 2)
 
     def test_tiera6_index_is_pending_with_same_engine_version(self):
-        self.assertEqual(self.aim.engine.METRIC_VERSION, "tierA/7")
+        self.assertEqual(self.aim.engine.METRIC_VERSION, "tierA/8")
         with mock.patch.object(self.aim.engine, "METRIC_VERSION", "tierA/6"):
             self.import_all()
         self.assertEqual([item["reason"] for item in self.aim.status()["pending"]], ["changed", "changed"])

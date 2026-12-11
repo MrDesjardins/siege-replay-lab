@@ -60,9 +60,10 @@ import { NativeCoaching } from './components/NativeCoaching';
 import { OperatorIcon } from './components/OperatorIcon';
 import {
   eventPosition, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
-  roundDuration, sampleAt,
+  nativeLifeState, roundDuration, sampleAt,
 } from './lib/nativeTracks';
 import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
+import { stanceAt, timedStance } from './lib/stance';
 import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewDecode } from './lib/roundReadiness';
 import { PracticeNotebook } from './components/PracticeNotebook';
 import { PracticeCues } from './components/PracticeCues';
@@ -864,6 +865,14 @@ export default function App() {
     const feed = index === null ? undefined : events[index];
     return nativeEventHealth(nativeRound, nativeRound && feed ? nativeEventForFeed(nativeRound, feed) : null, name);
   };
+  const stanceForEvent = (index: number | null, name: string) => {
+    if (!nativeRound) return null;
+    const feed = index === null ? undefined : events[index];
+    const event = feed ? nativeEventForFeed(nativeRound, feed) : null;
+    if (!event || event.t == null || !isTrustedEliminationTime(event)) return null;
+    const eliminated = nativeLifeState(nativeRound, name, event.t).state === 'eliminated';
+    return stanceAt(timedStance(nativeRound.stance?.[name]), event.t, eliminated ? event.t : null);
+  };
   const selectedEventFloor = native && nativeRound && selectedNativeEvent
     ? nativeEventLocation(nativeRound, selectedNativeEvent, native.bounds.floors)?.floor ?? null : null;
 
@@ -938,6 +947,7 @@ export default function App() {
           floor: sample.floor,
           source: sample.source,
           valid: sample.valid,
+          stance: sample.stance ?? null,
         })),
       })),
       notes: encounter.coverage.notes,
@@ -1891,6 +1901,7 @@ export default function App() {
                         notebook={notebook}
                         mapLocation={mapLocation}
                         eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
+                        eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
                         onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                         onPrev={handlePrevEvent}
                         onNext={handleNextEvent}
@@ -1910,6 +1921,7 @@ export default function App() {
                       notebook={notebook}
                       mapLocation={mapLocation}
                       eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
+                      eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
                       onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                         onPrev={handlePrevEvent}
                       onNext={handleNextEvent}
@@ -1936,6 +1948,7 @@ export default function App() {
                     overrideEventIndex={override?.personal.event_index ?? null}
                     loading={reviewLoading}
                     eventHealth={healthForEvent}
+                     eventStance={stanceForEvent}
                      onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
                    /></div>
                 </div>

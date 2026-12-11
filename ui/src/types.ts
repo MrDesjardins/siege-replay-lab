@@ -1,4 +1,5 @@
 import type { HealthTracks } from './lib/health';
+import type { Stance } from './lib/stance';
 /**
  * API and domain types for the local Replay Lab service.
  *
@@ -84,13 +85,23 @@ export interface DecodeRound {
 export interface RoundLabData {
   teams: { side: string | null; won: boolean | null; players: string[] }[];
   moments: { index: number; clock: string | null; t?: number | null; tags: string[]; actor: string | null; victim: string | null;
-    before: number[]; after: number[] }[];
+    before: number[]; after: number[];
+    /** Per-event candidate stance (0/1/2 or null) joined at a bracketed packet time. */
+    stance?: Record<string, number | null> | null;
+    /** Elapsed time of each stored stance transition used by the event reading. */
+    stanceObservedT?: Record<string, number>;
+    /** Direct bracketed stance timestamp used for the join, when one exists. */
+    stanceT?: number | null }[];
   players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
 }
 
 export interface LiveReviewRound {
   story?: CoachingStoryItem[];
   health?: HealthTracks;
+  /** True when a matching native decode has candidate stance rows. */
+  stanceSupported?: boolean;
+  /** Candidate timed stance tracks from a matching native decode, when loaded. */
+  stance?: Record<string, NativeStanceTrack>;
   key: string;
   matchId: string;
   matchName: string;
@@ -262,6 +273,8 @@ export interface SpatialSample {
   source: SpatialSampleSource;
   /** false = a known gap. Renderers must split the line here. */
   valid: boolean;
+  /** An annotation's own stance value, if it carries one; absent stays unknown. */
+  stance?: Stance | null;
 }
 
 export interface CameraSample {
@@ -498,6 +511,20 @@ export interface EncounterResponse {
 
 export type NativeSample = [number, number, number, number, number | null];
 
+/**
+ * Candidate stance transitions for one player. `raw` is always present and in
+ * raw snapshot ticks; `timed` is elapsed seconds only when the round clock
+ * passed the extractor's conservative phase-aware check.
+ */
+export interface NativeStanceTrack {
+  raw: [number, number | null][];
+  timed: [number, number | null][] | null;
+  clockValidated: boolean;
+  source?: string;
+  valueScale?: string;
+  uncertainty?: string;
+}
+
 export interface NativeFloor {
   name: string;
   zMin: number;
@@ -549,6 +576,7 @@ export interface NativeRound {
   sides?: Record<string, string | null>;
   players: NativePlayer[];
   tracks: Record<string, NativeSample[]>;
+  stance?: Record<string, NativeStanceTrack>;
   health?: HealthTracks;
   gadgets?: NativeGadget[];
   events: NativeEvent[];

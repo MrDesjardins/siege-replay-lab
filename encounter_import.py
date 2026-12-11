@@ -63,6 +63,7 @@ MAX_SAMPLES_PER_TRACK = 10_000
 MAX_TEXT = 240
 
 _ALLOWED_SAMPLE_SOURCES = frozenset({"manual", "synthetic"})
+_STANCE_LABELS = frozenset({"standing", "crouched", "prone"})
 _TOP_KEYS = frozenset(
     {"format", "description", "match", "round", "event", "clock", "spatial", "video"}
 )
@@ -75,7 +76,7 @@ _SPATIAL_KEYS = frozenset({"calibration", "window", "subject", "teammates"})
 _CALIBRATION_KEYS = frozenset({"units", "coordinateSystem", "mapName", "build"})
 _WINDOW_KEYS = frozenset({"start", "end", "uncertainty"})
 _TRACK_KEYS = frozenset({"actor", "side", "operator", "samples"})
-_SAMPLE_KEYS = frozenset({"t", "x", "y", "floor", "source", "valid", "tUncertainty"})
+_SAMPLE_KEYS = frozenset({"t", "x", "y", "floor", "source", "valid", "tUncertainty", "stance"})
 _VIDEO_KEYS = frozenset({"segment", "label", "mimeType"})
 
 
@@ -311,6 +312,17 @@ def _parse_sample(raw: object, field: str) -> SpatialSample:
     else:
         x = _number(item["x"], f"{field}.x") if "x" in item else 0.0
         y = _number(item["y"], f"{field}.y") if "y" in item else 0.0
+    stance_raw = item.get("stance")
+    if stance_raw is None:
+        stance = None
+    elif isinstance(stance_raw, str) and stance_raw.strip().casefold() in _STANCE_LABELS:
+        # An annotation's own optional stance; absent/unknown stays None and is
+        # never interpolated or borrowed from another source.
+        stance = stance_raw.strip().casefold()
+    else:
+        raise EncounterImportError(
+            f"{field}.stance must be 'standing', 'crouched', 'prone' or null"
+        )
     try:
         return SpatialSample(
             t=_number(item.get("t"), f"{field}.t"),
@@ -324,6 +336,7 @@ def _parse_sample(raw: object, field: str) -> SpatialSample:
                 f"{field}.tUncertainty",
                 minimum=0,
             ),
+            stance=stance,
         )
     except SpatialAnalysisError as exc:
         raise EncounterImportError(f"{field}: {exc}") from exc
@@ -578,6 +591,7 @@ def _track(track: ActorTrack) -> dict:
                 "source": sample.source,
                 "valid": sample.valid,
                 "tUncertainty": sample.t_uncertainty,
+                "stance": sample.stance,
             }
             for sample in track.samples
         ],

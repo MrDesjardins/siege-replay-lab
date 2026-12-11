@@ -3,6 +3,8 @@ import { fetchLiveReview } from '../api';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { HealthBar } from '../components/HealthBar';
 import { healthAt } from '../lib/health';
+import { candidateStance } from '../lib/stance';
+import { StanceGlyph } from '../components/StanceGlyph';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
 import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource } from '../types';
 import { createLivePoller } from './poller';
@@ -144,6 +146,13 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
                       <span>{name}</span><HealthBar health={healthAt(round.health?.[name], moment.t, name === moment.victim ? moment.t : null)} />
                     </li>] : [])}
                   </ul>}
+                  {round.stanceSupported && <ul className="live-moments__stance">
+                    {[...new Set([moment.actor, moment.victim])].flatMap(name => name ? [<li key={name}>
+                      <span>{name}</span><StanceGlyph reading={candidateStance(
+                        name === moment.victim ? null : moment.stance?.[name] ?? null,
+                        moment.stanceT, moment.stanceObservedT?.[name])} />
+                    </li>] : [])}
+                  </ul>}
                 </div>
                 {moment.before.some((count, index) => count !== moment.after[index]) && (
                   <span className="live-moments__count" title="Players left, from the decoded feed">
@@ -155,7 +164,7 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
                   href={reviewHref({
                     matchId: round.matchId, round: round.number, player: player?.name,
                     file: round.file, revision: round.fileRevision, eventIndex: moment.index,
-                    t: typeof moment.t === 'number' && Number.isFinite(moment.t) ? moment.t : null,
+                    t: moment.stanceT ?? (typeof moment.t === 'number' && Number.isFinite(moment.t) ? moment.t : null),
                   })}>
                   Open
                 </ReviewLink>

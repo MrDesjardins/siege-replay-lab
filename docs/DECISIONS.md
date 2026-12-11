@@ -2,6 +2,18 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-10 — Show stance as a labelled candidate, never a verified pose
+
+- **Decision.** Decode only the two exact observed `3806`/`3808` payload extensions after their common-size boundaries, keep per-player raw snapshot-tick transitions independent of XYZ, and expose elapsed transitions only after a conservative phase-aware clock check. Display one shared resolver everywhere: Native Replay, Aim Theater and top-down tracks, Team Recap and export, Custom 3D, and Event detail/POV watchlist/Live Review at trusted event times. Annotation overlays show unknown unless the annotation carries its own stance. Candidate readings say `candidate`; a missing reading is an accessible `Stance unknown`. The figures change shape visually, but recorded positions, heading, floor, death precedence and the 1.6 m POV/eye-height assumption stay unchanged.
+- **Why.** The field follows the Oregon action labels and the eleven expected raw ticks, but Oregon's four-anchor clock is not safe for timed playback, and independent footage has not verified timing, initial stance, coverage or rendered pose. A raw-only fallback preserves the evidence without mixing clocks or inventing an initial value.
+- **Revisit when** labeled footage verifies the mapping and timing, another build exposes a different layout, or eye height and pose transitions can be calibrated. Then the gate and the candidate wording can be narrowed or removed.
+
+## 2026-12-10 — Treat stance discontinuities, ambiguity and death as explicit unknowns
+
+- **Decision.** Decode stance only on build `10050079`. A conflicting same-tick value, a known-length extension that is not an observed layout, and an assessable snapshot-coverage gap become an explicit `null` unknown boundary, not an overwrite or a hold. Native names require a unique direct roster-owner vote (no tie, duplicate or fallback); Custom keeps raw candidates by handle. Timed exposure additionally requires distinct monotonic prep and action anchors, a clear prep-to-full-action reset and per-transition bracketing. Aim contact labels require a detected contact or the supported kill fallback, use millisecond-normalised bounds, and reject `clockValidated: false`. A candidate is shown as `candidate`, marked `held` when inferred, and stops at death. Annotation stance is a separate optional source that is never interpolated.
+- **Why.** The review reproduced silent holds across unsupported records, guessed names from loose handle votes, a gate that could pass with one phase or duplicate anchors, feed-only contact labels, and a Live join at an estimated time. These would present unsupported state as if it were observed.
+- **Revisit when** more labeled rounds establish coverage and layouts, or a deterministic owner field replaces the last-8-byte vote.
+
 ## 2026-12-09 — Preserve the shot when choosing an orbit center
 
 - **Decision.** Set the manual orbit center from a visible reference surface without changing the current shot. In Custom, a manual pivot turns off operator follow; re-enabling follow returns control to the operator track. Recap labels are packed on screen with event participants first and team codes alongside color.
@@ -172,3 +184,15 @@ Record consequential choices with a date, rationale, and what would change the d
 - **Choice:** The interactive Team Recap camera keeps its framing (who it follows) across seek, pause, highlight gaps and unlocated events, and eases with a critically damped spring. Only Map overview and Reset camera return to the full map. Automatic framing stops at 22 m view height.
 - **Rationale:** Stateless framing sent every eventless frame to the full map and every located event to an 11 m close-up, which users experienced as repeated zoom-out/zoom-in and over-zoom. Following decoded poses keeps the camera on the action without inventing positions.
 - **Would change if:** Reviewers prefer the camera to re-center on the whole team during round playback, or the minimum frame hides context on small maps.
+
+## 2026-12-10 - Use one shared Aim humanoid for every 3D player body
+
+- **Choice:** Standalone Aim, embedded Match Review, interactive and cinematic Team Recap (including the recorded export), and Custom 3D render one shared segmented humanoid built from the existing Aim suit, armour and trim geometry. Standing keeps the Aim placement; crouched bends hips and knees and lowers the waist; prone lies horizontal from the same grounded origin. Poses are deterministic functions of the gated stance.
+- **Rationale:** The capsule markers and the separate cinematic rig represented players differently for the same recorded evidence. Splitting the existing design at the joints it already implied gives recognizable bodies without a new art pipeline, keeps team colour and stance evidence aligned across surfaces, and avoids whole-rig squash.
+- **Would change if:** The articulated mesh costs too much on dense rounds, or labeled footage shows the crouch/prone proportions are misleading enough to need a different shared model.
+
+## 2026-12-10 - Draw interactive player bodies on a camera overlay layer
+
+- **Choice:** Custom 3D and interactive Team Recap keep the map on camera layer 0, draw the player bodies and their cues on layer 1, render the base pass, clear only the depth buffer, then render the overlay pass. Lights are enabled on both layers; the Color scene background is detached for the second pass and renderer/camera state is restored. Cinematic Team Recap and its recorded export stay one normal depth-tested pass, and the Aim Theater selection proxy follows the posed bounds.
+- **Rationale:** The previous map-through figures used `depthTest: false`, which preserved over-map visibility but let the shared body's own limbs draw through the chest and each other. A depth-only clear keeps the earlier visibility while giving the articulated mesh correct internal occlusion. Keeping the map on layer 0 leaves pointer and pivot raycasts unchanged, and a single cinematic pass preserves exported occlusion against walls.
+- **Would change if:** A platform cannot clear depth between passes reliably, the two-pass render doubles cost on dense rounds, or reviewers prefer players occluded by map geometry in interactive views.

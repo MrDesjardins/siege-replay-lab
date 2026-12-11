@@ -1,18 +1,24 @@
-import { Component, useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import type { Map3D } from '../aim/types';
 import { sampleAt } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
+import { STANCE_ANCHOR_HEIGHT } from '../lib/stance';
+import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
+import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
 import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, stepView, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
 
 export const recapColor = (team: Team) => team === 0 ? '#65ddfc' : team === 1 ? '#ffac65' : '#c4b5fd';
+const DOWN_CUE_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.65, -0.65, -0.02), new THREE.Vector3(0.65, 0.65, 0.14));
+const SUIT_COLOR = new THREE.Color('#273341');
+const TRIM_COLOR = new THREE.Color('#dfeef8');
+const DIM_COLOR = new THREE.Color('#233247');
 export function hasRecapMap(map: Map3D | null): map is Map3D {
   return Boolean(map && map.schema === 'map3d/1' && ['fitted', 'approximate'].includes(map.registration.status) && mapBounds(map));
 }
@@ -123,11 +129,19 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
   useEffect(() => () => { bearing.geometry.dispose(); bearing.material.dispose(); }, [bearing]);
   const fixedViewport = useRef<StageViewport>();
   const state = useThree((s) => s.get);
+  const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
+  // Overlay-layer figures need the scene lights in their pass too.
+  useLayoutEffect(() => {
+    scene.traverse((object) => {
+      if ((object as THREE.Light).isLight) object.layers.enable(OVERLAY_LAYER);
+    });
+  }, [scene]);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
   const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
     camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
-  const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
+  const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), screen: new THREE.Vector3(),
+    right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
   const floorMaterials = useMemo(() => new WeakMap<THREE.Material, FloorMaterial>(), []);
   const floorStates = useMemo(() => map?.floors.map(() => 'below' as const) ?? [], [map]);
   const tokens = useRef(new Map<string, TokenParts>());
@@ -147,8 +161,6 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     view.current = null; lastFinal.current = null; follow.current = null; manualPivot.current = null;
     Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [] });
   }, [model]);
-  const rig = useMemo(makeRig, []);
-  useEffect(() => () => { for (const part of rig) part.dispose(); }, [rig]);
   const levels = useMemo(() => floors.filter(f => f.name !== 'Outside' && Number.isFinite(f.zMin)).map(f => f.zMin - 0.025), [floors]);
   const divisions = Math.round(THREE.MathUtils.clamp(mapInfo.span, 14, 100));
 
@@ -170,7 +182,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
 
   useFrame((root: RootState) => {
     const moment = frame.current;
-    if (!moment) { root.gl.render(root.scene, root.camera); return; }
+    if (!moment) { renderSingleScene(root.gl, root.scene, root.camera); return; }
     const { width, height } = fixedViewport.current ?? root.size;
     const dpr = fixedViewport.current ? 1 : root.viewport.dpr;
     const bufferSize = root.gl.getSize(points.buffer);
@@ -405,18 +417,38 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       // Event anchors replace track positions, but can keep the observed heading at that time.
       const eventHeading = cinematic && pose.result && time !== null ? sampleAt(pose.player.track, time, []) : null;
       const heading = pose.heading ?? (eventHeading?.headingSource === 'observed' ? eventHeading.heading : null);
+      const stance = pose.stance?.stance ?? null;
+      const groupZ = cinematic ? 0.025 : padding;
       token.group.visible = true;
-      token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + (cinematic ? 0.025 : padding));
-      token.group.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
+      token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + groupZ);
+      token.group.scale.setScalar(1);
       token.group.rotation.z = (heading ?? 0) * Math.PI / 180;
       token.marker.visible = !cinematic;
-      token.figure.visible = Boolean(cinematic && cinematic.pov?.name !== pose.player.name);
-      token.figure.rotation.x = pose.result === 'victim' ? Math.PI / 2 : 0;
-      token.figure.position.z = pose.result === 'victim' ? 0.39 : 0;
+      token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
+      token.victim.scale.setScalar(cinematic ? 1 : radius);
+      // A prone pose needs a recorded heading; otherwise keep the neutral body
+      // and let the candidate stance label carry the evidence.
+      const displayStance = pose.result === 'victim' ? null : renderStance(stance, heading !== null);
+      // One shared humanoid on every map and mode. Only the stance pose changes;
+      // recorded position, heading, floor and the victim cue stay authoritative.
+      token.body.setPose(displayStance);
+      // Wide interactive views keep the figure legible; the cinematic reel and
+      // its recorded export stay at native physical scale.
+      const bodyScale = cinematic ? 1 : THREE.MathUtils.clamp(radius / 0.85, 1, 1.6);
+      token.body.root.scale.setScalar(bodyScale);
+      // The cinematic victim keeps a downed, depth-tested body as before; the
+      // interactive victim shows only its death X.
+      const downed = Boolean(cinematic && pose.result === 'victim');
+      token.body.root.rotation.set(downed ? Math.PI / 2 : 0, 0, 0);
+      // Cancel the cue's hover padding so the shared body's measured soles rest
+      // on the recorded floor; a downed cinematic victim keeps its lifted pose.
+      token.body.root.position.set(0, 0, downed ? 0.39 : -groupZ);
+      token.bounds = pose.result === 'victim' ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
       token.highlight.visible = Boolean(cinematic && hero);
-      token.victim.visible = pose.result === 'victim';
-      token.body.visible = !token.victim.visible;
-      token.heading.visible = token.body.visible && pose.heading !== null;
+      token.victim.visible = !cinematic && pose.result === 'victim';
+      const selfPov = Boolean(cinematic?.pov?.name === pose.player.name);
+      token.body.root.visible = !selfPov && (pose.result !== 'victim' || downed);
+      token.heading.visible = !cinematic && pose.result !== 'victim' && pose.heading !== null;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
       const label = recapLabelPolicy({
@@ -426,17 +458,17 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       token.label.material.opacity = label.opacity;
       token.label.visible = label.visible;
       if (cinematic) {
-        token.label.position.set(0, 0, 2.14);
+        token.label.position.set(0, 0, pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32);
         token.label.scale.set(3.4, 0.71, 1);
       }
       if (!cinematic) labels.push({ token, priority: pose.result ? 2 : emphasized ? 1 : 0 });
-      token.material.opacity = anchors.length && !emphasized ? 1 - 0.54 * amount : 1;
+      token.setEmphasis(anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
     }
     if (labels.length) {
       // Pack labels in screen space, with event participants getting the spot
       // nearest their marker. Camera-relative offsets do not alter track poses.
       camera.updateMatrixWorld();
-      const { anchor, right, up } = labelScratch;
+      const { anchor, screen, right, up } = labelScratch;
       right.set(1, 0, 0).applyQuaternion(camera.quaternion);
       up.set(0, 1, 0).applyQuaternion(camera.quaternion);
       const mx = (camera.right - camera.left) / width, my = worldHeight / height;
@@ -445,29 +477,41 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       labels.sort((a, b) => b.priority - a.priority);
       for (const { token } of labels) {
         token.group.updateMatrixWorld(true);
-        anchor.setFromMatrixPosition(token.group.matrixWorld).project(camera);
-        const x = (anchor.x + 1) * width / 2, y = (1 - anchor.y) * height / 2;
+        anchor.setFromMatrixPosition(token.group.matrixWorld);
+        screen.copy(anchor).project(camera);
+        const x = (screen.x + 1) * width / 2, y = (1 - screen.y) * height / 2;
         if (x < 0 || x > width || y < 0 || y > height || width < boxW || height < boxH) { token.label.visible = false; continue; }
+        // In an oblique view the forward end of a prone figure can project
+        // higher than its vertical extent at the tracked point.
+        const matrix = token.victim.visible ? token.victim.matrixWorld : token.body.root.matrixWorld;
+        const { min, max } = token.bounds;
+        let top = y;
+        for (let i = 0; i < 8; i++) {
+          screen.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
+          screen.applyMatrix4(matrix).project(camera);
+          top = Math.min(top, (1 - screen.y) * height / 2);
+        }
         const w = token.labelWidth;
         const px = THREE.MathUtils.clamp(x, w / 2, width - w / 2);
-        const baseY = THREE.MathUtils.clamp(y - 22, boxH / 2, height - boxH / 2);
+        const baseY = Math.min(top - boxH / 2 - 4, height - boxH / 2);
         let py: number | undefined;
-        for (let i = 0; i <= 2 * Math.ceil(height / boxH); i++) {
-          const offset = (i === 0 ? 0 : (i % 2 ? -1 : 1) * Math.ceil(i / 2) * boxH);
-          const trial = baseY + offset;
-          if (trial < boxH / 2 || trial > height - boxH / 2) continue;
+        for (let trial = baseY; trial >= boxH / 2; trial -= boxH) {
           if (occupied.every(o => Math.abs(o.y - trial) >= boxH || Math.abs(o.x - px) >= (o.w + w) / 2 + 3)) { py = trial; break; }
         }
         if (py === undefined) { token.label.visible = false; continue; }
         occupied.push({ x: px, y: py, w });
         const scale = token.group.scale.x;
-        token.label.position.copy(anchor.setFromMatrixPosition(token.group.matrixWorld)
-          .addScaledVector(right, (px - x) * mx).addScaledVector(up, (y - py) * my));
-        token.group.worldToLocal(token.label.position);
+        anchor.addScaledVector(right, (px - x) * mx).addScaledVector(up, (y - py) * my);
+        token.group.worldToLocal(anchor);
+        token.label.position.copy(anchor);
         token.label.scale.set(boxW * mx / scale, 25 * my / scale, 1);
       }
     }
-    root.gl.render(root.scene, renderCamera);
+    // Cinematic frames and exports are one normal depth-tested pass. Interactive
+    // frames draw the map, clear only depth, then draw the player overlay so the
+    // figures stay visible through the map while their own parts occlude.
+    if (cinematic || exportFrame) renderSingleScene(root.gl, root.scene, renderCamera);
+    else renderOverlayScene(root.gl, root.scene, camera);
     // Keep drawing until the eased camera and fades come to rest.
     cam.moving = !settled && !exportFrame;
     // paint() drives frames with a manual advance(), which would consume an
@@ -497,70 +541,48 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
           <gridHelper key={z} args={[mapInfo.span * 1.06, Math.max(8, Math.round(divisions / 2)), '#354b62', '#23374d']}
             rotation={[Math.PI / 2, 0, 0]} position={[mapInfo.center.x, mapInfo.center.y, z]} />)}</group>}
     </group>
-    {model.players.map(player => <Token key={player.name} player={player} tokens={tokens} rig={rig} />)}
+    {model.players.map(player => <Token key={player.name} player={player} tokens={tokens} />)}
   </>;
 }
 
 interface TokenParts {
   group: THREE.Group;
   marker: THREE.Group;
-  figure: THREE.Group;
   highlight: THREE.Group;
-  body: THREE.Mesh;
+  body: HumanoidFigure;
   victim: THREE.Group;
   heading: THREE.Mesh;
   look: THREE.Group;
   label: THREE.Sprite;
   labelWidth: number;
-  material: THREE.MeshBasicMaterial;
+  bounds: THREE.Box3;
+  setEmphasis: (amount: number) => void;
 }
 
-// One shared ~1.8 m rig, three material groups. Local +X faces the observed heading.
-function makeRig() {
-  const box = (x: number, y: number, z: number, w: number, d: number, h: number) =>
-    new THREE.BoxGeometry(w, d, h).translate(x, y, z);
-  const limb = (start: Position, end: Position, width: number, taper: number) => {
-    const a = new THREE.Vector3(...start), b = new THREE.Vector3(...end);
-    const direction = b.sub(a);
-    const geometry = new THREE.CylinderGeometry(taper, width, direction.length(), 8);
-    geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize()));
-    geometry.translate(...a.addScaledVector(direction, 0.5).toArray());
-    return geometry;
-  };
-  const merge = (parts: THREE.BufferGeometry[]) => {
-    const mesh = mergeGeometries(parts)!;
-    parts.forEach(part => part.dispose());
-    return mesh;
-  };
-  const uniform: THREE.BufferGeometry[] = [box(0, 0, 0.91, 0.28, 0.43, 0.24), box(0, 0, 1.2, 0.28, 0.49, 0.46)];
-  const armor = [box(0.13, 0, 1.24, 0.14, 0.44, 0.41), box(-0.18, 0, 1.23, 0.18, 0.38, 0.39),
-    new THREE.SphereGeometry(0.16, 16, 10).scale(1.06, 1.02, 0.96).translate(0.01, 0, 1.64)];
-  const trim = [box(0.145, 0, 1.63, 0.065, 0.23, 0.055), box(0.207, 0, 1.26, 0.02, 0.18, 0.065)];
-  for (const side of [-1, 1]) {
-    const y = 0.15 * side;
-    uniform.push(limb([0, y, 0.86], [-0.03, y, 0.5], 0.12, 0.099), limb([-0.03, y, 0.5], [0, y, 0.14], 0.103, 0.078),
-      limb([0, side * 0.26, 1.36], [0.025, side * 0.32, 1.09], 0.094, 0.077),
-      limb([0.025, side * 0.32, 1.09], [0.15, side * 0.31, 0.9], 0.083, 0.063),
-      box(0.052, y, 0.085, 0.28, 0.185, 0.17));
-    armor.push(box(0.028, y, 0.49, 0.14, 0.18, 0.14),
-      new THREE.SphereGeometry(0.11, 12, 8).scale(1.1, 0.85, 1).translate(0, side * 0.275, 1.37));
-    trim.push(box(-0.064, side * 0.203, 1.41, 0.23, 0.038, 0.053));
-  }
-  return [merge(uniform), merge(armor), merge(trim)] as const;
-}
-
-function Token({ player, tokens, rig }: { player: RecapPlayer; tokens: RefObject<Map<string, TokenParts>>; rig: ReturnType<typeof makeRig> }) {
+function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<string, TokenParts>> }) {
   const group = useRef<THREE.Group>(null);
   const marker = useRef<THREE.Group>(null);
-  const figure = useRef<THREE.Group>(null);
   const highlight = useRef<THREE.Group>(null);
-  const body = useRef<THREE.Mesh>(null);
   const victim = useRef<THREE.Group>(null);
   const heading = useRef<THREE.Mesh>(null);
   const look = useRef<THREE.Group>(null);
   const label = useRef<THREE.Sprite>(null);
-  const material = useRef<THREE.MeshBasicMaterial>(null);
   const color = recapColor(player.team);
+  const materials = useMemo(() => ({
+    suit: new THREE.MeshStandardMaterial({ color: SUIT_COLOR, roughness: 0.89, metalness: 0.18 }),
+    armor: new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.16, roughness: 0.53, metalness: 0.36 }),
+    trim: new THREE.MeshStandardMaterial({ color: TRIM_COLOR, roughness: 0.29, metalness: 0.5 }),
+  }) satisfies HumanoidMaterials, [color]);
+  const teamColor = useMemo(() => new THREE.Color(color), [color]);
+  const humanoid = useMemo(() => createHumanoidFigure(materials), [materials]);
+  useEffect(() => () => { materials.suit.dispose(); materials.armor.dispose(); materials.trim.dispose(); }, [materials]);
+  const setEmphasis = useCallback((amount: number) => {
+    // Dimming leaves these meshes opaque and lets their own limbs write depth.
+    materials.suit.color.copy(DIM_COLOR).lerp(SUIT_COLOR, amount);
+    materials.armor.color.copy(DIM_COLOR).lerp(teamColor, amount);
+    materials.armor.emissiveIntensity = 0.16 * amount;
+    materials.trim.color.copy(DIM_COLOR).lerp(TRIM_COLOR, amount);
+  }, [materials, teamColor]);
   const { texture, labelWidth } = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 384;
@@ -583,30 +605,32 @@ function Token({ player, tokens, rig }: { player: RecapPlayer; tokens: RefObject
   }, [player.name, player.team, color]);
   useEffect(() => () => texture.dispose(), [texture]);
   useEffect(() => {
-    if (!group.current || !marker.current || !figure.current || !highlight.current || !body.current || !victim.current || !heading.current || !look.current || !label.current || !material.current) return;
+    if (!group.current || !marker.current || !highlight.current || !victim.current || !heading.current || !look.current || !label.current) return;
     const map = tokens.current;
-    map?.set(player.name, { group: group.current, marker: marker.current, figure: figure.current, highlight: highlight.current,
-      body: body.current, victim: victim.current, heading: heading.current, look: look.current, label: label.current, labelWidth, material: material.current });
+    map?.set(player.name, { group: group.current, marker: marker.current, highlight: highlight.current, body: humanoid,
+      victim: victim.current, heading: heading.current, look: look.current, label: label.current, labelWidth, bounds: humanoidBounds(null), setEmphasis });
     return () => { map?.delete(player.name); };
-  }, [player.name, labelWidth, tokens]);
+  }, [player.name, labelWidth, tokens, humanoid, setEmphasis]);
+  // Everything that belongs to the player cue renders on the overlay layer.
+  // The map stays on layer 0 so its pointer raycasts are unchanged.
+  useLayoutEffect(() => {
+    group.current?.traverse((object) => object.layers.set(OVERLAY_LAYER));
+    humanoid.setRenderOrder(10);
+  }, [humanoid]);
 
   return <group ref={group} visible={false}>
     <group ref={look} visible={false} position={[0.2, 0, 1.52]}>
-      {Array.from({ length: 6 }, (_, i) => <mesh key={i} position={[0.35 + i * 0.43, 0, 0]} renderOrder={8}>
+      {Array.from({ length: 6 }, (_, i) => <mesh key={i} position={[0.35 + i * 0.43, 0, 0]} renderOrder={12}>
         <boxGeometry args={[0.24, 0.042, 0.042]} />
         <meshBasicMaterial color={color} transparent opacity={0.95 - i * 0.09} depthWrite={false} toneMapped={false} />
       </mesh>)}
-      <mesh position={[2.85, 0, 0]} rotation={[0, 0, -Math.PI / 2]} renderOrder={8}>
+      <mesh position={[2.85, 0, 0]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
         <coneGeometry args={[0.085, 0.23, 8]} />
         <meshBasicMaterial color={color} transparent opacity={0.63} depthWrite={false} toneMapped={false} />
       </mesh>
     </group>
     <group ref={marker}>
-      <mesh ref={body} position={[0, 0, 0.64]} rotation={[Math.PI / 2, 0, 0]} renderOrder={10}>
-        <capsuleGeometry args={[0.36, 0.55, 5, 12]} />
-        <meshBasicMaterial ref={material} color={color} toneMapped={false} transparent depthTest={false} depthWrite={false} />
-      </mesh>
-      <mesh ref={heading} rotation={[0, 0, -Math.PI / 2]} position={[0.92, 0, 0.23]} renderOrder={10}>
+      <mesh ref={heading} rotation={[0, 0, -Math.PI / 2]} position={[0.92, 0, 0.23]} renderOrder={11}>
         <coneGeometry args={[0.25, 0.64, 3]} />
         <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
       </mesh>
@@ -614,23 +638,19 @@ function Token({ player, tokens, rig }: { player: RecapPlayer; tokens: RefObject
         <ringGeometry args={[0.73, 0.86, 32]} />
         <meshBasicMaterial color={color} transparent opacity={0.66} depthTest={false} depthWrite={false} />
       </mesh>
-      <group ref={victim}>
-        {[Math.PI / 4, -Math.PI / 4].map(angle => <mesh key={angle} rotation={[0, 0, angle]} position={[0, 0, 0.06]} renderOrder={10}>
-          <boxGeometry args={[1.3, 0.23, 0.16]} />
-          <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
-        </mesh>)}
-      </group>
     </group>
-    <group ref={figure} visible={false}>
-      <mesh geometry={rig[0]}><meshStandardMaterial color="#273341" roughness={0.89} metalness={0.18} /></mesh>
-      <mesh geometry={rig[1]}><meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.16} roughness={0.53} metalness={0.36} /></mesh>
-      <mesh geometry={rig[2]}><meshStandardMaterial color="#dfeef8" roughness={0.29} metalness={0.5} /></mesh>
+    <primitive object={humanoid.root} />
+    <group ref={victim} visible={false}>
+      {[Math.PI / 4, -Math.PI / 4].map(angle => <mesh key={angle} rotation={[0, 0, angle]} position={[0, 0, 0.06]} renderOrder={11}>
+        <boxGeometry args={[1.3, 0.23, 0.16]} />
+        <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>)}
     </group>
     <group ref={highlight} visible={false} position={[0, 0, 0.017]}>
       <mesh><circleGeometry args={[0.55, 40]} /><meshBasicMaterial color={color} transparent opacity={0.17} depthWrite={false} /></mesh>
       <mesh><ringGeometry args={[0.53, 0.56, 40]} /><meshBasicMaterial color={color} transparent opacity={0.68} depthWrite={false} /></mesh>
     </group>
-    <sprite ref={label} position={[0, 0, 2.62]} scale={[7.5, 1.56, 1]} renderOrder={11}>
+    <sprite ref={label} position={[0, 0, 2.62]} scale={[7.5, 1.56, 1]} renderOrder={13}>
       <spriteMaterial map={texture} depthTest={false} depthWrite={false} toneMapped={false} />
     </sprite>
   </group>;

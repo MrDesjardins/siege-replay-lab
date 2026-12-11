@@ -107,6 +107,9 @@ def _seconds(value: float, places: int = 1) -> str:
     return f'{value:.{places}f} s'
 
 
+STANCE_VALUES = frozenset({'standing', 'crouched', 'prone'})
+
+
 @dataclass(frozen=True)
 class MetricCalibration:
     """A declared, calibrated spatial frame.
@@ -193,6 +196,7 @@ class SpatialSample:
     source: str
     valid: bool = True
     t_uncertainty: float = 0.0
+    stance: str | None = None
 
     def __post_init__(self) -> None:
         if not _finite(self.t):
@@ -209,6 +213,11 @@ class SpatialSample:
             )
         if self.valid and not (_finite(self.x) and _finite(self.y)):
             raise SpatialAnalysisError('Valid samples require finite x and y coordinates.')
+        if self.stance is not None:
+            if not isinstance(self.stance, str) or self.stance not in STANCE_VALUES:
+                raise SpatialAnalysisError(
+                    'Sample stance must be one of standing, crouched or prone, or None.'
+                )
 
 
 @dataclass(frozen=True)

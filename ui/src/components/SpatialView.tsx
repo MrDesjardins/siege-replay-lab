@@ -17,6 +17,8 @@ import { buildFloorRuns, buildSpatialScene, SPATIAL_CONTRACT_VERSION } from '../
 import { LayersIcon, LockIcon } from './Icons';
 import { sampleTrack } from '../lib/trackPlayback';
 import { OperatorIcon } from './OperatorIcon';
+import { StanceGlyph } from './StanceGlyph';
+import { stanceFromValue, stanceText, STANCE_GLYPH } from '../lib/stance';
 
 export interface SpatialViewProps {
   round: DecodeRound | undefined;
@@ -211,13 +213,21 @@ export function SpatialView({
                           />
                         ))}
                          {scrubPoint ? (
-                          <circle
-                            className="spatial-scrub-ring"
-                            cx={projection.px(scrubPoint.x)}
-                            cy={projection.py(scrubPoint.y)}
-                             r="7"
-                             strokeDasharray={scrubPoint.interpolated ? '3 2' : undefined}
-                          />
+                          <>
+                            <circle
+                              className="spatial-scrub-ring"
+                              cx={projection.px(scrubPoint.x)}
+                              cy={projection.py(scrubPoint.y)}
+                               r="7"
+                               strokeDasharray={scrubPoint.interpolated ? '3 2' : undefined}
+                            />
+                            {stanceFromValue(scrubPoint.stance) && <text
+                              className="spatial-stance-glyph"
+                              x={projection.px(scrubPoint.x) + 9}
+                              y={projection.py(scrubPoint.y) + 4}
+                              aria-hidden="true"
+                            >{STANCE_GLYPH[stanceFromValue(scrubPoint.stance)!.stance]}</text>}
+                          </>
                         ) : null}
                       {showHeading
                         ? run.flatMap((point) => {
@@ -250,13 +260,16 @@ export function SpatialView({
             })}
           </svg>
           <div className="spatial-legend">
-            {runs.map(({ track, index, runs: trackRuns }) => (
+            {runs.map(({ track, index, runs: trackRuns }) => {
+              const scrub = trackRuns.map(run => sampleTrack(run, scrubT)).find(Boolean) ?? null;
+              return (
               <button
                 key={track.actor}
                 type="button"
                 className={`spatial-legend__item${track.actor === player ? ' is-pov' : ''}${
                   hovered === track.actor ? ' is-hovered' : ''
                 }`}
+                title={`${track.operator ?? 'Unknown operator'} · ${stanceText(stanceFromValue(scrub?.stance))}`}
                 onMouseEnter={() => setHovered(track.actor)}
                 onMouseLeave={() => setHovered(null)}
                 onFocus={() => setHovered(track.actor)}
@@ -265,12 +278,14 @@ export function SpatialView({
                 <span className="spatial-legend__swatch" style={{ background: trackColor(index) }} />
                 <OperatorIcon operator={track.operator} size={23} />
                 <span className="spatial-legend__name">{track.actor}</span>
+                <StanceGlyph reading={stanceFromValue(scrub?.stance)} />
                 <span className="spatial-legend__meta">
                   {track.operator ? `${track.operator} · ` : ''}
                   {trackRuns.reduce((total, run) => total + run.length, 0)} pts
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : (

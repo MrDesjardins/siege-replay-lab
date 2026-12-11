@@ -96,7 +96,7 @@ export const overview: AimOverview = {
   recent: [{ ...info, rounds: 2, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 1 },
     { ...referenceInfo, rounds: 1, engagements: 1, kills: 1, deaths: 0, duelWin: 1, headshots: 0 }],
   breakdowns: [{ key: 'distance_band', label: 'Distance', rows: [{ value: '5–10 m', n: 1, duelWin: duelRate, headshot, medianAbsErrorDeg: 8 }] }],
-  focus: [], locked: [{ tier: 'C', label: 'Stance-aware aim', reason: 'Stance is not decoded.' }],
+  focus: [], locked: [{ tier: 'C', label: 'Stance-aware aim', reason: 'Candidate stance transitions are not grouped yet; initial stance and coverage need labelled footage.' }],
   thresholds: { kpiMinN: 5, groupMinN: 10, focusMinN: 10, biasMinN: 15 },
 };
 export function fixtureOverview(who?: string | null): AimOverview {

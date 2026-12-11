@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { gadgetMotion, observedAt, operatorPosition, primaryOperator, sampleStep, splitRuns, POSITION_GAP, PITCH_GAP } from '../src/custom/observations.ts';
+import { gadgetMotion, observationTicks, observedAt, operatorPosition, primaryOperator, sampleStep, splitRuns, POSITION_GAP, PITCH_GAP } from '../src/custom/observations.ts';
 
 test('the operator figure interpolates dense samples and never crosses a gap or the track ends', () => {
   const positions = [[5, 1, 2, 4], [13, 3, 4, 6], [40, 5, 6, 7]];
@@ -38,4 +38,14 @@ test('gadget movement shortcuts exclude long gaps and do not mistake a vertical 
   assert.deepEqual(gadgetMotion([[15, 0, 0, 1], [23, 0, 0, 0],
     [4100, 100, 100, 0], [4108, 103, 104, 0], [4150, 200, 200, 0]]),
     [{ first: 4100, last: 4108, metres: 5 }]);
+});
+
+test('sample stepping includes stance-only transitions so every recorded change is inspectable', () => {
+  const actors = [{
+    kind: 'operator', positions: [[100, 1, 2, 3], [400, 1, 2, 3]], pitch: [[200, 5]],
+    stance: [[769, 0], [3224, 1], [3927, 2]],
+  }];
+  assert.deepEqual(observationTicks(actors), [100, 200, 400, 769, 3224, 3927]);
+  assert.equal(sampleStep(observationTicks(actors), 400, 1), 769);
+  assert.equal(sampleStep(observationTicks(actors), 769, -1), 400);
 });

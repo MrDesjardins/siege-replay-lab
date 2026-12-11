@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/13"  # 13: snapshot-aligned player health
+EXTRACTOR = "native_tracks/14"  # 14: candidate stance transitions (raw + validated timed)
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -69,8 +69,12 @@ LIMITATIONS = [
     "body rotation or a tagged view quaternion where available.",
     "Attacker pawns are not replicated during preparation on this build, so attacker tracks begin "
     "at the action phase (about 46 s).",
-    "There is no decoded line of sight, stance, smoke/destruction state or utility state. "
+    "There is no decoded line of sight, smoke/destruction state or utility state. "
     "Proximity is not proof that a trade or a kill was possible.",
+    "Stance is a candidate: on build 10050079 two exact 3806/3808 pawn-record extensions report "
+    "standing/crouched/prone. Raw snapshot ticks are always kept; elapsed times are exposed only when "
+    "the round clock passes a conservative phase-aware check. Initial stance and gaps between "
+    "transitions stay unknown, and the field supplies no eye height or rendered-pose timing.",
     "Plant attribution is unreliable on this build; planter names are surfaced as reported.",
     "Floor bands are clustered from observed z values per match and are only as precise as the "
     "sampled z distribution.",
@@ -598,6 +602,7 @@ def build_payload(
                                   for track in rnd.get("tracks", {}).values()
                                   for sample in track if len(sample) > 7),
             "health": any(rnd.get("health") for rnd in decoded),
+            "stance": any(rnd.get("stance") for rnd in decoded),
             "visibility": False,
             "utility": False,
             "lineOfSight": False,

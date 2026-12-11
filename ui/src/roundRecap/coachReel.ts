@@ -86,7 +86,9 @@ export function coachFrame(chapters: CoachChapter[], elapsed: number) {
   const view = progress < 1 / 3 ? 'context' : progress < 2 / 3 ? 'killer' : 'victim';
   const local = Math.min(1, (progress - (view === 'context' ? 0 : view === 'killer' ? 1 / 3 : 2 / 3)) * 3);
   // Replay the same lead-in for both viewpoints; stop before the victim's recorded death.
-  const lead = view === 'context' ? 2.4 * (1 - local) : 2.4 - 2.2 * Math.min(1, local / 0.8);
+  // Hold the located result at the end of room context so the downed body is
+  // visible at both real-time and fixed-rate export frame schedules.
+  const lead = view === 'context' ? 2.4 * (1 - Math.min(1, local / 0.9)) : 2.4 - 2.2 * Math.min(1, local / 0.8);
   return { ...chapter, index, progress, view, local,
     time: time == null ? chapter.positioningTime ?? null : Math.max(0, time - lead) };
 }

@@ -1,5 +1,7 @@
 import { HealthBar } from './HealthBar';
 import { healthAt, healthText } from '../lib/health';
+import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
+import { StanceGlyph } from './StanceGlyph';
 import {
   useCallback, useEffect, useMemo, useRef, useState, type MouseEvent,
 } from 'react';
@@ -110,8 +112,7 @@ function drawShape(
 }
 
 function drawHeading(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number,
-  stale = false) {
-  const { dx, dy } = headingVector(heading);
+  stale = false) {  const { dx, dy } = headingVector(heading);
   const length = 22;
   const tipX = x + dx * length;
   const tipY = y + dy * length;
@@ -135,6 +136,39 @@ function drawHeading(ctx: CanvasRenderingContext2D, x: number, y: number, headin
 }
 
 interface Rect { x: number; y: number; w: number; h: number }
+
+/** A small backed, contrasting stance mark beside a supported current position. */
+function drawStanceGlyph(ctx: CanvasRenderingContext2D, x: number, y: number, stance: Stance) {
+  const w = 14;
+  const h = 14;
+  const bx = x - w / 2;
+  const by = y - h / 2;
+  ctx.save();
+  // Backed badge keeps the glyph legible over map art and other markers.
+  ctx.fillStyle = 'rgba(12, 20, 31, 0.86)';
+  ctx.strokeStyle = 'rgba(231,237,245,0.8)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(bx, by, w, h, 3);
+  } else {
+    ctx.rect(bx, by, w, h);
+  }
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = '#f2f6fb';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  if (stance === 'standing') {
+    ctx.moveTo(x, y - 3.5); ctx.lineTo(x, y + 3.5);
+  } else if (stance === 'crouched') {
+    ctx.moveTo(x - 3.5, y - 2.5); ctx.lineTo(x, y + 2.5); ctx.lineTo(x + 3.5, y - 2.5);
+  } else {
+    ctx.moveTo(x - 4.5, y); ctx.lineTo(x + 4.5, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
 
 function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -637,6 +671,11 @@ export function NativeReplay({
 
     const rosterIndex = new Map(round.players.map((player, index) => [player.name, index + 1]));
     const currentPoints = new Map<string, ReturnType<typeof sampleAtHeld>>();
+    const stanceFor = (name: string): StanceReading | null => {
+      const life = nativeLifeState(round, name, time);
+      return stanceAt(timedStance(round.stance?.[name]), time,
+        life.state === 'eliminated' ? time : null);
+    };
     const pointFor = (name: string) => {
       if (currentPoints.has(name)) return currentPoints.get(name) ?? null;
       const point = sampleAtHeld(cleanedTracks[name], time, floors);
@@ -659,6 +698,8 @@ export function NativeReplay({
       }
       drawShape(ctx, player.side, x, y, color, emphasized,
         point.interpolated || Boolean(point.held) || point.positionSource !== 'observed');
+      const stance = stanceFor(player.name);
+      if (stance) drawStanceGlyph(ctx, x + 12, y + 10, stance.stance);
       if (player.name === hovered) {
         ctx.beginPath();
         ctx.arc(x, y, 13, 0, Math.PI * 2);
@@ -888,6 +929,8 @@ export function NativeReplay({
       alive,
       life,
       health: healthAt(round.health?.[player.name], time, life.state === 'eliminated' ? time : null),
+      stance: stanceAt(timedStance(round.stance?.[player.name]), time,
+        life.state === 'eliminated' ? time : null),
       rendered: poseRendered(point, alive, effectiveFloor),
       headingAgeS: point?.headingAgeS ?? null,
       headingKnown: point?.heading !== null && point?.heading !== undefined,
@@ -992,7 +1035,7 @@ export function NativeReplay({
             height={Math.round(size.h)}
             tabIndex={0}
             role="img"
-            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''} Use the player list for keyboard access.`}
+            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the player list for keyboard access.`}
             onMouseMove={(event) => handleCanvasMove(event.clientX, event.clientY)}
             onMouseLeave={() => { setHovered(null); setHoverCluster([]); }}
             onClick={(event) => { if (!dragged.current) handleCanvasClick(event.clientX, event.clientY); }}
@@ -1090,6 +1133,7 @@ export function NativeReplay({
           <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
         </>}
         <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
+        <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance glyph · candidate</span>
         <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
         <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
         <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
@@ -1139,7 +1183,7 @@ export function NativeReplay({
                 className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
                 onClick={() => onFocus(row.player.name)}
                 aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${row.life.state === 'reported' ? 'reported eliminated, time unknown' : row.life.state}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.life.state === 'reported' ? 'reported eliminated, time unknown' : row.life.state}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
               >
                 <span className="native-player__index">{row.index}</span>
                 <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
@@ -1152,6 +1196,7 @@ export function NativeReplay({
                 </span>
                 <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
                 <span className="native-player__mate">
+                  <StanceGlyph reading={row.stance} />{' · '}
                   <HealthBar health={row.health} />{' · '}
                   <span
                     className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}

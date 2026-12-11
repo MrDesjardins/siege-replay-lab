@@ -802,6 +802,122 @@ class FullRateTrackTests(unittest.TestCase):
         self.assertEqual(native_tracks.cache_key(files, "s"), native_tracks.cache_key(files, "s", ""))
 
 
+class StanceTests(unittest.TestCase):
+    def test_timed_transitions_resolve_conservatively_and_ignore_raw_only_rows(self):
+        tracks = ae._stance_tracks({
+            "A": {"timed": [[3, 2], [1, 0], [2, 1], [2, 1], [4, 9]]},
+            "B": {"raw": [[1, 1]]},
+            "C": {"timed": [[0, 4]]},
+            "D": {"timed": [[0, 0], [5, 2]]},
+        })
+        self.assertEqual(tracks["A"], [[1, 0], [2, 1], [3, 2]])
+        self.assertNotIn("B", tracks)
+        self.assertNotIn("C", tracks)
+        self.assertIsNone(ae.stance_at(tracks["A"], 0.999))
+        self.assertEqual(ae.stance_at(tracks["A"], 1), 0)
+        self.assertEqual(ae.stance_at(tracks["A"], 9), 2)
+        self.assertEqual(ae.stance_label(tracks["A"], 2.1), "crouched (candidate)")
+        self.assertIsNone(ae.stance_at(None, 2))
+
+    def test_engagement_carries_candidate_stance_and_actor_timed_rows(self):
+        rnd = duel_round()
+        rnd["events"][0].update(timestampSource="packet", packetBracketed=True)
+        rnd["stance"] = {"A": {"timed": [[0, 0]]}, "B": {"timed": [[0, 2]]}}
+        engines, _ = ae.build_round_engagements(rnd, {"extractor": "test"})
+        fight = next(e for e in engines if e["player"] == "A" and e["enemy"] == "B")
+        self.assertEqual(fight["player_stance"], "standing (candidate)")
+        self.assertEqual(fight["enemy_stance"], "prone (candidate)")
+        actors = {actor["name"]: actor for actor in fight["samples"]["actors"]}
+        self.assertEqual(actors["A"]["stance"], [[0, 0]])
+        self.assertEqual(actors["B"]["stance"], [[0, 2]])
+        self.assertEqual(actors["A"]["stanceTimebase"], "elapsed")
+        summary = ae.engagement_summary({
+            "player_stance": fight["player_stance"], "enemy_stance": fight["enemy_stance"],
+            "metrics": {}, "validation_reasons": [],
+        })
+        self.assertEqual(summary["playerStance"], "standing (candidate)")
+        self.assertEqual(summary["enemyStance"], "prone (candidate)")
+
+    def test_store_persists_candidate_stance_for_the_next_read(self):
+        rnd = duel_round()
+        rnd["events"][0].update(timestampSource="packet", packetBracketed=True)
+        rnd["stance"] = {"A": {"timed": [[0, 0]]}, "B": {"timed": [[0, 2]]}}
+        engines, _ = ae.build_round_engagements(rnd, {"extractor": "test"})
+        store = AimStore(":memory:")
+        store.import_match({"match_id": "m", "played_at": "2026-12-10T00:00:00Z", "map": "oregon",
+                            "game_version": "test", "recording_player": "A"},
+                           rounds=[{"round_no": 1, "side_of_player": "Attack", "site": None, "won": True,
+                                    "validated": True, "validation_reasons": []}],
+                           engagements=engines,
+                           round_players=[{"round_no": 1, "player": p["name"], "team": p.get("team"),
+                                           "side": p.get("side"), "operator": p.get("operator"), "won": True}
+                                          for p in rnd["players"]])
+        rows = store.query_engagements("A", match_id="m")
+        fight = next(row for row in rows if row["enemy"] == "B")
+        summary = ae.engagement_summary(fight)
+        self.assertEqual(summary["playerStance"], "standing (candidate)")
+        self.assertEqual(summary["enemyStance"], "prone (candidate)")
+
+    def test_malformed_encodings_are_rejected_but_null_boundary_is_kept(self):
+        tracks = ae._stance_tracks({
+            "A": {"timed": [
+                [True, 1], [2.0, True], ["3.0", 1], [4.0, "1"], [5.0, 1.5], [None, 1],
+                [6.0, None], [7.0, 1], [7.0, 2], [8.0, 2],
+            ]},
+        })
+        self.assertEqual(tracks["A"], [[6.0, None], [8.0, 2]])
+        self.assertIsNone(ae.stance_at(tracks["A"], 6.0))
+        self.assertIsNone(ae.stance_at(tracks["A"], 7.5))
+        self.assertEqual(ae.stance_at(tracks["A"], 8.0), 2)
+
+    def test_explicit_clock_validated_false_is_rejected(self):
+        tracks = ae._stance_tracks({
+            "A": {"timed": [[1.0, 0]], "clockValidated": False},
+            "B": {"timed": [[1.0, 1]], "clockValidated": True},
+            "C": {"timed": [[1.0, 2]]},
+        })
+        self.assertNotIn("A", tracks)
+        self.assertEqual(tracks["B"], [[1.0, 1]])
+        self.assertEqual(tracks["C"], [[1.0, 2]])
+
+    def test_contact_labels_need_a_published_or_fallback_contact(self):
+        rows = [[0.0, 1]]
+        self.assertEqual(ae.contact_stance_label(rows, 1.0, contact_source="detected", feed_only=False),
+                         "crouched (candidate)")
+        self.assertEqual(ae.contact_stance_label(rows, 1.0, contact_source="fallback", feed_only=False,
+                                                trusted_fallback=True),
+                         "crouched (candidate)")
+        self.assertIsNone(ae.contact_stance_label(rows, 1.0, contact_source="fallback", feed_only=False))
+        self.assertIsNone(ae.contact_stance_label(rows, 1.0, contact_source=None, feed_only=False))
+        self.assertIsNone(ae.contact_stance_label(rows, 1.0, contact_source="detected", feed_only=True))
+        self.assertEqual(ae.contact_stance_label(rows, 1.0, contact_source="detected", feed_only=True,
+                                                timed_mutual=True), "crouched (candidate)")
+
+    def test_lookup_normalizes_millisecond_bounds(self):
+        rows = [[45.9, 0]]
+        self.assertEqual(ae.stance_at(rows, 45.9004), 0)
+        self.assertIsNone(ae.stance_at(rows, 45.8994))
+        self.assertIsNone(ae.stance_at(rows, float("nan")))
+        self.assertIsNone(ae.stance_at(rows, None))
+
+    def test_stance_window_includes_unknown_at_the_published_endpoint(self):
+        rnd = duel_round()
+        rnd["stance"] = {"A": {"timed": [[0, 0], [10.001, None]]}}
+        blob = ae._samples_blob(ae._round_context(rnd), "A", "B", 0, 10.0006, None, None)
+        self.assertEqual(blob["window"]["t1"], 10.001)
+        actor = next(actor for actor in blob["actors"] if actor["name"] == "A")
+        self.assertEqual(actor["stance"][-1], [10.001, None])
+
+    def test_untrusted_kill_fallback_does_not_publish_stance(self):
+        for source in ("packet", "feed"):
+            rnd = duel_round()
+            rnd["events"][0].update(timestampSource=source, packetBracketed=False)
+            rnd["stance"] = {"A": {"timed": [[0, 0]]}}
+            fights, _ = ae.build_round_engagements(rnd, {"extractor": "test"})
+            fight = next(e for e in fights if e["player"] == "A" and e["enemy"] == "B")
+            self.assertIsNone(fight["player_stance"])
+
+
 def synthetic_payload():
     rnd = duel_round()
     rnd["players"][0]["profileId"] = "p-A"
@@ -1005,7 +1121,7 @@ class ViewTests(unittest.TestCase):
         self.assertIsNone(s["plotKillVerticalErrorHead"])
         self.assertEqual(s["horizontalErrorKillHead"], 0.4)
         self.assertEqual(s["reasons"]["plotKillVerticalErrorHead"],
-                         "not computed in this index version (re-import to tierA/7)")
+                         "not computed in this index version (re-import to tierA/8)")
         # Stray plot_kill values without the gap-check flag are never exposed.
         stray = {"metrics": {**base, "plot_kill_vertical_error_head": -0.3, "plot_kill_horizontal_error_head": 0.4,
                              "plot_kill_t": 2.5, "plot_kill_yaw_source": "b801"}}

@@ -2772,6 +2772,15 @@ kbd {
   pointer-events: none;
 }
 
+.spatial-stance-glyph {
+  fill: var(--text);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #0c141f;
+  stroke-width: 2.5px;
+  pointer-events: none;
+}
+
 .encounter-panel {
   margin-bottom: 14px;
 }

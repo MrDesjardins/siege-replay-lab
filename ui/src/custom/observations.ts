@@ -1,10 +1,13 @@
 export type Point = [number, number, number];
 export type Position = [tick: number, ...point: Point];
 export type Pitch = [tick: number, degrees: number];
+export type StanceTick = [tick: number, value: number];
 export type ActorKind = 'operator' | 'gadget';
 export type Actor = {
   id: string; kind: ActorKind; positions: Position[]; pitch: Pitch[];
   name?: string; operator?: string | null; recorder?: boolean; heading?: [number, number][];
+  /** Candidate raw-tick stance transitions; independent of recorded XYZ. */
+  stance?: StanceTick[];
 };
 export type Inspection = {
   round: number;
@@ -13,6 +16,7 @@ export type Inspection = {
   actors: Actor[];
   health?: import('../lib/health').HealthTracks;
   timebase: 'raw_ticks';
+  stanceUncertainty?: string;
 };
 
 // The three Lair controls usually emit positions and moving pitch in 8-tick bursts.
@@ -58,6 +62,17 @@ export function operatorPosition(rows: readonly Position[], tick: number): Posit
 export function primaryOperator(actors: readonly Actor[]): Actor | undefined {
   return actors.find(actor => actor.recorder && actor.kind === 'operator' && actor.positions.length)
     ?? actors.find(actor => actor.kind === 'operator' && actor.positions.length);
+}
+
+/** Every raw tick a user can step through, including stance-only transitions. */
+export function observationTicks(actors: readonly Actor[]): number[] {
+  const values = new Set<number>();
+  for (const actor of actors) {
+    for (const row of actor.positions) values.add(row[0]);
+    for (const row of actor.pitch) values.add(row[0]);
+    for (const row of actor.stance ?? []) values.add(row[0]);
+  }
+  return [...values].sort((a, b) => a - b);
 }
 
 export function splitRuns<T extends [number, ...number[]]>(rows: readonly T[], gap: number): T[][] {

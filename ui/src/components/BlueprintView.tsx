@@ -12,6 +12,8 @@ import {
   type BlueprintMap,
 } from '../lib/blueprintMaps';
 import { OperatorIcon } from './OperatorIcon';
+import { StanceGlyph } from './StanceGlyph';
+import { stanceFromValue, stanceText } from '../lib/stance';
 import './BlueprintView.css';
 
 export function BlueprintView({ map, site, build, spatial, time, player }: {
@@ -59,7 +61,7 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible }: {
     const point = buildFloorRuns(actor, registration.floor).map(run => sampleTrack(run, time ?? null)).find(Boolean);
     if (!point) return [];
     const [u, v] = registration.project(point.x, point.y);
-    return u >= 0 && u <= 1 && v >= 0 && v <= 1 ? [{ actor, u, v, index, interpolated: point.interpolated }] : [];
+    return u >= 0 && u <= 1 && v >= 0 && v <= 1 ? [{ actor, u, v, index, interpolated: point.interpolated, stance: point.stance ?? null }] : [];
   }) : [];
   return <>
     <div className="blueprint__tools">
@@ -83,21 +85,23 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible }: {
         <div className={`blueprint__image${planTexture ? ' is-plan' : ''}`} style={{ transform: `translate(${nav.view.x}px, ${nav.view.y}px) scale(${nav.view.zoom})` }}>
           <img key={asset} src={asset} loading="lazy" alt={`${title} official blueprint, sheet ${sheet}${floor ? ` (${floor})` : ''} of ${count}`}
              draggable={false} style={{ width: '100%' }} onError={() => setFailed(asset)} />
-          {markers.map(({ actor, u, v, index, interpolated }) => <span key={actor.actor}
+          {markers.map(({ actor, u, v, index, interpolated, stance }) => <span key={actor.actor}
             className={`blueprint__marker${interpolated ? ' is-interpolated' : ''}${player === actor.actor ? ' is-subject' : ''}${activeLegend === actor.actor ? ' is-highlighted' : ''}`}
-            title={`${actor.actor} · ${actor.operator ?? 'Unknown operator'}${interpolated ? ' · interpolated' : ''}`}
+            title={`${actor.actor} · ${actor.operator ?? 'Unknown operator'}${interpolated ? ' · interpolated' : ''} · ${stanceText(stanceFromValue(stance))}`}
             style={{ left: `${100 * u}%`, top: `${100 * v}%`, '--marker': `hsl(${index * 137.5}deg 85% 75%)` } as React.CSSProperties}>
             <OperatorIcon operator={actor.operator} size={20} />
+            <StanceGlyph reading={stanceFromValue(stance)} label={false} className="blueprint__stance" />
           </span>)}
         </div>
       </div>}
     {failed !== asset && markers.length > 0 && <ul className="blueprint__legend" aria-label="Players visible on this floor">
-      {markers.map(({ actor, index, interpolated }) => <li key={actor.actor}>
+      {markers.map(({ actor, index, interpolated, stance }) => <li key={actor.actor}>
         <button type="button" aria-pressed={activeLegend === actor.actor}
-          title={`${actor.operator ?? 'Unknown operator'} · ${interpolated ? 'Interpolated' : 'Observed position'}`}
+          title={`${actor.operator ?? 'Unknown operator'} · ${interpolated ? 'Interpolated' : 'Observed position'} · ${stanceText(stanceFromValue(stance))}`}
           onClick={() => setActiveLegend(previous => previous === actor.actor ? null : actor.actor)}
           style={{ '--marker': `hsl(${index * 137.5}deg 85% 75%)` } as React.CSSProperties}>
           <OperatorIcon operator={actor.operator} size={18} /><span>{actor.actor}</span>
+          <StanceGlyph reading={stanceFromValue(stance)} />
         </button>
       </li>)}
     </ul>}

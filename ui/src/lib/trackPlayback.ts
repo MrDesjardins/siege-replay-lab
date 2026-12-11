@@ -11,9 +11,11 @@ export function sampleTrack(run: PlotPoint[], time: number | null) {
     else hi = mid;
   }
   const right = run[lo];
-  if (right.t === time) return { x: right.x, y: right.y, interpolated: false };
+  if (right.t === time) return { x: right.x, y: right.y, interpolated: false, stance: right.stance ?? null };
   const left = run[lo - 1];
   if (!left || right.t - left.t > 1.25) return null;
   const f = (time - left.t) / (right.t - left.t);
-  return { x: left.x + f * (right.x - left.x), y: left.y + f * (right.y - left.y), interpolated: true };
+  return { x: left.x + f * (right.x - left.x), y: left.y + f * (right.y - left.y), interpolated: true,
+    // Stance is only shown at its own recorded sample, never interpolated.
+    stance: null };
 }

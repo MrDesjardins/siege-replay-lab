@@ -485,8 +485,8 @@ export function Dartboard({
         {PHASE_NOT_A_SHOT} The elimination heading is read at outcome time, which can trail the actual shot by about a second.
         {' '}{eliminationUnavailable ? ELIMINATION_NOT_COMPUTED
           : `${selection.measured.elimination} of ${data.checked} checked fights have a paired elimination heading.`}
-        {notComputed > 0 && !eliminationUnavailable ? ` Elimination points were not computed for ${notComputed} fights. Re-import to tierA/7 to check them.` : ''}
-        {' '}Head outline assumes a standing target at equal eye height; stance and lean are not in the replay data.
+        {notComputed > 0 && !eliminationUnavailable ? ` Elimination points were not computed for ${notComputed} fights. Re-import to tierA/8 to check them.` : ''}
+        {' '}Head outline assumes a standing target at equal eye height; a candidate stance may exist elsewhere but is not applied to this outline, and lean is not decoded.
       </p>
       <PhaseLegend />
       {data.horizontalFights === 0 && <p className="aim-muted">No fights with a plottable left/right offset in this selection.</p>}
@@ -633,7 +633,7 @@ export function AimSilhouette({
       </p>
       <p className="aim-footnote">
         Heading comes from a pawn record that may be body yaw or a view-rotation fallback, so it is not a verified camera direction; the tooltip names the record. One head-width is about 25 cm at the target’s range; the head outline is one head-width wide, centred on the enemy’s eye height.
-        {' '}It assumes a standing target at equal eye height; stance and lean are not in the replay data, so a crouched target’s head would sit lower, and the torso is decorative.
+        {' '}It assumes a standing target at equal eye height; a candidate stance may exist elsewhere but is not applied to this outline, so a crouched target’s head would sit lower, and the torso is decorative.
         {' '}Left/right assumes a right-handed replay coordinate frame that is not independently verified.
       </p>
     </div>

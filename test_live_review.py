@@ -300,3 +300,59 @@ class LiveReviewArchiveTest(unittest.TestCase):
             result = library.live_review()
             self.assertEqual((result["state"], result["round"]["number"], result["round"]["winningTeam"]),
                              ("ready", 4, 1))
+
+class LiveEventEvidenceJoinTest(unittest.TestCase):
+    def _round(self):
+        return {
+            "health": {"A": {"scale": 100, "samples": [[90.0, 50, 100000, False]]}},
+            "stance": {
+                "A": {"timed": [[90.0, 1]], "clockValidated": True},
+                "B": {"timed": [[95.0, 2]], "clockValidated": True},
+            },
+            "events": [
+                {"type": "kill", "feedIndex": 1, "t": 100.0, "timestampSource": "packet", "packetBracketed": True,
+                 "killer": "A", "victim": "B"},
+                {"feedIndex": 2, "t": 50.0, "timestampSource": "feed", "packetBracketed": False,
+                 "killer": "B", "victim": "A"},
+            ],
+        }
+
+    def test_joins_stance_at_the_bracketed_packet_time_not_the_estimated_moment(self):
+        moments = [{"index": 1, "t": 101.0}, {"index": 2, "t": 50.0}]
+        joined, health, supported = server.join_live_event_evidence(self._round(), moments)
+        self.assertTrue(supported)
+        self.assertIsNotNone(health)
+        first = next(m for m in joined if m["index"] == 1)
+        self.assertEqual(first["t"], 100.0)
+        self.assertEqual(first["stanceT"], 100.0)
+        self.assertEqual(first["stance"], {"A": 1})
+        self.assertEqual(first["stanceObservedT"], {"A": 90.0})
+        second = next(m for m in joined if m["index"] == 2)
+        self.assertEqual(second, {"index": 2, "t": 50.0})
+
+    def test_stance_is_joined_independently_of_health(self):
+        native = self._round()
+        native.pop("health")
+        joined, health, supported = server.join_live_event_evidence(native, [{"index": 1, "t": 101.0}])
+        self.assertIsNone(health)
+        self.assertTrue(supported)
+        self.assertEqual(joined[0]["t"], 101.0)  # no health join moved the moment
+        self.assertEqual(joined[0]["stance"], {"A": 1})
+
+    def test_packet_death_stops_stance_even_if_that_kill_is_not_visible(self):
+        native = self._round()
+        native["events"].append({"type": "kill", "feedIndex": 3, "t": 105.0, "timestampSource": "packet",
+                                 "packetBracketed": True, "killer": "B", "victim": "A"})
+        joined, _, _ = server.join_live_event_evidence(native, [{"index": 3}])
+        self.assertEqual(joined[0]["stance"], {})
+
+    def test_clock_validated_false_is_rejected_and_unknown_stays_visible(self):
+        native = self._round()
+        native["stance"] = {"A": {"timed": [[90.0, 1]], "clockValidated": False}}
+        joined, _, supported = server.join_live_event_evidence(native, [{"index": 1, "t": 101.0}])
+        self.assertTrue(supported)
+        self.assertEqual(joined[0]["stance"], {})
+        native_no_decode = {"events": self._round()["events"]}
+        joined, health, supported = server.join_live_event_evidence(native_no_decode, [{"index": 1, "t": 101.0}])
+        self.assertIsNone(joined)
+        self.assertFalse(supported)

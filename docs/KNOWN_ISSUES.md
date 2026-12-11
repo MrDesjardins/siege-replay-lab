@@ -2,6 +2,14 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Candidate stance is not verified footage
+
+- **Expected:** A stance readout that can be trusted at a playhead or event time.
+- **Observed:** Build `10050079` exposes two exact `3806`/`3808` extension layouts for standing, crouched and prone. Raw snapshot ticks are kept for every classified pawn; elapsed rows are exposed only when a conservative phase-aware clock check passes, and the check now also requires distinct monotonic anchors, a clear prep-to-full-action reset and per-transition bracketing. Oregon's capture returns the expected eleven raw ticks but fails the timed gate, and its prep value near `0:30` disagrees with the report. The two unlabeled 10-pawn exercise files keep raw only. Conflicting, unsupported and coverage-break samples become explicit unknown boundaries rather than being silently bridged.
+- **Impact:** A displayed stance is a labelled candidate. It can be the recorded state before a change (shown as `held`/inferred) or after the last recorded change; initial stance is unknown, an unknown boundary stops the hold, and no stance is current at or after death. Native naming requires a unique direct roster-owner vote with no tie, duplicate or fallback, so an ambiguous pawn keeps raw stance by handle in Custom rather than a guessed name. The field supplies no eye height. The figure shapes and label/health anchors are visual, while recorded position, heading, floor and death precedence still win. Timing, coverage and rendered pose are not independently validated, and annotations without their own stance stay unknown.
+- **Next check:** Validate timing, initial stance and coverage against synchronized HUD footage with repeated stance changes and standing/crouched movement, then compare eye height and the rendered pose. See [stance in saved replays](research/STANCE.md#implementation-and-verification-2026-12-10) and the [capture checklist](CUSTOM_MATCH_CAPTURE.md).
+
+
 ## Aim shows recorded headings, not shots
 
 - **Expected:** Users want to see where they were *shooting* relative to the enemy's body, separate from where they were *looking*.

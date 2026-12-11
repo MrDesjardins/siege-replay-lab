@@ -19,6 +19,8 @@ import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorRef
 import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, pitchTelemetryLabel, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
 import { actorAvailability, availabilityText, fighterAvailability } from './theater/availability';
 import { HealthBar } from '../components/HealthBar';
+import { StanceGlyph } from '../components/StanceGlyph';
+import { stanceAt, stanceText, STANCE_GLYPH } from '../lib/stance';
 import { activeFloor, DEFAULT_TRACK_VIEW, TRACK_CENTER, TRACK_HEIGHT, TRACK_MAX_ZOOM, TRACK_MIN_ZOOM, TRACK_WIDTH, zoomTrack } from './theater/view';
 import type { CameraPreset } from './theater/Theater3D';
 import type { FloorMode } from './theater/view';
@@ -594,7 +596,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               ) : mapStatus === 'fitted' ? (
                 <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
               ) : null}
-              {stageView === '3d' && <span className="aim-stage-chip" title="Stance is not decoded; eye height is assumed 1.6 m">Eye 1.6 m · assumed standing</span>}
+              {stageView === '3d' && <span className="aim-stage-chip" title="Eye height is assumed 1.6 m; a candidate stance may differ and is not applied to aim eye height">Eye 1.6 m · assumed standing</span>}
               {stageView === '3d' && showInterior && interior.floors > 0 && <span className="aim-stage-chip" title={INTERIOR_REFERENCE_HINT}>
                 {interior.volumes > 0 ? 'Approx. blueprint props' : 'Blueprint outlines'} · partial coverage
               </span>}
@@ -1007,6 +1009,7 @@ function ActorRow({ clock, detail, actor, selected, disabled, onSelect }: {
 }) {
   useClock(clock);
   const now = useActorPose(clock, detail, actor);
+  const stance = stanceAt(actor.stance, clock.t, actor.deathT ?? null);
   return (
     <li>
       <button type="button" className={`aim-actor aim-actor--${actor.role}${selected ? ' is-selected' : ''}`}
@@ -1018,6 +1021,7 @@ function ActorRow({ clock, detail, actor, selected, disabled, onSelect }: {
           {actor.role === 'enemy' ? 'Enemy view (4)' : actor.role === 'teammate' ? 'Find encounter' : actor.role}
           {now?.dead ? ' · eliminated' : !now?.pose ? ' · no position' : ''}
         </span>
+        <StanceGlyph reading={stance} />
       </button>
     </li>
   );
@@ -1035,6 +1039,8 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
   const shooter = who?.pose;
   const target = opponent?.pose;
   const err = shooter && target ? yawError(shooter, target) : null;
+  const stanceActor = enemyPov ? enemyActor : playerActor;
+  const stance = stanceAt(stanceActor?.stance, clock.t, stanceActor?.deathT ?? null);
   return (
     <div className="aim-stage__telemetry">
       {who?.dead ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'} eliminated</span><strong>Track ended</strong></div> :
@@ -1042,7 +1048,7 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
         shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} recorded heading · unknown</span><strong>—</strong></div> :
         <div className={`aim-telemetry${enemyPov ? ' is-enemy' : ''}${shooter.yawGap ? ' is-gap' : ''}`}>
           <span>{enemyPov ? 'Enemy heading vs target' : 'Player heading vs target'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? opponent?.dead ? 'Target eliminated' : 'No target position' : signedDeg(err)}</strong>
-           <span>{pitchTelemetryLabel(shooter)}</span>
+           <span>{pitchTelemetryLabel(shooter)} · {stanceText(stance)}</span>
         </div>}
     </div>
   );
@@ -1090,6 +1096,19 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
   const drag = useRef<{ id: number; start: Vec2; x: number; y: number; actorName: string | null; moved: boolean } | null>(null);
   const stage = useRef<SVGSVGElement>(null);
   const stageId = useId();
+  const [unitsPerPixel, setUnitsPerPixel] = useState(1);
+  useEffect(() => {
+    const svg = stage.current;
+    if (!svg) return;
+    const measure = () => {
+      const matrix = svg.getScreenCTM();
+      if (matrix && matrix.a > 0) setUnitsPerPixel(1 / matrix.a);
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(svg);
+    return () => resize.disconnect();
+  }, []);
   const projectPointer = (svg: SVGSVGElement, x: number, y: number): Vec2 => {
     const screen = svg.getScreenCTM();
     const p = screen && new DOMPoint(x, y).matrixTransform(screen.inverse());
@@ -1122,7 +1141,7 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
   const states = actors.filter(({ a }) => showOthers || a.role === 'player' || a.role === 'enemy').map(({ a, death, gap }) => {
     const pose = sampleLivePose(a.track, clock.t, death, gap);
     const floorIndex = map ? floorAt(map, a.track, clock.t, death, gap) : null;
-    return { a, death, pose, floorIndex, color: `aim-encounter-${a.role}` };
+    return { a, death, pose, floorIndex, color: `aim-encounter-${a.role}`, stance: stanceAt(a.stance, clock.t, death) };
   });
   const floorIndex = activeFloor(floorMode, states.find(({ a }) => a.role === 'player')?.floorIndex ?? null,
     states.find(({ a }) => a.role === 'enemy')?.floorIndex ?? null, context?.ghosts.map((ghost) => ghost.floor) ?? []);
@@ -1172,7 +1191,7 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
        onLostPointerCapture={(ev) => { if (drag.current?.id === ev.pointerId) { drag.current = null; setDragging(false); } }}>
     <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
     {floorPlan && <TrackFloorPlan floor={floorPlan} xy={xy} />}
-    {states.map(({ a, death, pose, color, floorIndex: actorFloor }) => {
+    {states.map(({ a, death, pose, color, floorIndex: actorFloor, stance }) => {
       const main = a.role === 'player' || a.role === 'enemy';
       const segments: string[] = [];
       let pen = false;
@@ -1194,6 +1213,11 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
             <title>{a.name}</title>
           </circle>
           {pose.yaw != null && <path d="M 6 0 L 18 0" stroke="currentColor" strokeWidth={2} transform={`translate(${x} ${y}) rotate(${-pose.yaw})`} />}
+          {stance && <g className="aim-encounter-stance-badge" aria-hidden="true"
+            transform={`translate(${x} ${y}) scale(${unitsPerPixel / view.scale})`}>
+            <rect x={7} y={-11} width={16} height={16} rx={3} />
+            <text x={15} y={1} textAnchor="middle">{STANCE_GLYPH[stance.stance]}</text>
+          </g>}
         </>}
       </g>;
     })}
@@ -1213,9 +1237,9 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
     <ul className="aim-encounter-readouts" aria-label="Track elevations and status">
       {map && <li className="aim-muted">{floorPlan ? `Map floor: ${floorPlan.name}` : 'No floor plan at this moment'}</li>}
       {context && <li className="aim-stage-event">{stageEventLabel(context, ghostPoints.length)}</li>}
-      {states.filter(({ a }) => a.role === 'player' || a.role === 'enemy').map(({ a, death, pose, color, floorIndex: actorFloor }) => {
+      {states.filter(({ a }) => a.role === 'player' || a.role === 'enemy').map(({ a, death, pose, color, floorIndex: actorFloor, stance }) => {
         const floorName = actorFloor !== null ? map?.floors[actorFloor].name : undefined;
-        return <li key={a.name} className={color}>{a.name} · {pose ? `${floorName ? `${floorName} · ` : ''}elevation ${pose.z.toFixed(1)} m` : death !== null && clock.t >= death ? 'eliminated' : 'no position'}</li>;
+        return <li key={a.name} className={color}>{a.name} · {pose ? `${floorName ? `${floorName} · ` : ''}elevation ${pose.z.toFixed(1)} m` : death !== null && clock.t >= death ? 'eliminated' : 'no position'} · <StanceGlyph reading={stance} /></li>;
       })}
     </ul>
   </>;
@@ -1273,6 +1297,7 @@ function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }
       <span><i className="lg lg--enemy" /> Enemy</span>
       <span title={tactical ? 'Both fighters’ tracked markers and heading guides draw over walls for review. This does not establish line of sight.' : 'Recorded pawn heading with observed view pitch. When pitch is unknown, the dashed guide shows heading only.'}><i className={`lg lg--beam${enemyPov ? ' lg--enemy-beam' : ''}`} /> {tactical ? 'Tracked heading · through-wall overlay' : 'Recorded heading + view pitch · dashed = pitch unknown'}</span>
       <span><i className="lg lg--gap" /> Yaw gap (held)</span>
+      <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown"><i className="lg lg--stance" /> Stance glyph · candidate</span>
       <span title="Event-time track positions joined when both are available"><i className="lg lg--kill" /> Event positions</span>
       <span><i className="lg lg--breakable" /> Breakable wall</span>
     </div>

@@ -165,6 +165,12 @@ extrapolation and no interpolation across a gap, phase reset or clip cut.
   stated half-width.
 - Sample `source` is `manual` or `synthetic`. `valid: false` marks a known gap;
   gaps are never bridged. `tUncertainty` is a stated half-width in seconds.
+- A sample may carry an optional `stance` of `standing`, `crouched`, `prone` or
+  `null`. It is the annotator's own observation, validated by a strict
+  allowlist; anything else is rejected. The response keeps it on the sample and
+  the UI labels it as an annotation source, separate from the decoded candidate
+  channel. It is shown only at its own sample and is never interpolated;
+  absent or `null` stays unknown. Manifests without `stance` behave as before.
 - Metrics are deterministic and evidence-linked. A gap, floor change,
   non-increasing timestamp or invalid sample ends a measurable run.
 - `tracks` in the response return the validated samples for rendering. The UI

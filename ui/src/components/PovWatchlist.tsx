@@ -4,7 +4,9 @@ import type { PersonalLink } from '../lib/replay';
 import { CrosshairIcon } from './Icons';
 import { EmptyNote, SkeletonLines } from './Feedback';
 import { HealthBar } from './HealthBar';
+import { StanceGlyph } from './StanceGlyph';
 import type { HealthReading } from '../lib/health';
+import type { StanceReading } from '../lib/stance';
 
 export interface PovWatchlistProps {
   round: ReviewRound | undefined;
@@ -15,6 +17,7 @@ export interface PovWatchlistProps {
   overrideEventIndex: number | null;
   loading: boolean;
   eventHealth?: (index: number | null, name: string) => HealthReading | null;
+  eventStance?: (index: number | null, name: string) => StanceReading | null;
   onSelect: (link: PersonalLink) => void;
 }
 
@@ -27,6 +30,7 @@ export function PovWatchlist({
   overrideEventIndex,
   loading,
   eventHealth,
+  eventStance,
   onSelect,
 }: PovWatchlistProps) {
   const kills = round?.kills ?? 0;
@@ -103,6 +107,7 @@ export function PovWatchlist({
                       ) : null}
                     </span>
                     <HealthBar health={player ? eventHealth?.(link.eventIndex, player) ?? null : null} />
+                    <StanceGlyph reading={player ? eventStance?.(link.eventIndex, player) ?? null : null} />
                   </span>
                 </button>
               </li>

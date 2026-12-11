@@ -8,7 +8,7 @@ The watcher separates “waiting for a new save” from a displayed round whose 
 
 ## How to verify
 
-Turning points show actor and victim health when the saved file has both a supported HP observation and a packet-bracketed event time. This uses the completed file and exact source revision, with no Aim index dependency. A feed-only result remains usable if health or timing is missing.
+Turning points show actor and victim health when the saved file has a supported HP observation and a packet-bracketed event time. The same file's native stance evidence uses the bracketed packet time independently of HP. A value carried from an earlier transition is marked held. Stance is unknown after a trusted death or when timing or stance evidence is missing. The event link uses the bracketed packet time when available. See [stance research](research/STANCE.md#implementation-and-verification-2026-12-10).
 
 1. Open **Live Review** and confirm that the latest readable saved round appears, with its match and round context.
 2. Click **Pause**, then **Check now** to run a single check. Resume to continue automatically.

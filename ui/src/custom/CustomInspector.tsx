@@ -4,8 +4,10 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Fo
 import { fetchMap3D } from '../api';
 import type { Map3D } from '../aim/types';
 import CustomScene, { registeredMap, type Landmark } from './CustomScene';
+import { StanceGlyph } from '../components/StanceGlyph';
+import { stanceAt } from '../lib/stance';
 import {
-  NEAR_TICKS, PITCH_GAP, POSITION_GAP, PREVIEW_TICKS_PER_SECOND, gadgetMotion, observedAt, operatorPosition, primaryOperator, samplePoint, sampleStep,
+  NEAR_TICKS, PITCH_GAP, POSITION_GAP, PREVIEW_TICKS_PER_SECOND, gadgetMotion, observationTicks, observedAt, operatorPosition, primaryOperator, samplePoint, sampleStep,
   type Actor, type Inspection, type Point,
 } from './observations';
 import './CustomInspector.css';
@@ -141,15 +143,13 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
   const gadgetBursts = useMemo(() => new Map(data.actors.filter(actor => actor.kind === 'gadget')
     .map(actor => [actor.id, gadgetMotion(actor.positions)])), [data.actors]);
   const ticks = useMemo(() => {
-    const values = new Set<number>();
-    for (const actor of actors) {
-      for (const row of actor.positions) values.add(row[0]);
-      for (const row of actor.pitch) values.add(row[0]);
+    const values = observationTicks(actors);
+    const health = data.health ?? {};
+    if (!Object.keys(health).length) return values;
+    for (const track of Object.values(health)) {
+      for (const row of track.samples) values.push(row[0]);
     }
-    for (const track of Object.values(data.health ?? {})) {
-      for (const row of track.samples) values.add(row[0]);
-    }
-    return [...values].sort((a, b) => a - b);
+    return [...new Set(values)].sort((a, b) => a - b);
   }, [actors, data.health]);
   const positions = actors.flatMap(actor => {
     const row = actor.kind === 'operator' ? operatorPosition(actor.positions, tick) : observedAt(actor.positions, tick, POSITION_GAP);
@@ -244,14 +244,18 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
     </p>
     <div className="custom-inspect__samples">
       <h3>Observed samples</h3>
-      <p className="custom-inspect__caption">The preview advances {PREVIEW_TICKS_PER_SECOND} raw ticks per second. The 3D figure moves between recorded positions at most {POSITION_GAP} ticks apart and disappears across longer gaps. Numeric position and pitch readouts use observed rows within {NEAR_TICKS} ticks. The preview does not use the match countdown.</p>
+      <p className="custom-inspect__caption">The preview advances {PREVIEW_TICKS_PER_SECOND} raw ticks per second. The 3D figure moves between recorded positions at most {POSITION_GAP} ticks apart and disappears across longer gaps. Stance changes are read from their own raw ticks even when no position is available, and Previous/Next sample includes those transitions. Numeric position and pitch readouts use observed rows within {NEAR_TICKS} ticks. The preview does not use the match countdown.</p>
       {!data.actors.length ? <p>No recognized pose observations in this round. You can still inspect the static reference and add landmarks.</p>
         : !actors.length ? <p>Turn on an observation layer to see its samples.</p>
         : <ul className="custom-inspect__actors">{actors.map(actor => {
           const position = observedAt(actor.positions, tick, POSITION_GAP);
           const pitch = observedAt(actor.pitch, tick, PITCH_GAP);
+          const stance = stanceAt(actor.stance, tick);
           return <li key={actor.id}>
             <div><strong className={`custom-inspect__${actor.kind}`}>{actor.name ?? actorLabels[actor.kind]}</strong> {actor.operator ?? <code>{actor.id}</code>}</div>
+            {actor.kind === 'operator' && <div><StanceGlyph reading={stance} timebase="raw_ticks" />{!stance && actor.stance?.length
+              ? <span className="custom-inspect__caption"> · transitions at {actor.stance.map(row => row[0].toLocaleString()).join(', ')}</span>
+              : null}</div>}
             <div>{position ? <>XYZ <code>{position.slice(1).map(value => value.toFixed(2)).join(', ')} m</code>{floorLabel(map, position[3])} · {sampleStatus(position[0], tick)}</>
               : <span className="custom-inspect__caption">XYZ: no observation near this tick</span>}</div>
             {(actor.kind === 'operator' || actor.pitch.length > 0) && <div>{pitch ? <>Pitch <code>{pitch[1].toFixed(2)}°</code> · {sampleStatus(pitch[0], tick)}</>

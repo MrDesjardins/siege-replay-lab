@@ -38,6 +38,29 @@ PITCH_VIEW_MASK = b"\x02\x00\x00\x00"
 GADGET_TYPES = ("e003", "c001")
 GADGET_PREF = {"e003": 0, "c001": 1}
 DESC_TYPES = ("f81f", "fe1f", "e01f", "fc1f", "ec07", "f807", "3c06", "bc02")
+# Candidate stance field: an exact suffix on occasional 3806/3808 pawn records.
+# Two layouts were observed on build 10050079; both end in a little-endian u16.
+STANCE_CODE_VERSION = 10050079
+STANCE_RECORD_TYPES = ("3806", "3808")
+STANCE_BASE_PAYLOAD = {"3806": 1084, "3808": 1260}
+STANCE_LAYOUT_SUFFIXES = (
+    bytes.fromhex("00400000"),
+    bytes.fromhex("0040080030fe44a600000000"),
+)
+# A record is a stance candidate only at one of the observed extension lengths.
+# Other 3806/3808 variants carry different fields and are left alone.
+STANCE_EXTENSIONS = tuple(len(marker) + 2 for marker in STANCE_LAYOUT_SUFFIXES)
+STANCE_VALUES = {0: "standing", 1: "crouched", 2: "prone"}
+STANCE_UNCERTAINTY = (
+    "Candidate stance from the two exact observed 3806/3808 payload layouts on build 10050079. "
+    "Initial stance, coverage between transitions, prep values and rendered pose timing still need "
+    "independently labeled footage; this field is not eye height or proof of a pose."
+)
+
+
+def stance_supported(build):
+    """The stance field is only decoded on the build where it was observed."""
+    return str(build) == str(STANCE_CODE_VERSION)
 
 PREP_SECONDS = 45
 ACTION_SECONDS = 180
@@ -354,12 +377,190 @@ def pawn_pitch(payload):
     return math.degrees(math.atan2(fz, math.hypot(fx, fy)))
 
 
-def scan_records(stream, frames, *, pitch=False):
+def pawn_stance(payload, typ):
+    """Return the candidate stance value from an exact observed 3806/3808 suffix.
+
+    Only the two byte layouts already checked against the saved Oregon control
+    are accepted. A different suffix resolves to unknown rather than a guess.
+    """
+    if typ not in STANCE_RECORD_TYPES:
+        return None
+    base = STANCE_BASE_PAYLOAD[typ]
+    for marker in STANCE_LAYOUT_SUFFIXES:
+        if len(payload) != base + len(marker) + 2:
+            continue
+        start = len(payload) - len(marker) - 2
+        if payload[start:-2] != marker:
+            continue
+        value = struct.unpack_from("<H", payload, len(payload) - 2)[0]
+        if value in STANCE_VALUES:
+            return value
+    return None
+
+
+def stance_candidate(payload, typ):
+    """Whether a record is structurally a stance candidate (known layout length).
+
+    Only a record whose extension matches an observed layout *length* is a
+    stance candidate; a 3806/3808 variant with a different length is a different
+    field and is ignored. A known-length record that does not match an observed
+    marker/value is a known-unsupported sample and becomes an unknown boundary.
+    """
+    if typ not in STANCE_RECORD_TYPES:
+        return False
+    return len(payload) - STANCE_BASE_PAYLOAD[typ] in STANCE_EXTENSIONS
+
+
+def _merge_stance(by_tick, tick, value):
+    """Record one stance sample; conflicting values at one tick become unknown."""
+    if tick in by_tick and by_tick[tick] != value:
+        by_tick[tick] = None
+    elif tick not in by_tick:
+        by_tick[tick] = value
+
+
+def _frame_gap_ticks(frame_ticks, factor=8):
+    """First missing ticks of assessable snapshot-coverage breaks.
+
+    Snapshot frames are normally contiguous; a large jump means the replay did
+    not record the intervening ticks. The returned tick marks where the held
+    stance may no longer be assumed, so callers can insert an unknown boundary.
+    """
+    ticks = sorted({int(t) for t in frame_ticks or ()})
+    if len(ticks) < 3:
+        return []
+    deltas = [b - a for a, b in zip(ticks, ticks[1:]) if b > a]
+    if not deltas:
+        return []
+    limit = max(factor * statistics.median(deltas), factor)
+    return [a + 1 for a, b in zip(ticks, ticks[1:]) if b - a > limit]
+
+
+def stance_tracks(pawn_stances, handle_to_name, to_sec=None, clock_validated=False,
+                  frame_ticks=None):
+    """Per-player raw tick transitions, plus elapsed transitions only when validated.
+
+    Raw transitions are independent of XYZ: a tick is kept even when the pawn
+    has no position sample there. A transition value of ``None`` is an explicit
+    unknown boundary (conflicting or unsupported samples, or an assessable
+    coverage break). Consecutive equal values collapse to one transition. No
+    initial value is invented before the first observed record.
+    """
+    gaps = _frame_gap_ticks(frame_ticks)
+    out = {}
+    for handle, name in handle_to_name.items():
+        by_tick = dict(pawn_stances.get(handle) or {})
+        if by_tick:
+            for tick in gaps:
+                by_tick.setdefault(tick, None)
+        if not by_tick:
+            continue
+        raw = []
+        previous = object()
+        for tick in sorted(by_tick):
+            value = by_tick[tick]
+            if value == previous and type(value) is type(previous):
+                continue
+            previous = value
+            raw.append([int(tick), None if value is None else int(value)])
+        if not raw:
+            continue
+        timed = None
+        if clock_validated and to_sec is not None:
+            timed = [[round(to_sec(tick), 3), value] for tick, value in raw]
+        entry = {
+            "raw": raw,
+            "timed": timed,
+            "clockValidated": bool(timed is not None),
+            "source": "candidate pawn record extension",
+            "valueScale": "0=standing,1=crouched,2=prone,null=unknown boundary",
+            "uncertainty": STANCE_UNCERTAINTY,
+        }
+        out[name] = entry
+    return out
+
+
+def _phase_anchors(anchors, phases, label):
+    return [a for a, p in zip(anchors, phases) if p == label]
+
+
+def _strictly_rising(values):
+    return all(b > a for a, b in zip(values, values[1:]))
+
+
+def _strictly_falling(values):
+    return all(b < a for a, b in zip(values, values[1:]))
+
+
+def clock_validated(fit, transitions=None, tolerance=0.75, min_anchors=6, min_share=0.9,
+                    max_median=0.6):
+    """Whether a tick->elapsed fit is good enough to expose timed stance.
+
+    This is deliberately conservative and does not replace the playback clock.
+    It requires distinct monotonic anchors in both prep and action phases, an
+    unambiguous prep-to-full-action reset, a close phase-aware fit, and (when
+    transitions are given) that every transition is bracketed by anchors of its
+    own phase. Otherwise timed stance stays unknown; raw ticks remain available.
+    """
+    anchors = list(fit.get("anchors") or [])
+    phases = list(fit.get("phase") or [])
+    a, b = fit.get("a"), fit.get("b")
+    if len(anchors) < min_anchors or not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+        return False
+    if isinstance(a, bool) or isinstance(b, bool):
+        return False
+    if not (math.isfinite(a) and math.isfinite(b)) or not (1.0 / 600.0 <= a <= 1.0 / 40.0):
+        return False
+
+    prep = _phase_anchors(anchors, phases, "prep")
+    action = _phase_anchors(anchors, phases, "action")
+    # Both phases must be present: an action-only or prep-only round is ambiguous.
+    if len(prep) < 2 or len(action) < 2:
+        return False
+    prep_ticks = [row[1] for row in prep]
+    action_ticks = [row[1] for row in action]
+    # Distinct, strictly monotonic anchors. Duplicated anchors cannot publish.
+    if not _strictly_rising(prep_ticks + action_ticks):
+        return False
+    if not _strictly_falling([row[2] for row in prep]):
+        return False
+    if not _strictly_falling([row[2] for row in action]):
+        return False
+    # Unambiguous prep -> full action reset: prep reaches zero and action starts full.
+    if prep[-1][2] > 2 or action[0][2] < ACTION_SECONDS - 2:
+        return False
+
+    prep_errors = [abs(a * tick + b - (PREP_SECONDS - seconds)) for _, tick, seconds in prep]
+    action_errors = [abs(a * tick + b - (ROUND_SECONDS - seconds)) for _, tick, seconds in action]
+    residuals = prep_errors + action_errors
+    if len(residuals) < min_anchors:
+        return False
+    close = sum(1 for value in residuals if value <= tolerance + 1e-9) / len(residuals)
+    if not (close >= min_share and statistics.median(residuals) <= max_median + 1e-9):
+        return False
+
+    if transitions:
+        prep_ok = [tick for tick, error in zip(prep_ticks, prep_errors) if error <= tolerance + 1e-9]
+        action_ok = [tick for tick, error in zip(action_ticks, action_errors) if error <= tolerance + 1e-9]
+        if len(prep_ok) < 2 or len(action_ok) < 2:
+            return False
+        for tick in transitions:
+            elapsed = a * tick + b
+            bracket = prep_ok if elapsed <= PREP_SECONDS else action_ok
+            if not (bracket[0] <= tick <= bracket[-1]):
+                return False
+    return True
+
+
+
+
+def scan_records(stream, frames, *, pitch=False, stance=False):
     """Collect poses, ids and descriptor payloads in one pass."""
     pawn_samples = collections.defaultdict(list)    # handle -> [(tick,x,y,z,type)]
     gadget_samples = collections.defaultdict(list)
     pawn_yaws = collections.defaultdict(dict)       # handle -> tick -> (radians,type,field)
     pawn_pitches = collections.defaultdict(dict)    # handle -> tick -> pitch degrees
+    pawn_stances = collections.defaultdict(dict)    # handle -> tick -> value or None boundary
     type_counts = collections.defaultdict(collections.Counter)
     id_votes = collections.defaultdict(collections.Counter)
     descriptors = collections.defaultdict(list)
@@ -386,6 +587,15 @@ def scan_records(stream, frames, *, pitch=False):
                 if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
                     samples = gadget_samples if typ in GADGET_TYPES else pawn_samples
                     samples[h].append((tick, *xyz, typ))
+            if stance and typ in STANCE_RECORD_TYPES:
+                payload = seg[i + 6:i + ln]
+                value = pawn_stance(payload, typ)
+                if value is not None:
+                    _merge_stance(pawn_stances[h], tick, value)
+                elif stance_candidate(payload, typ):
+                    # Structurally a stance record but not an observed layout:
+                    # keep an explicit unknown boundary rather than a guess.
+                    _merge_stance(pawn_stances[h], tick, None)
             if typ in PAWN_YAW_OFFSETS or typ == "b801" or typ.startswith("38"):
                 payload = seg[i + 6:i + ln]
                 old = pawn_yaws.get(h, {}).get(tick)
@@ -397,7 +607,7 @@ def scan_records(stream, frames, *, pitch=False):
                 if pitch and (value := pawn_pitch(payload)) is not None:
                     pawn_pitches[h][tick] = value
 
-    return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches
+    return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances
 
 
 def roster_expected(round_json):
@@ -445,6 +655,29 @@ def map_handles(handles, id_votes, name_by_id):
         mapping[mapless[0]] = missing[0]
 
     return mapping
+
+
+def unique_owner_map(handles, id_votes, name_by_id):
+    """Map handles to names only from a unique direct roster-owner vote.
+
+    Only player ids that name a roster profile count. The handle must have one
+    clearly winning roster id (no tie) and that name must not be shared with
+    another handle. Unlike :func:`map_handles` there is no last-resort fallback,
+    so an ambiguous pawn keeps its raw stance by handle (Custom inspection)
+    rather than acquiring a guessed name.
+    """
+    direct = {}
+    for h in handles:
+        votes = id_votes.get(h) or {}
+        named = [(pid, count) for pid, count in votes.items() if name_by_id.get(pid) is not None]
+        if not named:
+            continue
+        named.sort(key=lambda item: item[1], reverse=True)
+        if len(named) > 1 and named[0][1] == named[1][1]:
+            continue
+        direct[h] = name_by_id[named[0][0]]
+    counts = collections.Counter(direct.values())
+    return {h: name for h, name in direct.items() if counts[name] == 1}
 
 
 def merge_poses(samples, pref):
@@ -790,10 +1023,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     to_sec = lambda tick: a * tick + b
 
     # Require the known build from the paired metadata; all other builds leave
-    # pitch null, even if their payload happens to contain the same tag.
-    pitch_supported = full and str(round_json.get("codeVersion")) == str(PITCH_CODE_VERSION)
-    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches = scan_records(
-        stream, frames, pitch=pitch_supported)
+    # pitch and stance null, even if their payload happens to contain the tags.
+    build = round_json.get("codeVersion")
+    pitch_supported = full and str(build) == str(PITCH_CODE_VERSION)
+    stance_scope = stance_supported(build)
+    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
+        stream, frames, pitch=pitch_supported, stance=stance_scope)
     handles = pawn_handles(type_counts)
 
     players = round_json["players"]
@@ -801,6 +1036,11 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
     h2n = map_handles(handles, id_votes, name_by_id)
     n2h = {v: k for k, v in h2n.items()}
+    stance_owners = unique_owner_map(handles, id_votes, name_by_id) if stance_scope else {}
+    frame_ticks = [frame[1] for frame in frames]
+    raw_stance = stance_tracks(pawn_stances, stance_owners, frame_ticks=frame_ticks)
+    stance_transitions = [row[0] for entry in raw_stance.values() for row in entry["raw"]]
+    stance_timed = stance_scope and clock_validated(fit, stance_transitions)
 
     teams = round_json["teams"]
 
@@ -1104,6 +1344,8 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "durationSeconds": round(to_sec(frames[-1][1]), 2),
         "players": round_players,
         "tracks": out_tracks,
+        "stance": stance_tracks(pawn_stances, stance_owners, to_sec, stance_timed,
+                                frame_ticks=frame_ticks),
         "gadgets": gadgets,
         "events": events,
         "validation": validation,

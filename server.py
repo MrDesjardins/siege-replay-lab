@@ -434,6 +434,45 @@ def _with_cached(result: dict, cached: bool, *, revision_file: str | None = None
     return out
 
 
+def join_live_event_evidence(native_round: dict, moments: Sequence[dict]):
+    """Join health and candidate stance at each event's bracketed packet time.
+
+    Returns ``(moments, health, stance_supported)``. Moments keep their estimated
+    time except that a health join may replace ``t`` with the bracketed anchor.
+    Stance is resolved independently and carries its own ``stanceT`` and
+    per-event values; it never uses the generic estimated moment time. With
+    neither channel, the moments are returned unchanged (``None``).
+    """
+    health = native_round.get("health")
+    stance_block = native_round.get("stance") or {}
+    stance_tracks = aim_engine._stance_tracks(stance_block) if stance_block else {}
+    if not health and not stance_block:
+        return None, None, False
+    by_index = {moment["index"]: moment for moment in moments}
+    events = [event for event in native_round.get("events", [])
+              if event.get("t") is not None and event.get("timestampSource") == "packet"
+              and event.get("packetBracketed") is True]
+    deaths = {}
+    for event in events:
+        if event.get("type") in ("kill", "death") and (victim := event.get("victim")):
+            deaths[victim] = min(deaths.get(victim, event["t"]), event["t"])
+    for event in events:
+        at, index = event.get("t"), event.get("feedIndex")
+        if index not in by_index:
+            continue
+        if health:
+            by_index[index] = {**by_index[index], "t": at}
+        if stance_block:
+            values = {}
+            observed = {}
+            for name in {event.get("killer"), event.get("victim")}:
+                if name in stance_tracks and (name not in deaths or at < deaths[name]):
+                    if reading := aim_engine.stance_observation_at(stance_tracks[name], at):
+                        observed[name], values[name] = reading
+            by_index[index] = {**by_index[index], "stanceT": at, "stance": values, "stanceObservedT": observed}
+    return list(by_index.values()), health, bool(stance_block)
+
+
 # ---------------------------------------------------------------------------
 # Replay library: inventory, cached decode, review
 
@@ -776,13 +815,19 @@ class ReplayLibrary:
                         extra = {}
                         if story := self._live_spatial_story[1]:
                             extra["story"] = story
-                        if health := native_round.get("health"):
-                            moments = {moment["index"]: moment for moment in latest["moments"]}
-                            for event in native_round.get("events", []):
-                                at, index = event.get("t"), event.get("feedIndex")
-                                if index in moments and at is not None and event.get("timestampSource") == "packet" and event.get("packetBracketed") is True:
-                                    moments[index] = {**moments[index], "t": at}
-                            extra.update(health=health, moments=list(moments.values()))
+                        # Health and candidate stance are joined independently, and
+                        # only at an event's bracketed packet time. They never use
+                        # the generic estimated moment time.
+                        moments, health, stance_supported = join_live_event_evidence(
+                            native_round, latest["moments"])
+                        if stance_supported:
+                            # The block may be raw-only; still show a visible
+                            # unknown rather than hiding the channel.
+                            extra["stanceSupported"] = True
+                        if moments is not None:
+                            extra["moments"] = moments
+                        if health:
+                            extra["health"] = health
                         if extra:
                             result["round"] = {**latest, **extra}
         return result

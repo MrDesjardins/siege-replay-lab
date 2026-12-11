@@ -50,8 +50,8 @@ import coaching
 import map3d as _map3d
 from native_tracks import MAX_AIM_POSITION_GAP_SECONDS, floor_for_z, validation_summary
 
-ENGINE_VERSION = "aim_engine/7"
-METRIC_VERSION = "tierA/7"
+ENGINE_VERSION = "aim_engine/8"
+METRIC_VERSION = "tierA/8"
 
 # WP2.1 engagement builder
 CONTACT_DIST_M = 30.0
@@ -137,8 +137,8 @@ _SITE_HINTS: dict[str, tuple[str, ...]] = {
 _DISPLAY = {slug: spec["title"] for slug, spec in _map3d.MAPS.items()}
 
 LOCKED_TIERS = [
-    {"tier": "C", "label": "Stance matchups (stand / crouch / prone)",
-     "reason": "Stance not decoded yet — see docs/AIM_ANALYSIS_PLAN.md Phase 0"},
+    {"tier": "C", "label": "Stance matchup breakdowns",
+     "reason": "Candidate stance transitions exist on some build-10050079 rounds, but grouping by initial stance and coverage still needs labeled footage"},
     {"tier": "D", "label": "Per-weapon difficulty",
      "reason": "Equipped weapon not decoded yet; operator is the only proxy"},
     {"tier": "E", "label": "Shots, hits and recoil",
@@ -613,9 +613,115 @@ def _kill_anchor(victim: Track, packet_t: float) -> tuple[float, str]:
     return packet_t, "kill_packet"
 
 
+STANCE_LABELS = {0: "standing", 1: "crouched", 2: "prone"}
+STANCE_MS = 3  # published transition and lookup bounds share millisecond precision
+
+
+def _stance_time(value: Any) -> float | None:
+    """A finite millisecond-normalised second, or None for a malformed bound.
+
+    Booleans, strings and non-finite numbers are rejected rather than coerced.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return round(number, STANCE_MS)
+
+
+def _stance_value(value: Any) -> tuple[bool, int | None]:
+    """Return ``(ok, value)`` where value None means an explicit unknown boundary."""
+    if value is None:
+        return True, None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return False, None
+    return (True, value) if value in STANCE_LABELS else (False, None)
+
+
+def _stance_tracks(raw: Mapping[str, Any]) -> dict[str, list[list[float | int | None]]]:
+    """Timed candidate transitions per player, from a native round's ``stance`` block.
+
+    Only elapsed transitions that the extractor exposed after its conservative
+    clock check are accepted; an explicit ``clockValidated: false`` is rejected.
+    Rows are millisecond-normalised. Malformed encodings (bool, string, null
+    time, non-finite or fractional value) are dropped; a null *value* is an
+    explicit unknown boundary. Conflicting values at one time become a boundary.
+    """
+    out: dict[str, list[list[float | int | None]]] = {}
+    for name, entry in raw.items():
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("clockValidated") is False:
+            continue
+        timed = entry.get("timed")
+        if not isinstance(timed, list):
+            continue
+        by_time: dict[float, int | None] = {}
+        for row in timed:
+            if not isinstance(row, (list, tuple)) or len(row) < 2:
+                continue
+            at = _stance_time(row[0])
+            ok, value = _stance_value(row[1])
+            if at is None or not ok:
+                continue
+            if at in by_time and by_time[at] != value:
+                by_time[at] = None
+            elif at not in by_time:
+                by_time[at] = value
+        previous = object()
+        rows: list[list[float | int | None]] = []
+        for at in sorted(by_time):
+            value = by_time[at]
+            if value == previous and type(value) is type(previous):
+                continue
+            previous = value
+            rows.append([at, value])
+        if rows:
+            out[name] = rows
+    return out
+
+
+def stance_at(rows: Sequence[Sequence[Any]] | None, t: float | None) -> int | None:
+    """Value of the last transition at or before ``t``; unknown before it or at a boundary."""
+    reading = stance_observation_at(rows, t)
+    return reading[1] if reading else None
+
+
+def stance_observation_at(rows: Sequence[Sequence[Any]] | None, t: float | None) -> tuple[float, int] | None:
+    """Return the observation time and supported value at the requested time."""
+    at = _stance_time(t)
+    if not rows or at is None:
+        return None
+    times = [float(row[0]) for row in rows]
+    k = bisect.bisect_right(times, at) - 1
+    if k < 0:
+        return None
+    ok, value = _stance_value(rows[k][1])
+    return (times[k], value) if ok and value is not None else None
+
+
+def stance_label(rows: Sequence[Sequence[Any]] | None, t: float | None) -> str | None:
+    value = stance_at(rows, t)
+    return None if value is None else f"{STANCE_LABELS[value]} (candidate)"
+
+
+def contact_stance_label(rows, contact_t, *, contact_source, feed_only, timed_mutual=False, trusted_fallback=False):
+    """A stance label only at a published contact or an explicit fallback.
+
+    Feed-only reports and bare anchors never receive a fabricated label.
+    """
+    if (feed_only and not timed_mutual) or contact_source not in ("detected", "fallback"):
+        return None
+    if contact_source == "fallback" and not trusted_fallback:
+        return None
+    return stance_label(rows, _stance_time(contact_t))
+
+
 def _round_context(rnd: Mapping[str, Any]) -> dict[str, Any]:
     players = {p["name"]: p for p in rnd.get("players", []) if p.get("name")}
     raw_tracks = rnd.get("tracks", {}) or {}
+    stances = _stance_tracks(rnd.get("stance") or {})
     kills = []
     excluded = []
     deaths: dict[str, float] = {}
@@ -662,8 +768,9 @@ def _round_context(rnd: Mapping[str, Any]) -> dict[str, Any]:
             excluded.append(record)
         else:
             kills.append(record)
-    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {}, "kills": kills, "excluded": excluded,
-            "deaths": deaths, "events": events, "death_records": death_records, "results": results}
+    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {}, "stances": stances,
+            "kills": kills, "excluded": excluded, "deaths": deaths, "events": events,
+            "death_records": death_records, "results": results}
 
 
 def _feed_results(events: Sequence[Mapping[str, Any]], players: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1145,6 +1252,17 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
                        "nextObservedT": _r(next((x for x in track.observed_t if x > t1 + 1e-9), None), 3)})
         if role in ("player", "enemy"):
             actors[-1]["yawSources"] = track.yaw_sources(t0, t1)
+        if stance_rows := ctx.get("stances", {}).get(name):
+            first = max(0, bisect.bisect_right(stance_rows, round(t0, 3), key=lambda row: row[0]) - 1)
+            last = bisect.bisect_right(stance_rows, round(t1, 3), key=lambda row: row[0])
+            if first < last:
+                # Include the last transition at or before the window so the
+                # resolver starts from the recorded state, not a guess.
+                actors[-1]["stance"] = stance_rows[first:last]
+                actors[-1]["stanceTimebase"] = "elapsed"
+                actors[-1]["stanceUncertainty"] = (
+                    "Candidate transitions from a build-10050079 pawn-record extension; "
+                    "initial stance and gaps stay unknown.")
         if health := ctx.get("health", {}).get(name):
             history = health["samples"]
             first = max(0, bisect.bisect_right(history, t0, key=lambda row: row[0]) - 1)
@@ -1222,6 +1340,20 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
                 m["reasons"][key] = "proximity-only contact: no elimination to anchor on"
     ev = kill["event"] if kill else None
     headshot = bool(ev.get("headshot")) if (ev and player_killed and ev.get("headshot") is not None) else None
+    # A contact label needs a real contact time (a detected contact or the
+    # explicitly supported kill fallback). Feed-only reports and bare anchors do
+    # not get a fabricated stance. The lookup uses the same millisecond bound as
+    # the published ``contactT``.
+    timing = kill["timingEvent"] if kill else {}
+    trusted_fallback = timing.get("timestampSource") == "packet" and timing.get("packetBracketed") is True
+    player_stance = contact_stance_label(
+        ctx.get("stances", {}).get(player_name), contact_t,
+        contact_source=contact_source, feed_only=bool(non_duel_reason), timed_mutual=timed_mutual,
+        trusted_fallback=trusted_fallback)
+    enemy_stance = contact_stance_label(
+        ctx.get("stances", {}).get(enemy_name), contact_t,
+        contact_source=contact_source, feed_only=bool(non_duel_reason), timed_mutual=timed_mutual,
+        trusted_fallback=trusted_fallback)
     m.update({
         "t": round(ref_t, 3),
         "clock": (ev.get("clock") if ev else None) or _clock(ref_t),
@@ -1280,8 +1412,8 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
         "enemy_op": einfo.get("operator"),
         "player_weapon": None,
         "enemy_weapon": None,
-        "player_stance": None,
-        "enemy_stance": None,
+        "player_stance": player_stance,
+        "enemy_stance": enemy_stance,
         "phase": (ev.get("phase") if ev else None) or _phase(ref_t, ctx["events"]),
         "headshot": headshot,
         "extractor_version": payload.get("extractor"),
@@ -1579,7 +1711,7 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
                     "plotVerticalErrorHead"):
             metric_reasons.setdefault(key, "no stored pitch evidence; re-import to check for tagged view pitch")
     if row.get("metric_version") == "tierA/6" or (not kill_checked and "plotKillVerticalErrorHead" not in metric_reasons):
-        metric_reasons["plotKillVerticalErrorHead"] = "not computed in this index version (re-import to tierA/7)"
+        metric_reasons["plotKillVerticalErrorHead"] = "not computed in this index version (re-import to tierA/8)"
     elif kill_checked and m.get("plot_kill_t") is not None and not kill_paired:
         metric_reasons["plotKillVerticalErrorHead"] = "no paired yaw and pitch tick within 100 ms at or before elimination"
     return {
@@ -1599,6 +1731,8 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "enemy": row.get("enemy"),
         "enemyOp": row.get("enemy_op"),
         "playerOp": row.get("player_op"),
+        "playerStance": row.get("player_stance"),
+        "enemyStance": row.get("enemy_stance"),
         **({"healthAtAnchor": m["health_at_anchor"]} if "health_at_anchor" in m else {}),
         "outcome": row.get("outcome"),
         "confidence": row.get("confidence"),

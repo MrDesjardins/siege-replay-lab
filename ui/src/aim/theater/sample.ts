@@ -1,7 +1,7 @@
 import type { EngagementActor, EngagementDetail, Map3D, PositionSample, SeriesPoint, TrackSample } from '../types';
 import { verticalDeg } from '../format.ts';
 
-export const EYE_HEIGHT = 1.6; // assumed standing: stance isn't decoded
+export const EYE_HEIGHT = 1.6; // assumed standing; candidate stance does not change aim eye height
 export const HEAD_WIDTH = 0.25;
 
 export function pitchTelemetryLabel(pose: Pick<Pose, 'pitch' | 'pitchEvidence'>): string {

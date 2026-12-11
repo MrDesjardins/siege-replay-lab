@@ -4,6 +4,8 @@
 
 **Movement, pitch and drone received:** The [three Lair controls](research/LAIR_MOVEMENT_CONTROL.md) are enough for the next decoder pass. No repeat capture is needed now.
 
+**Stance control received, 2026-12-10:** The [Oregon round](research/STANCE.md) has a three-value transition field that follows all six action labels. A held-out round with HUD-visible video, repeated stance changes, and standing and crouched movement would check the mapping and timing. The prep label near `0:30` conflicts with the nearby recorded value. The raw-tick field and a labelled candidate display are now implemented; the held-out HUD-visible round is still the next check for timing, initial stance, coverage and eye height.
+
 For new wall captures, follow the matched-run steps below. Add the movement, view and drone checks in a separate round if you have time. There is no need to recreate a full 5v5; invite one friend if Custom Match requires it or if you want to do the optional two-player checks.
 
 ## Set up once

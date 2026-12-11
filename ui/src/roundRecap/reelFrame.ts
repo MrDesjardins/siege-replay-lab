@@ -1,4 +1,5 @@
 import { sampleAt } from '../lib/nativeTracks.ts';
+import { stanceAt, stanceText } from '../lib/stance.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { coachFrame } from './coachReel.ts';
 import type { Position, RecapRound } from './model.ts';
@@ -45,12 +46,18 @@ export function buildReelFrame(
   const cameraLabel = featured.view === 'context' ? 'ROOM CONTEXT' : pov
     ? `${featured.view === 'killer' ? 'KILLER' : 'VICTIM'} VIEW · ${viewpoint} · HEADING ONLY`
     : `${featured.view === 'killer' ? 'KILLER' : 'VICTIM'} VIEW UNAVAILABLE · ROOM CONTEXT`;
+  const subjects = new Set([featured.featured, featured.opponent ?? featured.event?.actor, featured.event?.target]);
+  const stance = [...subjects].filter((name): name is string => Boolean(name)).map(name => {
+    const actor = model.players.find(player => player.name === name);
+    const reading = stanceAt(actor?.stance, featured.time ?? Number.NaN, model.deaths.get(name));
+    return `${name}: ${stanceText(reading)}`;
+  }).join(' | ');
   return {
     time: featured.time,
     event: featured.event,
     chapter: featured.index,
     featured: featured.featured,
-    caption: featured.caption,
+    caption: `${featured.caption} · ${stance}`,
     takeaway: featured.takeaway,
     opponent: featured.opponent,
     aim: featured.aim,

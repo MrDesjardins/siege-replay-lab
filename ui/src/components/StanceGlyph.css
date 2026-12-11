@@ -1,0 +1,54 @@
+.stance-glyph {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  min-width: 0;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  color: var(--muted, #93a4b8);
+}
+
+.stance-glyph__mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.15em;
+  height: 1.15em;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.18));
+  border-radius: 4px;
+  font-size: 0.82em;
+  color: var(--text, #e7edf5);
+  background: var(--secondary, rgba(255, 255, 255, 0.05));
+}
+
+.stance-glyph__text {
+  white-space: nowrap;
+}
+
+.stance-glyph__source {
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--warning);
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  padding: 0 0.35em;
+}
+
+.stance-glyph__annotation {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.stance-glyph--unknown {
+  font-style: italic;
+  color: var(--muted, #93a4b8);
+}
+
+.stance-glyph--unknown .stance-glyph__mark {
+  color: var(--muted, #93a4b8);
+  border-style: dashed;
+}
+
+.stance-glyph--prone .stance-glyph__mark {
+  background: var(--secondary, rgba(255, 255, 255, 0.08));
+}

@@ -1,5 +1,5 @@
 import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MutableRefObject } from 'react';
-import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { CameraControls, Html, Line } from '@react-three/drei';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
@@ -9,6 +9,9 @@ import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, ROTATE_STE
 import { MapModel, mapBounds, type FloorState } from '../aim/theater/MapModel';
 import { visibleRecapHit } from '../roundRecap/pivot';
 import { POSITION_GAP, observedAt, samplePoint, splitRuns, type Actor, type Point, type Position } from './observations';
+import { STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../lib/stance';
+import { createHumanoidFigure, renderStance } from '../three/humanoid';
+import { OVERLAY_LAYER, renderOverlayScene } from '../three/layers';
 
 const COLORS = { operator: '#64ddfa', gadget: '#ffb963', annotation: '#e9aefc' };
 
@@ -38,6 +41,34 @@ class SceneBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   static getDerivedStateFromError() { return { failed: true }; }
   componentDidCatch() { this.props.onFailure(); }
   render() { return this.state.failed ? null : this.props.children; }
+}
+
+/** Player figures and their cues render on the overlay layer, above the map. */
+function OverlayLayer({ children }: { children: ReactNode }) {
+  const group = useRef<THREE.Group>(null);
+  useLayoutEffect(() => {
+    group.current?.traverse((object) => object.layers.set(OVERLAY_LAYER));
+  });
+  return <group ref={group}>{children}</group>;
+}
+
+/**
+ * Draw the map pass, clear only depth, then draw the overlay figures so they
+ * remain visible through map geometry while depth-testing against each other.
+ * The operator stance is applied by the owning figure before the next demand
+ * frame, never during React render.
+ */
+function RenderFrame() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const camera = useThree((s) => s.camera);
+  useLayoutEffect(() => {
+    scene.traverse((object) => {
+      if ((object as THREE.Light).isLight) object.layers.enable(OVERLAY_LAYER);
+    });
+  }, [scene]);
+  useFrame(() => renderOverlayScene(gl, scene, camera), 1);
+  return null;
 }
 
 function ContextStatus({ onFailure, onReady }: Pick<SceneProps, 'onFailure' | 'onReady'>) {
@@ -210,17 +241,20 @@ export default function CustomScene(props: SceneProps & { reset: number }) {
         <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} actionsRef={navActions} cameraRef={cameraRef} followPoint={props.followPoint} pivot={pivot} onPivot={onPivot} />
         <StaticReference map={map} floorIndex={floorIndex} onPick={props.onPick} view={view} onPivot={repivot} />
         {actors.map(actor => <ActorPath key={actor.id} actor={actor} visible={props.visible[actor.kind]} />)}
-        {props.positions.map(({ actor, row }) => actor.kind === 'operator'
-          ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} />
-          : <mesh key={actor.id} position={samplePoint(row)} renderOrder={11}>
-          <octahedronGeometry args={[0.44]} />
-          <meshBasicMaterial color={COLORS.gadget} toneMapped={false} transparent opacity={row[0] === props.tick ? 1 : 0.64}
-            depthTest={false} depthWrite={false} />
-        </mesh>)}
-        {notes.map(note => note.point && <mesh key={note.id} position={note.point} renderOrder={12}>
-          <octahedronGeometry args={[0.57]} />
-          <meshBasicMaterial color={COLORS.annotation} toneMapped={false} wireframe depthTest={false} depthWrite={false} />
-        </mesh>)}
+        <OverlayLayer>
+          {props.positions.map(({ actor, row }) => actor.kind === 'operator'
+            ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} />
+            : <mesh key={actor.id} position={samplePoint(row)} renderOrder={11}>
+            <octahedronGeometry args={[0.44]} />
+            <meshBasicMaterial color={COLORS.gadget} toneMapped={false} transparent opacity={row[0] === props.tick ? 1 : 0.64}
+              depthTest={false} depthWrite={false} />
+          </mesh>)}
+          {notes.map(note => note.point && <mesh key={note.id} position={note.point} renderOrder={12}>
+            <octahedronGeometry args={[0.57]} />
+            <meshBasicMaterial color={COLORS.annotation} toneMapped={false} wireframe depthTest={false} depthWrite={false} />
+          </mesh>)}
+        </OverlayLayer>
+        <RenderFrame />
         <ContextStatus onFailure={onFailure} onReady={onReady} />
       </Canvas>
       {!props.onPick ? <CameraNavPad actionsRef={navActions} getCompassAngle={getCompassAngle} placement="top-right" label="Custom 3D" /> : null}
@@ -230,27 +264,37 @@ export default function CustomScene(props: SceneProps & { reset: number }) {
 
 function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Point; tick: number }) {
   const heading = observedAt(actor.heading ?? [], tick, POSITION_GAP)?.[1];
+  const stance = stanceAt(actor.stance, tick);
+  // A prone pose needs a recorded heading; with neither, keep the neutral body
+  // and let the candidate stance label carry the evidence.
+  const displayStance = renderStance(stance?.stance, heading !== undefined);
+  const anchor = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : 1.9;
+  const invalidate = useThree((s) => s.invalidate);
+  const materials = useMemo(() => ({
+    suit: new THREE.MeshStandardMaterial({ color: '#2b829d' }),
+    armor: new THREE.MeshStandardMaterial({ color: COLORS.operator, emissive: '#224f61' }),
+    trim: new THREE.MeshStandardMaterial({ color: '#e1f8ff' }),
+  }), []);
+  const humanoid = useMemo(() => createHumanoidFigure(materials), [materials]);
+  useEffect(() => () => { materials.suit.dispose(); materials.armor.dispose(); materials.trim.dispose(); }, [materials]);
+  // Custom ticks are discrete and seek-safe: the mounted rig takes the recorded
+  // stance in a layout effect and requests one demand frame, never during render.
+  useLayoutEffect(() => {
+    humanoid.setRenderOrder(11);
+    humanoid.setPose(displayStance);
+    invalidate();
+  }, [humanoid, displayStance, invalidate]);
   return <group position={position}>
     <group rotation={[0, 0, (heading ?? 0) * DEG2RAD]}>
-      <mesh position={[0, 0, 0.9]} rotation={[Math.PI / 2, 0, 0]} renderOrder={11}>
-        <capsuleGeometry args={[0.3, 0.55, 5, 12]} />
-        <meshStandardMaterial color={COLORS.operator} emissive="#224f61" depthTest={false} depthWrite={false} />
-      </mesh>
-      <mesh position={[0, 0, 1.58]} renderOrder={12}>
-        <sphereGeometry args={[0.2, 14, 10]} />
-        <meshStandardMaterial color="#e1f8ff" depthTest={false} depthWrite={false} />
-      </mesh>
-      {[-0.14, 0.14].map(y => <mesh key={y} position={[0, y, 0.28]} renderOrder={11}>
-        <boxGeometry args={[0.2, 0.18, 0.56]} />
-        <meshStandardMaterial color="#2b829d" depthTest={false} depthWrite={false} />
-      </mesh>)}
+      <primitive object={humanoid.root} />
       {heading !== undefined && <mesh position={[0.49, 0, 0.09]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
         <coneGeometry args={[0.11, 0.29, 8]} />
         <meshBasicMaterial color="#e1f8ff" depthTest={false} depthWrite={false} />
       </mesh>}
     </group>
-    <Html position={[0, 0, 2.02]} center zIndexRange={[9, 1]} style={{ pointerEvents: 'none' }}>
-      <span className="custom-inspect__operator-tag">{actor.name ?? 'Operator candidate'}</span>
+    <Html position={[0, 0, anchor + 0.2]} center zIndexRange={[9, 1]} style={{ pointerEvents: 'none' }}>
+      <span className="custom-inspect__operator-tag">{actor.name ?? 'Operator candidate'}
+        {' · '}{stanceText(stance)}</span>
     </Html>
   </group>;
 }

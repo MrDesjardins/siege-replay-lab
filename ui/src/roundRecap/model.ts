@@ -1,12 +1,15 @@
 import { DEFUSE_SECONDS, PREP_SECONDS, ROUND_SECONDS, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import type { DecodeEvent, DecodeRound, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
 import { healthAt, type HealthTrack } from '../lib/health.ts';
+import { stanceAt, timedStance, type StanceReading, type StanceTransition } from '../lib/stance.ts';
 
 export type Position = [number, number, number];
 export type Team = 0 | 1 | null;
 type Result = 'kill' | 'death';
 
-export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[]; health?: HealthTrack }
+export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[]; health?: HealthTrack;
+  /** Candidate timed transitions, clipped to the round. */
+  stance?: StanceTransition[] }
 export interface RecapEvent {
   id: string;
   /** Stable decoded `event_index` when the feed published one. */
@@ -63,8 +66,10 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
     if (!name) return;
     const previous = players.get(name);
     const health = native?.health?.[name];
+    const stance = timedStance(native?.stance?.[name]);
     players.set(name, { name, team: data?.team ?? previous?.team ?? null,
-      side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]), ...(health ? { health } : {}) });
+      side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]),
+      ...(health ? { health } : {}), ...(stance.length ? { stance: [...stance] } : {}) });
   };
   for (const player of decoded.players ?? []) {
     if (typeof player === 'string') addPlayer(clean(player));
@@ -214,7 +219,9 @@ function decodedTime(event: DecodeEvent, kind: string, postPlant: boolean, actio
   return seconds <= ROUND_SECONDS - PREP_SECONDS ? timeIn(ROUND_SECONDS - seconds, duration) : null;
 }
 
-export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim'; heading: number | null }
+export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim'; heading: number | null;
+  /** Candidate stance at this time; null stays unknown. */
+  stance: StanceReading | null }
 
 export function recapPoses(round: RecapRound, time: number | null, event: RecapEvent | null): RecapPose[] {
   if (time === null) return [];
@@ -223,12 +230,13 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     const actor = event?.result && player.name === event.actor;
     const victim = event?.result && player.name === event.target;
     const death = round.deaths.get(player.name);
+    const stance = stanceAt(player.stance, time, death ?? null);
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
-    if (marker) return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: null }];
+    if (marker) return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: null, stance }];
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
     const pose = sampleAt(player.track, time, []);
-    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: pose.headingSource === 'observed' ? pose.heading : null }] : [];
+    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: pose.headingSource === 'observed' ? pose.heading : null, stance }] : [];
   });
 }
 

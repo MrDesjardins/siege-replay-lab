@@ -1993,6 +1993,8 @@
 .aim-encounter-tracks:focus-visible { outline: 2px solid var(--cyan); outline-offset: -3px; }
 .aim-encounter-tracks.is-dragging, .aim-encounter-tracks.is-dragging .aim-encounter-actor { cursor: grabbing; }
 .aim-encounter-actor { cursor: pointer; }
+.aim-encounter-stance-badge rect { fill: rgba(12, 20, 31, 0.86); stroke: #e7edf5; stroke-width: 1; pointer-events: none; }
+.aim-encounter-stance-badge text { font-size: 10px; fill: #f2f6fb; pointer-events: none; }
 .aim-track-tools { position: absolute; right: .65rem; bottom: 5rem; display: flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 8px; padding: 3px; background: #101925; }
 .aim-track-tools .btn { min-width: 36px; min-height: 34px; padding: 4px 8px; }
 .aim-track-tools__hint { font-size: 11px; color: var(--muted); padding: 0 5px; pointer-events: none; }
@@ -2510,6 +2512,13 @@
 .lg--gap {
   width: 18px;
   border-top: 2px dashed #ffb02e;
+}
+
+.lg--stance {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
 }
 
 .lg--enemy-beam { background: var(--enemy); box-shadow: 0 0 6px var(--enemy); }

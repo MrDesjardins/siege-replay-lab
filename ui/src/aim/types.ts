@@ -244,6 +244,9 @@ export interface EngagementSummary {
   enemy: string;
   enemyOp: string | null;
   playerOp: string | null;
+  /** Candidate stance labels at the contact anchor, from validated timed rows. */
+  playerStance?: string | null;
+  enemyStance?: string | null;
   outcome: Outcome | (string & {});
   confidence: 'kill_anchored' | 'proximity_only' | (string & {});
   /** How the contact anchor was found. `fallback` = no contact detected; aim is read 2 s before the kill. Missing/null = detected. */
@@ -377,6 +380,10 @@ export interface EngagementActor {
   nextSampleT?: number | null;
   /** Additive: first observed position after the playback window, when available. */
   nextObservedT?: number | null;
+  /** Candidate timed transitions (`[elapsedSeconds, 0|1|2|null]`) clipped to the encounter. */
+  stance?: [number, number | null][];
+  stanceTimebase?: 'elapsed' | (string & {});
+  stanceUncertainty?: string;
 }
 
 export interface EngagementEvent {
