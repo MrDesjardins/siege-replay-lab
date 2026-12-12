@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-11 — One Play/Pause per stage, and seeking keeps playing
+
+Team Recap had three play buttons: **Play highlights**, **Preview selected** and **Play full round**. Space resumed whichever ran last, and a timeline click paused everything. The user could not tell which button a timeline click and Space would continue. Each playback stage now has one Play/Pause button. Team Recap adds a **Full round** / **Highlights** mode switch, and the export-only reel preview sits with the export chapters. A seek during round playback (Replay timeline, ±5 s, Recap timeline) keeps playing. Highlights and the reel preview pause on a seek, because a seek leaves their sequence.
+
+**Would change it:** user testing showing that people expect a seek to pause, or a need to play highlights and the full round side by side.
+
 ## 2026-12-11 - PyInstaller onedir plus a per-user Inno Setup installer
 
 - **Decision.** Ship a PyInstaller onedir, windowed bundle and an Inno Setup installer with `PrivilegesRequired=lowest` under `%LOCALAPPDATA%\Programs\SiegeReplayLab`. The Git tag `v<semver>` is the single version source: the release workflow stamps `version.py` at build time and never commits the stamped value. The frozen app creates the named `SiegeReplayLabMutex` so a second launch and the installer's `[Code]` check can detect it. Ubisoft maps and operator icons stay out of the bundle. The parser is built from the pinned r6-dissect commit plus `parser.patch` and its MIT license is shipped in `licenses/`.
