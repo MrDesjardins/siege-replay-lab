@@ -2,6 +2,16 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-12 — Unknown yaw keeps the last facing, and 0-0 is not a result
+
+**Unknown yaw.** Team Recap, Aim and Custom drew an unknown yaw as 0°, which reads as "facing east". The figure now keeps its last drawn rotation and hides the heading arrow or cone. This depends on history: after a seek it can show an earlier facing, and a figure that never had a yaw still sits at its default orientation. An event marker holds the last recorded yaw for up to 1.5 s after the track ends, because saved victim tracks stop before the feed time.
+
+**Would change it:** a neutral figure with no facing at all, or user feedback that the retained rotation reads as observed.
+
+**Unrecorded scores.** Single custom or practice rounds report 0 for both teams. Siege awards every finished round to one team, so Aim treats 0-0, or a missing score, as unknown (`score: null`, `won: null`). Equal non-zero scores keep the score and leave the result unknown.
+
+**Would change it:** a parser field that says whether a result was recorded.
+
 ## 2026-12-11 — One Play/Pause per stage, and seeking keeps playing
 
 Team Recap had three play buttons: **Play highlights**, **Preview selected** and **Play full round**. Space resumed whichever ran last, and a timeline click paused everything. The user could not tell which button a timeline click and Space would continue. Each playback stage now has one Play/Pause button. Team Recap adds a **Full round** / **Highlights** mode switch, and the export-only reel preview sits with the export chapters. A seek during round playback (Replay timeline, ±5 s, Recap timeline) keeps playing. Highlights and the reel preview pause on a seek, because a seek leaves their sequence.

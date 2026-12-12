@@ -17,6 +17,13 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
 - **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
 
+## A figure with unknown yaw keeps an earlier facing
+
+- **Expected:** A figure with no recorded yaw shows no facing.
+- **Observed:** The humanoid model always has a front. Team Recap, Aim and Custom keep its previous rotation and hide the arrow or cone, so after a seek it can face a direction recorded at another moment. A figure that never had a yaw stays at the default orientation.
+- **Impact:** Read facing only from the arrow or cone.
+- **Next check:** Decide on a facing-free figure for this state. See [the decision](DECISIONS.md#2026-12-12--unknown-yaw-keeps-the-last-facing-and-0-0-is-not-a-result).
+
 ## Candidate stance is not verified footage
 
 - **Expected:** A stance readout that can be trusted at a playhead or event time.
