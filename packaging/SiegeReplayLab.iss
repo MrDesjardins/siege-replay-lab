@@ -41,8 +41,9 @@ WizardStyle=modern
 SetupIconFile={#SetupIconFile}
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
-; The frozen app creates this mutex; CloseApplications lets Setup ask it to quit.
-AppMutex=SiegeReplayLabMutex
+; The frozen app creates SiegeReplayLabMutex. AppMutex is deliberately not used:
+; with /SUPPRESSMSGBOXES its "app is running" prompt cancels the silent update
+; before the old app finishes exiting. [Code] checks and waits instead.
 CloseApplications=yes
 RestartApplications=no
 ; User data in %LOCALAPPDATA%\SiegeReplayLab is deliberately left alone by uninstall.
@@ -74,7 +75,72 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(
 Filename: "{app}\{#AppExeName}"; Flags: nowait runasoriginaluser; Check: SrlRelaunchRequested
 
 [Code]
+const
+  SrlMutexName = 'SiegeReplayLabMutex';
+  SrlPollMilliseconds = 250;
+  SrlWaitMilliseconds = 60000;
+
 function SrlRelaunchRequested: Boolean;
 begin
   Result := ExpandConstant('{param:SRLRELAUNCH|0}') = '1';
+end;
+
+function SrlWaitForMutexRelease: Boolean;
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while CheckForMutexes(SrlMutexName) and (Waited < SrlWaitMilliseconds) do
+  begin
+    Sleep(SrlPollMilliseconds);
+    Waited := Waited + SrlPollMilliseconds;
+  end;
+  Result := not CheckForMutexes(SrlMutexName);
+end;
+
+function InitializeSetup: Boolean;
+var
+  Answer: Integer;
+begin
+  Result := True;
+  if not CheckForMutexes(SrlMutexName) then
+    Exit;
+  if SrlRelaunchRequested then
+  begin
+    // Silent update: the old app has already launched Setup and is shutting
+    // down. Wait for it instead of letting the suppressed message cancel us.
+    Result := SrlWaitForMutexRelease;
+    if not Result then
+      Log('Siege Replay Lab is still running; the silent update was aborted after 60 seconds.');
+  end
+  else
+  begin
+    while CheckForMutexes(SrlMutexName) do
+    begin
+      Answer := MsgBox('Siege Replay Lab is still running. Quit it, then choose Retry to continue, or Cancel to stop.',
+        mbError, MB_RETRYCANCEL);
+      if Answer <> IDRETRY then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+function InitializeUninstall: Boolean;
+var
+  Answer: Integer;
+begin
+  Result := True;
+  while CheckForMutexes(SrlMutexName) do
+  begin
+    Answer := MsgBox('Siege Replay Lab is still running. Quit it, then choose Retry to continue, or Cancel to stop the uninstall.',
+      mbError, MB_RETRYCANCEL);
+    if Answer <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
 end;

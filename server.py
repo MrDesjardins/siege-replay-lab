@@ -1697,6 +1697,66 @@ def _is_loopback_origin(origin: str) -> bool:
         return False
 
 
+_LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback_host_header(value: str | None) -> bool:
+    """True for a Host header naming a loopback host, on any port.
+
+    This is the DNS-rebinding guard applied to every request, not just the
+    token-guarded mutations. It accepts ``127.0.0.1:<port>``,
+    ``localhost:<port>`` and ``[::1]:<port>``; the port may be any value so a
+    Vite dev proxy on another loopback port and the production same-origin
+    server both work.
+    """
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or "@" in text:
+        return False
+    try:
+        parts = urlsplit("//" + text)
+        hostname = parts.hostname
+        parts.port  # raises ValueError for an invalid or out-of-range port
+    except ValueError:
+        return False
+    if not hostname or parts.path or parts.query or parts.fragment:
+        return False
+    return hostname.lower() in _LOOPBACK_HOSTNAMES
+
+
+def _normalise_replay_root_input(value: object) -> str:
+    """Clean a replay-root request value before any filesystem access.
+
+    Surrounding whitespace and one matching pair of quotes are removed. Empty
+    input, and UNC/network paths that would make Windows contact an SMB server,
+    are rejected here rather than by ``Path``/``is_dir``.
+    """
+    if not isinstance(value, str):
+        raise ApiError(400, "A replay folder path is required.",
+                       {"code": "invalid_path"})
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        text = text[1:-1].strip()
+    if not text:
+        raise ApiError(400, "A replay folder path is required.",
+                       {"code": "invalid_path"})
+    lowered = text.lower()
+    if lowered.startswith("\\\\?\\unc\\") or lowered.startswith("//?/unc/"):
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    # \\?\C:\... is an extended local path; everything else starting with a
+    # double separator is a UNC/network path (\\server\share or //server/share).
+    if text.startswith("\\\\?\\") or text.startswith("//?/"):
+        return text
+    if text.startswith("\\\\") or text.startswith("//"):
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    return text
+
+
 def app_version() -> str:
     try:
         from version import __version__
@@ -1744,10 +1804,9 @@ class AppRuntime:
         }
 
     def set_replay_root(self, value: str) -> dict:
-        if not isinstance(value, str) or not value.strip():
-            raise ApiError(400, "A replay folder path is required.", {"code": "invalid_path"})
+        text = _normalise_replay_root_input(value)
         try:
-            resolved = _real(value.strip().strip('"'))
+            resolved = _real(text)
         except (OSError, ValueError) as exc:
             raise ApiError(400, f"Not a folder: {value}", {"code": "invalid_path"}) from exc
         if not resolved.is_dir():
@@ -1813,9 +1872,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        # The app is never meant to be embedded (DNS rebinding or otherwise).
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         if cache_control:
             self.send_header("Cache-Control", cache_control)
-        headers = self._cors_headers()
+        # CORS is for the JSON API only; the HTML shell and static files must
+        # not advertise a cross-origin read grant.
+        headers = self._cors_headers() if getattr(self, "_cors_allowed", False) else {}
         if extra:
             headers.update(extra)
         for name, value in headers.items():
@@ -1834,7 +1898,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str, extra: dict | None = None) -> None:
         body = json.dumps({**(extra or {}), "error": message}, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8", cache_control="no-store",
-                         extra={"Connection": "close"} if status in (408, 413) else None)
+                         extra={"Connection": "close"} if status in (408, 413, 421) else None)
         remaining = getattr(self, "_drain_after_error", 0)
         self._drain_after_error = 0
         if remaining:
@@ -1915,6 +1979,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         except TimeoutError:
             self.close_connection = True
 
+    def _require_loopback_host(self) -> None:
+        """Reject any request whose Host is not a loopback name (any port)."""
+        if _is_loopback_host_header(self.headers.get("Host")):
+            return
+        self.close_connection = True
+        raise ApiError(421, "The Host header is not a local loopback address.",
+                       {"code": "host_rejected"})
+
     def _require_app_token(self) -> None:
         """Strict guard for mutation routes: token, Host and Origin must match."""
         supplied = self.headers.get("X-SRL-Token")
@@ -1936,7 +2008,10 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):  # noqa: N802
         try:
+            self._cors_allowed = False
+            self._require_loopback_host()
             _, segments, _ = self._request_target()
+            self._cors_allowed = segments[:1] == ["api"]
             if segments[:1] == ["api"]:
                 self._send_bytes(
                     204,
@@ -1967,7 +2042,10 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         try:
+            self._cors_allowed = False
+            self._require_loopback_host()
             path, segments, query = self._request_target()
+            self._cors_allowed = segments[:1] == ["api"]
             if segments[:1] == ["api"]:
                 origin = self.headers.get("Origin")
                 if origin and not _is_loopback_origin(origin):
@@ -2274,12 +2352,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             target = target / "index.html"
 
         if target.is_file() and _within(ui_dir, target):
-            cache = "public, max-age=31536000, immutable" if parts[:1] == ["assets"] else "no-cache"
+            is_index = target.name.lower() == "index.html"
+            cache = ("no-store" if is_index else
+                     "public, max-age=31536000, immutable" if parts[:1] == ["assets"] else "no-cache")
             try:
                 data = target.read_bytes()
             except OSError:
                 raise ApiError(404, "not found")
-            if target.name.lower() == "index.html":
+            if is_index:
                 data = self._inject_token(data)
             self._send_bytes(200, data, _content_type(target), cache_control=cache)
             return
@@ -2293,8 +2373,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 data = index.read_bytes()
             except OSError:
                 raise ApiError(404, "not found")
+            # The SPA shell carries the session token, so never cache it.
             self._send_bytes(200, self._inject_token(data), _content_type(index),
-                             cache_control="no-cache")
+                             cache_control="no-store")
             return
         raise ApiError(404, "not found")
 
@@ -2396,6 +2477,17 @@ def main(argv: list[str] | None = None) -> int:
     # detect a running app (and a second instance can reuse the existing UI).
     # It is a no-op in development and on non-Windows hosts.
     instance_mutex = app_paths.acquire_instance_mutex()
+    mutex_state = {"released": False}
+    mutex_lock = threading.Lock()
+
+    def release_mutex() -> None:
+        # The update installer waits for this mutex to disappear before it
+        # replaces files, so close it deterministically once and only once.
+        with mutex_lock:
+            if mutex_state["released"]:
+                return
+            mutex_state["released"] = True
+        app_paths.release_instance_mutex(instance_mutex)
 
     frozen = app_paths.is_frozen()
     log_path = args.log_file
@@ -2454,9 +2546,16 @@ def main(argv: list[str] | None = None) -> int:
 
     def request_shutdown() -> None:
         current = server_ref.get("server")
-        if current is not None:
-            threading.Thread(target=current.shutdown, name="srl-update-shutdown",
-                             daemon=True).start()
+        if current is None:
+            release_mutex()
+            return
+
+        def stop() -> None:
+            current.shutdown()
+            # serve_forever has returned; let a waiting installer proceed.
+            release_mutex()
+
+        threading.Thread(target=stop, name="srl-update-shutdown", daemon=True).start()
 
     updates = updater.UpdateService(app.data_dir, shutdown=request_shutdown)
     try:
@@ -2502,7 +2601,7 @@ def main(argv: list[str] | None = None) -> int:
                 log_handle.flush()
             except (OSError, ValueError):
                 pass
-        app_paths.release_instance_mutex(instance_mutex)
+        release_mutex()
     return 0
 
 

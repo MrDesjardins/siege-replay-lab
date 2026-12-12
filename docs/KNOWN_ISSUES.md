@@ -13,7 +13,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## First-run asset downloads depend on Ubisoft's CDN and archive layout
 
 - **Expected:** Clicking **Download** fetches all 27 map archives and 78 operator badges, so the installed app can show official sheets and icons.
-- **Observed:** The installer reuses the research scripts' fixed archive table and page scraping (`ubistatic-a.ubisoft.com`, `staticctf.ubisoft.com`) and normalises every sheet with Pillow. Automated tests use injected downloaders and a local fake archive only. A complete live run of all 181 files was not performed on this checkout, and Ubisoft may rename an archive, change the roster page markup, move the operator image host or block requests.
+- **Observed:** The installer reuses the research scripts' fixed archive table and page scraping (`ubistatic-a.ubisoft.com`, `staticctf.ubisoft.com`) and normalises every sheet with Pillow. Automated tests use injected downloaders and a local fake archive only. The fetchers now cap uncompressed archive data at 200 MB and 12 sheets per map, reject Pillow decompression bombs, verify every output image (including the 1600x900 fast path) and limit icons to 1024x1024 PNGs; redirects are checked hop by hop. A complete live run of all 181 files was not performed on this checkout, and Ubisoft may rename an archive, change the roster page markup, move the operator image host or block requests.
 - **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
 - **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
 
@@ -114,13 +114,6 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## In-app update has not been exercised across two real releases
 
 - **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.
-- **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run in this step; the Inno side is step 4.
-- **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release until step 4 builds one. The UI also cannot show a real release's notes/HTML URL until a published release exists.
+- **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. The release workflow now builds and publishes in separate jobs, the installer waits for the app's mutex during a silent `/SRLRELAUNCH=1` upgrade, and the app releases that mutex on shutdown. The updater binds asset URLs to the exact repository/tag/name, re-validates cached metadata, checks every redirect hop and re-hashes the signed-off file immediately before launch. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run on a clean Windows profile in this step.
+- **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release. The UI also cannot show a real release's notes/HTML URL until a published release exists.
 - **Next check:** Publish two real tagged releases, install the first, update to the second on a clean Windows user profile, confirm the installer runs silently, the app relaunches and `/api/app/update` reports the new version.
-
-## The Windows installer is unsigned
-
-- **Expected:** SmartScreen and browser download warnings do not scare users away from a legitimate update.
-- **Observed:** The release contract produces an unsigned Inno Setup executable; the updater verifies `SHA256SUMS.txt` from the same release, which detects a corrupted download but not a compromised GitHub account that publishes both files.
-- **Impact:** Windows may show "Unknown publisher"/SmartScreen prompts, and the checksum cannot establish publisher identity. Code signing and publisher pinning are the next security step.
-- **Next check:** Sign the installer with a trusted certificate, document the publisher in the release process, and confirm the signed build installs and updates without SmartScreen blocking it.

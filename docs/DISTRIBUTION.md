@@ -63,6 +63,17 @@ no artwork; the app keeps working with the explicit "not installed" fallbacks
   resizes to exactly 1600x900 with the BOX filter and JPEG quality 90). The
   scripts still work from the command line with their old defaults
   (`ui/public/blueprints`, `ui/public/operators`) and flags.
+- **Limits and validation.** A blueprint archive is capped at 200 MB of
+  uncompressed sheet data and 12 sheets per map; the per-sheet declared and
+  actual sizes are still capped separately. Both fetchers set Pillow's
+  `MAX_IMAGE_PIXELS` to 40,000,000 and turn `DecompressionBombWarning` into an
+  error. Every output is opened with Pillow (`verify()`, then reopen and
+  `load()`), including the already-1600x900 JPEG fast path; operator badges must
+  be real PNGs no larger than 1024x1024. Both fetchers validate every redirect
+  hop for HTTPS and an allowlisted Ubisoft host
+  (`ubistatic-a.ubisoft.com`, `www.ubisoft.com`, `staticctf.ubisoft.com`)
+  before following it, and the badge parser accepts only HTTPS
+  `staticctf.ubisoft.com` images.
 - **Serving.** `GET`/`HEAD` `/blueprints/<file>` and `/operators/<file>` are
   checked before the generic static handler. A strict filename pattern allows
   only `slug-N.jpg` / `slug.png`; the installed assets directory wins, then the
@@ -70,7 +81,10 @@ no artwork; the app keeps working with the explicit "not installed" fallbacks
   invalid names are 404s, never the SPA shell.
 - **Verification (2026-12-11).** Automated tests use a local fake zip/image and
   injected downloaders/installers: Pillow output is 1600x900 JPEG, `..` archive
-  members and oversize members are rejected, installed assets win over
+  members and oversize members are rejected, the aggregate uncompressed cap and
+  sheet-count cap fire, a decompression-bomb image is rejected, the fast path
+  and PNG icons are re-verified with Pillow, redirect hops to other schemes,
+  hosts, userinfo or explicit ports are rejected, installed assets win over
   `ui/dist`, and the installer transitions `missing -> downloading -> ready`,
   `partial` and `error`, is idempotent and requires the token. No live download
   of all 181 files was performed.
@@ -142,12 +156,22 @@ games installed.
 - `POST /api/app/shutdown` returns 200 and then stops `serve_forever` so the
   process exits 0.
 
-Every `POST /api/app/*` mutation requires a per-process token generated with
-`secrets.token_urlsafe`. The served `index.html` gets
+Every request (API, JSON, HTML shell, static file and asset route) must use a
+loopback `Host`: `127.0.0.1`, `localhost` or `[::1]`, on any port. That covers
+the production same-origin server and a Vite dev proxy on another loopback
+port; any other Host gets a `421` JSON `host_rejected` response and the
+connection is closed before routing. The served `index.html` gets
 `<meta name="srl-token" content="...">` injected at response time (the file on
-disk is unchanged). Requests must send `X-SRL-Token`, use `127.0.0.1:<port>` or
-`localhost:<port>` as `Host`, and, when an `Origin` is present, use the exact
-loopback origin for that port. `/api/health` identifies the app with
+disk is unchanged).
+
+Every `POST /api/app/*` mutation additionally requires a per-process token
+generated with `secrets.token_urlsafe`, the exact `127.0.0.1:<port>` or
+`localhost:<port>` Host, and, when an `Origin` is present, the exact loopback
+origin for that port. Token-bearing HTML is sent with `Cache-Control: no-store`;
+HTML responses carry `X-Frame-Options: DENY` and
+`Content-Security-Policy: frame-ancestors 'none'`. CORS
+(`Access-Control-Allow-Origin`) is emitted only for `/api` responses, never for
+the HTML shell or static files. `/api/health` identifies the app with
 `{"app": "siege-replay-lab"}` for the single-instance check. Existing routes
 keep their previous behaviour.
 
@@ -178,12 +202,20 @@ runtime reads `ui/dist`, `research/map3d`, `licenses` and `r6d.exe` from
 `_internal` with no extra path mapping. `requirements-build.txt` pins
 PyInstaller.
 
-**Single-instance mutex.** A frozen Windows build creates the named mutex
-`SiegeReplayLabMutex` at startup (`app_paths.acquire_instance_mutex()`, called
-from `server.main()`, kept for the process lifetime and closed on exit). It is
-a no-op in a source checkout and on non-Windows hosts. Inno Setup uses the same
-name in `AppMutex`, and `CloseApplications=yes` lets an update ask the running
-app to close.
+**Single-instance mutex and update handoff.** A frozen Windows build creates
+the named mutex `SiegeReplayLabMutex` at startup
+(`app_paths.acquire_instance_mutex()`, called from `server.main()`), keeps it
+for the process lifetime and closes it once on the shutdown path (including the
+updater's `/api/app/shutdown`). It is a no-op in a source checkout and on
+non-Windows hosts. Inno Setup deliberately does **not** use `AppMutex`: with
+`/SUPPRESSMSGBOXES` the built-in "app is running" prompt defaults to cancel and
+can abort a silent upgrade before the old app finishes exiting. Instead the
+installer's `[Code]` checks `CheckForMutexes('SiegeReplayLabMutex')` in
+`InitializeSetup`: a silent `/SRLRELAUNCH=1` update polls every 250 ms for up to
+60 s and then continues (logging and aborting if the mutex never disappears),
+while an interactive install shows a Retry/Cancel prompt. `InitializeUninstall`
+does the same interactive check. `CloseApplications=yes` still lets Setup ask a
+running app to close.
 
 **Inno Setup.** `packaging/SiegeReplayLab.iss` installs per user under
 `{localappdata}\Programs\SiegeReplayLab` (`PrivilegesRequired=lowest`) with a
@@ -249,17 +281,33 @@ install. Drafts and prereleases are skipped; prerelease tags sort below the
 matching release, and a `-dev` build (including `0.0.0-dev`) is not offered an
 update unless `SRL_UPDATE_FORCE_CHECK=1`.
 
-**Flow.** The UI shows a banner when a newer release is available. Clicking
+**Flow.** The UI shows a banner when a newer release is available. While the
+startup check is still `idle` or `checking` the page polls
+`/api/app/update` every two seconds, then stops once the state is final (a
+manual **Check for updates** resumes the normal state update). Clicking
 **Download and install** calls `POST /api/app/update/install`; the server
-streams the installer to `<data>\updates\<name>.part` (500 MB cap, progress
-reported as bytes done/total), downloads `SHA256SUMS.txt`, verifies the
-installer's SHA-256 against its exact line (hex compared case-insensitively)
-and only then renames the file to its final name. A mismatch deletes the file
-and reports an error; nothing launches. On success the app starts the installer
+streams the installer into a fresh private staging directory under
+`<data>\updates`, creating the `<name>.part` file exclusively (`x` mode), with a
+500 MB cap and progress reported as bytes done/total. It then downloads
+`SHA256SUMS.txt`, verifies the installer's SHA-256 against its exact line (hex
+compared case-insensitively) and only then renames the file to its final name.
+A mismatch deletes the file and reports an error; nothing launches. Immediately
+before launch the final file is hashed again from disk, and a different digest
+deletes it instead of running it. On success the app starts the installer
 detached and asks the local server to shut down after about a second so the
 HTTP response can leave first. The page then polls `/api/health` every two
 seconds, reloads when the restarted app answers, and gives up after two minutes
-with an instruction to reopen the app from the Start menu.
+with an instruction to reopen the app from the Start menu. A failed install
+leaves the cached release in place, so **Retry** may start another attempt from
+the `error` state when that cached version is still newer than the running one.
+
+**Residual same-user risk.** The staging directory, final installer path and
+application data all live in the same per-user profile. Another process running
+as the same Windows user could modify either the staged file or the final file
+between the download hash and the launch hash, or replace the app's files. The
+re-hash closes the simple check-then-launch gap, but it cannot defend against a
+malicious same-user process; that needs a stronger OS boundary or code signing
+plus publisher pinning.
 
 **Installer CLI contract.** The app launches the downloaded installer with:
 
@@ -284,10 +332,18 @@ switches.
   starting the installer; used by the offline end-to-end smoke. The server
   still performs the download, checksum and shutdown path.
 
-Without `SRL_UPDATE_FEED`, download URLs must be HTTPS on `github.com`,
-`objects.githubusercontent.com` or `release-assets.githubusercontent.com`;
-redirects are followed and the final host is checked again. The client never
-supplies a URL, path or file name to either update endpoint.
+Without `SRL_UPDATE_FEED`, each `browser_download_url` must equal exactly
+`https://github.com/MrDesjardins/siege-replay-lab/releases/download/<tag>/<asset-name>`,
+where `<tag>` is the release's own `v<semver>` tag and the asset name is the
+exact installer or `SHA256SUMS.txt` name. A valid GitHub URL for another
+tag or repository is rejected. Redirects are validated hop by hop before they
+are followed: HTTPS only, an allowlisted host, no userinfo and no explicit port,
+with a five-redirect cap. Cached `update-check.json` metadata is re-validated on
+load with the same rules and discarded (forcing a fresh check) if it fails.
+The checksum parser accepts only the standard `<hex>  <name>` and
+`<hex> *<name>` forms and rejects a file that lists the exact asset name more
+than once. The client never supplies a URL, path or file name to either update
+endpoint.
 
 **Security boundary.** `SHA256SUMS.txt` from the same release detects a
 truncated or corrupted download, but not a compromised GitHub account or a

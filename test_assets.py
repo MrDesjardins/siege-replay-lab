@@ -6,14 +6,17 @@ fake downloaders, and the installer is driven by injected fake installers.
 """
 
 import json
+import struct
 import tempfile
 import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from io import BytesIO
 from pathlib import Path
+from unittest import mock
 from zipfile import ZipFile
 
 import server
@@ -47,6 +50,14 @@ def make_zip(members):
         for name, data in members:
             archive.writestr(name, data)
     return buffer.getvalue()
+
+
+def png_with_dimensions(width, height):
+    def chunk(kind, data):
+        return (struct.pack('>I', len(data)) + kind + data
+                + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff))
+    ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    return PNG_HEADER + chunk(b'IHDR', ihdr) + chunk(b'IEND', b'')
 
 
 @unittest.skipIf(Image is None, 'Pillow is required for asset normalisation tests')
@@ -108,6 +119,43 @@ class BlueprintFetchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exceeds size limit'):
             bp.install('bank', self.out, downloader=lambda url, limit: b'x' * (limit + 1))
 
+    def test_aggregate_uncompressed_size_is_capped(self):
+        archive = make_zip([
+            ('r6-maps-bank-blueprint-1.jpg', make_jpeg((40, 40))),
+            ('r6-maps-bank-blueprint-2.jpg', make_jpeg((40, 40))),
+        ])
+        with mock.patch.object(bp, 'AGGREGATE_LIMIT', 100):
+            with self.assertRaisesRegex(ValueError, 'aggregate size limit'):
+                bp.archive_sheets('bank', archive)
+
+    def test_sheet_count_is_capped(self):
+        archive = make_zip([
+            (f'r6-maps-bank-blueprint-{number}.jpg', make_jpeg((20, 20)))
+            for number in range(1, bp.MAX_SHEETS + 2)
+        ])
+        with self.assertRaisesRegex(ValueError, 'more than'):
+            bp.archive_sheets('bank', archive)
+
+    def test_pixel_bomb_is_rejected(self):
+        bomb = png_with_dimensions(20000, 20000)
+        with self.assertRaisesRegex(
+                ValueError, 'cannot normalise|invalid image|too large|decompression'):
+            bp.normalise('bank', bomb)
+
+    def test_fast_path_is_still_verified_with_pillow(self):
+        with mock.patch.object(bp, 'jpeg_size', return_value=bp.SHEET_SIZE):
+            with self.assertRaisesRegex(ValueError, 'invalid image'):
+                bp.normalise('bank', b'not really a jpeg')
+
+    def test_redirect_hops_reject_untrusted_destinations(self):
+        request = urllib.request.Request('https://ubistatic-a.ubisoft.com/x')
+        for url in ('https://evil.example/x', 'http://ubistatic-a.ubisoft.com/x',
+                    'https://user@ubistatic-a.ubisoft.com/x',
+                    'https://ubistatic-a.ubisoft.com:443/x'):
+            handler = bp._RedirectHandler()
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                handler.redirect_request(request, None, 302, 'Found', {}, url)
+
 
 class OperatorFetchTest(unittest.TestCase):
     def setUp(self):
@@ -140,6 +188,45 @@ class OperatorFetchTest(unittest.TestCase):
         self.assertEqual(len(icons.OPERATOR_SLUGS), len(set(icons.OPERATOR_SLUGS)))
         self.assertIn('ash', icons.OPERATOR_SLUGS)
         self.assertIn('solid-snake', icons.OPERATOR_SLUGS)
+
+    def test_badge_parser_requires_https_and_the_badge_host(self):
+        self.assertIsNone(icons.badge_url(
+            '<img alt="Ash icon" src="http://staticctf.ubisoft.com/ash.png">'))
+        self.assertIsNone(icons.badge_url(
+            '<img alt="Ash icon" src="https://evil.example/ash.png">'))
+        self.assertEqual(
+            icons.badge_url('<img alt="Ash icon" '
+                            'src="https://staticctf.ubisoft.com/ash.png">'),
+            'https://staticctf.ubisoft.com/ash.png',
+        )
+
+    def test_invalid_png_icon_is_rejected(self):
+        def downloader(url, limit):
+            if url.endswith('/ash'):
+                return self.page
+            return PNG_HEADER + b'not-a-real-png'
+
+        with self.assertRaisesRegex(ValueError, 'invalid badge image'):
+            icons.install('ash', self.out, downloader=downloader)
+        self.assertFalse((self.out / 'ash.png').exists())
+
+    def test_oversized_icon_is_rejected(self):
+        def downloader(url, limit):
+            if url.endswith('/ash'):
+                return self.page
+            return png_with_dimensions(2000, 2000)
+
+        with self.assertRaisesRegex(ValueError, 'invalid badge image'):
+            icons.install('ash', self.out, downloader=downloader)
+
+    def test_redirect_hops_reject_untrusted_destinations(self):
+        request = urllib.request.Request('https://www.ubisoft.com/x')
+        for url in ('https://evil.example/x', 'http://www.ubisoft.com/x',
+                    'https://user@www.ubisoft.com/x',
+                    'https://www.ubisoft.com:443/x'):
+            handler = icons._RedirectHandler()
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                handler.redirect_request(request, None, 302, 'Found', {}, url)
 
 
 def wait_until(predicate, timeout=5.0):

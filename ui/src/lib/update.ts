@@ -14,6 +14,15 @@ export function isInstalling(state: UpdateState | undefined): boolean {
   return state === 'downloading' || state === 'verifying' || state === 'launching';
 }
 
+/**
+ * A startup check runs in the background on the server. While it is still
+ * idle or checking, the UI keeps polling so a completed check can show the
+ * banner without a reload. The poll stops once the state is final.
+ */
+export function shouldPollUpdate(status: UpdateStatus | null): boolean {
+  return status?.state === 'idle' || status?.state === 'checking';
+}
+
 export function updatePhase(status: UpdateStatus | null): UpdatePhase {
   if (!status) return 'hidden';
   if (status.state === 'available') return 'available';

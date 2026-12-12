@@ -198,9 +198,14 @@ try {
     $appDir = Join-Path $PyInstallerDir "dist\SiegeReplayLab"
     $appExe = Join-Path $appDir "SiegeReplayLab.exe"
     if (-not (Test-Path -LiteralPath $appExe)) { throw "PyInstaller did not produce $appExe" }
+    # PyInstaller 6 onedir bundles data under _internal (sys._MEIPASS).
+    $bundledUi = Join-Path $appDir "_internal\ui\dist"
+    if (-not (Test-Path -LiteralPath (Join-Path $bundledUi "index.html"))) {
+        throw "the bundled UI is missing at _internal/ui/dist/index.html"
+    }
     foreach ($artwork in @("blueprints", "operators")) {
-        if (Test-Path -LiteralPath (Join-Path $appDir "ui\dist\$artwork")) {
-            throw "Ubisoft artwork leaked into the bundle at ui/dist/$artwork"
+        if (Test-Path -LiteralPath (Join-Path $bundledUi $artwork)) {
+            throw "Ubisoft artwork leaked into the bundle at _internal/ui/dist/$artwork"
         }
     }
     Write-Host "bundle: $appDir"

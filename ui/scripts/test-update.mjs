@@ -5,6 +5,7 @@ import {
   checkMessage,
   isInstalling,
   reconnectDecision,
+  shouldPollUpdate,
   updateHeadline,
   updatePhase,
   updateProgressLabel,
@@ -46,6 +47,15 @@ test('isInstalling covers download, verify and launch only', () => {
   }
   for (const state of ['idle', 'up_to_date', 'available', 'error', 'disabled_dev', 'checking']) {
     assert.equal(isInstalling(state), false);
+  }
+});
+
+test('shouldPollUpdate follows the startup check until it is final', () => {
+  assert.equal(shouldPollUpdate(null), false);
+  assert.equal(shouldPollUpdate(status({ state: 'idle' })), true);
+  assert.equal(shouldPollUpdate(status({ state: 'checking' })), true);
+  for (const state of ['up_to_date', 'available', 'error', 'disabled_dev', 'downloading', 'verifying', 'launching']) {
+    assert.equal(shouldPollUpdate(status({ state })), false, state);
   }
 });
 

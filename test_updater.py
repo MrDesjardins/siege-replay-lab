@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import server
 import updater
@@ -98,6 +99,49 @@ class SemverTest(unittest.TestCase):
                          "SiegeReplayLab-Setup-0.2.0.exe")
         self.assertEqual(updater.installer_name_for_tag("0.3.0-rc.1"),
                          "SiegeReplayLab-Setup-0.3.0-rc.1.exe")
+
+
+class UrlAndRedirectTest(unittest.TestCase):
+    def test_non_override_urls_reject_userinfo_and_explicit_ports(self):
+        rejected = (
+            "https://user@github.com/a",
+            "https://github.com:443/a",
+            "https://github.com:8443/a",
+            "https://user:pass@objects.githubusercontent.com/a",
+        )
+        for url in rejected:
+            with self.subTest(url=url), self.assertRaises(updater.UpdateError):
+                updater.validate_download_url(url)
+
+    def test_every_redirect_hop_is_validated_before_following(self):
+        request = urllib.request.Request("https://github.com/a/b")
+        rejected = (
+            "https://evil.example/a",
+            "http://github.com/a",
+            "https://user@github.com/a",
+            "https://github.com:443/a",
+            "https://github.com:8443/a",
+        )
+        for url in rejected:
+            handler = updater._StrictRedirectHandler()
+            with self.subTest(url=url), self.assertRaises(updater.UpdateError):
+                handler.redirect_request(request, None, 302, "Found", {}, url)
+
+    def test_redirect_count_is_capped(self):
+        handler = updater._StrictRedirectHandler()
+        handler.hops = updater.STRICT_REDIRECT_LIMIT
+        request = urllib.request.Request("https://github.com/a/b")
+        with self.assertRaises(updater.UpdateError):
+            handler.redirect_request(request, None, 302, "Found", {},
+                                     "https://github.com/c")
+
+    def test_checksum_parser_accepts_only_standard_forms_and_rejects_duplicates(self):
+        digest = "a" * 64
+        self.assertEqual(updater._checksum_for("x.exe", f"{digest}  x.exe\n"), digest)
+        self.assertEqual(updater._checksum_for("x.exe", f"{digest} *x.exe\n"), digest)
+        self.assertIsNone(updater._checksum_for("x.exe", f"{digest} x.exe\n"))
+        with self.assertRaises(updater.UpdateError):
+            updater._checksum_for("x.exe", f"{digest}  x.exe\n{digest} *x.exe\n")
 
 
 class UpdateServiceBase(unittest.TestCase):
@@ -240,6 +284,42 @@ class UpdateCheckTest(UpdateServiceBase):
         with self.assertRaises(updater.UpdateError):
             service._normalise_release(release)
 
+    def test_asset_urls_are_bound_to_the_exact_repository_tag_and_name(self):
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        name = "SiegeReplayLab-Setup-0.3.0.exe"
+        correct = f"https://github.com/MrDesjardins/siege-replay-lab/releases/download/v0.3.0/{name}"
+        sums = "https://github.com/MrDesjardins/siege-replay-lab/releases/download/v0.3.0/SHA256SUMS.txt"
+        base = {
+            "tag_name": "v0.3.0",
+            "name": "v0.3.0",
+            "assets": [
+                {"name": name, "browser_download_url": correct},
+                {"name": "SHA256SUMS.txt", "browser_download_url": sums},
+            ],
+        }
+        self.assertEqual(service._normalise_release(base)["installer"]["url"], correct)
+
+        wrong_tag = json.loads(json.dumps(base))
+        wrong_tag["assets"][0]["browser_download_url"] = (
+            "https://github.com/MrDesjardins/siege-replay-lab/releases/download/"
+            f"v0.3.1/{name}"
+        )
+        with self.assertRaises(updater.UpdateError):
+            service._normalise_release(wrong_tag)
+
+        wrong_repo = json.loads(json.dumps(base))
+        wrong_repo["assets"][0]["browser_download_url"] = (
+            "https://github.com/someone/other/releases/download/"
+            f"v0.3.0/{name}"
+        )
+        with self.assertRaises(updater.UpdateError):
+            service._normalise_release(wrong_repo)
+
+    def test_tag_must_be_a_v_semver(self):
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        with self.assertRaises(updater.UpdateError):
+            service._normalise_release({"tag_name": "0.3.0", "name": "0.3.0", "assets": []})
+
 
 class InstallTest(UpdateServiceBase):
     def _ready(self, **kwargs):
@@ -318,6 +398,85 @@ class InstallTest(UpdateServiceBase):
         self.assertIn("larger", status["error"].lower())
         self.assertEqual(launched, [])
         self.assertFalse(shutdown.is_set())
+
+    def test_size_cap_aborts_without_a_content_length(self):
+        feed_path, _, _, _ = _write_release(self.temp / "release",
+                                            installer_bytes=b"0123456789")
+        launched = []
+        shutdown = threading.Event()
+
+        class StreamingResponse:
+            def __init__(self, data, url):
+                self.data = data
+                self.url = url
+                self.position = 0
+                self.headers = {}
+
+            def read(self, size=-1):
+                if size < 0:
+                    size = len(self.data) - self.position
+                chunk = self.data[self.position:self.position + size]
+                self.position += len(chunk)
+                return chunk
+
+            def geturl(self):
+                return self.url
+
+            def close(self):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.close()
+
+        def opener(request, timeout=5):
+            if request.full_url.startswith("file:"):
+                return urllib.request.urlopen(request, timeout=timeout)
+            return StreamingResponse(b"0123456789", request.full_url)
+
+        service = self.service(feed_path, launcher=launched.append,
+                               shutdown=shutdown.set, max_installer_bytes=4,
+                               opener=opener)
+        self.assertEqual(service.force_check()["state"], "available")
+        service.start_install()
+        service.wait(5)
+        status = service.status()
+        self.assertEqual(status["state"], "error")
+        self.assertIn("larger", status["error"].lower())
+        self.assertEqual(launched, [])
+        self.assertFalse(shutdown.is_set())
+
+    def test_rehash_mismatch_before_launch_deletes_the_file_and_does_not_launch(self):
+        service, launched, shutdown, installer = self._ready()
+        with mock.patch.object(updater, "_file_sha256", return_value="0" * 64):
+            service.start_install()
+            service.wait(5)
+        status = service.status()
+        self.assertEqual(status["state"], "error")
+        self.assertIn("changed on disk", status["error"].lower())
+        self.assertEqual(launched, [])
+        self.assertFalse(shutdown.is_set())
+        self.assertFalse((self.data / "updates" / installer.name).exists())
+
+    def test_retry_after_a_failed_install_is_allowed(self):
+        feed_path, installer, sums, _ = _write_release(self.temp / "release")
+        launched = []
+        service = self.service(feed_path, launcher=launched.append,
+                               shutdown=lambda: None)
+        self.assertEqual(service.force_check()["state"], "available")
+        sums.write_text(f"{'0' * 64}  {installer.name}\n", encoding="utf-8")
+        service.start_install()
+        service.wait(5)
+        self.assertEqual(service.status()["state"], "error")
+        sums.write_text(f"{hashlib.sha256(INSTALLER).hexdigest()}  {installer.name}\n",
+                        encoding="utf-8")
+        retry = service.start_install()
+        self.assertIn(retry["state"], ("downloading", "verifying", "launching"))
+        service.wait(5)
+        self.assertEqual(service.status()["state"], "launching")
+        self.assertEqual(len(launched), 1)
 
     def test_dev_install_is_refused_without_the_override(self):
         feed_path, _, _, _ = _write_release(self.temp / "release")
@@ -412,6 +571,72 @@ class ThrottleAndCacheTest(UpdateServiceBase):
 
         second = self.service(feed_path, opener=must_not_run)
         status = second.status()
+        self.assertEqual(status["state"], "available")
+        self.assertEqual(status["latest"]["version"], "0.3.0")
+
+    def test_tampered_cached_metadata_is_discarded(self):
+        name = "SiegeReplayLab-Setup-0.3.0.exe"
+        cache = {
+            "checkedAt": "2026-12-11T00:00:00Z",
+            "checkedTs": 1000.0,
+            "state": "available",
+            "latest": {
+                "version": "0.3.0",
+                "tag": "v0.3.0",
+                "name": "v0.3.0",
+                "publishedAt": None,
+                "notes": "",
+                "htmlUrl": None,
+            },
+            "release": {
+                "display": {},
+                "installer": {"name": name,
+                              "url": f"https://evil.example/{name}"},
+                "checksums": {"name": "SHA256SUMS.txt",
+                              "url": "https://evil.example/SHA256SUMS.txt"},
+                "reason": None,
+            },
+            "error": None,
+            "currentVersion": "0.1.0",
+        }
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "update-check.json").write_text(json.dumps(cache), encoding="utf-8")
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        status = service.status()
+        self.assertEqual(status["state"], "idle")
+        self.assertIsNone(status["latest"])
+
+    def test_valid_cached_metadata_is_kept(self):
+        name = "SiegeReplayLab-Setup-0.3.0.exe"
+        tag = "v0.3.0"
+        prefix = f"https://github.com/MrDesjardins/siege-replay-lab/releases/download/{tag}"
+        display = {
+            "version": "0.3.0",
+            "tag": tag,
+            "name": tag,
+            "publishedAt": None,
+            "notes": "",
+            "htmlUrl": None,
+        }
+        cache = {
+            "checkedAt": "2026-12-11T00:00:00Z",
+            "checkedTs": 1000.0,
+            "state": "available",
+            "latest": display,
+            "release": {
+                "display": display,
+                "installer": {"name": name, "url": f"{prefix}/{name}"},
+                "checksums": {"name": "SHA256SUMS.txt",
+                              "url": f"{prefix}/SHA256SUMS.txt"},
+                "reason": None,
+            },
+            "error": None,
+            "currentVersion": "0.1.0",
+        }
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "update-check.json").write_text(json.dumps(cache), encoding="utf-8")
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        status = service.status()
         self.assertEqual(status["state"], "available")
         self.assertEqual(status["latest"]["version"], "0.3.0")
 

@@ -32,7 +32,7 @@ class AppRuntimeBase(unittest.TestCase):
         return directory
 
     def _start(self, root=None, *, parser=None, ui_dir=None, token="test-token",
-               source=None):
+               source=None, assets=None, updates=None):
         if parser is None:
             parser = self.temp / "fake_parser.py"
             parser.write_text("import sys\nprint('{}')\n", encoding="utf-8")
@@ -45,7 +45,8 @@ class AppRuntimeBase(unittest.TestCase):
             log_file=self.temp / "logs" / "server.log",
             replay_root_source=source,
         )
-        instance = server.create_server("127.0.0.1", 0, library, ui_dir, None, app)
+        instance = server.create_server("127.0.0.1", 0, library, ui_dir, None, app,
+                                        assets, updates=updates)
         instance.quiet = True
         thread = threading.Thread(target=instance.serve_forever, daemon=True)
         thread.start()
@@ -176,6 +177,44 @@ class ReplayRootRouteTest(AppRuntimeBase):
         self.assertEqual(status, 400)
         self.assertEqual(error["code"], "invalid_path")
 
+    def test_quote_only_and_blank_paths_are_rejected(self):
+        _, _, port, app = self._start(root=None)
+        for value in ('""', "''", '"   "', "   ", "\t"):
+            status, _, error = self._json(
+                port, "POST", "/api/app/replay-root", {"path": value},
+                {"X-SRL-Token": "test-token"},
+            )
+            self.assertEqual(status, 400, value)
+            self.assertEqual(error["code"], "invalid_path")
+        self.assertIsNone(app.library.root)
+        self.assertFalse(self.config_path.exists())
+
+    def test_unc_and_network_paths_are_rejected_before_filesystem_access(self):
+        _, _, port, app = self._start(root=None)
+        for value in (r"\\server\share", "//server/share", r"\\?\UNC\server\share"):
+            with mock.patch.object(server, "_real",
+                                   side_effect=AssertionError("filesystem touched")):
+                status, _, error = self._json(
+                    port, "POST", "/api/app/replay-root", {"path": value},
+                    {"X-SRL-Token": "test-token"},
+                )
+            self.assertEqual(status, 400, value)
+            self.assertEqual(error["code"], "invalid_path")
+            self.assertIn("network", error["error"].lower())
+        self.assertIsNone(app.library.root)
+
+    def test_matching_quotes_and_whitespace_around_a_real_path_are_accepted(self):
+        real = self.temp / "quoted-replays"
+        self._write_match(real)
+        _, _, port, _ = self._start(root=None)
+        status, _, payload = self._json(
+            port, "POST", "/api/app/replay-root", {"path": f'  "{real}"  '},
+            {"X-SRL-Token": "test-token"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["replayRootOk"])
+        self.assertEqual(payload["replayRoot"], str(server._real(real)))
+
 
 class TokenGuardTest(AppRuntimeBase):
     def setUp(self):
@@ -201,7 +240,9 @@ class TokenGuardTest(AppRuntimeBase):
             self.port, "POST", "/api/app/replay-root", self.body,
             {"X-SRL-Token": "test-token", "Host": f"evil.example:{self.port}"},
         )
-        self.assertEqual(status, 403)
+        # The global loopback-Host guard answers 421 before the stricter
+        # exact-port token guard would answer 403.
+        self.assertIn(status, (403, 421))
         self.assertEqual(error["code"], "host_rejected")
 
     def test_foreign_origin_is_rejected_even_when_loopback(self):
@@ -225,6 +266,118 @@ class TokenGuardTest(AppRuntimeBase):
         self.assertEqual(status, 204)
         allowed = {key.lower(): value for key, value in headers.items()}
         self.assertIn("X-SRL-Token", allowed["access-control-allow-headers"])
+
+
+class HostPolicyTest(AppRuntimeBase):
+    def setUp(self):
+        super().setUp()
+        self.ui = self.temp / "ui"
+        self.ui.mkdir()
+        (self.ui / "index.html").write_text(
+            "<!doctype html><html><head><title>x</title></head><body></body></html>",
+            encoding="utf-8",
+        )
+        self.root = self.temp / "root"
+        self._write_match(self.root)
+        _, _, self.port, _ = self._start(root=self.root, ui_dir=self.ui)
+
+    def test_foreign_host_is_rejected_on_api_shell_and_inventory(self):
+        for path in ("/api/app/status", "/", "/api/matches"):
+            status, headers, body = self._request(
+                self.port, "GET", path,
+                headers={"Host": f"evil.example:{self.port}"},
+            )
+            self.assertIn(status, (403, 421), path)
+            self.assertEqual(json.loads(body)["code"], "host_rejected", path)
+            lower = {key.lower(): value for key, value in headers.items()}
+            self.assertNotIn("access-control-allow-origin", lower, path)
+
+    def test_loopback_hosts_on_other_ports_are_allowed_for_gets(self):
+        for host in (f"127.0.0.1:{self.port + 1}", f"localhost:{self.port}", "[::1]:5173"):
+            status, _, _ = self._request(self.port, "GET", "/", headers={"Host": host})
+            self.assertEqual(status, 200, host)
+            status, _, _ = self._request(
+                self.port, "GET", "/api/app/status", headers={"Host": host}
+            )
+            self.assertEqual(status, 200, host)
+
+    def test_framing_headers_and_no_cors_on_the_html_shell(self):
+        origin = f"http://127.0.0.1:{self.port}"
+        status, headers, _ = self._request(
+            self.port, "GET", "/", headers={"Origin": origin}
+        )
+        self.assertEqual(status, 200)
+        lower = {key.lower(): value for key, value in headers.items()}
+        self.assertEqual(lower["x-frame-options"], "DENY")
+        self.assertEqual(lower["content-security-policy"], "frame-ancestors 'none'")
+        self.assertEqual(lower["cache-control"], "no-store")
+        self.assertNotIn("access-control-allow-origin", lower)
+
+        status, headers, _ = self._request(
+            self.port, "GET", "/api/app/status", headers={"Origin": origin}
+        )
+        self.assertEqual(status, 200)
+        lower = {key.lower(): value for key, value in headers.items()}
+        self.assertEqual(lower["access-control-allow-origin"], origin)
+
+    def test_get_and_head_do_not_reach_the_five_mutation_routes(self):
+        assets_dir = self.temp / "assets"
+
+        class FakeAssets:
+            def __init__(self):
+                self.directory = assets_dir
+                self.starts = 0
+
+            def start(self):
+                self.starts += 1
+                return {}
+
+            def status(self):
+                return {}
+
+        class FakeUpdates:
+            def __init__(self):
+                self.checks = 0
+                self.installs = 0
+
+            def force_check(self):
+                self.checks += 1
+                return {}
+
+            def start_install(self):
+                self.installs += 1
+                return {}
+
+            def status(self):
+                return {}
+
+            def summary(self):
+                return {}
+
+        assets = FakeAssets()
+        updates = FakeUpdates()
+        instance, thread, port, app = self._start(
+            root=self.root, ui_dir=self.ui, assets=assets, updates=updates
+        )
+        original_root = app.library.root
+        routes = (
+            "/api/app/assets/install",
+            "/api/app/update/check",
+            "/api/app/update/install",
+            "/api/app/replay-root",
+            "/api/app/shutdown",
+        )
+        for method in ("GET", "HEAD"):
+            for route in routes:
+                status, _, _ = self._request(
+                    port, method, route, headers={"X-SRL-Token": "test-token"}
+                )
+                self.assertEqual(status, 405, f"{method} {route}")
+        self.assertEqual(assets.starts, 0)
+        self.assertEqual(updates.checks, 0)
+        self.assertEqual(updates.installs, 0)
+        self.assertEqual(app.library.root, original_root)
+        self.assertTrue(thread.is_alive())
 
 
 class ShutdownTest(AppRuntimeBase):

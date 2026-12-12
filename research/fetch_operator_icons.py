@@ -10,15 +10,26 @@ from __future__ import annotations
 import argparse
 import re
 import threading
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+from io import BytesIO
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 BASE = 'https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/operators/'
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / 'ui' / 'public' / 'operators'
+MAX_ICON_SIZE = (1024, 1024)
+PIXEL_LIMIT = 40_000_000
+MAX_REDIRECTS = 5
+ALLOWED_HOSTS = frozenset({
+    'ubistatic-a.ubisoft.com',
+    'www.ubisoft.com',
+    'staticctf.ubisoft.com',
+})
+BADGE_HOST = 'staticctf.ubisoft.com'
 
 # The roster advertised by the operator page on 2026-12-11. Used as the
 # expected asset manifest and as a fallback when discovery is unavailable.
@@ -40,10 +51,89 @@ Progress = Callable[[int, int, str], None]
 Download = Callable[[str, int], bytes]
 
 
+def validate_download_url(url: str) -> str:
+    """Only HTTPS Ubisoft hosts used by the icon fetcher are acceptable."""
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f'not a valid download URL: {url}') from exc
+    if (parts.scheme or '').lower() != 'https':
+        raise ValueError(f'download must use HTTPS: {url}')
+    if '@' in parts.netloc or parts.username is not None or parts.password is not None:
+        raise ValueError('download URL may not contain user information')
+    if parts.port is not None:
+        raise ValueError('download URL may not specify an explicit port')
+    host = (parts.hostname or '').lower()
+    if host not in ALLOWED_HOSTS:
+        raise ValueError(f'refusing a download from an untrusted host: {host or "none"}')
+    return url
+
+
+def _is_badge_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return ((parts.scheme or '').lower() == 'https'
+            and '@' not in parts.netloc
+            and parts.username is None
+            and parts.password is None
+            and parts.port is None
+            and (parts.hostname or '').lower() == BADGE_HOST)
+
+
+class _RedirectHandler(HTTPRedirectHandler):
+    """Check every redirect hop before urllib follows it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.hops += 1
+        if self.hops > MAX_REDIRECTS:
+            raise ValueError('too many redirects')
+        validate_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(url: str, timeout: float):
+    validate_download_url(url)
+    opener = build_opener(_RedirectHandler())
+    return opener.open(Request(url, headers={'User-Agent': 'Mozilla/5.0 (operator icon fetcher)'}),
+                       timeout=timeout)
+
+
+def _verify_png(slug: str, data: bytes) -> None:
+    """Verify a badge is a real PNG of sane dimensions (bomb-safe)."""
+    try:
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = PIXEL_LIMIT
+    except ImportError as exc:  # pragma: no cover - requirements.txt installs Pillow
+        raise RuntimeError(f'{slug}: Pillow is needed to validate the badge') from exc
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as probe:
+                probe.verify()
+            with Image.open(BytesIO(data)) as probe:
+                probe.load()
+                if probe.format != 'PNG':
+                    raise ValueError(f'expected PNG, got {probe.format}')
+                width, height = probe.size
+                if width < 1 or height < 1 or width > MAX_ICON_SIZE[0] or height > MAX_ICON_SIZE[1]:
+                    raise ValueError(f'badge has an unsupported size {probe.size}')
+    except Exception as exc:  # noqa: BLE001 - report the slug, not a decoder traceback
+        raise ValueError(f'{slug}: invalid badge image: {exc}') from exc
+
+
 def download(url: str, limit: int, timeout: float = 20) -> bytes:
-    """Read at most ``limit`` bytes from ``url`` and reject a larger response."""
-    request = Request(url, headers={'User-Agent': 'Mozilla/5.0 (operator icon fetcher)'})
-    with urlopen(request, timeout=timeout) as response:
+    """Read at most ``limit`` bytes from ``url`` and reject a larger response.
+
+    Every redirect hop is checked for HTTPS and an allowlisted Ubisoft host
+    before it is followed.
+    """
+    with _open_url(url, timeout) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError('response exceeds size limit')
@@ -59,7 +149,7 @@ class BadgeParser(HTMLParser):
         image = dict(attrs)
         src = image.get('src') or ''
         alt = (image.get('alt') or '').strip().lower()
-        if alt.endswith(' icon') and urlsplit(src).hostname == 'staticctf.ubisoft.com':
+        if alt.endswith(' icon') and _is_badge_url(src):
             self.url = src
 
 
@@ -89,6 +179,7 @@ def install(slug: str, output: Path, *, page_url: str | None = None,
         raise ValueError(f'{slug}: badge exceeds size limit')
     if not data.startswith(b'\x89PNG\r\n\x1a\n'):
         raise ValueError(f'{slug}: badge is not PNG')
+    _verify_png(slug, data)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     target = output / f'{slug}.png'

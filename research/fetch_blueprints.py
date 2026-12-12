@@ -24,16 +24,27 @@ from __future__ import annotations
 
 import argparse
 import re
+import warnings
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Callable
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile
 
 CDN = 'https://ubistatic-a.ubisoft.com/0106/gamesites/rainbow6/blueprints'
 PAGES = 'https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/maps'
 SHEET_SIZE = (1600, 900)
 MB = 1_000_000
+AGGREGATE_LIMIT = 200 * MB
+MAX_SHEETS = 12
+PIXEL_LIMIT = 40_000_000
+MAX_REDIRECTS = 5
+ALLOWED_HOSTS = frozenset({
+    'ubistatic-a.ubisoft.com',
+    'www.ubisoft.com',
+    'staticctf.ubisoft.com',
+})
 
 # slug -> (ubisoft.com map page slug, zip name[, archive MB limit, sheet MB limit])
 BLUEPRINTS: dict[str, tuple] = {
@@ -82,6 +93,79 @@ _IMAGE = re.compile(r'\.(jpe?g|png)$', re.I)
 _ZIP_LINK = re.compile(r'https://ubistatic-a\.ubisoft\.com/0106/gamesites/rainbow6/blueprints/[A-Za-z0-9_.\-]+\.zip')
 
 
+def validate_download_url(url: str) -> str:
+    """Only HTTPS Ubisoft hosts used by the asset fetcher are acceptable."""
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        raise ValueError(f'not a valid download URL: {url}') from exc
+    if (parts.scheme or '').lower() != 'https':
+        raise ValueError(f'download must use HTTPS: {url}')
+    if '@' in parts.netloc or parts.username is not None or parts.password is not None:
+        raise ValueError('download URL may not contain user information')
+    if parts.port is not None:
+        raise ValueError('download URL may not specify an explicit port')
+    host = (parts.hostname or '').lower()
+    if host not in ALLOWED_HOSTS:
+        raise ValueError(f'refusing a download from an untrusted host: {host or "none"}')
+    return url
+
+
+class _RedirectHandler(HTTPRedirectHandler):
+    """Check every redirect hop before urllib follows it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.hops += 1
+        if self.hops > MAX_REDIRECTS:
+            raise ValueError('too many redirects')
+        validate_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(url: str, timeout: float):
+    validate_download_url(url)
+    opener = build_opener(_RedirectHandler())
+    return opener.open(Request(url, headers={'User-Agent': 'Mozilla/5.0 (blueprint fetcher)'}),
+                       timeout=timeout)
+
+
+def _pillow_image():
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = PIXEL_LIMIT
+    return Image
+
+
+def _verify_image(slug: str, data: bytes, *, expected_format: str,
+                  expected_size: tuple[int, int] | None = None,
+                  max_dimensions: tuple[int, int] | None = None) -> None:
+    """Open, verify, reopen and load an image with Pillow (bomb-safe)."""
+    try:
+        Image = _pillow_image()
+    except ImportError as exc:  # pragma: no cover - requirements.txt installs Pillow
+        raise RuntimeError(f'{slug}: Pillow is needed to validate the image') from exc
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(BytesIO(data)) as probe:
+                probe.verify()
+            with Image.open(BytesIO(data)) as probe:
+                probe.load()
+                if probe.format != expected_format:
+                    raise ValueError(f'expected {expected_format}, got {probe.format}')
+                width, height = probe.size
+                if expected_size is not None and probe.size != expected_size:
+                    raise ValueError(f'expected {expected_size}, got {probe.size}')
+                if max_dimensions is not None and (
+                        width > max_dimensions[0] or height > max_dimensions[1]):
+                    raise ValueError(f'image is too large: {probe.size}')
+    except Exception as exc:  # noqa: BLE001 - report the slug, not a decoder traceback
+        raise ValueError(f'{slug}: invalid image: {exc}') from exc
+
+
 def limits(slug: str) -> tuple[int, int]:
     entry = BLUEPRINTS[slug]
     archive = entry[2] if len(entry) > 2 else DEFAULT_ARCHIVE_MB
@@ -115,6 +199,7 @@ def archive_sheets(slug: str, archive: bytes) -> dict[int, bytes]:
     """
     _, sheet_limit = limits(slug)
     found: dict[int, bytes] = {}
+    total_size = 0
     with ZipFile(BytesIO(archive)) as folder:
         for item in folder.infolist():
             path = PurePosixPath(item.filename)
@@ -129,11 +214,18 @@ def archive_sheets(slug: str, archive: bytes) -> dict[int, bytes]:
                 raise ValueError(f'{slug}: cannot number sheet {path.name!r}')
             if item.file_size > sheet_limit:
                 raise ValueError(f'{slug}: sheet exceeds size limit')
+            if total_size + item.file_size > AGGREGATE_LIMIT:
+                raise ValueError(f'{slug}: archive exceeds the aggregate size limit')
+            if len(found) >= MAX_SHEETS:
+                raise ValueError(f'{slug}: archive has more than {MAX_SHEETS} sheets')
             if number in found:
                 raise ValueError(f'{slug}: duplicate sheet {number}')
             image = folder.read(item)
             if len(image) > sheet_limit:
                 raise ValueError(f'{slug}: sheet exceeds size limit')
+            total_size += len(image)
+            if total_size > AGGREGATE_LIMIT:
+                raise ValueError(f'{slug}: archive exceeds the aggregate size limit')
             if not (image.startswith(b'\xff\xd8\xff') or image.startswith(b'\x89PNG\r\n\x1a\n')):
                 raise ValueError(f'{slug}: expected a JPEG or PNG sheet')
             found[number] = image
@@ -174,36 +266,44 @@ def normalise(slug: str, image: bytes) -> bytes:
     black, matching the opaque JPEG output.
     """
     if jpeg_size(image) == SHEET_SIZE:
+        # The fast path still has to be a real, loadable 1600x900 JPEG.
+        _verify_image(slug, image, expected_format='JPEG', expected_size=SHEET_SIZE)
         return image
     try:
-        from PIL import Image
+        Image = _pillow_image()
     except ImportError as exc:  # pragma: no cover - requirements.txt installs Pillow
         raise RuntimeError(f'{slug}: Pillow is needed to resize this sheet to 1600x900') from exc
     try:
-        with Image.open(BytesIO(image)) as source:
-            source.load()
-            if source.mode in ('RGBA', 'LA', 'P'):
-                converted = source.convert('RGBA')
-                background = Image.new('RGB', converted.size, (0, 0, 0))
-                background.paste(converted, mask=converted.getchannel('A'))
-                resized_source = background
-            else:
-                resized_source = source.convert('RGB')
-            resized = resized_source.resize(SHEET_SIZE, Image.Resampling.BOX)
-            output = BytesIO()
-            resized.save(output, 'JPEG', quality=90, optimize=True)
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(BytesIO(image)) as source:
+                source.load()
+                if source.mode in ('RGBA', 'LA', 'P'):
+                    converted = source.convert('RGBA')
+                    background = Image.new('RGB', converted.size, (0, 0, 0))
+                    background.paste(converted, mask=converted.getchannel('A'))
+                    resized_source = background
+                else:
+                    resized_source = source.convert('RGB')
+                resized = resized_source.resize(SHEET_SIZE, Image.Resampling.BOX)
+                output = BytesIO()
+                resized.save(output, 'JPEG', quality=90, optimize=True)
     except Exception as exc:  # noqa: BLE001 - report the slug, not a decoder traceback
         raise ValueError(f'{slug}: cannot normalise sheet to 1600x900 JPEG: {exc}') from exc
     out = output.getvalue()
     if not out.startswith(b'\xff\xd8\xff') or jpeg_size(out) != SHEET_SIZE:
         raise ValueError(f'{slug}: normalised sheet is not a 1600x900 JPEG')
+    _verify_image(slug, out, expected_format='JPEG', expected_size=SHEET_SIZE)
     return out
 
 
 def download(url: str, limit: int, timeout: float = 60) -> bytes:
-    """Read at most ``limit`` bytes from ``url`` and reject a larger response."""
-    request = Request(url, headers={'User-Agent': 'Mozilla/5.0 (blueprint fetcher)'})
-    with urlopen(request, timeout=timeout) as response:
+    """Read at most ``limit`` bytes from ``url`` and reject a larger response.
+
+    Every redirect hop is checked for HTTPS and an allowlisted Ubisoft host
+    before it is followed.
+    """
+    with _open_url(url, timeout) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError('response exceeds size limit')

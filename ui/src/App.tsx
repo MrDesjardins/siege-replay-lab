@@ -40,7 +40,7 @@ import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
 import { UpdateNotice } from './components/UpdateNotice';
-import { checkMessage, isInstalling } from './lib/update';
+import { checkMessage, isInstalling, shouldPollUpdate } from './lib/update';
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
@@ -291,12 +291,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!updateStatus || !isInstalling(updateStatus.state)) return;
+    if (!updateStatus) return;
+    if (!isInstalling(updateStatus.state) && !shouldPollUpdate(updateStatus)) return;
+    // Poll quickly during download/verify, and also while the startup check is
+    // still idle/checking so a completed check can reveal the banner.
+    const delay = isInstalling(updateStatus.state) ? 1000 : 2000;
     const timer = window.setTimeout(() => {
       fetchUpdateStatus()
         .then(setUpdateStatus)
         .catch(() => { /* the service is restarting; the notice keeps polling health */ });
-    }, 1000);
+    }, delay);
     return () => window.clearTimeout(timer);
   }, [updateStatus]);
 

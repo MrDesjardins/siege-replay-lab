@@ -18,7 +18,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -48,11 +50,14 @@ CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 MANUAL_CHECK_INTERVAL_SECONDS = 60
 DEFAULT_MAX_INSTALLER_BYTES = 500 * 1024 * 1024
 CHECKSUMS_MAX_BYTES = 1024 * 1024
+STRICT_REDIRECT_LIMIT = 5
+_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 
 _VERSION_RE = re.compile(
     r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
 )
-_CHECKSUM_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
+# Only the standard sha256sum forms: "<hex>  <name>" or "<hex> *<name>".
+_CHECKSUM_RE = re.compile(r"^([0-9a-fA-F]{64}) (?: |\*)(\S+)$")
 
 
 class UpdateError(Exception):
@@ -121,8 +126,9 @@ def validate_download_url(url: str, *, allow_override: bool = False) -> str:
     """Return *url* when it may be downloaded, else raise :class:`UpdateError`.
 
     Without an ``SRL_UPDATE_FEED`` override only HTTPS URLs on GitHub's asset
-    hosts are accepted. With an override, ``file://`` and other hosts are
-    allowed for offline tests, but only ``http(s)``/``file`` schemes.
+    hosts are accepted, with no userinfo and no explicit port. With an
+    override, ``file://`` and other hosts are allowed for offline tests, but
+    only ``http(s)``/``file`` schemes.
     """
     try:
         parts = urlsplit(url)
@@ -135,10 +141,41 @@ def validate_download_url(url: str, *, allow_override: bool = False) -> str:
         return url
     if scheme != "https":
         raise UpdateError("Update downloads must use HTTPS.")
+    if "@" in parts.netloc or parts.username is not None or parts.password is not None:
+        raise UpdateError("Update download URLs may not contain user information.")
+    if parts.port is not None:
+        raise UpdateError("Update download URLs may not specify an explicit port.")
     host = (parts.hostname or "").lower()
     if host not in ALLOWED_ASSET_HOSTS:
         raise UpdateError(f"Refusing an update download from an untrusted host: {host or 'none'}")
     return url
+
+
+def validate_asset_url(url: str, *, tag: str, name: str) -> str:
+    """Require a GitHub release asset URL bound to *tag* and *name*."""
+    validate_download_url(url)
+    expected = f"{_RELEASE_DOWNLOAD_PREFIX}{tag}/{name}"
+    if url != expected:
+        raise UpdateError(
+            f"Refusing an update asset URL that is not this release's {name}."
+        )
+    return url
+
+
+class _StrictRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop before urllib follows it."""
+
+    def __init__(self, *, allow_override: bool = False) -> None:
+        super().__init__()
+        self.allow_override = allow_override
+        self.hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.hops += 1
+        if self.hops > STRICT_REDIRECT_LIMIT:
+            raise UpdateError("The update download redirected too many times.")
+        validate_download_url(newurl, allow_override=self.allow_override)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _env_flag(environ: Mapping[str, str], name: str) -> bool:
@@ -159,11 +196,28 @@ def _now_iso() -> str:
 
 
 def _checksum_for(name: str, text: str) -> str | None:
-    for line in text.splitlines():
-        match = _CHECKSUM_RE.match(line.strip())
-        if match and match.group(2) == name:
-            return match.group(1).lower()
-    return None
+    """The checksum for *name*, rejecting an ambiguous duplicate listing."""
+    matches = [
+        match.group(1).lower()
+        for match in (_CHECKSUM_RE.match(line) for line in text.splitlines())
+        if match is not None and match.group(2) == name
+    ]
+    if len(matches) > 1:
+        raise UpdateError(
+            f"{CHECKSUMS_NAME} lists {name} more than once; refusing the ambiguous checksum."
+        )
+    return matches[0] if matches else None
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +259,7 @@ class UpdateService:
         self._launcher = launcher
         self._shutdown = shutdown
         self._shutdown_delay = max(0.0, float(shutdown_delay))
-        self._opener = opener or urllib.request.urlopen
+        self._opener = opener
         self._clock = clock or time.time
         self._max_installer_bytes = int(max_installer_bytes)
         self._lock = threading.RLock()
@@ -248,17 +302,69 @@ class UpdateService:
         self._error = error if isinstance(error, str) else None
         state = data.get("state")
         if state not in ("idle", "up_to_date", "available", "error"):
+            self._state = "idle"
+            self._latest = None
+            self._release = None
             return
         if state == "available":
-            if not self._release or not is_newer(
-                (self._latest or {}).get("version"), self.current_version
-            ):
-                self._state = "up_to_date"
+            if not self._cached_release_is_valid(self._latest, self._release):
+                # A tampered or stale cache must never become an install source.
+                self._state = "idle"
+                self._latest = None
                 self._release = None
+                self._error = None
+                self._checked_ts = None
+                self._checked_at = None
             else:
                 self._state = "available"
         else:
             self._state = state
+            if state == "error" and self._release is not None:
+                # Retry from error is allowed only for a still-valid cached
+                # release (for example after a failed download or checksum).
+                if not self._cached_release_is_valid(self._latest, self._release):
+                    self._latest = None
+                    self._release = None
+            elif state != "error":
+                self._release = None
+
+    def _cached_release_is_valid(self, latest: dict | None,
+                                 release: dict | None) -> bool:
+        """Re-run the release/asset URL rules on metadata loaded from disk."""
+        if not isinstance(latest, dict) or not isinstance(release, dict):
+            return False
+        tag = latest.get("tag")
+        version = latest.get("version")
+        if not isinstance(tag, str) or not tag.startswith("v"):
+            return False
+        parsed = parse_version(tag)
+        if parsed is None or version != tag[1:]:
+            return False
+        if not is_newer(version, self.current_version):
+            return False
+        installer = release.get("installer")
+        checksums = release.get("checksums")
+        if not isinstance(installer, dict) or not isinstance(checksums, dict):
+            return False
+        installer_name = installer_name_for_tag(tag)
+        if installer.get("name") != installer_name:
+            return False
+        if checksums.get("name") != CHECKSUMS_NAME:
+            return False
+        installer_url = installer.get("url")
+        checksums_url = checksums.get("url")
+        if not isinstance(installer_url, str) or not isinstance(checksums_url, str):
+            return False
+        try:
+            if self.feed is not None:
+                validate_download_url(installer_url, allow_override=True)
+                validate_download_url(checksums_url, allow_override=True)
+            else:
+                validate_asset_url(installer_url, tag=tag, name=installer_name)
+                validate_asset_url(checksums_url, tag=tag, name=CHECKSUMS_NAME)
+        except UpdateError:
+            return False
+        return True
 
     def _write_cache(self) -> None:
         payload = {
@@ -372,8 +478,9 @@ class UpdateService:
             source,
             headers={"Accept": ACCEPT, "User-Agent": USER_AGENT},
         )
+        opener = self._opener or urllib.request.urlopen
         try:
-            with self._opener(request, REQUEST_TIMEOUT_SECONDS) as response:
+            with opener(request, REQUEST_TIMEOUT_SECONDS) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 403:
@@ -397,7 +504,9 @@ class UpdateService:
         tag = data.get("tag_name")
         if not isinstance(tag, str) or parse_version(tag) is None:
             raise UpdateError(f"The latest release tag is not a version: {tag!r}")
-        version = tag[1:] if tag.lower().startswith("v") else tag
+        if not tag.startswith("v"):
+            raise UpdateError(f"The latest release tag is not a v<semver> tag: {tag!r}")
+        version = tag[1:]
         body = data.get("body")
         notes = body[:NOTES_LIMIT] if isinstance(body, str) else ""
         html_url = data.get("html_url")
@@ -438,9 +547,14 @@ class UpdateService:
         checksums_url = checksums.get("browser_download_url")
         if not isinstance(installer_url, str) or not isinstance(checksums_url, str):
             raise UpdateError("The release assets do not include downloadable URLs.")
-        allow_override = self.feed is not None
-        validate_download_url(installer_url, allow_override=allow_override)
-        validate_download_url(checksums_url, allow_override=allow_override)
+        if self.feed is not None:
+            validate_download_url(installer_url, allow_override=True)
+            validate_download_url(checksums_url, allow_override=True)
+        else:
+            # Bind each asset to this exact release and name: a valid GitHub
+            # URL for another tag or repository is not acceptable.
+            validate_asset_url(installer_url, tag=tag, name=installer_name)
+            validate_asset_url(checksums_url, tag=tag, name=CHECKSUMS_NAME)
         return {
             "display": display,
             "installer": {"name": installer_name, "url": installer_url},
@@ -481,7 +595,10 @@ class UpdateService:
                     "Set SRL_UPDATE_ALLOW_DEV_INSTALL=1 to test the updater."
                 )
             release = self._release
-            if (self._state != "available" or not release
+            # Retry after a failed install: the cached release is still valid,
+            # so a click on Retry may run again from the error state.
+            if (not release
+                    or self._state not in ("available", "error")
                     or not is_newer((self._latest or {}).get("version"), self.current_version)):
                 raise UpdateError("No newer release is available to install.")
             self._error = None
@@ -503,7 +620,16 @@ class UpdateService:
         allow_override = self.feed is not None
         validate_download_url(url, allow_override=allow_override)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        response = self._opener(request, REQUEST_TIMEOUT_SECONDS)
+        if self._opener is not None:
+            response = self._opener(request, REQUEST_TIMEOUT_SECONDS)
+        elif allow_override:
+            response = urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS)
+        else:
+            # Validate every redirect hop before urllib follows it.
+            opener = urllib.request.build_opener(
+                _StrictRedirectHandler(allow_override=False)
+            )
+            response = opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS)
         final_url = response.geturl() if hasattr(response, "geturl") else url
         try:
             validate_download_url(final_url, allow_override=allow_override)
@@ -514,21 +640,23 @@ class UpdateService:
 
     def _run_install(self, release: dict) -> None:
         part: Path | None = None
+        staging_dir: Path | None = None
         try:
             installer = release["installer"]
             name = installer["name"]
             self.updates_dir.mkdir(parents=True, exist_ok=True)
-            part = self.updates_dir / f"{name}.part"
+            # Stage in a fresh private directory and create the .part file
+            # exclusively, so another local process cannot pre-place it.
+            staging_dir = Path(tempfile.mkdtemp(prefix="download-", dir=self.updates_dir))
+            part = staging_dir / f"{name}.part"
             final = self.updates_dir / name
-            if part.exists():
-                part.unlink()
             digest = hashlib.sha256()
             done = 0
             with self._open_asset(installer["url"]) as response:
                 total = self._content_length(response)
                 if total is not None and total > self._max_installer_bytes:
                     raise UpdateError("The update installer is larger than the allowed size.")
-                with open(part, "wb") as handle:
+                with open(part, "xb") as handle:
                     while True:
                         chunk = response.read(64 * 1024)
                         if not chunk:
@@ -561,6 +689,17 @@ class UpdateService:
             with self._lock:
                 self._state = "launching"
                 self._progress = {"done": done, "total": done}
+            # Re-hash the file we are about to launch. The stream hash above
+            # proves what was downloaded; this proves what is on disk now.
+            if _file_sha256(final) != expected:
+                try:
+                    final.unlink()
+                except OSError:
+                    pass
+                raise UpdateError(
+                    "The verified installer changed on disk before launch. "
+                    "The file was deleted."
+                )
             self._launch([str(final), *INSTALLER_ARGS])
             self._schedule_shutdown()
         except UpdateError as exc:
@@ -568,6 +707,8 @@ class UpdateService:
         except Exception as exc:  # noqa: BLE001 - keep the app alive with a readable state
             self._fail(part, f"Could not install the update: {exc}")
         finally:
+            if staging_dir is not None:
+                shutil.rmtree(staging_dir, ignore_errors=True)
             with self._lock:
                 self._thread = None
                 if self._state in ("downloading", "verifying"):

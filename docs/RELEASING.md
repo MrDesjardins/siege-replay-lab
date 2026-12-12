@@ -15,26 +15,39 @@ source of the version: do not edit `version.py` by hand.
    ```
 
 That is the whole process. The [release workflow](../.github/workflows/release.yml)
-runs on the tag and:
+runs on the tag as two jobs:
+
+**`build`** (`permissions: contents: read`, with `persist-credentials: false`):
 
 1. checks out the tagged commit and sets up Python 3.12, Node 22 and Go;
 2. runs `python -m unittest -v` and `npm test` in `ui`;
-3. installs Inno Setup if `ISCC.exe` is not already present;
-4. runs `scripts/build-release.ps1 -Version <tag without v>`, which builds
-   `r6d.exe` from the pinned r6-dissect commit and `parser.patch`, builds the
-   UI, stamps `version.py`, runs PyInstaller, runs Inno Setup, and writes
+3. installs Inno Setup if `ISCC.exe` is not already present, adding the found
+   directory to `GITHUB_PATH` (a candidate path is not automatically a command);
+4. validates the semver first, then runs
+   `scripts/build-release.ps1 -Version <tag without v>`, which builds `r6d.exe`
+   from the pinned r6-dissect commit and `parser.patch`, builds the UI, stamps
+   `version.py`, runs PyInstaller, runs Inno Setup, and writes
    `SHA256SUMS.txt`;
 5. checks that the stamped version and installer name match the tag;
-6. uploads the artifacts and creates the GitHub Release with
-   `gh release create`, attaching `SiegeReplayLab-Setup-<version>.exe` and
-   `SHA256SUMS.txt`.
+6. uploads `SiegeReplayLab-Setup-<version>.exe` and `SHA256SUMS.txt` as a build
+   artifact.
 
-Tags containing a `-` (for example `v0.2.0-rc.1`) are published as prereleases.
-Drafts and prereleases are skipped by the in-app updater.
+**`publish`** (only on a tag push, `needs: build`,
+`permissions: contents: write`):
+
+7. downloads the artifact and runs `gh release create` with
+   `--repo "$env:REPOSITORY"`, attaching the two files. It does not check out or
+   execute repository code.
+
+GitHub context values (`github.ref_name`, `inputs.version`, `github.repository`
+and the token) are passed to the PowerShell scripts through `env:` and read as
+`$env:...`, never interpolated into the script text. Tags containing a `-` (for
+example `v0.2.0-rc.1`) are published as prereleases. Drafts and prereleases are
+skipped by the in-app updater.
 
 The workflow can also be started manually with **Run workflow** and a version
-input. A manual run builds and uploads artifacts but does not publish a
-release, which is useful for a dry run.
+input. A manual run executes the `build` job and uploads its artifact but the
+`publish` job is skipped, which is useful for a dry run.
 
 The installer asset name must stay exactly
 `SiegeReplayLab-Setup-<version>.exe` (no leading `v`) and `SHA256SUMS.txt` must
