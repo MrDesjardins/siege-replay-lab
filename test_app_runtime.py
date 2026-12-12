@@ -191,7 +191,9 @@ class ReplayRootRouteTest(AppRuntimeBase):
 
     def test_unc_and_network_paths_are_rejected_before_filesystem_access(self):
         _, _, port, app = self._start(root=None)
-        for value in (r"\\server\share", "//server/share", r"\\?\UNC\server\share"):
+        for value in (r"\\server\share", "//server/share", r"\\?\UNC\server\share",
+                      "\\/server/share", "/\\server\\share", r"\\?\server\share",
+                      "//./UNC/server/share"):
             with mock.patch.object(server, "_real",
                                    side_effect=AssertionError("filesystem touched")):
                 status, _, error = self._json(
@@ -291,6 +293,34 @@ class HostPolicyTest(AppRuntimeBase):
             self.assertEqual(json.loads(body)["code"], "host_rejected", path)
             lower = {key.lower(): value for key, value in headers.items()}
             self.assertNotIn("access-control-allow-origin", lower, path)
+
+    def _raw(self, request_bytes: bytes) -> int:
+        import socket
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as sock:
+            sock.sendall(request_bytes)
+            data = b""
+            while b"\r\n" not in data:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        return int(data.split(b" ", 2)[1])
+
+    def test_duplicate_missing_and_malformed_hosts_are_rejected(self):
+        host = f"127.0.0.1:{self.port}".encode()
+        cases = {
+            "duplicate": b"GET /api/app/status HTTP/1.1\r\nHost: " + host
+                         + b"\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+            "missing": b"GET /api/app/status HTTP/1.0\r\n\r\n",
+            "empty port": b"GET /api/app/status HTTP/1.1\r\nHost: localhost:\r\n"
+                          b"Connection: close\r\n\r\n",
+            "absolute form": b"GET http://evil.example/api/app/status HTTP/1.1\r\nHost: "
+                             + host + b"\r\nConnection: close\r\n\r\n",
+        }
+        for label, raw in cases.items():
+            self.assertEqual(self._raw(raw), 421, label)
+        ok = b"GET /api/app/status HTTP/1.1\r\nHost: " + host + b"\r\nConnection: close\r\n\r\n"
+        self.assertEqual(self._raw(ok), 200)
 
     def test_loopback_hosts_on_other_ports_are_allowed_for_gets(self):
         for host in (f"127.0.0.1:{self.port + 1}", f"localhost:{self.port}", "[::1]:5173"):

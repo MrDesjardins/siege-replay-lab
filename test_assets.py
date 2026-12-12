@@ -96,6 +96,19 @@ class BlueprintFetchTest(unittest.TestCase):
         image = make_jpeg((1600, 900))
         self.assertIs(bp.normalise('bank', image), image)
 
+    def test_bzip2_and_lzma_members_are_rejected(self):
+        import io
+        import zipfile
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w', compression=method) as folder:
+                folder.writestr('r6-maps-bank-blueprint-1.jpg', make_jpeg((40, 40)))
+            archive = buffer.getvalue()
+            with self.assertRaises(ValueError) as caught:
+                bp.install('bank', self.out, downloader=lambda url, limit: archive)
+            self.assertIn('compression', str(caught.exception))
+        self.assertFalse(self.out.exists())
+
     def test_unsafe_archive_member_is_rejected_without_writing_outside(self):
         archive = make_zip([
             ('../evil.jpg', make_jpeg((40, 40))),

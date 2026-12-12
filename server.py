@@ -1712,7 +1712,7 @@ def _is_loopback_host_header(value: str | None) -> bool:
     if not isinstance(value, str):
         return False
     text = value.strip()
-    if not text or "@" in text:
+    if not text or "@" in text or text.endswith(":"):
         return False
     try:
         parts = urlsplit("//" + text)
@@ -1741,16 +1741,25 @@ def _normalise_replay_root_input(value: object) -> str:
     if not text:
         raise ApiError(400, "A replay folder path is required.",
                        {"code": "invalid_path"})
-    lowered = text.lower()
-    if lowered.startswith("\\\\?\\unc\\") or lowered.startswith("//?/unc/"):
+    # Windows treats "/" and "\\" alike, so classify on a single separator to
+    # catch mixed spellings such as "\\/server/share" before any I/O.
+    unified = text.replace("/", "\\")
+    lowered = unified.lower()
+    if lowered.startswith("\\\\?\\unc\\") or lowered.startswith("\\\\.\\unc\\"):
         raise ApiError(400, "Network (UNC) replay folders are not supported. "
                             "Choose a folder on this PC.",
                        {"code": "invalid_path"})
     # \\?\C:\... is an extended local path; everything else starting with a
     # double separator is a UNC/network path (\\server\share or //server/share).
-    if text.startswith("\\\\?\\") or text.startswith("//?/"):
-        return text
-    if text.startswith("\\\\") or text.startswith("//"):
+    # Only a drive-letter path may follow the extended-length prefix.
+    if unified.startswith("\\\\?\\") or unified.startswith("\\\\.\\"):
+        rest = unified[4:]
+        if len(rest) >= 3 and rest[0].isalpha() and rest[1] == ":" and rest[2] == "\\":
+            return text
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    if unified.startswith("\\\\"):
         raise ApiError(400, "Network (UNC) replay folders are not supported. "
                             "Choose a folder on this PC.",
                        {"code": "invalid_path"})
@@ -1980,8 +1989,15 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _require_loopback_host(self) -> None:
-        """Reject any request whose Host is not a loopback name (any port)."""
-        if _is_loopback_host_header(self.headers.get("Host")):
+        """Reject any request whose Host is not a loopback name (any port).
+
+        Exactly one Host header is required, and the request target must be in
+        origin form ("/path"): an absolute-form target would carry a second,
+        unchecked authority.
+        """
+        hosts = self.headers.get_all("Host") or []
+        if (len(hosts) == 1 and _is_loopback_host_header(hosts[0])
+                and (self.path.startswith("/") and not self.path.startswith("//"))):
             return
         self.close_connection = True
         raise ApiError(421, "The Host header is not a local loopback address.",
@@ -2551,9 +2567,10 @@ def main(argv: list[str] | None = None) -> int:
             return
 
         def stop() -> None:
+            # The instance mutex is deliberately NOT released here: Windows
+            # frees it when this process exits, so a waiting installer only
+            # proceeds once the old process (and its loaded files) are gone.
             current.shutdown()
-            # serve_forever has returned; let a waiting installer proceed.
-            release_mutex()
 
         threading.Thread(target=stop, name="srl-update-shutdown", daemon=True).start()
 

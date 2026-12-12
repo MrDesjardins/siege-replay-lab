@@ -99,11 +99,13 @@ jobs:
           if ($version.StartsWith("v") -or $version.StartsWith("V")) {
             $version = $version.Substring(1)
           }
-          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
-            throw "'$raw' is not a semver version"
+          # No "+build" metadata: GitHub URL-encodes "+" in asset URLs, and the
+          # in-app updater only accepts plain v<major>.<minor>.<patch>[-pre] tags.
+          if ($version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "'$raw' is not a supported version (use v<major>.<minor>.<patch>[-prerelease])"
           }
           $tag = if ($env:EVENT_NAME -eq "push") { $env:REF_NAME } else { "v$version" }
-          if ($env:EVENT_NAME -eq "push" -and $tag -ne "v$version") {
+          if ($env:EVENT_NAME -eq "push" -and $tag -cne "v$version") {
             throw "tag '$tag' does not match version '$version'"
           }
           "version=$version" >> $env:GITHUB_OUTPUT

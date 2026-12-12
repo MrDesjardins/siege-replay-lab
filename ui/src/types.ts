@@ -74,6 +74,8 @@ export interface UpdateStatus {
   currentVersion: string;
   state: UpdateState;
   updateCheck?: UpdateState;
+  /** Server-side: whether POST /api/app/update/install would be accepted now. */
+  installable?: boolean;
   latest: UpdateRelease | null;
   progress: { done: number; total: number } | null;
   error: string | null;

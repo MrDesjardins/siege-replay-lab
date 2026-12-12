@@ -105,13 +105,15 @@ begin
   Result := True;
   if not CheckForMutexes(SrlMutexName) then
     Exit;
-  if SrlRelaunchRequested then
+  if SrlRelaunchRequested or WizardSilent then
   begin
     // Silent update: the old app has already launched Setup and is shutting
     // down. Wait for it instead of letting the suppressed message cancel us.
+    // Any other silent install also waits rather than showing a script
+    // MsgBox, which /SUPPRESSMSGBOXES cannot suppress.
     Result := SrlWaitForMutexRelease;
     if not Result then
-      Log('Siege Replay Lab is still running; the silent update was aborted after 60 seconds.');
+      Log('Siege Replay Lab is still running; the silent install was aborted after 60 seconds.');
   end
   else
   begin
@@ -133,6 +135,14 @@ var
   Answer: Integer;
 begin
   Result := True;
+  if UninstallSilent then
+  begin
+    // A silent uninstall must not block on a script dialog: wait, then abort.
+    Result := SrlWaitForMutexRelease;
+    if not Result then
+      Log('Siege Replay Lab is still running; the silent uninstall was aborted after 60 seconds.');
+    Exit;
+  end;
   while CheckForMutexes(SrlMutexName) do
   begin
     Answer := MsgBox('Siege Replay Lab is still running. Quit it, then choose Retry to continue, or Cancel to stop the uninstall.',

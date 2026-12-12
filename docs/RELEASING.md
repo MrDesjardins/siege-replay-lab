@@ -6,7 +6,10 @@ source of the version: do not edit `version.py` by hand.
 ## Publish a release
 
 1. Confirm the tree is clean and tests pass locally (see the checklist below).
-2. Decide the semver version, for example `0.2.0`.
+2. Decide the version, for example `0.2.0` (or `0.2.0-rc.1` for a
+   prerelease). Build metadata such as `+ci` is rejected: GitHub URL-encodes
+   `+` in asset URLs and the in-app updater only accepts
+   `v<major>.<minor>.<patch>[-prerelease]` tags.
 3. Push the tag:
 
    ```powershell

@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 CDN = 'https://ubistatic-a.ubisoft.com/0106/gamesites/rainbow6/blueprints'
 PAGES = 'https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/maps'
@@ -212,6 +212,10 @@ def archive_sheets(slug: str, archive: bytes) -> dict[int, bytes]:
             number = sheet_number(path.name)
             if number is None:
                 raise ValueError(f'{slug}: cannot number sheet {path.name!r}')
+            # Only stored/deflated members: zipfile's BZIP2/LZMA readers can
+            # allocate past the declared size before the checks below run.
+            if item.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                raise ValueError(f'{slug}: unsupported compression in archive member {path.name!r}')
             if item.file_size > sheet_limit:
                 raise ValueError(f'{slug}: sheet exceeds size limit')
             if total_size + item.file_size > AGGREGATE_LIMIT:

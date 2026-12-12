@@ -23,6 +23,12 @@ export function shouldPollUpdate(status: UpdateStatus | null): boolean {
   return status?.state === 'idle' || status?.state === 'checking';
 }
 
+/** Which action a Retry button should repeat: install only when the server
+ * reports the cached release as installable, otherwise re-check. */
+export function updateRetryAction(status: UpdateStatus | null): 'install' | 'check' {
+  return status?.installable ? 'install' : 'check';
+}
+
 export function updatePhase(status: UpdateStatus | null): UpdatePhase {
   if (!status) return 'hidden';
   if (status.state === 'available') return 'available';

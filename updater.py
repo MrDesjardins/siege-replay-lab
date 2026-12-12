@@ -50,6 +50,7 @@ CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 MANUAL_CHECK_INTERVAL_SECONDS = 60
 DEFAULT_MAX_INSTALLER_BYTES = 500 * 1024 * 1024
 CHECKSUMS_MAX_BYTES = 1024 * 1024
+RELEASE_JSON_MAX_BYTES = 1024 * 1024
 STRICT_REDIRECT_LIMIT = 5
 _RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 
@@ -143,7 +144,11 @@ def validate_download_url(url: str, *, allow_override: bool = False) -> str:
         raise UpdateError("Update downloads must use HTTPS.")
     if "@" in parts.netloc or parts.username is not None or parts.password is not None:
         raise UpdateError("Update download URLs may not contain user information.")
-    if parts.port is not None:
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise UpdateError("Update download URLs may not specify an explicit port.") from exc
+    if port is not None or parts.netloc.endswith(":"):
         raise UpdateError("Update download URLs may not specify an explicit port.")
     host = (parts.hostname or "").lower()
     if host not in ALLOWED_ASSET_HOSTS:
@@ -277,7 +282,15 @@ class UpdateService:
         if self._disabled:
             self._state = "disabled_dev"
         else:
-            self._load_cache()
+            try:
+                self._load_cache()
+            except Exception:  # noqa: BLE001 - a bad cache must never stop the app starting
+                self._state = "idle"
+                self._latest = None
+                self._release = None
+                self._error = None
+                self._checked_ts = None
+                self._checked_at = None
 
     # -- cache -------------------------------------------------------------
 
@@ -362,7 +375,8 @@ class UpdateService:
             else:
                 validate_asset_url(installer_url, tag=tag, name=installer_name)
                 validate_asset_url(checksums_url, tag=tag, name=CHECKSUMS_NAME)
-        except UpdateError:
+        except (UpdateError, ValueError, TypeError):
+            # Cached metadata is untrusted: anything malformed is discarded.
             return False
         return True
 
@@ -398,6 +412,7 @@ class UpdateService:
                 "state": state,
                 "updateCheck": state,
                 "latest": self._latest,
+                "installable": self._installable_locked(),
                 "progress": self._progress,
                 "error": self._error,
                 "checkedAt": self._checked_at,
@@ -413,6 +428,13 @@ class UpdateService:
                 "latestVersion": (self._latest or {}).get("version"),
                 "error": self._error,
             }
+
+    def _installable_locked(self) -> bool:
+        """True when ``start_install`` would accept a request right now."""
+        return (not self._disabled
+                and self._release is not None
+                and self._state in ("available", "error")
+                and is_newer((self._latest or {}).get("version"), self.current_version))
 
     def _checking_locked(self) -> bool:
         return self._checking or (self._thread is not None and self._thread.is_alive())
@@ -480,8 +502,10 @@ class UpdateService:
         )
         opener = self._opener or urllib.request.urlopen
         try:
-            with opener(request, REQUEST_TIMEOUT_SECONDS) as response:
-                raw = response.read()
+            # ``timeout`` must be a keyword: urlopen's second positional
+            # argument is the request body, which would turn this into a POST.
+            with opener(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                raw = response.read(RELEASE_JSON_MAX_BYTES + 1)
         except urllib.error.HTTPError as exc:
             if exc.code == 403:
                 raise UpdateError(
@@ -492,6 +516,8 @@ class UpdateService:
             raise UpdateError(f"GitHub returned HTTP {exc.code} while checking for updates.") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise UpdateError(f"Could not reach the update server: {exc}") from exc
+        if len(raw) > RELEASE_JSON_MAX_BYTES:
+            raise UpdateError("The update server returned an unexpectedly large release.")
         try:
             data = json.loads(raw)
         except (ValueError, UnicodeDecodeError) as exc:
@@ -621,7 +647,7 @@ class UpdateService:
         validate_download_url(url, allow_override=allow_override)
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         if self._opener is not None:
-            response = self._opener(request, REQUEST_TIMEOUT_SECONDS)
+            response = self._opener(request, timeout=REQUEST_TIMEOUT_SECONDS)
         elif allow_override:
             response = urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS)
         else:

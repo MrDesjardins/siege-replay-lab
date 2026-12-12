@@ -69,7 +69,12 @@ no artwork; the app keeps working with the explicit "not installed" fallbacks
   `MAX_IMAGE_PIXELS` to 40,000,000 and turn `DecompressionBombWarning` into an
   error. Every output is opened with Pillow (`verify()`, then reopen and
   `load()`), including the already-1600x900 JPEG fast path; operator badges must
-  be real PNGs no larger than 1024x1024. Both fetchers validate every redirect
+  be real PNGs no larger than 1024x1024. Archive members must be stored or
+deflated; BZIP2/LZMA members are rejected because Python's readers for those
+methods can allocate past the declared size before the caps apply. The pixel
+limit is a process-wide Pillow setting and the warning filter is not
+thread-isolated; the app runs one asset worker and has no other Pillow decode
+path, so this is recorded rather than restructured. Both fetchers validate every redirect
   hop for HTTPS and an allowlisted Ubisoft host
   (`ubistatic-a.ubisoft.com`, `www.ubisoft.com`, `staticctf.ubisoft.com`)
   before following it, and the badge parser accepts only HTTPS
@@ -205,16 +210,20 @@ PyInstaller.
 **Single-instance mutex and update handoff.** A frozen Windows build creates
 the named mutex `SiegeReplayLabMutex` at startup
 (`app_paths.acquire_instance_mutex()`, called from `server.main()`), keeps it
-for the process lifetime and closes it once on the shutdown path (including the
-updater's `/api/app/shutdown`). It is a no-op in a source checkout and on
+for the process lifetime. The updater's shutdown path deliberately does not
+close it early: it is released only as the process finishes (or by Windows at
+exit), so a waiting installer proceeds once the old process and its loaded
+files are gone. It is a no-op in a source checkout and on
 non-Windows hosts. Inno Setup deliberately does **not** use `AppMutex`: with
 `/SUPPRESSMSGBOXES` the built-in "app is running" prompt defaults to cancel and
 can abort a silent upgrade before the old app finishes exiting. Instead the
 installer's `[Code]` checks `CheckForMutexes('SiegeReplayLabMutex')` in
 `InitializeSetup`: a silent `/SRLRELAUNCH=1` update polls every 250 ms for up to
 60 s and then continues (logging and aborting if the mutex never disappears),
-while an interactive install shows a Retry/Cancel prompt. `InitializeUninstall`
-does the same interactive check. `CloseApplications=yes` still lets Setup ask a
+while an interactive install shows a Retry/Cancel prompt. Any other silent
+install, and a silent uninstall, also wait up to 60 s and then abort without a
+dialog, because `/SUPPRESSMSGBOXES` cannot suppress script message boxes. An
+interactive `InitializeUninstall` shows the Retry/Cancel prompt. `CloseApplications=yes` still lets Setup ask a
 running app to close.
 
 **Inno Setup.** `packaging/SiegeReplayLab.iss` installs per user under
@@ -304,9 +313,10 @@ the `error` state when that cached version is still newer than the running one.
 **Residual same-user risk.** The staging directory, final installer path and
 application data all live in the same per-user profile. Another process running
 as the same Windows user could modify either the staged file or the final file
-between the download hash and the launch hash, or replace the app's files. The
-re-hash closes the simple check-then-launch gap, but it cannot defend against a
-malicious same-user process; that needs a stronger OS boundary or code signing
+between the download hash and the launch hash, or in the short interval after
+the final re-hash and before Windows opens the file to start it, or replace the
+app's files. The re-hash closes the simple check-then-launch gap, but it cannot
+defend against a malicious same-user process; that needs a stronger OS boundary or code signing
 plus publisher pinning.
 
 **Installer CLI contract.** The app launches the downloaded installer with:

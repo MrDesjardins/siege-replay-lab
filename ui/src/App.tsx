@@ -40,7 +40,9 @@ import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
 import { UpdateNotice } from './components/UpdateNotice';
-import { checkMessage, isInstalling, shouldPollUpdate } from './lib/update';
+import { checkMessage, isInstalling, shouldPollUpdate, updateRetryAction } from './lib/update';
+
+const MAX_UPDATE_POLL_FAILURES = 10;
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
@@ -164,6 +166,7 @@ export default function App() {
   const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
   const [appStatusError, setAppStatusError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updatePollFailures, setUpdatePollFailures] = useState(0);
   const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
   const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
   const updateNoteTimer = useRef<number | null>(null);
@@ -293,16 +296,29 @@ export default function App() {
   useEffect(() => {
     if (!updateStatus) return;
     if (!isInstalling(updateStatus.state) && !shouldPollUpdate(updateStatus)) return;
+    if (updatePollFailures >= MAX_UPDATE_POLL_FAILURES) return;
     // Poll quickly during download/verify, and also while the startup check is
-    // still idle/checking so a completed check can reveal the banner.
+    // still idle/checking so a completed check can reveal the banner. A failed
+    // poll schedules another attempt (bounded) instead of stopping for good.
+    let active = true;
     const delay = isInstalling(updateStatus.state) ? 1000 : 2000;
     const timer = window.setTimeout(() => {
       fetchUpdateStatus()
-        .then(setUpdateStatus)
-        .catch(() => { /* the service is restarting; the notice keeps polling health */ });
+        .then((next) => {
+          if (!active) return;
+          setUpdatePollFailures(0);
+          setUpdateStatus(next);
+        })
+        .catch(() => {
+          // The service may be restarting; the notice also polls health.
+          if (active) setUpdatePollFailures((count) => count + 1);
+        });
     }, delay);
-    return () => window.clearTimeout(timer);
-  }, [updateStatus]);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [updateStatus, updatePollFailures]);
 
   const showUpdateNote = useCallback((message: string | null) => {
     setUpdateCheckNote(message);
@@ -338,9 +354,11 @@ export default function App() {
   }, [showUpdateNote]);
 
   const handleUpdateRetry = useCallback(() => {
-    if (updateStatus?.latest) void handleInstallUpdate();
+    // Retry what can actually succeed: the server says whether the cached
+    // release is still installable; otherwise run the check again.
+    if (updateRetryAction(updateStatus) === 'install') void handleInstallUpdate();
     else void handleCheckForUpdates();
-  }, [updateStatus?.latest, handleInstallUpdate, handleCheckForUpdates]);
+  }, [updateStatus, handleInstallUpdate, handleCheckForUpdates]);
 
   const handleRootChanged = useCallback((next: AppStatus) => {
     setAppStatus(next);

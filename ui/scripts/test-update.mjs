@@ -10,6 +10,7 @@ import {
   updatePhase,
   updateProgressLabel,
   updateProgressPercent,
+  updateRetryAction,
 } from '../src/lib/update.ts';
 
 const status = (patch = {}) => ({
@@ -106,4 +107,12 @@ test('reconnectDecision waits for a down server, reloads when it returns, then g
   assert.equal(reconnectDecision(RECONNECT_GIVE_UP_MS - 1, false), 'waiting');
   assert.equal(reconnectDecision(RECONNECT_GIVE_UP_MS, false), 'give_up');
   assert.equal(reconnectDecision(RECONNECT_GIVE_UP_MS, true), 'reload');
+});
+
+test('Retry repeats a check unless the server says the release is installable', () => {
+  // A failed refresh keeps the old "latest" for display but is not installable.
+  assert.equal(updateRetryAction(status({ state: 'error', installable: false })), 'check');
+  assert.equal(updateRetryAction(status({ state: 'error' })), 'check');
+  assert.equal(updateRetryAction(status({ state: 'error', installable: true })), 'install');
+  assert.equal(updateRetryAction(null), 'check');
 });

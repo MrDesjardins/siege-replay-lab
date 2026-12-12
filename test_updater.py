@@ -7,6 +7,7 @@ URLs, or the opener is injected.
 """
 
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -606,6 +607,22 @@ class ThrottleAndCacheTest(UpdateServiceBase):
         self.assertEqual(status["state"], "idle")
         self.assertIsNone(status["latest"])
 
+    def test_malformed_cached_port_does_not_stop_startup(self):
+        name = "SiegeReplayLab-Setup-0.3.0.exe"
+        cache = {
+            "checkedTs": 1000.0, "state": "available",
+            "latest": {"version": "0.3.0", "tag": "v0.3.0"},
+            "release": {"installer": {"name": name, "url": f"https://github.com:abc/{name}"},
+                        "checksums": {"name": "SHA256SUMS.txt",
+                                      "url": "https://github.com:99999/SHA256SUMS.txt"}},
+        }
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "update-check.json").write_text(json.dumps(cache), encoding="utf-8")
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        status = service.status()
+        self.assertEqual(status["state"], "idle")
+        self.assertFalse(status["installable"])
+
     def test_valid_cached_metadata_is_kept(self):
         name = "SiegeReplayLab-Setup-0.3.0.exe"
         tag = "v0.3.0"
@@ -734,3 +751,68 @@ class UpdateHttpTest(UpdateServiceBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProductionFetchTest(UpdateServiceBase):
+    """The real GitHub path (no feed override, no injected opener)."""
+
+    def test_release_check_is_a_get_with_a_keyword_timeout(self):
+        calls = []
+
+        class FakeResponse(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, *args, **kwargs):
+            calls.append((request, args, kwargs))
+            return FakeResponse(json.dumps({"tag_name": "v0.1.0", "assets": []}).encode())
+
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        with mock.patch.object(updater.urllib.request, "urlopen", fake_urlopen):
+            service.force_check()
+        self.assertEqual(len(calls), 1)
+        request, args, kwargs = calls[0]
+        self.assertEqual(args, ())
+        self.assertEqual(kwargs, {"timeout": updater.REQUEST_TIMEOUT_SECONDS})
+        self.assertIsNone(request.data)
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, updater.RELEASES_URL)
+        self.assertEqual(service.status()["state"], "up_to_date")
+
+    def test_oversized_release_json_is_rejected(self):
+        class FakeResponse(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        big = b"{" + b" " * (updater.RELEASE_JSON_MAX_BYTES + 10) + b"}"
+        service = updater.UpdateService(self.data, current_version="0.1.0", environ={})
+        with mock.patch.object(updater.urllib.request, "urlopen",
+                               lambda request, **kwargs: FakeResponse(big)):
+            service.force_check()
+        status = service.status()
+        self.assertEqual(status["state"], "error")
+        self.assertIn("large", status["error"])
+
+
+class InstallableFlagTest(UpdateServiceBase):
+    def test_failed_refresh_keeps_display_but_is_not_installable(self):
+        feed_path, _, _, _ = _write_release(self.temp / "release")
+        now = [1000.0]
+        service = self.service(feed_path, clock=lambda: now[0])
+        service.force_check()
+        self.assertEqual(service.status()["state"], "available")
+        self.assertTrue(service.status()["installable"])
+        feed_path.write_text("not json", encoding="utf-8")
+        now[0] += 120
+        service.force_check()
+        status = service.status()
+        self.assertEqual(status["state"], "error")
+        self.assertFalse(status["installable"])
+        with self.assertRaises(updater.UpdateError):
+            service.start_install()
