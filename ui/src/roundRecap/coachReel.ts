@@ -83,7 +83,7 @@ export function coachFrame(chapters: CoachChapter[], elapsed: number) {
   if (!chapter) return null;
   const progress = Math.min(1, Math.max(0, elapsed / TEAMMATE_SECONDS - index));
   const time = chapter.event?.time;
-  const view = progress < 1 / 3 ? 'context' : progress < 2 / 3 ? 'killer' : 'victim';
+  const view: 'context' | 'killer' | 'victim' = progress < 1 / 3 ? 'context' : progress < 2 / 3 ? 'killer' : 'victim';
   const local = Math.min(1, (progress - (view === 'context' ? 0 : view === 'killer' ? 1 / 3 : 2 / 3)) * 3);
   // Replay the same lead-in for both viewpoints; stop before the victim's recorded death.
   // Hold the located result at the end of room context so the downed body is
