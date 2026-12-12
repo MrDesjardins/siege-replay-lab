@@ -938,12 +938,13 @@ export default function App() {
       return;
     }
     if (!nativePlaying || !nativeRound) return;
-    let time = nativeTimeRef.current;
     let previous: number | null = null;
     let frame = 0;
     const tick = (now: number) => {
       if (previous !== null) {
-        time = Math.min(nativeDuration, time + ((now - previous) * nativeSpeed) / 1000);
+        // Advance from the shared cursor, not a private copy: a timeline click
+        // or ±5 s during playback keeps playing from the new time.
+        const time = Math.min(nativeDuration, nativeTimeRef.current + ((now - previous) * nativeSpeed) / 1000);
         setNativeTime(time);
         if (time >= nativeDuration) {
           setNativePlaying(false);
@@ -1722,7 +1723,7 @@ export default function App() {
                   speed={nativeSpeed}
                   cursorTime={reviewMode === 'Custom Inspect' ? null : reviewCursor}
                   onSelectRound={handleSelectRound}
-                  onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
+                  onTime={setNativeTime}
                   onEvent={handleNativeMarker}
                   onPlaying={setNativePlaying}
                   onSpeed={setNativeSpeed}
@@ -1891,7 +1892,7 @@ export default function App() {
                         build={decode?.build}
                         mapLabel={decode?.map}
                         time={nativeTime}
-                        onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
+                        onTime={setNativeTime}
                         playing={nativePlaying}
                         onPlaying={setNativePlaying}
                         speed={nativeSpeed}
@@ -1905,7 +1906,7 @@ export default function App() {
                         finding={selectedFindingItem}
                          chrome={false}
                          transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                       {coaching && coachingRound && (
                         <NativeCoaching
@@ -2005,7 +2006,7 @@ export default function App() {
                         build={decode.build}
                         mapLabel={decode.map}
                         time={nativeTime}
-                        onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
+                        onTime={setNativeTime}
                         playing={nativePlaying}
                         onPlaying={setNativePlaying}
                         speed={nativeSpeed}
@@ -2020,7 +2021,7 @@ export default function App() {
                         chrome={false}
                          display={mapView}
                          transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                           onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                       />
                     </div>
                    ) : (

@@ -248,16 +248,38 @@ button {
   flex-wrap: nowrap;
 }
 
-.topbar__right .evidence-badges {
-  min-width: 0;
+/* Short controls never break mid-label ("Replay / folder"). */
+.topbar__right > .link-btn,
+.topbar__right > .btn,
+.topbar__version,
+.topbar__update-check { white-space: nowrap; flex-shrink: 0; }
+
+@media (max-width: 1600px) {
+  /* The workspace tabs and status need the room; the tagline is decoration. */
+  .brand__text p { display: none; }
+  /* The version stays in the update button's tooltip. */
+  .topbar__version { display: none; }
 }
+
+.topbar__right .evidence-badges {
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+/* The long file name gives way first; it keeps its full name in the tooltip. */
+.topbar__right .topbar__match { min-width: 120px; flex-shrink: 1; }
+.topbar__match-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brand { flex-shrink: 0; }
 
 .topbar__right .evidence-chip {
   min-width: 0;
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
+
+.brand__text h1 { white-space: nowrap; }
 
 .topbar__right .evidence-chip__dot {
   flex-shrink: 0;
@@ -1427,10 +1449,8 @@ kbd {
   font-weight: 720;
   line-height: 1.08;
   letter-spacing: -0.022em;
-  background: linear-gradient(100deg, #fff 20%, #d7dfea 55%, #9fb0c4);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  /* Solid theme ink: the old white gradient vanished on the light theme. */
+  color: var(--text);
 }
 
 .welcome__lede {

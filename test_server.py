@@ -945,3 +945,11 @@ class PathSafetyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisplayMapNameTest(unittest.TestCase):
+    def test_numeric_map_ids_use_the_identified_title(self):
+        self.assertEqual(server._display_map_name("Map(419965653950)"), "Calypso Casino")
+        self.assertEqual(server._display_map_name("ClubHouseY10"), "Clubhouse")
+        self.assertEqual(server._display_map_name("Map(1)"), "Map(1)")
+        self.assertIsNone(server._display_map_name(None))
