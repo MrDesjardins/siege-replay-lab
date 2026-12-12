@@ -97,6 +97,10 @@ MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
 PARSER_TIMEOUT_SECONDS = 180
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
+# r6d.exe is a console program. The installed app has no console of its own,
+# so without this flag Windows opens (and focuses) a terminal window for every
+# parsed replay. Zero on non-Windows hosts.
+NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 # Without an explicit --port, try the default and then these neighbours, so
 # another program on 8765 does not stop the app from starting.
 FALLBACK_PORT_COUNT = 10
@@ -712,9 +716,11 @@ class ReplayLibrary:
         try:
             process = subprocess.run(
                 command,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=timeout,
+                creationflags=NO_WINDOW_FLAGS,
             )
         except subprocess.TimeoutExpired:
             raise ApiError(504, f"parser timed out on {item.name}")
