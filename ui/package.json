@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test scripts/test-native-tracks.mjs scripts/test-replay-3d.mjs scripts/test-aim-placement.mjs scripts/test-aim-evidence.mjs scripts/test-aim-review.mjs scripts/test-aim-silhouette.mjs scripts/test-live-review.mjs scripts/test-round-recap.mjs scripts/test-recap-camera.mjs scripts/test-camera-nav.mjs scripts/test-custom-inspection.mjs scripts/test-stance.mjs scripts/test-humanoid.mjs scripts/test-practice-cues.mjs scripts/test-match-library.mjs scripts/test-review-link.mjs scripts/test-encounter-authoring.mjs scripts/test-blueprint-maps.mjs scripts/test-round-readiness.mjs scripts/test-shared-cursor.mjs"
+    "test": "node --experimental-strip-types --test scripts/test-native-tracks.mjs scripts/test-replay-3d.mjs scripts/test-aim-placement.mjs scripts/test-aim-evidence.mjs scripts/test-aim-review.mjs scripts/test-aim-silhouette.mjs scripts/test-live-review.mjs scripts/test-round-recap.mjs scripts/test-recap-camera.mjs scripts/test-camera-nav.mjs scripts/test-custom-inspection.mjs scripts/test-stance.mjs scripts/test-humanoid.mjs scripts/test-practice-cues.mjs scripts/test-match-library.mjs scripts/test-review-link.mjs scripts/test-encounter-authoring.mjs scripts/test-blueprint-maps.mjs scripts/test-round-readiness.mjs scripts/test-shared-cursor.mjs scripts/test-app-token.mjs scripts/test-assets.mjs scripts/test-update.mjs"
   },
   "dependencies": {
     "@react-three/drei": "9.122.0",

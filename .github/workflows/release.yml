@@ -1,0 +1,174 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (for example 0.2.0); builds artifacts without publishing"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Python tests
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -v
+
+      - name: UI tests
+        working-directory: ui
+        run: |
+          npm ci
+          npm test
+
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          )
+          $iscc = $null
+          $command = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($command) { $iscc = $command.Source }
+          if (-not $iscc) {
+            foreach ($candidate in $candidates) {
+              if ($candidate -and (Test-Path -LiteralPath $candidate)) { $iscc = $candidate; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            foreach ($candidate in $candidates) {
+              if ($candidate -and (Test-Path -LiteralPath $candidate)) { $iscc = $candidate; break }
+            }
+          }
+          if (-not $iscc) {
+            throw "ISCC.exe is still unavailable after installing Inno Setup"
+          }
+          $isccDir = Split-Path -Parent $iscc
+          if ($isccDir) {
+            # Make the found directory a real PATH entry for later steps; a
+            # candidate path is not automatically a command name.
+            Add-Content -LiteralPath $env:GITHUB_PATH -Value $isccDir -Encoding ASCII
+          }
+          Write-Host "ISCC: $iscc"
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          $raw = if ($env:EVENT_NAME -eq "push") { $env:REF_NAME } else { $env:INPUT_VERSION }
+          if (-not $raw) { throw "No version was supplied" }
+          $version = $raw.Trim()
+          if ($version.StartsWith("v") -or $version.StartsWith("V")) {
+            $version = $version.Substring(1)
+          }
+          # No "+build" metadata: GitHub URL-encodes "+" in asset URLs, and the
+          # in-app updater only accepts plain v<major>.<minor>.<patch>[-pre] tags.
+          if ($version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "'$raw' is not a supported version (use v<major>.<minor>.<patch>[-prerelease])"
+          }
+          $tag = if ($env:EVENT_NAME -eq "push") { $env:REF_NAME } else { "v$version" }
+          if ($env:EVENT_NAME -eq "push" -and $tag -cne "v$version") {
+            throw "tag '$tag' does not match version '$version'"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Build release
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./scripts/build-release.ps1 -Version "$env:VERSION"
+
+      - name: Verify stamped version and assets
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $stamped = (Get-Content -LiteralPath build/stamped-version.txt -Raw).Trim()
+          if ($stamped -ne $env:VERSION) {
+            throw "stamped version '$stamped' does not match '$env:VERSION'"
+          }
+          $installer = "dist/release/SiegeReplayLab-Setup-$env:VERSION.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "missing $installer" }
+          $sums = Get-Content -LiteralPath dist/release/SHA256SUMS.txt -Raw
+          if ($sums -notmatch [regex]::Escape("  SiegeReplayLab-Setup-$env:VERSION.exe")) {
+            throw "SHA256SUMS.txt does not list the installer"
+          }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/release/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist/release
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $installer = "dist/release/SiegeReplayLab-Setup-$env:VERSION.exe"
+          $sums = "dist/release/SHA256SUMS.txt"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "missing $installer" }
+          if (-not (Test-Path -LiteralPath $sums)) { throw "missing $sums" }
+          $extra = @()
+          if ($env:VERSION -match '-') { $extra += '--prerelease' }
+          gh release create $env:TAG $installer $sums `
+            --repo $env:REPOSITORY `
+            --title "Siege Replay Lab $env:VERSION" `
+            --generate-notes @extra

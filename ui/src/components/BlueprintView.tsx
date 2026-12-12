@@ -16,9 +16,10 @@ import { StanceGlyph } from './StanceGlyph';
 import { stanceFromValue, stanceText } from '../lib/stance';
 import './BlueprintView.css';
 
-export function BlueprintView({ map, site, build, spatial, time, player }: {
+export function BlueprintView({ map, site, build, spatial, time, player, frozen = false }: {
   map?: string | null; site?: string | null; build?: string | null;
   spatial?: SpatialRoundData | null; time?: number | null; player?: string | null;
+  frozen?: boolean;
 }) {
   const resolved = resolveBlueprintMap(map, site);
   const [manual, setManual] = useState('');
@@ -34,15 +35,15 @@ export function BlueprintView({ map, site, build, spatial, time, player }: {
     </header>
     <p className="blueprint__site"><strong>Round site</strong> {site || 'Unavailable'}{hasOverride ? ' · Reference map overridden' : resolved?.inferred ? ' · Map inferred from replay ID or site' : ''}</p>
     {entry ? <BlueprintSheets key={`${entry.slug}:${build}`} entry={entry} build={build} spatial={spatial} time={time}
-      player={player} eligible={!hasOverride} /> : <p className="blueprint__empty">
+      player={player} eligible={!hasOverride} frozen={frozen} /> : <p className="blueprint__empty">
       No matching blueprint. Choose a map above to browse manually. Replay label: {map || 'unknown'}.
     </p>}
   </section>;
 }
 
-function BlueprintSheets({ entry, build, spatial, time, player, eligible }: {
+function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen }: {
   entry: BlueprintMap; build?: string | null; spatial?: SpatialRoundData | null; time?: number | null;
-  player?: string | null; eligible: boolean;
+  player?: string | null; eligible: boolean; frozen: boolean;
 }) {
   const [sheet, setSheet] = useState(entry.sheets[0]?.sheet ?? 1);
   const [planTexture, setPlanTexture] = useState(false);
@@ -80,7 +81,11 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible }: {
         <a href={asset} target="_blank" rel="noreferrer">Sheet image</a>
       </div>}
     </div>
-    {failed === asset ? <p className="blueprint__empty">Blueprint assets are not installed. Run <code>python research/fetch_blueprints.py {entry.slug}</code> and rebuild the UI, or <a href={source}>open Ubisoft’s map page</a>.</p> :
+    {failed === asset ? <p className="blueprint__empty">
+      Blueprint assets are not installed. {frozen
+        ? <>Use the <strong>Download</strong> button in the notice above to fetch the official sheets from Ubisoft, or <a href={source}>open Ubisoft’s map page</a>.</>
+        : <>Run <code>python research/fetch_blueprints.py {entry.slug}</code> and rebuild the UI, or use the in-app download notice, or <a href={source}>open Ubisoft’s map page</a>.</>}
+    </p> :
       <div ref={canvas} className="blueprint__canvas map-pan-surface" tabIndex={0} aria-label={`${title} blueprint viewer. Drag to pan, wheel to zoom.`} {...nav.handlers}>
         <div className={`blueprint__image${planTexture ? ' is-plan' : ''}`} style={{ transform: `translate(${nav.view.x}px, ${nav.view.y}px) scale(${nav.view.zoom})` }}>
           <img key={asset} src={asset} loading="lazy" alt={`${title} official blueprint, sheet ${sheet}${floor ? ` (${floor})` : ''} of ${count}`}

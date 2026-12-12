@@ -34,13 +34,18 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+import app_paths
 import map3d
 
 ROOT = Path(__file__).resolve().parent
 BUILD_SCRIPT = ROOT / "research" / "map3d" / "build_map3d.py"
-TRACK_CACHE = ROOT / "out" / "map3d" / "tracks"
-DEBUG_DIR = ROOT / "out" / "map3d"
+TRACK_CACHE = app_paths.track_cache_dir()
+DEBUG_DIR = app_paths.map3d_debug_dir()
 BUILD_TIMEOUT_S = 45 * 60
+UNAVAILABLE_REASON = (
+    "Map auto-build is unavailable in the installed app. Bundled map geometry "
+    "is used when present."
+)
 _STATUS_RANK = {"unregistered": 0, "approximate": 1, "fitted": 2}
 
 
@@ -121,13 +126,17 @@ class MapAutoBuilder:
     def __init__(self, *, runner: Callable[[str, Path], None] = run_build,
                  data_dir: Path | None = None, cache_dir: Path = TRACK_CACHE,
                  debug_dir: Path = DEBUG_DIR, loader: Callable[[str], dict | None] | None = None,
-                 log: Callable[[str], None] | None = None) -> None:
+                 log: Callable[[str], None] | None = None, available: bool | None = None,
+                 unavailable_reason: str | None = None) -> None:
         self.runner = runner
-        self.data_dir = Path(data_dir) if data_dir is not None else map3d.DATA_DIR
+        default_data = app_paths.writable_map3d_dir() if app_paths.is_frozen() else map3d.DATA_DIR
+        self.data_dir = Path(data_dir) if data_dir is not None else default_data
         self.cache_dir = Path(cache_dir)
         self.debug_dir = Path(debug_dir)
         self.loader = loader or self._load
         self.log = log or (lambda msg: print(f"[map3d] {msg}", file=sys.stderr, flush=True))
+        self.available = (not app_paths.is_frozen()) if available is None else available
+        self.unavailable_reason = unavailable_reason or UNAVAILABLE_REASON
         self._lock = threading.Lock()
         self._queue: deque[str] = deque()
         self._state: dict[str, dict[str, Any]] = {}
@@ -137,7 +146,7 @@ class MapAutoBuilder:
         self._idle.set()
 
     def _load(self, slug: str) -> dict | None:
-        if self.data_dir == map3d.DATA_DIR:
+        if self.data_dir in (map3d.DATA_DIR, map3d.WRITABLE_DATA_DIR):
             return map3d.load_map(slug)
         path = self.data_dir / f"{slug}.json"
         try:
@@ -153,6 +162,8 @@ class MapAutoBuilder:
 
         Returns the build reason when a build was queued.
         """
+        if not self.available:
+            return None
         try:
             if not slug or slug not in map3d.MAPS:
                 return None
@@ -167,6 +178,14 @@ class MapAutoBuilder:
             return None
 
     def enqueue(self, slug: str, reason: str) -> None:
+        if not self.available:
+            with self._lock:
+                self._state[slug] = {
+                    "state": "unavailable",
+                    "reason": self.unavailable_reason,
+                    "since": time.time(),
+                }
+            return
         with self._lock:
             current = self._state.get(slug, {}).get("state")
             if current == "queued":
@@ -184,6 +203,8 @@ class MapAutoBuilder:
     # -- status -----------------------------------------------------------
 
     def status(self, slug: str) -> dict[str, Any] | None:
+        if not self.available:
+            return {"state": "unavailable", "reason": self.unavailable_reason}
         with self._lock:
             state = self._state.get(slug)
             return dict(state) if state else None

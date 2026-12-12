@@ -2,6 +2,21 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## The Windows binaries are unsigned
+
+- **Expected:** A downloaded installer and app run without a SmartScreen or antivirus warning.
+- **Observed:** Neither `SiegeReplayLab-Setup-<version>.exe` nor the bundled executable is code-signed. Windows may show **Windows protected your PC** and some antivirus products may quarantine a newly published unsigned executable. The release publishes `SHA256SUMS.txt` from the same release, which detects a corrupt or truncated download but not a compromised GitHub account or a malicious release.
+- **Impact:** Friends need the **More info → Run anyway** step, or a false-positive report to their antivirus vendor. A hostile release publisher could replace both the installer and its checksum.
+- **Next check:** Confirm a clean Windows 10 and Windows 11 install from the published release, then add Authenticode signing (and publisher pinning in the updater) when a certificate is available. See [install](INSTALL.md#2-run-it-past-smartscreen) and the updater [security boundary](DISTRIBUTION.md#in-app-updates-from-github-releases).
+- **Unverified here:** No signed build, no clean-machine install from an actual GitHub Release, and no antivirus scan were performed in this change.
+
+## First-run asset downloads depend on Ubisoft's CDN and archive layout
+
+- **Expected:** Clicking **Download** fetches all 27 map archives and 78 operator badges, so the installed app can show official sheets and icons.
+- **Observed:** The installer reuses the research scripts' fixed archive table and page scraping (`ubistatic-a.ubisoft.com`, `staticctf.ubisoft.com`) and normalises every sheet with Pillow. Automated tests use injected downloaders and a local fake archive only. The fetchers now cap uncompressed archive data at 200 MB and 12 sheets per map, reject Pillow decompression bombs, verify every output image (including the 1600x900 fast path) and limit icons to 1024x1024 PNGs; redirects are checked hop by hop. A complete live run of all 181 files was not performed on this checkout, and Ubisoft may rename an archive, change the roster page markup, move the operator image host or block requests.
+- **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
+- **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
+
 ## Candidate stance is not verified footage
 
 - **Expected:** A stance readout that can be trusted at a playhead or event time.
@@ -88,3 +103,17 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** [Independent review 4](reviews/review-4.md) rated team/opponent review 8/10 and the other categories 7/10, before subsequent fixes. Helper tests cover some of the fixes, but do not measure browser paint latency or certify keyboard focus and narrow-layout behavior.
 - **Impact:** The old scores are useful for choosing regressions to retest, not for judging the current build.
 - **Next check:** Repeat the [scorecard](SCORECARD.md) on desktop and phone widths, including timeline clusters, focus after an event jump, and input-to-painted-map scrub latency.
+
+## Map auto-build is unavailable in the installed app
+
+- **Expected:** A new map with no bundled geometry could be fitted from imported replays, as it is in a source checkout.
+- **Observed:** The installed (frozen) launcher constructs `MapAutoBuilder` with `available=False` and never spawns `sys.executable` build scripts. Imported tracks are still cached under the user data folder, bundled `research/map3d` geometry is read, and the API reports `{"state": "unavailable"}` with a clear reason instead of queuing a build.
+- **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
+- **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
+
+## In-app update has not been exercised across two real releases
+
+- **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.
+- **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. The release workflow now builds and publishes in separate jobs, the installer waits for the app's mutex during a silent `/SRLRELAUNCH=1` upgrade, and the app holds that mutex until its process ends. The production GitHub check (a GET with a keyword timeout) is covered by a mocked-transport unit test; an earlier build sent the timeout as a request body, which turned the check into a failing POST. The updater binds asset URLs to the exact repository/tag/name, re-validates cached metadata, checks every redirect hop and re-hashes the signed-off file immediately before launch. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run on a clean Windows profile in this step.
+- **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release. The UI also cannot show a real release's notes/HTML URL until a published release exists.
+- **Next check:** Publish two real tagged releases, install the first, update to the second on a clean Windows user profile, confirm the installer runs silently, the app relaunches and `/api/app/update` reports the new version.

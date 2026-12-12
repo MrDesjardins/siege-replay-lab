@@ -1,8 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  decodeMatch, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch,
+  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, fetchUpdateStatus,
+  importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp,
 } from './api';
 import type {
+  AppStatus,
   CoachingFinding,
   CoachingDeath,
   CoachingResponse,
@@ -17,6 +19,7 @@ import type {
   ReviewResponse,
   ReviewRound,
   SpatialRoundData,
+  UpdateStatus,
 } from './types';
 import {
   normalizePlayers,
@@ -35,6 +38,12 @@ import {
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
+import { AssetNotice } from './components/AssetNotice';
+import { UpdateNotice } from './components/UpdateNotice';
+import { checkMessage, isInstalling, shouldPollUpdate, updateRetryAction } from './lib/update';
+
+const MAX_UPDATE_POLL_FAILURES = 10;
+import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
 import { LiveReview } from './live/LiveReview';
@@ -154,6 +163,15 @@ export default function App() {
   const [historyTraversal, setHistoryTraversal] = useState(0);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
+  const [appStatusError, setAppStatusError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updatePollFailures, setUpdatePollFailures] = useState(0);
+  const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
+  const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
+  const updateNoteTimer = useRef<number | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [stopped, setStopped] = useState(false);
 
   const [decode, setDecode] = useState<DecodeResponse | null>(null);
   const [decoding, setDecoding] = useState(false);
@@ -254,12 +272,119 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    fetchAppStatus()
+      .then((status) => {
+        if (!active) return;
+        setAppStatus(status);
+        setAppStatusError(null);
+      })
+      .catch((error) => {
+        if (active) setAppStatusError(errorMessage(error));
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpdateStatus()
+      .then((status) => { if (active) setUpdateStatus(status); })
+      .catch(() => { /* an older service without the update route just hides the notice */ });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!updateStatus) return;
+    if (!isInstalling(updateStatus.state) && !shouldPollUpdate(updateStatus)) return;
+    if (updatePollFailures >= MAX_UPDATE_POLL_FAILURES) return;
+    // Poll quickly during download/verify, and also while the startup check is
+    // still idle/checking so a completed check can reveal the banner. A failed
+    // poll schedules another attempt (bounded) instead of stopping for good.
+    let active = true;
+    const delay = isInstalling(updateStatus.state) ? 1000 : 2000;
+    const timer = window.setTimeout(() => {
+      fetchUpdateStatus()
+        .then((next) => {
+          if (!active) return;
+          setUpdatePollFailures(0);
+          setUpdateStatus(next);
+        })
+        .catch(() => {
+          // The service may be restarting; the notice also polls health.
+          if (active) setUpdatePollFailures((count) => count + 1);
+        });
+    }, delay);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [updateStatus, updatePollFailures]);
+
+  const showUpdateNote = useCallback((message: string | null) => {
+    setUpdateCheckNote(message);
+    if (updateNoteTimer.current !== null) window.clearTimeout(updateNoteTimer.current);
+    if (message) {
+      updateNoteTimer.current = window.setTimeout(() => setUpdateCheckNote(null), 6000);
+    }
+  }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    setUpdateCheckBusy(true);
+    try {
+      const next = await checkForUpdates();
+      setUpdateStatus(next);
+      showUpdateNote(checkMessage(next));
+    } catch (error) {
+      showUpdateNote(errorMessage(error));
+    } finally {
+      setUpdateCheckBusy(false);
+    }
+  }, [showUpdateNote]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    try {
+      const next = await installUpdate();
+      setUpdateStatus(next);
+      showUpdateNote(null);
+    } catch (error) {
+      setUpdateStatus((previous) => previous
+        ? { ...previous, state: 'error', error: errorMessage(error) }
+        : previous);
+    }
+  }, [showUpdateNote]);
+
+  const handleUpdateRetry = useCallback(() => {
+    // Retry what can actually succeed: the server says whether the cached
+    // release is still installable; otherwise run the check again.
+    if (updateRetryAction(updateStatus) === 'install') void handleInstallUpdate();
+    else void handleCheckForUpdates();
+  }, [updateStatus, handleInstallUpdate, handleCheckForUpdates]);
+
+  const handleRootChanged = useCallback((next: AppStatus) => {
+    setAppStatus(next);
+    setFolderOpen(false);
+    window.location.reload();
+  }, []);
+
+  const handleQuit = useCallback(async () => {
+    if (!window.confirm('Quit Siege Replay Lab? The local service will stop.')) return;
+    try {
+      await shutdownApp();
+    } catch {
+      // The service may already be stopping; the tab is done either way.
+    }
+    setStopped(true);
+  }, []);
+
+  useEffect(() => {
     if (appMode !== 'Review' && appMode !== 'Decode') return;
     if (appMode === 'Review' && openedReviewLink.current === hash) return;
+    if (!appStatus && !appStatusError) return;
+    if (appStatus && !appStatus.replayRootOk) return;
     let active = true;
     void loadMatches().then(() => { if (active) setInventoryForHash(hash); });
     return () => { active = false; setInventoryForHash(null); };
-  }, [appMode, hash, historyTraversal, loadMatches]);
+  }, [appMode, hash, historyTraversal, loadMatches, appStatus?.replayRootOk, appStatusError]);
 
   const selectedMatch = useMemo(
     () => matches?.find((match) => match.id === selectedMatchId) ?? null,
@@ -1401,14 +1526,77 @@ export default function App() {
     setNativePlaying(false);
   };
 
+  const headerControls = {
+    appVersion: appStatus?.version,
+    onOpenReplayFolder: appStatus ? () => setFolderOpen(true) : undefined,
+    onQuit: () => void handleQuit(),
+    onCheckForUpdates: () => void handleCheckForUpdates(),
+    updateCheckBusy,
+    updateCheckMessage: updateCheckNote,
+  };
+  const updateNotice = (
+    <UpdateNotice
+      status={updateStatus}
+      onInstall={() => void handleInstallUpdate()}
+      onRetry={handleUpdateRetry}
+    />
+  );
+  const folderDialog = folderOpen && appStatus ? (
+    <ReplayFolderDialog
+      status={appStatus}
+      onChanged={handleRootChanged}
+      onClose={() => setFolderOpen(false)}
+    />
+  ) : null;
+
+  if (stopped) {
+    return (
+      <div className="app app--stopped">
+        <main className="app-stopped" id="main">
+          <p className="eyebrow">Local service stopped</p>
+          <h1>Siege Replay Lab has stopped.</h1>
+          <p>You can close this tab.</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (appStatus && !appStatus.replayRootOk) {
+    return (
+      <div className="app app--setup">
+        <AppHeader
+          selectedMatch={null}
+          mode={appMode}
+          aimHref={defaultAimHref}
+          appVersion={appStatus.version}
+          onQuit={() => void handleQuit()}
+          onCheckForUpdates={() => void handleCheckForUpdates()}
+          updateCheckBusy={updateCheckBusy}
+          updateCheckMessage={updateCheckNote}
+        >
+          <span className="topbar__status">Replay folder setup</span>
+        </AppHeader>
+        {updateNotice}
+        <AssetNotice initial={appStatus.assets ?? null} />
+        <main className="main main--setup" id="main">
+          <ReplayFolderSetup status={appStatus} onChanged={handleRootChanged} />
+        </main>
+      </div>
+    );
+  }
+
   if (appMode === 'Live') {
     return (
-      <div className="app app--live">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref}>
-          <span className="topbar__status">Saved replay feed</span>
-        </AppHeader>
-        <LiveReview />
-      </div>
+      <>
+        <div className="app app--live">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
+            <span className="topbar__status">Saved replay feed</span>
+          </AppHeader>
+          {updateNotice}
+          <LiveReview />
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
@@ -1417,30 +1605,37 @@ export default function App() {
     const trendsHref = aimHref({ view: 'home', player: route.view === 'invalid' ? player : route.player ?? player });
     const backHref = reviewScopeHref();
     return (
-      <div className="app app--aim">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined}>
-           {backHref && <a href={backHref} className="btn btn--ghost">
-            Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
-          </a>}
-          {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
-          {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
-            Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
-          </a>}
-        </AppHeader>
-        <main className="main main--aim" id="main">
-          <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
-            <AimHub />
-          </Suspense>
-        </main>
-      </div>
+      <>
+        <div className="app app--aim">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined} {...headerControls}>
+             {backHref && <a href={backHref} className="btn btn--ghost">
+              Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
+            </a>}
+            {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
+            {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
+              Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
+            </a>}
+          </AppHeader>
+          {updateNotice}
+          <main className="main main--aim" id="main">
+            <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
+              <AimHub />
+            </Suspense>
+          </main>
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
   return (
+    <>
     <div className="app" data-shortcut-scope onClickCapture={saveBeforeFollowingLink}>
-      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref}>
+      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
         {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
       </AppHeader>
+      {updateNotice}
+      <AssetNotice initial={appStatus?.assets ?? null} />
 
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
@@ -1850,7 +2045,8 @@ export default function App() {
                     {mapView === 'Blueprint' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:blueprint`} start={windowStart} end={windowEnd}
                       time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
                     <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
-                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT} player={nativeFocus ?? player} />
+                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
+                       player={nativeFocus ?? player} frozen={appStatus?.frozen ?? false} />
                   </details>
                    <details className="replay-reference" hidden={mapView !== 'Tracks'} open={!replayHasTracks || undefined}>
                     <summary>Decoded tracks and imported annotations</summary>
@@ -1986,5 +2182,7 @@ export default function App() {
         </main>
       </div>
     </div>
+    {folderDialog}
+    </>
   );
 }

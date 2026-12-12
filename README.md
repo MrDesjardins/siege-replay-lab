@@ -4,6 +4,8 @@ A local replay workbench for Rainbow Six Siege X. Open saved `.rec` rounds, repl
 
 [Run locally](#run-the-local-analysis-service) · [Documentation](docs/README.md) · [Current status](docs/STATUS.md)
 
+**Install the Windows app:** download the latest Setup `.exe` from [GitHub Releases](https://github.com/MrDesjardins/siege-replay-lab/releases/latest) and follow the [install guide](docs/INSTALL.md).
+
 ## Screenshots
 
 ### See the whole fight
@@ -60,7 +62,12 @@ npm.cmd --prefix ui ci
 npm.cmd --prefix ui run build
 ```
 
-Optional map sheets and operator icons come from the local asset installers. If you install them after building, run the build again.
+Optional map sheets and operator icons come from Ubisoft and are not in the
+public release. The installed app offers a **Download (~60 MB from Ubisoft)**
+notice that fetches them into its data folder on request. In a source checkout
+you can run the same installers yourself (Pillow handles the 1600x900 resize;
+ffmpeg is no longer needed). If you install them into `ui/public` after
+building, run the UI build again.
 
 ```powershell
 python research/fetch_blueprints.py
@@ -72,6 +79,18 @@ Point the service at the folder containing your saved match folders.
 ```powershell
 python server.py --root "C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Tom Clancy's Rainbow Six Siege X\MatchReplay"
 ```
+
+`--root` is optional. Without it the app checks `R6_REPLAY_ROOT`, then a saved
+`replay_root` in `config.json`, then the usual Ubisoft and Steam install
+folders. When no folder is configured, the first-run screen lets you pick a
+detected folder or paste a path, and **Replay folder** in the header changes it
+later.
+
+Launcher flags: `--no-browser` prevents opening a browser (the installed app
+opens one by default), `--open-browser` opts a source checkout in, and
+`--log-file PATH` writes startup/error logs. The installed app stores data under
+`%LOCALAPPDATA%\SiegeReplayLab` and logs to `logs\server.log`. See
+[distribution and the launcher](docs/DISTRIBUTION.md).
 
 Open `http://127.0.0.1:8765`. To try the synthetic 3D encounter without a replay library, use the [Aim fixture walkthrough](docs/AIM_REVIEW.md#how-to-test).
 

@@ -45,30 +45,39 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import ipaddress
 import json
 import math
 import mimetypes
 import os
 import re
+import secrets
+import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
+import webbrowser
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 from urllib.parse import parse_qs, unquote, urlsplit
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import app_paths  # noqa: E402  (installed vs. source filesystem locations)
+import asset_installer  # noqa: E402  (first-run Ubisoft asset download)
+import updater  # noqa: E402  (GitHub Releases update checks and install)
 from match_stats import build_match_stats
 from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
@@ -100,6 +109,10 @@ _REC_PRELUDE_SEPARATOR = b"\x01\x00\x00\x00"
 _REC_SECTION_BOUNDARY = 60
 _BLUEPRINT_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _CALIBRATION_SCHEMA = "blueprint-calibration/1"
+_ASSET_ROUTES = {
+    "blueprints": (re.compile(r"^[a-z0-9][a-z0-9_-]*-\d{1,2}\.jpg$"), "image/jpeg"),
+    "operators": (re.compile(r"^[a-z0-9][a-z0-9-]*\.png$"), "image/png"),
+}
 
 _COVERAGE = {"positions": False, "visibility": False}
 
@@ -482,17 +495,13 @@ class ReplayLibrary:
 
     def __init__(
         self,
-        root: os.PathLike[str] | str,
+        root: os.PathLike[str] | str | None,
         parser: os.PathLike[str] | str | None = None,
         cache_dir: os.PathLike[str] | str | None = None,
     ):
-        self.root = _real(root)
-        if not self.root.is_dir():
-            raise ValueError(f"replay root is not a directory: {self.root}")
-        self.parser = Path(parser) if parser is not None else _HERE / "r6d.exe"
-        if not self.parser.is_file():
-            raise ValueError(f"parser not found: {self.parser}")
-        self.cache_dir = _real(cache_dir) if cache_dir is not None else _HERE / "out"
+        self.root = _real(root) if root is not None else None
+        self.parser = Path(parser) if parser is not None else app_paths.parser_path()
+        self.cache_dir = _real(cache_dir) if cache_dir is not None else app_paths.cache_dir()
         self._lock = threading.RLock()
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
@@ -506,11 +515,54 @@ class ReplayLibrary:
         # separately from the retry cache (which records the latest attempt).
         self._live_source_file: ReplayFile | None = None
 
+    # -- root/parser state ------------------------------------------------
+
+    @property
+    def root_ok(self) -> bool:
+        return self.root is not None and self.root.is_dir()
+
+    @property
+    def parser_ok(self) -> bool:
+        return self.parser.is_file()
+
+    def _require_root(self) -> None:
+        if not self.root_ok:
+            raise ApiError(
+                409,
+                "No replay folder is configured. Choose your Siege MatchReplay folder in the app.",
+                {"code": "replay_root_missing"},
+            )
+
+    def _require_parser(self) -> None:
+        if not self.parser_ok:
+            raise ApiError(
+                503,
+                f"The replay parser was not found at {self.parser}. Reinstall the app or pass --parser.",
+                {"code": "parser_missing"},
+            )
+
+    def set_root(self, root: os.PathLike[str] | str) -> Path:
+        """Rebind the replay root and drop every cache tied to the old one."""
+        resolved = _real(root)
+        with self._lock:
+            self.root = resolved
+            self._cache.clear()
+            self._last.clear()
+            self._native.clear()
+            self._live_cache.clear()
+            self._live_result = {"state": "checking", "round": None}
+            self._live_order = None
+            self._live_source_file = None
+            self._live_spatial_story = None
+        return resolved
+
     # -- inventory --------------------------------------------------------
 
     def _scan(self) -> list[Match]:
         root = self.root
         matches: list[Match] = []
+        if root is None or not root.is_dir():
+            return matches
         seen_dirs: set[str] = set()
 
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -570,6 +622,7 @@ class ReplayLibrary:
         return matches
 
     def list_matches(self) -> list[dict]:
+        self._require_root()
         result = []
         for match in self._scan():
             played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
@@ -648,6 +701,7 @@ class ReplayLibrary:
         return sealed
 
     def _parse(self, item: ReplayFile, *, timeout: float = PARSER_TIMEOUT_SECONDS) -> dict:
+        self._require_parser()
         if self.parser.suffix.lower() == ".py":
             command = [sys.executable, str(self.parser), str(item.path)]
         else:
@@ -838,8 +892,9 @@ class ReplayLibrary:
         if not self._live_lock.acquire(blocking=False):
             return {**self._live_result, "state": "checking"}
         try:
-            if not self.root.is_dir():
-                raise ApiError(503, "The configured replay folder is unavailable.")
+            if not self.root_ok:
+                raise ApiError(503, "The configured replay folder is unavailable.",
+                               {"code": "replay_root_missing"})
             matches = self._scan()
             previous = self._live_result["round"]
             if not matches:
@@ -932,11 +987,15 @@ class ReplayLibrary:
         """Seal and parse every file of a match with the same r6-dissect path as
         ``decode``, without holding the library lock or touching the decode cache
         (used by the background aim import)."""
+        self._require_root()
+        self._require_parser()
         selected = self._seal(match, list(match.files))
         return selected, tuple(self._parse(item) for item in selected)
 
     def decode(self, match_id: str, files=None, revision: str | None = None,
                *, revision_file: str | None = None, current_only: bool = False) -> dict:
+        self._require_root()
+        self._require_parser()
         with self._lock:
             matches = self._scan()
             match = self._find(matches, match_id)
@@ -1556,6 +1615,8 @@ class AimService:
             return {"state": status["state"], "reason": reason}
         if registered:
             return {"state": "ready"}
+        if status and status["state"] == "unavailable":
+            return {"state": "unavailable", "reason": status.get("reason") or "map auto-build is unavailable"}
         if status and status["state"] == "failed":
             return {"state": "failed", "reason": status.get("reason") or "the build failed"}
         if geometry:
@@ -1637,16 +1698,171 @@ def _is_loopback_origin(origin: str) -> bool:
         return False
 
 
+_LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback_host_header(value: str | None) -> bool:
+    """True for a Host header naming a loopback host, on any port.
+
+    This is the DNS-rebinding guard applied to every request, not just the
+    token-guarded mutations. It accepts ``127.0.0.1:<port>``,
+    ``localhost:<port>`` and ``[::1]:<port>``; the port may be any value so a
+    Vite dev proxy on another loopback port and the production same-origin
+    server both work.
+    """
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or "@" in text or text.endswith(":"):
+        return False
+    try:
+        parts = urlsplit("//" + text)
+        hostname = parts.hostname
+        parts.port  # raises ValueError for an invalid or out-of-range port
+    except ValueError:
+        return False
+    if not hostname or parts.path or parts.query or parts.fragment:
+        return False
+    return hostname.lower() in _LOOPBACK_HOSTNAMES
+
+
+def _normalise_replay_root_input(value: object) -> str:
+    """Clean a replay-root request value before any filesystem access.
+
+    Surrounding whitespace and one matching pair of quotes are removed. Empty
+    input, and UNC/network paths that would make Windows contact an SMB server,
+    are rejected here rather than by ``Path``/``is_dir``.
+    """
+    if not isinstance(value, str):
+        raise ApiError(400, "A replay folder path is required.",
+                       {"code": "invalid_path"})
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        text = text[1:-1].strip()
+    if not text:
+        raise ApiError(400, "A replay folder path is required.",
+                       {"code": "invalid_path"})
+    # Windows treats "/" and "\\" alike, so classify on a single separator to
+    # catch mixed spellings such as "\\/server/share" before any I/O.
+    unified = text.replace("/", "\\")
+    lowered = unified.lower()
+    if lowered.startswith("\\\\?\\unc\\") or lowered.startswith("\\\\.\\unc\\"):
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    # \\?\C:\... is an extended local path; everything else starting with a
+    # double separator is a UNC/network path (\\server\share or //server/share).
+    # Only a drive-letter path may follow the extended-length prefix.
+    if unified.startswith("\\\\?\\") or unified.startswith("\\\\.\\"):
+        rest = unified[4:]
+        if len(rest) >= 3 and rest[0].isalpha() and rest[1] == ":" and rest[2] == "\\":
+            return text
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    if unified.startswith("\\\\"):
+        raise ApiError(400, "Network (UNC) replay folders are not supported. "
+                            "Choose a folder on this PC.",
+                       {"code": "invalid_path"})
+    return text
+
+
+def app_version() -> str:
+    try:
+        from version import __version__
+    except Exception:  # noqa: BLE001 - a missing version module should not block startup
+        return "dev"
+    return str(__version__)
+
+
+class AppRuntime:
+    """Per-process app state: session token, config and replay-root source."""
+
+    def __init__(self, library: ReplayLibrary, *, token: str | None = None,
+                 config_path: Path | None = None, data_dir: Path | None = None,
+                 log_file: Path | None = None, replay_root_source: str | None = None,
+                 assets_dir: Path | None = None):
+        self.library = library
+        self.token = token or secrets.token_urlsafe(32)
+        self.config_path = Path(config_path) if config_path is not None else app_paths.config_path()
+        self.data_dir = Path(data_dir) if data_dir is not None else app_paths.user_data_dir()
+        self.assets_dir = (Path(assets_dir) if assets_dir is not None
+                           else self.data_dir / "assets")
+        self.log_file = (Path(log_file) if log_file is not None
+                         else (app_paths.log_file() if app_paths.is_frozen() else None))
+        self.replay_root_source = replay_root_source
+        self.version = app_version()
+
+    def candidates(self) -> list[str]:
+        try:
+            return [str(path) for path in app_paths.detect_replay_roots()]
+        except Exception:  # noqa: BLE001 - detection is best-effort
+            return []
+
+    def status(self) -> dict:
+        root = self.library.root
+        return {
+            "version": self.version,
+            "frozen": app_paths.is_frozen(),
+            "replayRoot": str(root) if root is not None else None,
+            "replayRootSource": self.replay_root_source,
+            "replayRootOk": self.library.root_ok,
+            "parserOk": self.library.parser_ok,
+            "candidates": self.candidates(),
+            "dataDir": str(self.data_dir),
+            "logFile": str(self.log_file) if self.log_file is not None else None,
+        }
+
+    def set_replay_root(self, value: str) -> dict:
+        text = _normalise_replay_root_input(value)
+        try:
+            resolved = _real(text)
+        except (OSError, ValueError) as exc:
+            raise ApiError(400, f"Not a folder: {value}", {"code": "invalid_path"}) from exc
+        if not resolved.is_dir():
+            raise ApiError(400, f"Not a folder: {resolved}", {"code": "invalid_path"})
+        self.library.set_root(resolved)
+        self.replay_root_source = "config"
+        try:
+            config = app_paths.load_config(self.config_path)
+            config["replay_root"] = str(resolved)
+            app_paths.save_config(config, self.config_path)
+        except OSError as exc:
+            raise ApiError(500, f"Could not save the replay folder setting: {exc}",
+                           {"code": "config_write_failed"}) from exc
+        return self.status()
+
+
 class ReplayHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second process listen on a port that is
+    # already in use, which silently defeats the single-instance check. Use
+    # SO_EXCLUSIVEADDRUSE there instead; POSIX keeps the usual TIME_WAIT reuse.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if os.name == "nt" and exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None,
-                 aim: "AimService | None" = None):
+                 aim: "AimService | None" = None, app: AppRuntime | None = None,
+                 assets=None, assets_dir: Path | None = None, updates=None):
         super().__init__(address, ReplayRequestHandler)
         self.library = library
         self.ui_dir = ui_dir
         self.aim = aim
+        self.app = app if app is not None else AppRuntime(library)
+        self.assets = assets
+        self.updates = updates
+        if assets_dir is not None:
+            self.assets_dir = Path(assets_dir)
+        elif assets is not None:
+            self.assets_dir = Path(assets.directory)
+        else:
+            self.assets_dir = self.app.assets_dir
+        self.app_token = self.app.token
         self.quiet = False
 
 
@@ -1675,9 +1891,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        # The app is never meant to be embedded (DNS rebinding or otherwise).
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         if cache_control:
             self.send_header("Cache-Control", cache_control)
-        headers = self._cors_headers()
+        # CORS is for the JSON API only; the HTML shell and static files must
+        # not advertise a cross-origin read grant.
+        headers = self._cors_headers() if getattr(self, "_cors_allowed", False) else {}
         if extra:
             headers.update(extra)
         for name, value in headers.items():
@@ -1696,7 +1917,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str, extra: dict | None = None) -> None:
         body = json.dumps({**(extra or {}), "error": message}, ensure_ascii=False).encode("utf-8")
         self._send_bytes(status, body, "application/json; charset=utf-8", cache_control="no-store",
-                         extra={"Connection": "close"} if status in (408, 413) else None)
+                         extra={"Connection": "close"} if status in (408, 413, 421) else None)
         remaining = getattr(self, "_drain_after_error", 0)
         self._drain_after_error = 0
         if remaining:
@@ -1753,9 +1974,70 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         segments = [part for part in path.split("/") if part]
         return path, segments, url.query
 
+    def _body_length(self) -> int:
+        try:
+            return max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return 0
+
+    def _reject_app_token(self, message: str, extra: dict) -> None:
+        # Drain an unread request body after a rejection so a client that is
+        # still uploading sees the 403 instead of a Windows socket reset.
+        length = self._body_length()
+        if 0 < length <= 8 * MAX_BODY_BYTES:
+            self._drain_after_error = length
+        raise ApiError(403, message, extra)
+
+    def _discard_body(self) -> None:
+        """Consume a body for mutation routes that do not read it."""
+        length = self._body_length()
+        if not length:
+            return
+        try:
+            self.rfile.read(length)
+        except TimeoutError:
+            self.close_connection = True
+
+    def _require_loopback_host(self) -> None:
+        """Reject any request whose Host is not a loopback name (any port).
+
+        Exactly one Host header is required, and the request target must be in
+        origin form ("/path"): an absolute-form target would carry a second,
+        unchecked authority.
+        """
+        hosts = self.headers.get_all("Host") or []
+        if (len(hosts) == 1 and _is_loopback_host_header(hosts[0])
+                and (self.path.startswith("/") and not self.path.startswith("//"))):
+            return
+        self.close_connection = True
+        raise ApiError(421, "The Host header is not a local loopback address.",
+                       {"code": "host_rejected"})
+
+    def _require_app_token(self) -> None:
+        """Strict guard for mutation routes: token, Host and Origin must match."""
+        supplied = self.headers.get("X-SRL-Token")
+        token = getattr(self.server, "app_token", None)
+        if not token or not supplied or not secrets.compare_digest(supplied, token):
+            self._reject_app_token("A valid session token is required.",
+                                   {"code": "token_required"})
+        port = self.server.server_address[1]
+        host = self.headers.get("Host")
+        allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if host not in allowed_hosts:
+            self._reject_app_token("The Host header is not the local app address.",
+                                   {"code": "host_rejected"})
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in (f"http://127.0.0.1:{port}",
+                                                 f"http://localhost:{port}"):
+            self._reject_app_token("The Origin header is not the local app origin.",
+                                   {"code": "origin_rejected"})
+
     def do_OPTIONS(self):  # noqa: N802
         try:
+            self._cors_allowed = False
+            self._require_loopback_host()
             _, segments, _ = self._request_target()
+            self._cors_allowed = segments[:1] == ["api"]
             if segments[:1] == ["api"]:
                 self._send_bytes(
                     204,
@@ -1763,7 +2045,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                     "application/json",
                     extra={
                         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-                        "Access-Control-Allow-Headers": "Content-Type",
+                        "Access-Control-Allow-Headers": "Content-Type, X-SRL-Token",
                         "Access-Control-Max-Age": "600",
                     },
                 )
@@ -1786,14 +2068,19 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         try:
+            self._cors_allowed = False
+            self._require_loopback_host()
             path, segments, query = self._request_target()
+            self._cors_allowed = segments[:1] == ["api"]
             if segments[:1] == ["api"]:
                 origin = self.headers.get("Origin")
                 if origin and not _is_loopback_origin(origin):
                     self.close_connection = True
                     raise ApiError(403, "cross-origin API requests are only allowed from loopback origins")
 
-            if segments[:2] == ["api", "matches"]:
+            if segments[:2] == ["api", "app"]:
+                self._api_app(method, segments)
+            elif segments[:2] == ["api", "matches"]:
                 self._api_matches(method, segments, query)
             elif segments == ["api", "live-review"]:
                 if method not in ("GET", "HEAD"):
@@ -1802,9 +2089,15 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             elif segments[:2] == ["api", "aim"]:
                 self._api_aim(method, segments, query)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
-                self._send_json(200, {"ok": True})
+                self._send_json(200, {
+                    "ok": True,
+                    "app": "siege-replay-lab",
+                    "version": getattr(self.server.app, "version", "dev"),
+                })
             elif segments[:1] == ["api"]:
                 raise ApiError(404, "not found")
+            elif method in ("GET", "HEAD") and segments[:1] in (["blueprints"], ["operators"]):
+                self._serve_asset(segments)
             elif method in ("GET", "HEAD"):
                 self._serve_static(path)
             else:
@@ -1817,7 +2110,87 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self._error(500, "internal server error")
 
+    def _api_app(self, method: str, segments: list[str]) -> None:
+        if segments == ["api", "app", "status"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            payload = self.server.app.status()
+            assets = getattr(self.server, "assets", None)
+            if assets is not None:
+                payload["assets"] = assets.status()
+            updates = getattr(self.server, "updates", None)
+            if updates is not None:
+                payload["update"] = updates.summary()
+            self._send_json(200, payload)
+            return
+        if segments == ["api", "app", "assets"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            assets = getattr(self.server, "assets", None)
+            if assets is None:
+                raise ApiError(503, "the asset installer is not available")
+            self._send_json(200, assets.status())
+            return
+        if segments == ["api", "app", "assets", "install"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            assets = getattr(self.server, "assets", None)
+            if assets is None:
+                raise ApiError(503, "the asset installer is not available")
+            self._send_json(202, assets.start())
+            return
+        if segments == ["api", "app", "update"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            self._send_json(200, updates.status())
+            return
+        if segments == ["api", "app", "update", "check"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            self._send_json(202, updates.force_check())
+            return
+        if segments == ["api", "app", "update", "install"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            try:
+                self._send_json(202, updates.start_install())
+            except updater.UpdateError as exc:
+                raise ApiError(409, str(exc), {"code": "update_not_installable"}) from exc
+            return
+        if segments == ["api", "app", "replay-root"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            body = self._read_json(64 * 1024)
+            self._send_json(200, self.server.app.set_replay_root(body.get("path")))
+            return
+        if segments == ["api", "app", "shutdown"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            self._send_json(200, {"ok": True, "stopping": True})
+            threading.Thread(target=self.server.shutdown, name="srl-shutdown", daemon=True).start()
+            return
+        raise ApiError(404, "not found")
+
     def _api_matches(self, method: str, segments: list[str], query: str) -> None:
+        self.server.library._require_root()
         if len(segments) == 2:
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
@@ -1964,6 +2337,30 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     # -- static UI --------------------------------------------------------
 
+    def _serve_asset(self, segments: list[str]) -> None:
+        """Serve a validated map sheet or operator icon, installed copy first."""
+        if len(segments) != 2:
+            raise ApiError(404, "not found")
+        kind, name = segments
+        pattern, content_type = _ASSET_ROUTES[kind]
+        if pattern.fullmatch(name) is None:
+            raise ApiError(404, "not found")
+        candidates = [self.server.assets_dir / kind]
+        ui_dir = self.server.ui_dir
+        if ui_dir is not None:
+            candidates.append(ui_dir / kind)
+        for base in candidates:
+            target = base / name
+            if not target.is_file() or not _within(base, target):
+                continue
+            try:
+                data = target.read_bytes()
+            except OSError:
+                continue
+            self._send_bytes(200, data, content_type, cache_control="no-cache")
+            return
+        raise ApiError(404, "not found")
+
     def _serve_static(self, path: str) -> None:
         ui_dir = self.server.ui_dir
         if ui_dir is None or not ui_dir.is_dir():
@@ -1981,11 +2378,15 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             target = target / "index.html"
 
         if target.is_file() and _within(ui_dir, target):
-            cache = "public, max-age=31536000, immutable" if parts[:1] == ["assets"] else "no-cache"
+            is_index = target.name.lower() == "index.html"
+            cache = ("no-store" if is_index else
+                     "public, max-age=31536000, immutable" if parts[:1] == ["assets"] else "no-cache")
             try:
                 data = target.read_bytes()
             except OSError:
                 raise ApiError(404, "not found")
+            if is_index:
+                data = self._inject_token(data)
             self._send_bytes(200, data, _content_type(target), cache_control=cache)
             return
 
@@ -1998,9 +2399,26 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 data = index.read_bytes()
             except OSError:
                 raise ApiError(404, "not found")
-            self._send_bytes(200, data, _content_type(index), cache_control="no-cache")
+            # The SPA shell carries the session token, so never cache it.
+            self._send_bytes(200, self._inject_token(data), _content_type(index),
+                             cache_control="no-store")
             return
         raise ApiError(404, "not found")
+
+    def _inject_token(self, data: bytes) -> bytes:
+        """Add the per-process session token to the served index, not the file."""
+        token = getattr(self.server, "app_token", None)
+        if not token:
+            return data
+        text = data.decode("utf-8", "replace")
+        if 'name="srl-token"' in text:
+            return data
+        meta = f'<meta name="srl-token" content="{html.escape(token, quote=True)}">'
+        if "</head>" in text:
+            text = text.replace("</head>", meta + "</head>", 1)
+        else:
+            text = meta + text
+        return text.encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -2008,19 +2426,35 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
 
 def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | None,
-                  aim: "AimService | None" = None) -> ReplayHTTPServer:
-    return ReplayHTTPServer((host, port), library, ui_dir, aim)
+                  aim: "AimService | None" = None,
+                  app: AppRuntime | None = None,
+                  assets=None, assets_dir: Path | None = None, updates=None) -> ReplayHTTPServer:
+    return ReplayHTTPServer((host, port), library, ui_dir, aim, app, assets, assets_dir, updates)
 
 
 def _default_root() -> Path | None:
-    configured = os.environ.get("R6_REPLAY_ROOT")
-    if configured:
-        return Path(configured)
-    candidate = Path(
-        r"C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games"
-        r"\Tom Clancy's Rainbow Six Siege X\MatchReplay"
-    )
-    return candidate if candidate.is_dir() else None
+    root, _ = app_paths.resolve_replay_root()
+    return root
+
+
+def _identifies_replay_lab(port: int, timeout: float = 2.0) -> bool:
+    """True when a local service on *port* identifies as Siege Replay Lab."""
+    url = f"http://127.0.0.1:{port}/api/health"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as response:
+            payload = json.loads(response.read())
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+    return isinstance(payload, dict) and payload.get("app") == "siege-replay-lab"
+
+
+def _open_browser(url: str, log: Callable[[str], None]) -> None:
+    try:
+        log(f"opening {url}")
+        webbrowser.open(url)
+    except Exception as exc:  # noqa: BLE001 - a missing browser must not stop the app
+        log(f"could not open the browser: {exc}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2029,27 +2463,27 @@ def main(argv: list[str] | None = None) -> int:
         "--root",
         type=Path,
         default=None,
-        help="Read-only replay root (default: $R6_REPLAY_ROOT or the installed Siege MatchReplay folder)",
+        help="Read-only replay root (default: --root > $R6_REPLAY_ROOT > config.json > auto-detect)",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Port (default: {DEFAULT_PORT})")
     parser.add_argument(
         "--parser",
         type=Path,
-        default=_HERE / "r6d.exe",
-        help="r6-dissect executable (default: r6d.exe next to this file)",
+        default=app_paths.parser_path(),
+        help="r6-dissect executable (default: r6d.exe next to the app)",
     )
     parser.add_argument(
         "--ui",
         type=Path,
-        default=_HERE / "ui" / "dist",
-        help="Compiled UI directory (default: ui/dist)",
+        default=app_paths.ui_dir(),
+        help="Compiled UI directory (default: ui/dist next to the app)",
     )
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=_HERE / "out",
-        help="Cache root for native decodes and calibrations (default: out/)",
+        default=app_paths.cache_dir(),
+        help="Cache root for native decodes and calibrations (default: out/ in dev, user data when installed)",
     )
     parser.add_argument(
         "--aim-db",
@@ -2057,44 +2491,144 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Aim store SQLite path (default: <cache-dir>/aim.sqlite)",
     )
+    parser.add_argument("--no-browser", action="store_true",
+                        help="Do not open the browser (default: off when installed)")
+    parser.add_argument("--open-browser", action="store_true",
+                        help="Open the browser even in a source checkout")
+    parser.add_argument("--log-file", type=Path, default=None,
+                        help="Write startup and error logs here (default: user data when installed)")
     args = parser.parse_args(argv)
 
-    root = args.root or _default_root()
-    if root is None:
-        parser.error("--root is required (or set R6_REPLAY_ROOT)")
+    # Frozen Windows builds expose this named mutex so Inno Setup's AppMutex can
+    # detect a running app (and a second instance can reuse the existing UI).
+    # It is a no-op in development and on non-Windows hosts.
+    instance_mutex = app_paths.acquire_instance_mutex()
+    mutex_state = {"released": False}
+    mutex_lock = threading.Lock()
 
+    def release_mutex() -> None:
+        # The update installer waits for this mutex to disappear before it
+        # replaces files, so close it deterministically once and only once.
+        with mutex_lock:
+            if mutex_state["released"]:
+                return
+            mutex_state["released"] = True
+        app_paths.release_instance_mutex(instance_mutex)
+
+    frozen = app_paths.is_frozen()
+    log_path = args.log_file
+    if log_path is None and frozen:
+        log_path = app_paths.log_file()
+    log_handle = None
+    if log_path is not None:
+        try:
+            Path(log_path).parent.mkdir(parents=True, exist_ok=True)
+            log_handle = open(log_path, "a", encoding="utf-8", buffering=1)
+        except OSError:
+            log_handle = None
+    redirected = sys.stdout is None and log_handle is not None
+    if redirected:
+        sys.stdout = log_handle
+    if sys.stderr is None and log_handle is not None:
+        sys.stderr = log_handle
+
+    def log(message: str) -> None:
+        if log_handle is not None:
+            try:
+                log_handle.write(message + "\n")
+                log_handle.flush()
+            except (OSError, ValueError):
+                pass
+        if not redirected and sys.stdout is not None:
+            try:
+                print(message, flush=True)
+            except (OSError, ValueError):
+                pass
+
+    root, root_source = app_paths.resolve_replay_root(args.root)
     ui_dir = args.ui if args.ui.is_absolute() else Path.cwd() / args.ui
+    open_browser = not args.no_browser and (frozen or args.open_browser)
 
     try:
         library = ReplayLibrary(root, parser=args.parser, cache_dir=args.cache_dir)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
-
-    try:
         from map_autobuild import MapAutoBuilder
-        aim = AimService(library, args.aim_db or Path(args.cache_dir) / "aim.sqlite",
-                         map_builder=MapAutoBuilder())
+        aim = AimService(
+            library,
+            args.aim_db or Path(args.cache_dir) / "aim.sqlite",
+            map_builder=MapAutoBuilder(
+                available=not frozen,
+                unavailable_reason="Map auto-build is unavailable in the installed app; bundled map geometry is used when present.",
+            ),
+        )
     except (OSError, ValueError) as exc:
-        parser.error(f"could not open the aim store: {exc}")
+        log(f"could not start Siege Replay Lab: {exc}")
+        return 1
 
+    app = AppRuntime(library, config_path=app_paths.config_path(),
+                     data_dir=app_paths.user_data_dir(), log_file=log_path,
+                     replay_root_source=root_source)
+    assets = asset_installer.AssetInstaller(app.assets_dir)
+    server_ref: dict[str, ReplayHTTPServer] = {}
+
+    def request_shutdown() -> None:
+        current = server_ref.get("server")
+        if current is None:
+            release_mutex()
+            return
+
+        def stop() -> None:
+            # The instance mutex is deliberately NOT released here; main()
+            # releases it as its last step, after the server socket and log
+            # are closed, just before the process exits.
+            current.shutdown()
+
+        threading.Thread(target=stop, name="srl-update-shutdown", daemon=True).start()
+
+    updates = updater.UpdateService(app.data_dir, shutdown=request_shutdown)
     try:
-        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim)
+        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app,
+                               assets, updates=updates)
+        server_ref["server"] = server
     except OSError as exc:
-        parser.error(f"could not listen on {args.host}:{args.port}: {exc}")
+        if _identifies_replay_lab(args.port):
+            log(f"Siege Replay Lab is already running at http://127.0.0.1:{args.port}/")
+            if open_browser:
+                _open_browser(f"http://127.0.0.1:{args.port}/", log)
+            return 0
+        log(f"could not listen on {args.host}:{args.port}: {exc}")
+        return 1
 
     shown_host = args.host
     if shown_host in ("0.0.0.0", "::"):
         shown_host = "127.0.0.1"
-    ui_state = str(ui_dir) if ui_dir.is_dir() else "not built"
-    print(f"replay root: {library.root}")
-    print(f"UI: {ui_state}")
-    print(f"serving http://{shown_host}:{server.server_address[1]}/")
+    url = f"http://{shown_host}:{server.server_address[1]}/"
+    log(f"Siege Replay Lab {app.version}{' (installed)' if frozen else ''}")
+    log(f"replay root: {library.root if library.root is not None else 'not configured'}"
+        f"{f' ({root_source})' if root_source else ''}")
+    log(f"data: {app.data_dir}")
+    log(f"parser: {library.parser}{'' if library.parser_ok else ' (missing)'}")
+    log(f"UI: {ui_dir if ui_dir.is_dir() else str(ui_dir) + ' (not built)'}")
+    log(f"serving {url}")
+    if open_browser:
+        _open_browser(url, log)
+    updates.maybe_check_on_startup()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    except Exception as exc:  # noqa: BLE001 - log, then exit nonzero
+        log(f"server stopped with an error: {exc}")
+        log(traceback.format_exc())
+        return 1
     finally:
         server.server_close()
+        log("stopped")
+        if log_handle is not None:
+            try:
+                log_handle.flush()
+            except (OSError, ValueError):
+                pass
+        release_mutex()
     return 0
 
 

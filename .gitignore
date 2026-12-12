@@ -1,4 +1,6 @@
 /out/
+/build/
+/dist/
 /r6d.exe
 /upstream/
 /research/scan_output.json
