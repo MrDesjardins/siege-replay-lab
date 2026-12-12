@@ -86,10 +86,12 @@ index. Delete that folder yourself if you want a clean slate.
 
 ## Troubleshooting
 
-- **The page does not open.** Start the app from the Start menu. If Windows
-  says the port is unavailable, another program may be using port `8765`; close
-  it and start Siege Replay Lab again. A second copy of the app opens the page
-  of the first copy instead of starting a new one.
+- **The page does not open.** Start the app from the Start menu. It normally
+  uses `http://127.0.0.1:8765`; if another program already uses that port, it
+  picks the next free one (up to `8775`) and opens that address instead. If none
+  is free, a "could not start" message names the ports and the log file. A
+  second copy of the app opens the page of the first copy instead of starting a
+  new one.
 - **Something failed.** Read `%LOCALAPPDATA%\SiegeReplayLab\logs\server.log`.
   The log records startup, replay-folder resolution, parser problems and
   unhandled errors.
