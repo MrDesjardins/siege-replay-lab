@@ -268,6 +268,9 @@ function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Poi
   // A prone pose needs a recorded heading; with neither, keep the neutral body
   // and let the candidate stance label carry the evidence.
   const displayStance = renderStance(stance?.stance, heading !== undefined);
+  // An unknown heading keeps the last drawn facing (and hides the cone) rather than turning east.
+  const facing = useRef(0);
+  if (heading !== undefined) facing.current = heading * DEG2RAD;
   const anchor = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : 1.9;
   const invalidate = useThree((s) => s.invalidate);
   const materials = useMemo(() => ({
@@ -285,7 +288,7 @@ function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Poi
     invalidate();
   }, [humanoid, displayStance, invalidate]);
   return <group position={position}>
-    <group rotation={[0, 0, (heading ?? 0) * DEG2RAD]}>
+    <group rotation={[0, 0, facing.current]}>
       <primitive object={humanoid.root} />
       {heading !== undefined && <mesh position={[0.49, 0, 0.09]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
         <coneGeometry args={[0.11, 0.29, 8]} />

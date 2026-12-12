@@ -3,7 +3,6 @@ import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@re
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import type { Map3D } from '../aim/types';
-import { sampleAt } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
 import { STANCE_ANCHOR_HEIGHT } from '../lib/stance';
@@ -262,8 +261,9 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     }
     const zoom = moment.zoom ?? 1;
     const pivot = !cinematic ? moment.pivot ?? null : null;
-    if (!pivot) manualPivot.current = null;
-    else if (manualPivot.current?.point !== pivot && lastFinal.current) {
+    // Scripted reel and export frames leave the manual pivot for afterwards.
+    if (!cinematic && !pivot) manualPivot.current = null;
+    else if (pivot && manualPivot.current?.point !== pivot && lastFinal.current) {
       // Store the current look-target offset in camera coordinates. Reapplying
       // it at the new pivot preserves the shot until the next orbit input.
       const offset = new THREE.Vector3().fromArray(lastFinal.current.center).sub(points.scratch.fromArray(pivot));
@@ -418,15 +418,15 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       const padding = 0.1;
       const radius = THREE.MathUtils.clamp(worldHeight * 0.017, 0.24, 1.55);
       const hero = subject?.name === pose.player.name;
-      // Event anchors replace track positions, but can keep the observed heading at that time.
-      const eventHeading = cinematic && pose.result && time !== null ? sampleAt(pose.player.track, time, []) : null;
-      const heading = pose.heading ?? (eventHeading?.headingSource === 'observed' ? eventHeading.heading : null);
+      const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
       const groupZ = cinematic ? 0.025 : padding;
       token.group.visible = true;
       token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + groupZ);
       token.group.scale.setScalar(1);
-      token.group.rotation.z = (heading ?? 0) * Math.PI / 180;
+      // An unknown yaw never turns the body to a made-up facing: it keeps the
+      // last rotation, and the arrow and look cues are hidden.
+      if (heading !== null) token.group.rotation.z = heading * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
       token.victim.scale.setScalar(cinematic ? 1 : radius);

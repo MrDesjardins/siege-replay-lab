@@ -469,6 +469,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     recording.current = controller;
     const previous = current.current;
     const visibleFrame = { ...firstMoment };
+    const pivot = stageFrame.current.pivot;
     let lastUi = -Infinity;
     setPlaying(null);
     setExporting(true);
@@ -486,7 +487,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             caption: next.caption, takeaway: next.takeaway, opponent: next.opponent,
             aim: next.aim, cameraLabel: next.cameraLabel,
           });
-          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current };
+          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, pivot };
           stage.paint({ width: 1280, height: 720 });
           if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
         },

@@ -190,6 +190,7 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
     g.setIndex(cross < 0 ? [0, 3, 1, 1, 3, 2] : [0, 1, 3, 1, 2, 3]);
     return g;
   }, [floor]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
   if (state === 'hidden') return null;
   const ghost = state === 'ghost';
   if (geometry && texture) {

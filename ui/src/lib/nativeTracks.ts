@@ -242,6 +242,50 @@ export function sampleAt(
   return { ...point, floor: floorForZ(point.z, floors) };
 }
 
+/**
+ * Turn a body smoothly between two recorded yaws of the 5 Hz track (the
+ * shorter way round), like the Aim theater. Only inside one gap-free bracket
+ * whose ends both carry a yaw; otherwise the caller keeps the sampled heading.
+ */
+export function displayHeading(track: NativeSample[], t: number): number | null {
+  let lo = 0, hi = track.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (track[mid][0] <= t) lo = mid + 1; else hi = mid;
+  }
+  const left = track[lo - 1], right = track[lo];
+  if (!left || !right) return null;
+  const a = left[4], b = right[4];
+  const span = right[0] - left[0];
+  if (typeof a !== 'number' || typeof b !== 'number' || !(span > 0) || span > MAX_GAP_SECONDS) return null;
+  const turn = ((b - a + 540) % 360) - 180;
+  return a + turn * ((t - left[0]) / span);
+}
+
+/**
+ * The one yaw rule for Team Recap bodies, first-person cameras and captions:
+ * turn between bracketing samples, else the sampler's recorded yaw (fresh or
+ * held within the gap rule). Null stays unknown.
+ */
+export function recapHeading(track: NativeSample[] | undefined, t: number): number | null {
+  return displayHeading(sampleTrack(track), t) ?? sampleAt(track, t, [])?.heading ?? null;
+}
+
+/**
+ * For an event-anchored body only. A victim's track usually stops shortly before
+ * the feed time, so the last yaw it recorded is held for up to the gap rule.
+ */
+export function eventHeading(track: NativeSample[] | undefined, t: number): number | null {
+  const samples = sampleTrack(track);
+  const end = samples.at(-1)?.[0];
+  if (end === undefined || t <= end) return recapHeading(samples, t);
+  for (let i = samples.length - 1; i >= 0 && t - samples[i][0] <= MAX_GAP_SECONDS; i--) {
+    const yaw = samples[i][4];
+    if (typeof yaw === 'number' && Number.isFinite(yaw)) return yaw;
+  }
+  return null;
+}
+
 /** Use the subject's own position, never a bystander's or a pose held through a gap. */
 export function nativeEventLocation(round: NativeRound, event: NativeEvent, floors: NativeFloor[]) {
   if (!Number.isFinite(event.t)) return null;

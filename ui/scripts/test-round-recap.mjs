@@ -362,3 +362,44 @@ test('recorder-perspective score only maps to team colors when the recorder’s 
   assert.deepEqual(recapTeamScore(score, 'B', model.players), { teams: [1, 3], recorderRelative: null });
   assert.deepEqual(recapTeamScore(score, 'Missing', model.players), { teams: [null, null], recorderRelative: [3, 1] });
 });
+
+test('event-anchored bodies keep the track’s recorded yaw instead of facing east', () => {
+  // The killer is bracketed by samples; the victim's track ends on the event tick.
+  const tracks = {
+    A: [[119.8, 2, 4, 2, 80], [120.2, 2, 4, 2, 100]],
+    B: [[119.6, 8, 4, 2, 200], [120, 8, 4, 2, 210]],
+  };
+  const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+    packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+  ], tracks));
+  const poses = recapPoses(model, 120, model.events[0]);
+  assert.deepEqual(poses.map(p => [p.player.name, p.result, p.heading]), [['A', 'killer', 90], ['B', 'victim', 210]]);
+  // A victim track that stops before the feed time holds its last yaw, within the 1.5 s gap rule only.
+  for (const [end, heading] of [[118.6, 210], [118.4, null]]) {
+    const early = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+      packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+    ], { A: tracks.A, B: [[118.2, 8, 4, 2, null], [end, 8, 4, 2, 210]] }));
+    const victim = recapPoses(early, 120, early.events[0]).find(p => p.result === 'victim');
+    assert.equal(victim.heading, heading, `track end ${end}`);
+    assert.equal(victim.headingHeld, heading !== null);
+  }
+  // With no recorded yaw near the event the marker stays unknown.
+  const unknown = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+    packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+  ], { A: [[110, 2, 4, 2, 80], [120, 2, 4, 2, null]] }));
+  assert.deepEqual(recapPoses(unknown, 120, unknown.events[0]).map(p => p.heading), [null, null]);
+});
+
+test('the first-person camera turns between 5 Hz yaws and the caption uses the same yaw', () => {
+  // A yaws 0..90 while B looks away (+x), with B's caption moment 0.5 s before the event falling between samples.
+  const tracks = {
+    A: Array.from({ length: 16 }, (_, i) => [117 + i * 0.2, 2, 4, 2, i * 6]),
+    B: [[119, 8, 4, 2, 0], [119.4, 8, 4, 2, 0], [119.6, 8, 4, 2, 0], [120, 8, 4, 2, 0]],
+  };
+  const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([packet('kill', 0, 120, 'A', 'B')], tracks));
+  const chapters = coachChapters(model, 0);
+  const yaws = [0, 1, 2, 3].map(i => buildReelFrame(chapters, TEAMMATE_SECONDS / 3 + 1 + i / 30, model).cinematic.pov.yaw);
+  assert.ok(yaws.every((yaw, i) => i === 0 || yaw > yaws[i - 1]), `camera stepped: ${yaws}`);
+  const caption = coachChapters(model, 1)[0].caption;
+  assert.match(caption, /180° off the killer/);
+});

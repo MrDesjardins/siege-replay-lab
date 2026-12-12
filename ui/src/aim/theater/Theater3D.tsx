@@ -489,7 +489,9 @@ function Figure({
     body.current.visible = fall < 1;
     // pose.yaw is the recorded heading: a body record (b803 etc.) for most rows, a view record (b801/38xx) otherwise.
     // Whether the body quaternion equals the camera yaw is unverified, so the figure is not a gaze claim.
-    body.current.rotation.set(0, -fall * Math.PI / 2, THREE.MathUtils.degToRad(pose.yaw ?? 0), 'ZYX');
+    // An unknown yaw keeps the last drawn facing rather than turning the body east.
+    body.current.rotation.set(0, -fall * Math.PI / 2,
+      pose.yaw === null ? body.current.rotation.z : THREE.MathUtils.degToRad(pose.yaw), 'ZYX');
     body.current.position.z = fall * 0.12;
     // Candidate stance changes only the rendered figure: recorded XYZ, heading,
     // floor and death precedence stay authoritative. POV/aim eye height is unchanged.
@@ -1079,7 +1081,9 @@ function CameraRig({
     const p = livePose ?? (who && death !== null && clock.t >= death ? deathPose(who.track, death) : null);
     if (!p) {
       const anchor = poseOf(who === enemy ? player : enemy, clock.t) ?? poseOf(who, anchorT) ?? poseOf(who === enemy ? player : enemy, anchorT);
-      const x = anchor?.x ?? 0, y = anchor?.y ?? 0, z = anchor?.z ?? 0;
+      // With no recorded pose to aim at, keep the current camera instead of looking at the origin.
+      if (!anchor) return;
+      const { x, y, z } = anchor;
       void c.setLookAt(x - 6, y - 8, z + 12, x, y, z + 0.8, !reduced);
       return;
     }

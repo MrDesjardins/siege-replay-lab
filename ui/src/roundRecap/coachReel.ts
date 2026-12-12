@@ -1,4 +1,4 @@
-import { sampleAt } from '../lib/nativeTracks.ts';
+import { recapHeading, sampleAt } from '../lib/nativeTracks.ts';
 import type { RecapEvent, RecapRound, Team } from './model';
 import type { AimMatch } from '../aim/types';
 
@@ -64,9 +64,11 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
   const at = event.time - 0.5;
   const subject = sampleAt(featured?.track, at, []);
   const target = sampleAt(other?.track, at, []);
-  if (victim && subject && target && subject.heading != null && subject.headingSource === 'observed' &&
+  // Same rule as the drawn body, so the caption never denies a heading the stage shows.
+  const heading = recapHeading(featured?.track, at);
+  if (victim && subject && target && heading !== null &&
       Math.hypot(target.x - subject.x, target.y - subject.y) > 0.25) {
-    const angle = Math.atan2(target.y - subject.y, target.x - subject.x) * 180 / Math.PI - subject.heading;
+    const angle = Math.atan2(target.y - subject.y, target.x - subject.x) * 180 / Math.PI - heading;
     const error = Math.abs(((angle % 360) + 540) % 360 - 180);
     if (error >= 30) return `Heading was ${Math.round(error)}° off the killer ½ s before the recorded elimination. Review the angle you were holding.`;
     return `Heading was within ${Math.round(error)}° of the killer ½ s before the elimination. Check the POV for vertical placement and cover.`;
