@@ -53,6 +53,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import struct
 import subprocess
 import sys
@@ -1834,7 +1835,16 @@ class AppRuntime:
 
 class ReplayHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second process listen on a port that is
+    # already in use, which silently defeats the single-instance check. Use
+    # SO_EXCLUSIVEADDRUSE there instead; POSIX keeps the usual TIME_WAIT reuse.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if os.name == "nt" and exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None,
                  aim: "AimService | None" = None, app: AppRuntime | None = None,
@@ -2567,9 +2577,9 @@ def main(argv: list[str] | None = None) -> int:
             return
 
         def stop() -> None:
-            # The instance mutex is deliberately NOT released here: Windows
-            # frees it when this process exits, so a waiting installer only
-            # proceeds once the old process (and its loaded files) are gone.
+            # The instance mutex is deliberately NOT released here; main()
+            # releases it as its last step, after the server socket and log
+            # are closed, just before the process exits.
             current.shutdown()
 
         threading.Thread(target=stop, name="srl-update-shutdown", daemon=True).start()

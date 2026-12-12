@@ -270,6 +270,18 @@ class TokenGuardTest(AppRuntimeBase):
         self.assertIn("X-SRL-Token", allowed["access-control-allow-headers"])
 
 
+class SingleInstanceBindTest(AppRuntimeBase):
+    def test_second_server_cannot_bind_a_port_already_in_use(self):
+        # On Windows SO_REUSEADDR would let both listen, defeating the
+        # single-instance check; the bind must fail instead.
+        instance, _, port, _ = self._start(root=None)
+        library = server.ReplayLibrary(None, parser=self.temp / "fake_parser.py",
+                                       cache_dir=self.temp / "cache2")
+        with self.assertRaises(OSError):
+            second = server.create_server("127.0.0.1", port, library, None, None)
+            second.server_close()
+
+
 class HostPolicyTest(AppRuntimeBase):
     def setUp(self):
         super().setUp()

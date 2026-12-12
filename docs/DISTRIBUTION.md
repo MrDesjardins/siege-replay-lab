@@ -211,9 +211,9 @@ PyInstaller.
 the named mutex `SiegeReplayLabMutex` at startup
 (`app_paths.acquire_instance_mutex()`, called from `server.main()`), keeps it
 for the process lifetime. The updater's shutdown path deliberately does not
-close it early: it is released only as the process finishes (or by Windows at
-exit), so a waiting installer proceeds once the old process and its loaded
-files are gone. It is a no-op in a source checkout and on
+close it early: `main()` releases it as its last step, after the server socket
+and log are closed and just before the process exits (Windows also frees it at
+exit), so a waiting installer proceeds only as the old process ends. It is a no-op in a source checkout and on
 non-Windows hosts. Inno Setup deliberately does **not** use `AppMutex`: with
 `/SUPPRESSMSGBOXES` the built-in "app is running" prompt defaults to cancel and
 can abort a silent upgrade before the old app finishes exiting. Instead the
@@ -261,7 +261,11 @@ the frozen executable.
   windowed build they are redirected to it.
 - If the port is already in use, the launcher asks `127.0.0.1:<port>/api/health`.
   When it identifies as Siege Replay Lab it opens the existing app and exits 0;
-  otherwise it logs the bind error and exits nonzero.
+  otherwise it logs the bind error and exits nonzero. On Windows the listener
+  binds with `SO_EXCLUSIVEADDRUSE` rather than `SO_REUSEADDR`; with
+  `SO_REUSEADDR` a second process could listen on the same busy port, so the
+  bind never failed and the check never ran (seen in the local silent-update
+  test, where the relaunched app shared port 8765 with a dev server).
 - The header shows the version (`version.py`, currently `0.0.0-dev`) and a
   **Quit** button. Quit confirms, calls the shutdown route, then replaces the
   page with “Siege Replay Lab has stopped. You can close this tab.” No tray
