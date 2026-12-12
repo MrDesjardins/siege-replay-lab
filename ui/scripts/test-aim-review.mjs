@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { distanceBandOrder, mapLabel, mapThumb } from '../src/aim/format.ts';
 import { applyPlotFilters, directionalSummaries, plotClipping, plotCoverageText, plotOptions } from '../src/aim/plot.ts';
@@ -7,7 +8,8 @@ import { buildCompareModel, resolveCompare } from '../src/aim/compare.ts';
 import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
 import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
 import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
-import { deathTime, eliminationRecorded } from '../src/aim/theater/sample.ts';
+import { deathTime, eliminationRecorded, floorIndexAt } from '../src/aim/theater/sample.ts';
+import { actionFloorStates, blueprintStairs, coastlineBalcony, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
 import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
 import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
 
@@ -17,6 +19,62 @@ const point = (engagementId, band, head, vertical, extra = {}) => ({
   distanceM: 6, distanceBand: band, motion: 'moving', role: 'peeker',
   contactSource: 'detected', horizontalErrorHead: head, verticalErrorHead: vertical,
   horizontalErrorDeg: head, verticalErrorDeg: vertical, ...extra,
+});
+
+const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+
+test('Coastline 2F west deck replaces the outlines of the lower rooms', () => {
+  const map = savedMap('coastline');
+  const floor = map.floors.find(level => level.name === '2F');
+  const balcony = coastlineBalcony(map, floor);
+  assert.equal(balcony.image, map.floors.find(level => level.name === 'Roof').image);
+  assert.ok(balcony.belowDeck({ a: [20.125, 54.977], b: [20.125, 54.977] })); // WamaiAssSweat at the anchor.
+  assert.ok(!balcony.belowDeck({ a: [28.155, 36.103], b: [28.155, 36.103] })); // noSleep_rb6 indoors.
+  const lowerPartition = floor.walls.find(wall => wall.kind === 'breakable' && wall.a[0] < 20 && wall.a[1] > 59);
+  assert.ok(lowerPartition && !balcony.walls.includes(lowerPartition));
+  const adjacentWall = floor.walls.find(wall => Math.abs(wall.a[0] - 24.91) < 0.04 && wall.a[0] === wall.b[0] && wall.b[1] < 45);
+  assert.ok(adjacentWall && balcony.walls.includes(adjacentWall));
+  assert.ok(balcony.windows.length < floor.windows.length);
+  assert.equal(coastlineBalcony(map, map.floors[0]), null);
+  const deckEdge = visualFootZ(map, map.floors.indexOf(floor), 15.1, 52.5, 6.4);
+  assert.equal(deckEdge, 6.525);
+});
+
+test('action floors show both Clubhouse fighters or only the occupied Coastline level', () => {
+  const clubhouse = savedMap('clubhouse');
+  const occupied = [-0.499, 3.537].map(z => floorIndexAt(clubhouse, z));
+  const shown = mode => actionFloorStates(clubhouse.floors.length, mode, occupied)
+    .flatMap((state, index) => state === 'active' ? [clubhouse.floors[index].name] : []);
+  assert.deepEqual(shown('auto'), ['1F', '2F']);
+  assert.deepEqual(shown(occupied[1]), ['2F']);
+  assert.deepEqual(shown('all'), clubhouse.floors.map(floor => floor.name));
+  const coastline = savedMap('coastline');
+  const floor = floorIndexAt(coastline, 6.4);
+  assert.equal(coastline.floors[floor].name, '2F');
+  const states = actionFloorStates(coastline.floors.length, 'auto', [floor, floor]);
+  assert.equal(states[floor], 'active');
+  assert.equal(states.filter(state => state === 'active').length, 1);
+  assert.ok(actionFloorStates(coastline.floors.length, 'auto', []).every(state => state === 'ghost'));
+});
+
+test('fitted reference surfaces clear saved floor clipping with bounded display lift', () => {
+  const clubhouse = savedMap('clubhouse');
+  const coastline = savedMap('coastline');
+  for (const [map, x, y, z, expected] of [
+    [clubhouse, -50.523, 85.133, -0.499, 0.525],
+    [clubhouse, -51.089, 92.548, 3.537, 4.325],
+    [coastline, 59.755, 39.897, 2.284, 3.125],
+  ]) {
+    const floor = floorIndexAt(map, z);
+    assert.ok(Math.abs(visualFootZ(map, floor, x, y, z, blueprintStairs(map)) - expected) < 1e-6);
+    assert.equal(visualFootZ(map, floor, x + 1000, y, z), z);
+    assert.equal(visualFootZ(map, floor, x, y, z - 2), z - 2);
+    assert.equal(visualFootZ(map, null, x, y, z), z);
+  }
+  const stairs = blueprintStairs(clubhouse);
+  assert.equal(stairs.length, 1);
+  assert.deepEqual(stairs.map(stair => [clubhouse.floors[stair.from].name, clubhouse.floors[stair.to].name]), [['1F', '2F']]);
+  assert.deepEqual(blueprintStairs(coastline), []);
 });
 
 test('compare home links retain filters, trim and cap selections without leaking into match links', () => {

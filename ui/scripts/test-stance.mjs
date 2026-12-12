@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  candidateStance, cleanStance, stanceAt, stanceFromValue, stanceText, stanceTitle,
+  bodyHeading, candidateStance, cleanStance, stanceAt, stanceFromValue, stanceText, stanceTitle,
   timedStance, STANCE_ANCHOR_HEIGHT, STANCE_GLYPH,
 } from '../src/lib/stance.ts';
 import { sampleTrack } from '../src/lib/trackPlayback.ts';
+
+test('prone visuals survive sparse heading while seeks and stance boundaries stay deterministic', () => {
+  const rows = [[5, 2], [9, null], [11, 2]];
+  const headings = [[4, 80], [5.1, 90], [6, null], [7, 110], [8, null], [12, 70]];
+  const at = time => bodyHeading(null, stanceAt(rows, time), time, headings, 1, 1.5);
+  assert.equal(at(5), 80);
+  assert.equal(at(6), 90);
+  assert.equal(at(8.9), 110);
+  assert.equal(at(6), 90);
+  assert.equal(at(9), null);
+  assert.equal(at(11.5), null);
+  assert.equal(at(12), 70);
+  assert.equal(bodyHeading(45, stanceAt(rows, 6), 6, headings, 1, 1.5), 45);
+});
 
 test('the shared resolver sorts, drops unsupported rows, and keeps the last value at one time', () => {
   const rows = [[4, 2], [1, 0], [2, 1], [2, 1], [3, 9], [0, 7], [5, 1]];

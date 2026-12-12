@@ -66,3 +66,9 @@ The first shared-humanoid implementation was reviewed and four rendering issues 
 - **Mounted Custom stance.** Custom 3D applies the stance to the mounted rig in a layout effect and requests one demand frame, never during React render.
 
 Verification: `npm.cmd --prefix ui test` passed 215 tests (new grounded-origin, articulated-prone, unknown-heading, hit-bounds/raycast and overlay-state cases) and `npm.cmd --prefix ui run build` passed with the existing large-chunk warning. This pass did not check browser rendering, clip export, a live game or independent footage.
+
+## Held prone orientation
+
+During a prone run, the shared 3D body uses its last recorded heading in that run when the playhead has no fresh heading. A recent heading can seed the pose at the start of the run. This orientation affects only the drawn body. Heading indicators, aim, and camera evidence keep their own rules. Position gaps still hide the body, and a stance boundary stops a held pose.
+
+On build `10050079`, the saved round ending `20-48-11-25504-R07` has a candidate prone interval for StonedLadd from 61.236 to 92.598 seconds. Sampling that interval at 30 fps yielded 851 positioned frames. The old visual rule switched between upright and prone 283 times. The updated rule kept all 851 positioned frames prone. This was a saved-track and render-state check, with no rendered clip or independent footage.

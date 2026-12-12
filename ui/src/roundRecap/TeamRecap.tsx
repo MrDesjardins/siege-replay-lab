@@ -182,6 +182,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       ...next, overview, instant,
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
       zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current,
+      orbiting: stageFrame.current.orbiting,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
       // Preserve the current camera by default. Pause, seek and selection clear
       // it explicitly through releaseCinematic, so a background re-render or map
@@ -307,6 +308,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     stageFrame.current = {
       ...stageFrame.current, zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, instant,
     };
+    stage?.paint();
+  };
+  const endDrag = (id: number) => {
+    if (drag.current?.id !== id) return;
+    drag.current = null;
+    if (!stageFrame.current.orbiting) return;
+    stageFrame.current = { ...stageFrame.current, orbiting: false };
     stage?.paint();
   };
   // Double-clicking the map re-pivots the orbit without moving the camera.
@@ -587,12 +595,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
               orbit.current += azimuth;
               setElevation((overviewPitch + tilt.current + elevation) * RAD2DEG);
             }
-            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current };
+            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, orbiting: !previous.pan };
             stage.paint();
-          }} onPointerUp={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
-          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId) && drag.current?.id === event.pointerId) drag.current = null; }}
-          onPointerCancel={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
-          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
+          }} onPointerUp={event => endDrag(event.pointerId)}
+          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) endDrag(event.pointerId); }}
+          onPointerCancel={event => endDrag(event.pointerId)}
+          onLostPointerCapture={event => endDrag(event.pointerId)}>
           {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           <div className="recap-stage__top">
             <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{meta.site && <small>{meta.site}</small>}</div>

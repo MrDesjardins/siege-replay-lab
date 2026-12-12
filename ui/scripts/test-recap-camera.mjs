@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusAmount, focusFrame, MAX_STEP, MIN_FOCUS_HEIGHT, stepView } from '../src/roundRecap/camera.ts';
+import { focusAmount, focusFrame, MAX_STEP, MIN_FOCUS_HEIGHT, orbitPan, stepView } from '../src/roundRecap/camera.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
 import { Group, Mesh, MeshBasicMaterial } from 'three';
 import { visibleRecapHit } from '../src/roundRecap/pivot.ts';
+
+test('orbit keeps the panned center fixed through azimuth, tilt and centered zoom', () => {
+  const origin = { pixels: [0, 0], zoom: 1, world: [0, 0, 0] };
+  const panned = orbitPan(origin, [10, 0], 1, 0.5, 0, Math.PI / 4);
+  assert.deepEqual(panned.world, [0, -5, 0]);
+  const orbited = orbitPan(panned, [10, 0], 1, 0.5, Math.PI / 2, Math.PI / 3);
+  assert.deepEqual(orbited.world, panned.world);
+  const zoomed = orbitPan(orbited, [20, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
+  assert.deepEqual(zoomed.world, panned.world);
+  const pannedAgain = orbitPan(zoomed, [24, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
+  assert.ok(Math.abs(pannedAgain.world[0] - 1) < 1e-9);
+  assert.ok(Math.abs(pannedAgain.world[1] + 5) < 1e-9);
+});
 
 test('the closest visible map floor wins over hidden ancestors, fully faded surfaces and player tokens', () => {
   const map = new Group(), hiddenFloor = new Group(), nested = new Group();

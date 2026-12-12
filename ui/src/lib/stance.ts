@@ -205,6 +205,28 @@ export function stanceText(reading: StanceReading | null | undefined): string {
   return `${reading.label} · ${source}${reading.held ? ' · held' : ''}`;
 }
 
+/** Visual orientation only. A prone body can reuse its last recorded heading
+ * during the same stance run without treating it as current aim evidence. */
+export function bodyHeading(
+  current: number | null | undefined, stance: StanceReading | null, time: number,
+  samples: readonly (readonly [number, ...unknown[]])[] | undefined, column: 1 | 4,
+  seedLookback: number,
+): number | null {
+  if (typeof current === 'number' && Number.isFinite(current)) return current;
+  if (stance?.stance !== 'prone' || !samples?.length) return null;
+  let lo = 0, hi = samples.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (samples[mid][0] <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0 && samples[i][0] >= stance.t - seedLookback; i--) {
+    const value = samples[i][column];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
 export function stanceTitle(reading: StanceReading | null | undefined, timebase: 'elapsed' | 'raw_ticks' = 'elapsed'): string {
   if (!reading) return 'No stance evidence for this player at this time.';
   const source = reading.source === 'annotation' ? 'annotation' : 'candidate';

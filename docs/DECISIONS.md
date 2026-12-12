@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-10 — Ground figures on the fitted display surface
+
+- **Decision.** Raise rendered feet when a supported position is within the reference footprint and at most 1.25 m below the fitted slab or the schematic stair tread. Keep floor classification, recorded tracks, camera aim measurements and evidence on the recorded coordinates.
+- **Why.** Clubhouse 2356 and Coastline 2058 showed clipping where fitted slabs stood above otherwise plausible tracked elevations. Coastline 1957 had both tracks in 2F, so the Aim action-floor view now shows that floor without drawing unrelated floors underneath.
+- **Revisit when** independent floor surveys or labeled game footage can resolve local height variations. See the [saved examples](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
+
 ## 2026-12-10 — Show stance as a labelled candidate, never a verified pose
 
 - **Decision.** Decode only the two exact observed `3806`/`3808` payload extensions after their common-size boundaries, keep per-player raw snapshot-tick transitions independent of XYZ, and expose elapsed transitions only after a conservative phase-aware clock check. Display one shared resolver everywhere: Native Replay, Aim Theater and top-down tracks, Team Recap and export, Custom 3D, and Event detail/POV watchlist/Live Review at trusted event times. Annotation overlays show unknown unless the annotation carries its own stance. Candidate readings say `candidate`; a missing reading is an accessible `Stance unknown`. The figures change shape visually, but recorded positions, heading, floor, death precedence and the 1.6 m POV/eye-height assumption stay unchanged.

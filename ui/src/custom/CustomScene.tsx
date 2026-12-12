@@ -6,12 +6,15 @@ import * as THREE from 'three';
 import type { Map3D } from '../aim/types';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
-import { MapModel, mapBounds, type FloorState } from '../aim/theater/MapModel';
+import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import { visibleRecapHit } from '../roundRecap/pivot';
 import { POSITION_GAP, observedAt, samplePoint, splitRuns, type Actor, type Point, type Position } from './observations';
-import { STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../lib/stance';
+import { bodyHeading, STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../lib/stance';
 import { createHumanoidFigure, renderStance } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene } from '../three/layers';
+import { actionFloorStates, blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
+import { floorIndexAt } from '../aim/theater/sample';
+import type { FloorMode } from '../aim/theater/view';
 
 const COLORS = { operator: '#64ddfa', gadget: '#ffb963', annotation: '#e9aefc' };
 
@@ -29,7 +32,7 @@ type SceneProps = {
   following: boolean;
   onManualOrbit: () => void;
   tick: number;
-  floorIndex: number | null;
+  floorMode: FloorMode;
   notes: Landmark[];
   onPick: ((point: Point) => void) | null;
   onFailure: () => void;
@@ -211,7 +214,11 @@ function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoin
 }
 
 export default function CustomScene(props: SceneProps & { reset: number }) {
-  const { map, actors, notes, reset, onFailure, onReady, following, onManualOrbit, floorIndex } = props;
+  const { map, actors, notes, reset, onFailure, onReady, following, onManualOrbit, floorMode } = props;
+  const actionFloors = map && floorMode === 'auto' ? [...new Set(props.positions
+    .filter(({ actor }) => actor.kind === 'operator')
+    .map(({ row }) => floorIndexAt(map, row[3]))
+    .filter((index): index is number => index !== null))].sort((a, b) => a - b) : [];
   const annotation = notes.find(note => note.point)?.point ?? undefined;
   const view = useMemo(() => measure(map, actors, annotation), [map, actors, annotation]);
   const navActions = useRef<CameraNavActions | null>(null);
@@ -239,11 +246,11 @@ export default function CustomScene(props: SceneProps & { reset: number }) {
         <hemisphereLight args={['#cdeaff', '#29485c', 2.1]} />
         <directionalLight position={[-70, -35, 100]} color="#dae9ff" intensity={2.4} />
         <ViewControls view={view} reset={reset} disabled={Boolean(props.onPick)} actionsRef={navActions} cameraRef={cameraRef} followPoint={props.followPoint} pivot={pivot} onPivot={onPivot} />
-        <StaticReference map={map} floorIndex={floorIndex} onPick={props.onPick} view={view} onPivot={repivot} />
+        <StaticReference map={map} floorMode={floorMode} actionFloorsKey={actionFloors.join(',')} onPick={props.onPick} view={view} onPivot={repivot} />
         {actors.map(actor => <ActorPath key={actor.id} actor={actor} visible={props.visible[actor.kind]} />)}
         <OverlayLayer>
           {props.positions.map(({ actor, row }) => actor.kind === 'operator'
-            ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} />
+            ? <OperatorFigure key={actor.id} actor={actor} position={samplePoint(row)} tick={props.tick} map={map} />
             : <mesh key={actor.id} position={samplePoint(row)} renderOrder={11}>
             <octahedronGeometry args={[0.44]} />
             <meshBasicMaterial color={COLORS.gadget} toneMapped={false} transparent opacity={row[0] === props.tick ? 1 : 0.64}
@@ -262,12 +269,16 @@ export default function CustomScene(props: SceneProps & { reset: number }) {
   </SceneBoundary>;
 }
 
-function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Point; tick: number }) {
+function OperatorFigure({ actor, position, tick, map }: { actor: Actor; position: Point; tick: number; map: Map3D | null }) {
+  const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
+  const [x, y, z] = position;
+  const visualZ = visualFootZ(map, map ? floorIndexAt(map, z) : null, x, y, z, stairs);
   const heading = observedAt(actor.heading ?? [], tick, POSITION_GAP)?.[1];
   const stance = stanceAt(actor.stance, tick);
   // A prone pose needs a recorded heading; with neither, keep the neutral body
   // and let the candidate stance label carry the evidence.
-  const displayStance = renderStance(stance?.stance, heading !== undefined);
+  const orientation = bodyHeading(heading, stance, tick, actor.heading, 1, POSITION_GAP);
+  const displayStance = renderStance(stance?.stance, orientation !== null);
   const anchor = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : 1.9;
   const invalidate = useThree((s) => s.invalidate);
   const materials = useMemo(() => ({
@@ -284,8 +295,8 @@ function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Poi
     humanoid.setPose(displayStance);
     invalidate();
   }, [humanoid, displayStance, invalidate]);
-  return <group position={position}>
-    <group rotation={[0, 0, (heading ?? 0) * DEG2RAD]}>
+  return <group position={[x, y, visualZ]}>
+    <group rotation={[0, 0, (orientation ?? 0) * DEG2RAD]}>
       <primitive object={humanoid.root} />
       {heading !== undefined && <mesh position={[0.49, 0, 0.09]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
         <coneGeometry args={[0.11, 0.29, 8]} />
@@ -299,10 +310,13 @@ function OperatorFigure({ actor, position, tick }: { actor: Actor; position: Poi
   </group>;
 }
 
-const StaticReference = memo(function StaticReference({ map, floorIndex, onPick, onPivot, view }: Pick<SceneProps, 'map' | 'floorIndex' | 'onPick'> & { onPivot: (point: Point) => void; view: ReturnType<typeof measure> }) {
+const StaticReference = memo(function StaticReference({ map, floorMode, actionFloorsKey, onPick, onPivot, view }: Pick<SceneProps, 'map' | 'floorMode' | 'onPick'> & {
+  actionFloorsKey: string; onPivot: (point: Point) => void; view: ReturnType<typeof measure>;
+}) {
   const geometry = useRef<THREE.Group>(null);
   const grid = useRef<THREE.Mesh>(null);
-  const floorStates = useMemo<FloorState[]>(() => map?.floors.map((_, index) => floorIndex === null ? 'below' : index === floorIndex ? 'active' : 'hidden') ?? [], [map, floorIndex]);
+  const actionFloors = actionFloorsKey ? actionFloorsKey.split(',').map(Number) : [];
+  const floorStates = actionFloorStates(map?.floors.length ?? 0, floorMode, actionFloors);
   const size = view.span * 1.6;
   const [x, y] = view.center;
   const pick = onPick ? (event: ThreeEvent<MouseEvent>) => {
@@ -322,7 +336,8 @@ const StaticReference = memo(function StaticReference({ map, floorIndex, onPick,
   } : undefined;
 
   return map ? <group onClick={pick} onDoubleClick={repivot}>
-    <MapModel map={map} floorStates={floorStates} cutaway={false} geometryRef={geometry} showInterior={false} />
+    <MapModel map={map} floorStates={floorStates} cutaway={false} geometryRef={geometry} showInterior={false}
+      seeThroughFloors={floorMode === 'all' ? map.floors.map((_, i) => i).slice(1) : actionFloors.slice(1)} />
   </group> : <group position={[x, y, view.gridZ]} onClick={pick} onDoubleClick={repivot}>
     <gridHelper args={[size, Math.round(THREE.MathUtils.clamp(size / 2, 8, 100)), '#334d68', '#273b52']}
       rotation={[Math.PI / 2, 0, 0]} />

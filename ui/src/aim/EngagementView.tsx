@@ -14,7 +14,7 @@ import { fightContext } from './theater/fightContext';
 import { aimProgression, alignThresholdDeg, bestAlignmentSample, coverageBands, type AimProgression } from './theater/evidence';
 import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
 import { usableInWindow } from '../lib/sharedCursor';
-import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
+import { activeReplayEvent, eventContext, replayEvents, type EventContext, type ReplayEvent } from './theater/events';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
 import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, pitchTelemetryLabel, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
 import { actorAvailability, availabilityText, fighterAvailability } from './theater/availability';
@@ -195,8 +195,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const [preset, setPreset] = useState<CameraPreset>('orbit');
   const [presetNonce, setPresetNonce] = useState(0);
   const [floorMode, setFloorMode] = useState<FloorMode>('auto');
-  const [isolateFloor, setIsolateFloor] = useState(false);
-  const floorGroup = useId();
+  const [reviewHeadingTime, setReviewHeadingTime] = useState<number | null>(null);
+  const isolateFloor = typeof floorMode === 'number';
   const [showOthers, setShowOthers] = useState(true);
   const [showInterior, setShowInterior] = useState(true);
   const [selected, setSelected] = useState<string | null>(null);
@@ -272,19 +272,21 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     returnTo: returnMatch ? returnTo : undefined });
 
   const choosePreset = useCallback((p: CameraPreset) => {
-    if (p === 'pov' || p === 'enemy' || p === 'chase') setFloorMode('auto');
     setPreset(p);
     setPresetNonce((n) => n + 1);
   }, []);
-  const chooseEnemy = useCallback(() => {
-    if (!webgl || !enemyActor) return;
+  const chooseFighter = useCallback((actor: Actor | undefined, view: 'pov' | 'enemy') => {
+    if (!webgl || !actor) return;
     setTeammate(null);
-    setSelected(enemyActor.name);
+    setSelected(actor.name);
     setStageView('3d');
-    choosePreset('enemy');
-  }, [choosePreset, enemyActor, webgl]);
+    choosePreset(view);
+  }, [choosePreset, webgl]);
+  const chooseEnemy = useCallback(() => chooseFighter(enemyActor, 'enemy'), [chooseFighter, enemyActor]);
+  const choosePlayer = useCallback(() => chooseFighter(playerActor, 'pov'), [chooseFighter, playerActor]);
   const selectActor = useCallback((actor: Actor) => {
     if (actor.role === 'enemy') { chooseEnemy(); return; }
+    if (actor.role === 'player' && webgl) { choosePlayer(); return; }
     if (actor.role === 'teammate') {
       clock.setPlaying(false);
       setSelected(actor.name);
@@ -293,7 +295,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     }
     setTeammate(null);
     setSelected((name) => name === actor.name ? null : actor.name);
-  }, [chooseEnemy, clock]);
+  }, [chooseEnemy, choosePlayer, clock, webgl]);
   const openTeammate = useCallback((target: TeammateEncounter, chosen: boolean) => {
     if (onOpenTeammate) { onOpenTeammate(target, chosen); return; }
     navigateAim({ view: 'engagement', id: target.detail.engagement.id, player: target.player, matchId: e.matchId, round: e.round, from: e.id, chosen, at: target.detail.engagement.t, returnTo: window.location.hash });
@@ -341,7 +343,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
         if (contactT !== null) { setSelectedEvent('contact'); setPresetNonce((n) => n + 1); clock.seek(contactT); }
       } else if (mapUsable && (ev.key === 'f' || ev.key === 'F')) {
         const floors = mapUsable && map ? map.floors.map((_, i) => i) : [];
-        const choices: FloorMode[] = isolateFloor || stageView === 'tracks' ? ['auto', ...floors] : ['auto', 'all', ...floors];
+        const choices: FloorMode[] = stageView === 'tracks' ? ['auto', ...floors] : ['auto', 'all', ...floors];
         setFloorMode((m) => choices[(choices.indexOf(m) + 1) % choices.length]);
       }
   }, [clock, step, choosePreset, prev, next, killT, contactT, map, mapUsable, isolateFloor, scope, browsePlayer, e.matchId, roundScope, stageView, embedded, returnMatch, returnTo]);
@@ -355,6 +357,19 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const rel = (t: number) => (killT !== null ? t - killT : t - t0);
   const markers: Marker[] = [...new Map(events.map((ev) => [`${ev.kind}:${ev.t}`, ev])).values()]
     .filter((ev) => ev.kind !== 'feed' || !events.some((a) => a.kind === 'kill' && a.t === ev.t));
+  const headingSample = context?.samples.find(sample => sample.time === reviewHeadingTime)
+    ?? context?.samples.find(sample => sample.peak) ?? context?.samples[0];
+  const reviewSteps: ReplayEvent[] = events.filter(event => event.id === 'contact' || event.id === 'elimination');
+  if (headingSample && !reviewSteps.some(event => event.t === headingSample.time)) {
+    reviewSteps.push({ id: 'review-heading', t: headingSample.time, kind: 'other', label: 'Heading sample',
+      source: 'Recorded heading with paired positions', description: `${context?.victim}: ${signedDeg(headingSample.signedDegrees)}` });
+  }
+  reviewSteps.sort((a, b) => a.t - b.t);
+  const seekReview = (event: ReplayEvent) => {
+    setSelectedEvent(event.id);
+    clock.setPlaying(false);
+    clock.seek(event.t);
+  };
   const aimLabel = contactT === null ? 'anchor' : 'contact';
   const aimFactLabel = contactEstimated ? AIM_FALLBACK_LABEL : `Looking at ${aimLabel}`;
   // In a mutual kill the death-side row carries the pre-death facing measurement.
@@ -466,7 +481,6 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               preset={preset}
               presetNonce={presetNonce}
               floorMode={floorMode}
-              isolateFloor={isolateFloor}
               showOthers={showOthers}
               showInterior={showInterior}
               selected={selected}
@@ -519,13 +533,14 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {e.excluded ? <ExcludedChip reason={e.excludedReason} /> : null}
           </div>
           <h2>
-            <span className="aim-eng-hero__fighter">
+            <button type="button" className="aim-eng-hero__fighter aim-eng-hero__enemy-action" onClick={choosePlayer}
+              disabled={!webgl || !playerActor} aria-pressed={stageView === '3d' && preset === 'pov'} aria-label={`Open Your view for ${playerActor?.name ?? 'the player'} (3)`}>
               <span className="aim-eng-hero__op aim-eng-hero__op--you"><OperatorIcon operator={e.playerOp} size={34} /></span>
               <span>{playerActor?.name ?? 'Player'} <small>{e.playerOp ?? 'Unknown operator'}</small></span>
-            </span>
+            </button>
             <span className="aim-eng-hero__vs">vs</span>
             <button type="button" className="aim-eng-hero__fighter aim-eng-hero__enemy-action" onClick={chooseEnemy}
-              disabled={!webgl || !enemyActor} aria-label={`Open Enemy view for ${e.enemy || 'the opponent'} (4)`}>
+              disabled={!webgl || !enemyActor} aria-pressed={stageView === '3d' && preset === 'enemy'} aria-label={`Open Enemy view for ${e.enemy || 'the opponent'} (4)`}>
               <span className="aim-eng-hero__op aim-eng-hero__op--enemy"><OperatorIcon operator={e.enemyOp} size={34} /></span>
               <span>{e.enemy || 'Unknown opponent'} <small>{e.enemyOp ?? 'Unknown operator'}{webgl && enemyActor && ' · Enemy view (4)'}</small></span>
             </button>
@@ -573,13 +588,17 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               {!webgl && <span>3D unavailable in this browser</span>}
             </div>
             {cameras}
-            <label className="aim-toggle aim-isolate-floor" title={!mapUsable ? 'Isolation requires a registered map floor' : 'Hide geometry and overlays outside the active floor'}>
-              <input type="checkbox" checked={isolateFloor} disabled={!mapUsable} onChange={(ev) => {
-                if (ev.target.checked && floorMode === 'all') setFloorMode('auto');
-                setIsolateFloor(ev.target.checked);
-              }} />
-              <span>Isolate active floor</span>
-            </label>
+            {mapUsable && map && <label className="aim-stage-floors">
+              <span>Floors</span>
+              <select aria-label="Floors (F)" value={stageView === 'tracks' && floorMode === 'all' ? 'auto' : floorMode} onChange={event => {
+                const next = event.currentTarget.value;
+                setFloorMode(next === 'auto' || next === 'all' ? next : Number(next));
+              }}>
+                <option value="auto">{stageView === '3d' ? 'Action floors' : 'Active floor'}</option>
+                {stageView === '3d' && <option value="all">All floors</option>}
+                {map.floors.map((floor, i) => <option key={floor.name} value={i}>{floor.name}</option>)}
+              </select>
+            </label>}
             <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('placement'); setFocusView(!focusView); }}
               title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>
           </div>
@@ -606,7 +625,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {stageView === '3d' && <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />}
             {stageView === '3d' && <Legend enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />}
           </div>
-          <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
+          <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT}
+            contactEstimated={contactEstimated} reviewSteps={reviewSteps} onReview={seekReview} />
+          {stageMap && <FloorReadout clock={clock} detail={detail} map={stageMap} mode={floorMode} followEnemy={preset === 'enemy'}
+            eventAt={eventAt} stacked={stageView === '3d'} />}
         </div>
         <div className="aim-theater-playback" onKeyDown={embedded ? onKey : undefined}>
           {embedded && sharedTime !== null && transfer?.kind === 'outside' && (
@@ -658,7 +680,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
                    <small>Position evidence: {sample.positionSources.join(' / ')}{sample.support && ` · teammate ${sample.support.source}`}</small>
                   <button className="btn btn--ghost aim-fight-samples__seek" type="button"
                     aria-label={`Show heading sample at ${sample.time.toFixed(3)} s`}
-                    onClick={() => { clock.setPlaying(false); clock.seek(sample.time); }}>Show</button>
+                    onClick={() => {
+                      setReviewHeadingTime(sample.time);
+                      clock.setPlaying(false);
+                      clock.seek(sample.time);
+                    }}>Show</button>
                 </li>)}
               </ul>
               <small className="aim-muted">Observed heading rows with paired tracked positions. R = recorded heading right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
@@ -699,15 +725,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               </div>
             </header>
             {mapUsable && map ? (
-              <><div className="aim-floorsel" role="radiogroup" aria-label="Floors (F)">
-                 {(['auto', ...(stageView === '3d' && !isolateFloor ? ['all'] : [])] as FloorMode[]).concat(map.floors.map((_, i) => i)).map((m) => (
-                  <label key={m} className="aim-choice" title={typeof m === 'number' && map.floors[m].zBand === null ? 'No decoded altitude band for this floor' : undefined}>
-                     <input type="radio" name={floorGroup} value={m} checked={floorMode === m || (m === 'auto' && stageView === 'tracks' && floorMode === 'all')} onChange={() => setFloorMode(m)} />
-                    <span>{m === 'auto' ? 'Auto' : m === 'all' ? 'All' : `${map.floors[m].name}${map.floors[m].zBand === null ? ' · unbanded' : ''}`}</span>
-                  </label>
-                ))}
-               </div>{!isolateFloor && <FloorReadout clock={clock} map={map} detail={detail}
-                 mode={floorMode} followEnemy={stageView === '3d' && preset === 'enemy'} eventAt={eventAt} />}</>
+              <FloorReadout clock={clock} map={map} detail={detail}
+                mode={floorMode} followEnemy={stageView === '3d' && preset === 'enemy'} eventAt={eventAt} />
             ) : (
               <p className="aim-muted">Floor geometry unavailable — grids show the native floor levels.</p>
             )}
@@ -962,11 +981,20 @@ function encounterFloor(map: Map3D, detail: PlayableEngagement, t: number, mode:
   return activeFloor(mode, followEnemy ? enemy : own, followEnemy ? own : enemy, context?.ghosts.map((ghost) => ghost.floor) ?? []);
 }
 
-function FloorReadout({ clock, detail, map, mode, followEnemy, eventAt, isolated = false }: {
+function FloorReadout({ clock, detail, map, mode, followEnemy, eventAt, isolated = false, stacked = false }: {
   clock: PlaybackClock; detail: PlayableEngagement; map: Map3D; mode: FloorMode;
-  followEnemy: boolean; eventAt: (t: number) => EventContext | null; isolated?: boolean;
+  followEnemy: boolean; eventAt: (t: number) => EventContext | null; isolated?: boolean; stacked?: boolean;
 }) {
   useClock(clock);
+  if (stacked) {
+    const context = eventAt(clock.t);
+    const fighters = detail.actors.filter(actor => actor.role === 'player' || actor.role === 'enemy');
+    const floors = [...new Set([...fighters.map(actor => encounterActorFloor(detail, actor, map, clock.t).floor),
+      ...(context?.ghosts.map(ghost => ghost.floor) ?? [])].filter((value): value is number => value !== null))].sort((a, b) => a - b);
+    const label = mode === 'all' ? 'All floors' : typeof mode === 'number' ? `Showing ${map.floors[mode].name}`
+      : floors.length ? `Action floors: ${floors.map(index => map.floors[index].name).join(' + ')}` : 'Action floor unavailable';
+    return <p className="aim-muted aim-floor-readout">{label}</p>;
+  }
   const floor = encounterFloor(map, detail, clock.t, mode, followEnemy, eventAt(clock.t));
   return <p className="aim-muted aim-floor-readout">{floor !== null ? `${isolated ? 'Isolated floor' : 'Active floor'}: ${map.floors[floor].name}`
     : isolated ? 'Active floor unknown at this moment. Select a floor manually to isolate it.' : 'Active floor unavailable at this moment'}</p>;
@@ -998,7 +1026,7 @@ function FighterFloors({ clock, detail, map, mode, preset }: {
         onClick={() => { if (next !== undefined) { clock.setPlaying(false); clock.seek(next); } }}>
         {next !== undefined ? <>Jump to {name ?? 'player'}’s next observed position · +{(next - clock.t).toFixed(2)} s</> : 'No gap'}
       </button>
-      {role === followed && mode === 'auto' && <small className="aim-fighter-floor__follow">{data?.floor != null ? 'Camera floor isolated' : 'Camera floor unavailable'}</small>}
+      {role === followed && mode === 'auto' && <small className="aim-fighter-floor__follow">{data?.floor != null ? 'Followed by camera' : 'Camera floor unavailable'}</small>}
     </div>)}
     <strong className="aim-fighter-floors__split" aria-hidden={!different} style={{ visibility: different ? 'visible' : 'hidden' }}>Different floors</strong>
   </section>;
@@ -1384,6 +1412,8 @@ function Transport({
   killT,
   contactT,
   contactEstimated,
+  reviewSteps,
+  onReview,
 }: {
   clock: PlaybackClock;
   detail: PlayableEngagement;
@@ -1396,8 +1426,11 @@ function Transport({
   killT: number | null;
   contactT: number | null;
   contactEstimated: boolean;
+  reviewSteps: ReplayEvent[];
+  onReview: (event: ReplayEvent) => void;
 }) {
   useClock(clock);
+  const reviewActive = activeReplayEvent(reviewSteps, null, clock.t);
   const speedGroup = useId();
   const track = useRef<HTMLDivElement>(null);
   const pct = (t: number) => `${((t - t0) / (t1 - t0 || 1)) * 100}%`;
@@ -1476,6 +1509,9 @@ function Transport({
           <span key={`${m.kind}${m.t}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
             title={`${m.label} · ${m.source}`} />
         ))}
+        {reviewSteps.map((event) => <span key={event.id}
+          className={`aim-scrub__review${reviewActive?.id === event.id ? ' is-active' : ''}`}
+          style={{ left: pct(event.t) }} title={event.label} />)}
         <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />
         <div className="aim-scrub__labels" aria-hidden="true">
           {contactT !== null ? <span style={{ left: pct(contactT) }} className={contactEstimated ? 'is-est' : undefined}>{contactEstimated ? '~2 s before kill' : 'contact'}</span> : null}
@@ -1490,6 +1526,14 @@ function Transport({
           </label>
         ))}
       </div>
+      {reviewSteps.length > 0 && <div className="aim-review-sequence" role="group" aria-label="Review this moment">
+        <span>Review this moment</span>
+        {reviewSteps.map(event => <button type="button" key={event.id} className="aim-timeline-step"
+          aria-current={reviewActive?.id === event.id ? 'step' : undefined} onClick={() => onReview(event)}
+          title={event.description ? `${event.description} · ${event.source}` : event.source}>
+          {event.label} <small>{rel(event.t) < 0 ? '−' : '+'}{Math.abs(rel(event.t)).toFixed(2)} s</small>
+        </button>)}
+      </div>}
     </div>
   );
 }

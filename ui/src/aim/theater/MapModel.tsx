@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
-import type { Map3D, Map3DFloor, Map3DWall } from '../types';
+import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
+import { BLUEPRINT_STEPS, blueprintStairs, coastlineBalcony, type BlueprintStair } from './mapSurfaces';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 
@@ -175,13 +176,30 @@ function holoTint(shader: { fragmentShader: string }) {
   );
 }
 
-function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
-  const texture = useSafeTexture(floor.imageCorners ? floor.image ?? null : null);
+function BlueprintSlab({ floor, state, opening, seeThrough, patch }: {
+  floor: Map3DFloor; state: FloorState; opening?: Vec2[]; seeThrough: boolean;
+  patch?: { image: string; outline: Vec2[] };
+}) {
+  const texture = useSafeTexture(floor.imageCorners ? patch?.image ?? floor.image ?? null : null);
   const geometry = useMemo(() => {
     if (!floor.imageCorners) return null;
     const [tl, tr, br, bl] = floor.imageCorners;
-    const g = new THREE.BufferGeometry();
     const z = floor.zBase + 0.005;
+    if (opening || patch) {
+      const path = (points: Vec2[]) => points.map(([x, y]) => new THREE.Vector2(x, y));
+      const shape = new THREE.Shape(path(patch?.outline ?? [tl, tr, br, bl]));
+      if (opening) shape.holes.push(new THREE.Path(path(opening)));
+      const g = new THREE.ShapeGeometry(shape);
+      const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
+      const ux = tr[0] - tl[0], uy = tr[1] - tl[1], vx = bl[0] - tl[0], vy = bl[1] - tl[1];
+      const det = ux * vy - uy * vx;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) - tl[0], y = pos.getY(i) - tl[1];
+        uv.setXY(i, (x * vy - y * vx) / det, 1 - (ux * y - uy * x) / det);
+      }
+      return g.translate(0, 0, z);
+    }
+    const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([...tl, z, ...tr, z, ...br, z, ...bl, z], 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
     g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
@@ -189,15 +207,16 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
     const cross = (tr[0] - tl[0]) * (bl[1] - tl[1]) - (tr[1] - tl[1]) * (bl[0] - tl[0]);
     g.setIndex(cross < 0 ? [0, 3, 1, 1, 3, 2] : [0, 1, 3, 1, 2, 3]);
     return g;
-  }, [floor]);
+  }, [floor, opening, patch]);
+  useEffect(() => () => geometry?.dispose(), [geometry]);
   if (state === 'hidden') return null;
   const ghost = state === 'ghost';
-  if (geometry && texture) {
+  if (geometry && (texture || opening || patch)) {
     return (
       <mesh geometry={geometry} receiveShadow renderOrder={ghost ? 2 : 0} userData={{ recapRoomSurface: true }}>
-        <meshStandardMaterial map={texture} color={ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6'} roughness={1}
-          transparent={ghost || state === 'below'} opacity={ghost ? 0.12 : state === 'below' ? 0.5 : 1} depthWrite={!ghost}
-          side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} onBeforeCompile={holoTint} />
+        <meshStandardMaterial map={texture} color={texture ? ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6' : '#233246'} roughness={1}
+          transparent={ghost || state === 'below' || seeThrough} opacity={ghost ? 0.12 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough}
+          side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} onBeforeCompile={texture ? holoTint : undefined} />
       </mesh>
     );
   }
@@ -210,8 +229,8 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
     <group position={[(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, floor.zBase]}>
       <mesh receiveShadow position={[0, 0, -0.08]} userData={{ recapRoomSurface: true }}>
         <boxGeometry args={[w, d, 0.16]} />
-        <meshStandardMaterial color="#121b26" roughness={0.95} transparent={ghost || state === 'below'}
-          opacity={ghost ? 0.08 : state === 'below' ? 0.5 : 1} depthWrite={!ghost} />
+        <meshStandardMaterial color="#121b26" roughness={0.95} transparent={ghost || state === 'below' || seeThrough}
+          opacity={ghost ? 0.08 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough} />
       </mesh>
       {!ghost ? (
         <gridHelper args={[Math.max(w, d), Math.round(Math.max(w, d) / 2), '#2a4258', '#18273a']} rotation={[Math.PI / 2, 0, 0]}
@@ -219,6 +238,21 @@ function BlueprintSlab({ floor, state }: { floor: Map3DFloor; state: FloorState 
       ) : null}
     </group>
   );
+}
+
+function BlueprintSteps({ stair, map }: { stair: BlueprintStair; map: Map3D }) {
+  const [x, y] = stair.bottom;
+  const dx = stair.top[0] - x, dy = stair.top[1] - y;
+  const run = Math.hypot(dx, dy), steps = BLUEPRINT_STEPS;
+  const z = map.floors[stair.from].zBase;
+  const rise = (map.floors[stair.to].zBase - z) / steps;
+  const rotation = Math.atan2(dy, dx);
+  return <group position={[x, y, z]} rotation={[0, 0, rotation]}>
+    {Array.from({ length: steps }, (_, i) => <mesh key={i} position={[(i + 0.5) * run / steps, 0, (i + 0.5) * rise]}>
+      <boxGeometry args={[run / steps + 0.004, stair.width, rise]} />
+      <meshStandardMaterial color={i % 2 ? '#6b7d91' : '#758799'} roughness={0.92} />
+    </mesh>)}
+  </group>;
 }
 
 function Hatches({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
@@ -244,11 +278,16 @@ function Hatches({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
   );
 }
 
-function Footprint({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
+function Footprint({ floor, state, hideEdge }: {
+  floor: Map3DFloor; state: FloorState; hideEdge?: (edge: Pick<Map3DWall, 'a' | 'b'>) => boolean;
+}) {
   if (floor.footprint.length < 3 || state === 'hidden' || state === 'ghost') return null;
   const z = floor.zBase + 0.04;
-  const pts = [...floor.footprint, floor.footprint[0]].map((p) => [p[0], p[1], z] as [number, number, number]);
-  return <Line points={pts} color={CAP} lineWidth={state === 'active' ? 2.4 : 1.2} toneMapped={false} transparent opacity={state === 'active' ? 0.9 : 0.35} />;
+  const pts = floor.footprint.flatMap((a, i) => {
+    const b = floor.footprint[(i + 1) % floor.footprint.length];
+    return hideEdge?.({ a, b }) ? [] : [[...a, z] as [number, number, number], [...b, z] as [number, number, number]];
+  });
+  return <Line segments points={pts} color={CAP} lineWidth={state === 'active' ? 2.4 : 1.2} toneMapped={false} transparent opacity={state === 'active' ? 0.9 : 0.35} />;
 }
 
 /** Fixed blueprint openings, not a change to the recorded wall state. */
@@ -303,24 +342,35 @@ function InteriorReference({ map, floor, state }: { map: string; floor: Map3DFlo
   </group>;
 }
 
-export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true }: {
+export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, seeThroughFloors }: {
   map: Map3D; floorStates: FloorState[]; cutaway: boolean; geometryRef: RefObject<THREE.Group>; showInterior?: boolean;
+  seeThroughFloors?: number[];
 }) {
+  const stairs = useMemo(() => blueprintStairs(map), [map]);
+  const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   return (
     <group ref={geometryRef}>
       {map.floors.map((floor, i) => {
         const state = floorStates[i] ?? 'active';
+        const balcony = balconies[i];
+        const seeThrough = Boolean(seeThroughFloors?.includes(i));
+        const walls = balcony?.walls ?? floor.walls;
+        const windowFloor = balcony ? { ...floor, windows: balcony.windows } : floor;
         // Cutaway: walls stop at 2.1 m so fighters stay visible from above (tactical holo-map style).
         const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
           <group key={floor.name}>
-            <BlueprintSlab floor={floor} state={state} />
+            <BlueprintSlab floor={floor} state={state} opening={balcony?.outline ?? stairs.find(stair => stair.to === i)?.opening} seeThrough={seeThrough} />
+            {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} />}
+            {state !== 'hidden' && stairs.filter(stair => stair.from === i && floorStates[stair.to] !== 'hidden')
+              .map(stair => <BlueprintSteps key={stair.to} stair={stair} map={map} />)}
             {showInterior && <InteriorReference map={map.map} floor={floor} state={state} />}
-            <WallSet walls={floor.walls} windows={floor.windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
-            <WallSet walls={floor.walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />
+            <WallSet walls={walls} windows={windowFloor.windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
+            <WallSet walls={walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />
+            {balcony && <WallSet walls={balcony.rails} zBase={floor.zBase} height={0.85} kind="solid" state={state} cutaway={cutaway} />}
             <Hatches floor={floor} state={state} />
-            <WindowFrames floor={floor} state={state} />
-            <Footprint floor={floor} state={state} />
+            <WindowFrames floor={windowFloor} state={state} />
+            <Footprint floor={floor} state={state} hideEdge={balcony?.belowDeck} />
           </group>
         );
       })}

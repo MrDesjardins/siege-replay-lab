@@ -160,10 +160,22 @@ of 0.0732 (Bank), 0.0305 (Kanal), 0.0949 (Lair) and 0.0759 (Oregon). Thus Kanal'
 primarily registration; the other three also rely on rendering thinner wall strokes. This metric
 measures alignment to the emitted stylized walls, not error against the game collision mesh.
 
+## 2026-12-10 — Display surfaces and Clubhouse east stairs
+
+On build `10050079` the indexed Clubhouse engagement 2356 places StonedLadd on 1F at about −0.50 m and J4zzyUkulele on 2F at 3.54 m. Their reference slabs are at 0.5 m and 4.3 m. In Coastline engagement 1957 both fighters stay at 6.4 m in the 2F band. Coastline 2058 puts noSleep_rb6 at about 2.28 m during the lead-in, below the fitted 1F slab at 3.1 m. The display raises the feet to 2.5 cm above the reference surface when they land inside its footprint and at most 1.25 m below it. Floor assignments, sampled tracks and measurement coordinates use the recorded heights.
+
+The Clubhouse east stair profile follows the 1F and 2F blueprint sheets, from approximately (1175, 420) to (1175, 351) in the 1600 × 900 plan. StonedLadd's saved Round 7 track rises from about 0.31 m to 3.04 m near that run between 86.4 and 87.4 s. The 3D reference adds a schematic flight and a slab opening. The trace supports the stair location and direction. Step count, height, collision and visibility remain unverified in game.
+
+## 2026-12-11 — Coastline 2F west balcony
+
+In build `10050079`, the saved Coastline Round 2 engagement 1957 has 60 positioned WamaiAssSweat samples at 6.4 m. At the anchor the recorded XY is (20.125, 54.977), around pixel (473, 342) on the registered 1600 × 900 plans. The user's balcony identification agrees with the roof sheet, which shows the exterior deck there. The 1F and 2F sheets show the same underlying rooms at that location. The 2F extractor turned their outlines into full-height walls, window frames and breakable partitions around the fighter.
+
+In the shared 3D map, the west 2F patch uses the roof sheet for the deck surface. It removes the underlying room outlines in that patch and traces low exterior rails. The neighboring interior wall and the rest of the 2F reference use the original sheet. Both actors retain their recorded tracks and 2F assignment. The rails and deck boundaries are schematic, with the location checked against this saved engagement and the supplied balcony identification.
+
 ## Known caveats
 
 - The walls are a stylized plan traced from the blueprint. Window detection covers recognizable
-  symbols on axis-aligned walls, and window heights are approximate. Stairs, ramps, props and
+  symbols on axis-aligned walls, and window heights are approximate. Most stairs, ramps, props and
   half-walls are not modelled.
 - Breakable and solid walls come from blueprint colours. Players walking through opened breakable walls
   or hatches are expected and are not counted as wall hits; only solid walls count.

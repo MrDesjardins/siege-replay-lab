@@ -291,8 +291,9 @@ export function sampleLivePose(track: TrackSample[], t: number, deathT: number |
 export function encounterActorFloor(detail: EngagementDetail, actor: EngagementActor, map: Map3D | null, t: number) {
   const death = deathTime(detail, actor);
   const eliminated = death !== null && t >= death;
-  const pose = eliminated ? deathPose(actor.track, death) : sampleLivePose(actor.track, t, death, gapThreshold(actor.track));
-  return { pose, eliminated, floor: pose && map ? floorIndexAt(map, pose.z) : null };
+  const gap = gapThreshold(actor.track);
+  const pose = eliminated ? deathPose(actor.track, death, gap) : sampleLivePose(actor.track, t, death, gap);
+  return { pose, eliminated, floor: pose && map ? floorAt(map, actor.track, t, death, gap) : null };
 }
 
 export function deathPose(track: TrackSample[], t: number, gap?: number): Pose | null {

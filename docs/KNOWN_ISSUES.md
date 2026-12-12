@@ -45,6 +45,10 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** Do not fill missing angles or bridge unsupported paths. An excluded round can still have usable feed evidence.
 - **Next check:** Compare stationary, stair and pitch samples with independent footage; measure what is supported by source and build.
 
+## Floor geometry remains schematic
+
+Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Clubhouse's east stair is the only stair flight currently traced. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
+
 ## Camera, gadget and world state are incomplete
 
 - **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](RECORDING_COVERAGE.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).

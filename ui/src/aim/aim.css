@@ -3460,3 +3460,40 @@
   .aim-theater--focus .aim-theater-dock .aim-stage,
   .aim-theater-embedded.aim-theater--focus .aim-theater-dock .aim-stage { height: max(260px, calc(100vh - 64px - 270px)); }
 }
+.aim-stage-floors {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.aim-stage-floors select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+}
+.aim-review-sequence {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.aim-timeline-step {
+  padding: 0.25rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.aim-timeline-step[aria-current="step"] { border-color: var(--accent); color: var(--accent); }
+.aim-timeline-step small { margin-inline-start: 0.25rem; color: var(--muted); }
+.aim-scrub__review { position: absolute; top: 50%; width: 6px; height: 6px; transform: translate(-50%, -50%) rotate(45deg); background: var(--accent); pointer-events: none; }
+.aim-scrub__review.is-active { box-shadow: 0 0 0 2px var(--text); }
