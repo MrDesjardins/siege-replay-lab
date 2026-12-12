@@ -2392,6 +2392,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Write startup and error logs here (default: user data when installed)")
     args = parser.parse_args(argv)
 
+    # Frozen Windows builds expose this named mutex so Inno Setup's AppMutex can
+    # detect a running app (and a second instance can reuse the existing UI).
+    # It is a no-op in development and on non-Windows hosts.
+    instance_mutex = app_paths.acquire_instance_mutex()
+
     frozen = app_paths.is_frozen()
     log_path = args.log_file
     if log_path is None and frozen:
@@ -2497,6 +2502,7 @@ def main(argv: list[str] | None = None) -> int:
                 log_handle.flush()
             except (OSError, ValueError):
                 pass
+        app_paths.release_instance_mutex(instance_mutex)
     return 0
 
 

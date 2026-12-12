@@ -2,6 +2,14 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## The Windows binaries are unsigned
+
+- **Expected:** A downloaded installer and app run without a SmartScreen or antivirus warning.
+- **Observed:** Neither `SiegeReplayLab-Setup-<version>.exe` nor the bundled executable is code-signed. Windows may show **Windows protected your PC** and some antivirus products may quarantine a newly published unsigned executable. The release publishes `SHA256SUMS.txt` from the same release, which detects a corrupt or truncated download but not a compromised GitHub account or a malicious release.
+- **Impact:** Friends need the **More info → Run anyway** step, or a false-positive report to their antivirus vendor. A hostile release publisher could replace both the installer and its checksum.
+- **Next check:** Confirm a clean Windows 10 and Windows 11 install from the published release, then add Authenticode signing (and publisher pinning in the updater) when a certificate is available. See [install](INSTALL.md#2-run-it-past-smartscreen) and the updater [security boundary](DISTRIBUTION.md#in-app-updates-from-github-releases).
+- **Unverified here:** No signed build, no clean-machine install from an actual GitHub Release, and no antivirus scan were performed in this change.
+
 ## First-run asset downloads depend on Ubisoft's CDN and archive layout
 
 - **Expected:** Clicking **Download** fetches all 27 map archives and 78 operator badges, so the installed app can show official sheets and icons.

@@ -2,7 +2,9 @@
 
 ## Start here
 
+- [Install the Windows app](INSTALL.md) - download, SmartScreen, first launch, updates, data folders and troubleshooting
 - [Run the app and rebuild the parser](../README.md)
+- [Releasing](RELEASING.md) - tag-driven GitHub Actions build, local builds, and update testing
 - [Distribution, data folders and the launcher](DISTRIBUTION.md) — installed vs. source paths, replay-folder detection, token guard and launcher flags
 - [Current status and priorities](STATUS.md) — what exists, what has been checked, and what still needs evidence
 - [Siege Custom Match checklist](CUSTOM_MATCH_CAPTURE.md) — exactly what to capture and send back

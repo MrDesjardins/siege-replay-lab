@@ -203,5 +203,44 @@ class CandidateDetectionTest(unittest.TestCase):
             self.assertEqual(found, [present])
 
 
+class InstanceMutexTest(unittest.TestCase):
+    """The app mutex is only created by a frozen Windows build."""
+
+    def test_dev_build_creates_no_mutex(self):
+        with mock.patch.object(app_paths, "is_frozen", return_value=False):
+            self.assertIsNone(app_paths.acquire_instance_mutex())
+
+    def test_non_windows_frozen_build_creates_no_mutex(self):
+        if os.name == "nt":
+            self.skipTest("host is Windows; the non-Windows guard is not exercised")
+        with mock.patch.object(app_paths, "is_frozen", return_value=True):
+            self.assertIsNone(app_paths.acquire_instance_mutex())
+
+    def test_posix_guard_short_circuits_even_when_frozen(self):
+        with mock.patch.object(app_paths.os, "name", "posix"), mock.patch.object(
+            app_paths, "is_frozen", return_value=True
+        ):
+            self.assertIsNone(app_paths.acquire_instance_mutex())
+
+    def test_failure_to_create_the_mutex_is_swallowed(self):
+        with mock.patch.object(app_paths.os, "name", "nt"), mock.patch.object(
+            app_paths, "is_frozen", return_value=True
+        ), mock.patch.dict(sys.modules, {"ctypes": None}):
+            self.assertIsNone(app_paths.acquire_instance_mutex())
+
+    @unittest.skipUnless(os.name == "nt", "named mutexes are Windows-only")
+    def test_frozen_windows_build_creates_the_named_mutex(self):
+        name = f"{app_paths.INSTANCE_MUTEX_NAME}-test-{os.getpid()}"
+        with mock.patch.object(app_paths, "is_frozen", return_value=True):
+            first = app_paths.acquire_instance_mutex(name)
+            second = app_paths.acquire_instance_mutex(name)
+        try:
+            self.assertTrue(first)
+            self.assertTrue(second)
+        finally:
+            app_paths.release_instance_mutex(first)
+            app_paths.release_instance_mutex(second)
+
+
 if __name__ == "__main__":
     unittest.main()

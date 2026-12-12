@@ -1,10 +1,12 @@
 # Distribution, data folders and the launcher
 
 This page describes the code that makes Siege Replay Lab run as an installed
-app. First-run asset downloads and in-app updates from GitHub Releases are
-implemented (below); the PyInstaller bundle, Inno installer and release workflow
-are later steps. This page also records what the current checkout implements
-and what has not been verified on a machine with a real Ubisoft/Steam install.
+app: first-run asset downloads, in-app updates from GitHub Releases, the
+PyInstaller bundle, the Inno Setup installer and the release workflow. See
+[Install the Windows app](INSTALL.md) for the end-user steps and
+[Releasing](RELEASING.md) for the maintainer steps. This page also records what
+the current checkout implements and what has not been verified on a machine
+with a real Ubisoft/Steam install.
 
 ## Data locations
 
@@ -149,6 +151,58 @@ loopback origin for that port. `/api/health` identifies the app with
 `{"app": "siege-replay-lab"}` for the single-instance check. Existing routes
 keep their previous behaviour.
 
+## Packaging and the installer
+
+`scripts/build-release.ps1` is the only supported release build. It builds the
+parser, UI and bundle under the gitignored `build/` and writes the installer and
+checksums to `dist/release/`. `version.py` is stamped from `-Version` only for
+the build and is restored afterwards; `python scripts/stamp_version.py` is the
+stamping helper and rejects anything that is not semver. The tag `v<semver>` is
+the single version source.
+
+**PyInstaller bundle.** `packaging/siege-replay-lab.spec` builds an onedir,
+windowed (no console) `SiegeReplayLab.exe`. It bundles:
+
+- `ui/dist` (the compiled UI, without `blueprints` or `operators`; the spec
+  refuses to build if either directory is present),
+- every `research/map3d/*.json`,
+- `r6d.exe` in the PyInstaller data root (from `SRL_R6D_PATH`, built from the
+  pinned r6-dissect commit plus `parser.patch`),
+- `licenses/` (including the r6-dissect MIT license).
+
+Hidden imports cover the lazily imported `map_autobuild`, the `research.native`
+modules, the two asset fetch modules, `zstandard`/its backend and Pillow. The
+bundle layout matches `app_paths.resource_dir()`: a PyInstaller 6 onedir build
+puts data under `_internal` and sets `sys._MEIPASS` to that directory, so the
+runtime reads `ui/dist`, `research/map3d`, `licenses` and `r6d.exe` from
+`_internal` with no extra path mapping. `requirements-build.txt` pins
+PyInstaller.
+
+**Single-instance mutex.** A frozen Windows build creates the named mutex
+`SiegeReplayLabMutex` at startup (`app_paths.acquire_instance_mutex()`, called
+from `server.main()`, kept for the process lifetime and closed on exit). It is
+a no-op in a source checkout and on non-Windows hosts. Inno Setup uses the same
+name in `AppMutex`, and `CloseApplications=yes` lets an update ask the running
+app to close.
+
+**Inno Setup.** `packaging/SiegeReplayLab.iss` installs per user under
+`{localappdata}\Programs\SiegeReplayLab` (`PrivilegesRequired=lowest`) with a
+fixed AppId so upgrades replace the same installation. It uses LZMA2,
+`OutputBaseFilename=SiegeReplayLab-Setup-{#AppVersion}`, a Start menu entry, an
+optional desktop shortcut, an uninstaller entry, and `[InstallDelete]` removes
+the previous `{app}\_internal` tree so removed modules cannot linger.
+`/DAppVersion`, `/DSourceDir` and `/DSetupIconFile` are passed by the build
+script. Uninstall deliberately leaves `%LOCALAPPDATA%\SiegeReplayLab` (config,
+Aim index, logs, assets, updates) in place; see
+[Install](INSTALL.md#uninstall).
+
+`[Run]` has two entries. An interactive install shows the **Launch Siege Replay
+Lab** post-install checkbox (`nowait postinstall skipifsilent`). A silent update
+that received `/SRLRELAUNCH=1` runs the app after install through the same
+`nowait` entry, without `skipifsilent`, gated by a `[Code]` function that reads
+`ExpandConstant('{param:SRLRELAUNCH|0}')`. The whole installer runs unelevated,
+so the launched app is unelevated too.
+
 ## Launcher behaviour
 
 `python server.py` still runs a source checkout; the same entry point is used by
@@ -182,8 +236,7 @@ and in `<data>\update-check.json`, and does not check automatically again for
 six hours. Offline or HTTP failures become a readable `error` state; they never
 stop the app.
 
-**Release contract (step 4 must match).** Each release is tagged `v<semver>`
-and contains exactly:
+**Release contract.** Each release is tagged `v<semver>` and contains exactly:
 
 - `SiegeReplayLab-Setup-<version>.exe` — the Inno Setup per-user installer,
   where `<version>` is the tag without the leading `v` (for example

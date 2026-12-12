@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (for example 0.2.0); builds artifacts without publishing"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Python tests
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -v
+
+      - name: UI tests
+        working-directory: ui
+        run: |
+          npm ci
+          npm test
+
+      - name: Ensure Inno Setup
+        shell: pwsh
+        run: |
+          $found = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $found) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )
+            $found = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          }
+          if (-not $found) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            throw "ISCC.exe is still unavailable after installing Inno Setup"
+          }
+
+      - name: Determine version
+        id: version
+        shell: pwsh
+        run: |
+          $raw = if ("${{ github.event_name }}" -eq "push") { "${{ github.ref_name }}" } else { "${{ inputs.version }}" }
+          $version = $raw.Trim()
+          if ($version.StartsWith("v") -or $version.StartsWith("V")) { $version = $version.Substring(1) }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            throw "'$raw' is not a semver version"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=${{ github.ref_name }}" >> $env:GITHUB_OUTPUT
+
+      - name: Build release
+        shell: pwsh
+        run: |
+          ./scripts/build-release.ps1 -Version "${{ steps.version.outputs.version }}"
+
+      - name: Verify stamped version and assets
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $stamped = (Get-Content -LiteralPath build/stamped-version.txt -Raw).Trim()
+          if ($stamped -ne $version) { throw "stamped version '$stamped' does not match '$version'" }
+          $installer = "dist/release/SiegeReplayLab-Setup-$version.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "missing $installer" }
+          $sums = Get-Content -LiteralPath dist/release/SHA256SUMS.txt -Raw
+          if ($sums -notmatch [regex]::Escape("  SiegeReplayLab-Setup-$version.exe")) {
+            throw "SHA256SUMS.txt does not list the installer"
+          }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SiegeReplayLab-Setup-${{ steps.version.outputs.version }}
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $tag = "${{ github.ref_name }}"
+          $extra = @()
+          if ($version -match '-') { $extra += '--prerelease' }
+          gh release create $tag `
+            "dist/release/SiegeReplayLab-Setup-$version.exe" `
+            "dist/release/SHA256SUMS.txt" `
+            --title "Siege Replay Lab $version" `
+            --generate-notes @extra

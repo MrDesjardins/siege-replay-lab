@@ -4,6 +4,8 @@ A local replay workbench for Rainbow Six Siege X. Open saved `.rec` rounds, repl
 
 [Run locally](#run-the-local-analysis-service) · [Documentation](docs/README.md) · [Current status](docs/STATUS.md)
 
+**Install the Windows app:** download the latest Setup `.exe` from [GitHub Releases](https://github.com/MrDesjardins/siege-replay-lab/releases/latest) and follow the [install guide](docs/INSTALL.md).
+
 ## Screenshots
 
 ### See the whole fight

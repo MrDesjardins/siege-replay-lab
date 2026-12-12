@@ -18,6 +18,9 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 _APP_DIR_NAME = "SiegeReplayLab"
+# Name shared with the Inno Setup script's AppMutex so the installer can detect
+# a running app.  Only created by frozen Windows builds.
+INSTANCE_MUTEX_NAME = "SiegeReplayLabMutex"
 _SIEGE_FOLDERS = (
     "Tom Clancy's Rainbow Six Siege X",
     "Tom Clancy's Rainbow Six Siege",
@@ -31,6 +34,47 @@ RegistryReader = Callable[[str, str], str | None]
 def is_frozen() -> bool:
     """True when running from a frozen (installed) executable."""
     return bool(getattr(sys, "frozen", False))
+
+
+def acquire_instance_mutex(name: str = INSTANCE_MUTEX_NAME):
+    """Create the single-instance mutex for frozen Windows builds.
+
+    Returns the ``ctypes`` handle (kept for the process lifetime by the caller)
+    or ``None``.  It is a no-op in a source checkout, on non-Windows hosts and
+    when the Win32 call is unavailable, so tests and development never depend
+    on it.  The mutex name matches Inno Setup's ``AppMutex``.
+    """
+    if os.name != "nt" or not is_frozen():
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:  # noqa: BLE001 - missing ctypes just means no mutex
+        return None
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+        kernel32.CreateMutexW.argtypes = [
+            wintypes.LPVOID,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        ]
+        handle = kernel32.CreateMutexW(None, False, name)
+    except Exception:  # noqa: BLE001 - a mutex is best-effort
+        return None
+    return handle or None
+
+
+def release_instance_mutex(handle) -> None:
+    """Close a handle from :func:`acquire_instance_mutex` (best effort)."""
+    if not handle:
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 - process exit releases it anyway
+        pass
 
 
 def resource_dir() -> Path:
