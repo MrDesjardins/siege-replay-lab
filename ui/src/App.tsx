@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch, shutdownApp,
+  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, fetchUpdateStatus,
+  importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp,
 } from './api';
 import type {
   AppStatus,
@@ -18,6 +19,7 @@ import type {
   ReviewResponse,
   ReviewRound,
   SpatialRoundData,
+  UpdateStatus,
 } from './types';
 import {
   normalizePlayers,
@@ -37,6 +39,8 @@ import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
+import { UpdateNotice } from './components/UpdateNotice';
+import { checkMessage, isInstalling } from './lib/update';
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
@@ -159,6 +163,10 @@ export default function App() {
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
   const [appStatusError, setAppStatusError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
+  const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
+  const updateNoteTimer = useRef<number | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [stopped, setStopped] = useState(false);
 
@@ -273,6 +281,62 @@ export default function App() {
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpdateStatus()
+      .then((status) => { if (active) setUpdateStatus(status); })
+      .catch(() => { /* an older service without the update route just hides the notice */ });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!updateStatus || !isInstalling(updateStatus.state)) return;
+    const timer = window.setTimeout(() => {
+      fetchUpdateStatus()
+        .then(setUpdateStatus)
+        .catch(() => { /* the service is restarting; the notice keeps polling health */ });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [updateStatus]);
+
+  const showUpdateNote = useCallback((message: string | null) => {
+    setUpdateCheckNote(message);
+    if (updateNoteTimer.current !== null) window.clearTimeout(updateNoteTimer.current);
+    if (message) {
+      updateNoteTimer.current = window.setTimeout(() => setUpdateCheckNote(null), 6000);
+    }
+  }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    setUpdateCheckBusy(true);
+    try {
+      const next = await checkForUpdates();
+      setUpdateStatus(next);
+      showUpdateNote(checkMessage(next));
+    } catch (error) {
+      showUpdateNote(errorMessage(error));
+    } finally {
+      setUpdateCheckBusy(false);
+    }
+  }, [showUpdateNote]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    try {
+      const next = await installUpdate();
+      setUpdateStatus(next);
+      showUpdateNote(null);
+    } catch (error) {
+      setUpdateStatus((previous) => previous
+        ? { ...previous, state: 'error', error: errorMessage(error) }
+        : previous);
+    }
+  }, [showUpdateNote]);
+
+  const handleUpdateRetry = useCallback(() => {
+    if (updateStatus?.latest) void handleInstallUpdate();
+    else void handleCheckForUpdates();
+  }, [updateStatus?.latest, handleInstallUpdate, handleCheckForUpdates]);
 
   const handleRootChanged = useCallback((next: AppStatus) => {
     setAppStatus(next);
@@ -1444,7 +1508,17 @@ export default function App() {
     appVersion: appStatus?.version,
     onOpenReplayFolder: appStatus ? () => setFolderOpen(true) : undefined,
     onQuit: () => void handleQuit(),
+    onCheckForUpdates: () => void handleCheckForUpdates(),
+    updateCheckBusy,
+    updateCheckMessage: updateCheckNote,
   };
+  const updateNotice = (
+    <UpdateNotice
+      status={updateStatus}
+      onInstall={() => void handleInstallUpdate()}
+      onRetry={handleUpdateRetry}
+    />
+  );
   const folderDialog = folderOpen && appStatus ? (
     <ReplayFolderDialog
       status={appStatus}
@@ -1474,9 +1548,13 @@ export default function App() {
           aimHref={defaultAimHref}
           appVersion={appStatus.version}
           onQuit={() => void handleQuit()}
+          onCheckForUpdates={() => void handleCheckForUpdates()}
+          updateCheckBusy={updateCheckBusy}
+          updateCheckMessage={updateCheckNote}
         >
           <span className="topbar__status">Replay folder setup</span>
         </AppHeader>
+        {updateNotice}
         <AssetNotice initial={appStatus.assets ?? null} />
         <main className="main main--setup" id="main">
           <ReplayFolderSetup status={appStatus} onChanged={handleRootChanged} />
@@ -1492,6 +1570,7 @@ export default function App() {
           <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
             <span className="topbar__status">Saved replay feed</span>
           </AppHeader>
+          {updateNotice}
           <LiveReview />
         </div>
         {folderDialog}
@@ -1515,6 +1594,7 @@ export default function App() {
               Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
             </a>}
           </AppHeader>
+          {updateNotice}
           <main className="main main--aim" id="main">
             <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
               <AimHub />
@@ -1532,6 +1612,7 @@ export default function App() {
       <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
         {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
       </AppHeader>
+      {updateNotice}
       <AssetNotice initial={appStatus?.assets ?? null} />
 
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>

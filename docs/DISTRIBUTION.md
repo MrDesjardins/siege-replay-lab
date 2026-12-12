@@ -1,10 +1,10 @@
 # Distribution, data folders and the launcher
 
 This page describes the code that makes Siege Replay Lab run as an installed
-app. Packaging, updates and the release workflow are later steps; first-run
-asset downloads are implemented (below). This page also records what the
-current checkout implements and what has not been verified on a machine with a
-real Ubisoft/Steam install.
+app. First-run asset downloads and in-app updates from GitHub Releases are
+implemented (below); the PyInstaller bundle, Inno installer and release workflow
+are later steps. This page also records what the current checkout implements
+and what has not been verified on a machine with a real Ubisoft/Steam install.
 
 ## Data locations
 
@@ -129,6 +129,14 @@ games installed.
 - `POST /api/app/replay-root {"path": "..."}` resolves the path, rejects
   non-directories with 400, rebinds the library (clearing caches tied to the
   old root), persists it to `config.json` and returns the new status.
+- `GET /api/app/update` returns the current version, update `state`, the
+  latest release (version, tag, name, publish time, trimmed notes and GitHub
+  URL), download progress, the last error and the check time.
+- `POST /api/app/update/check` (token-guarded) forces a check that bypasses the
+  six-hour cache but is itself limited to once per minute.
+- `POST /api/app/update/install` (token-guarded, no body needed) starts the
+  download/verify/launch in one background thread and returns 202. It refuses
+  with 409 unless a cached release is newer than the running version.
 - `POST /api/app/shutdown` returns 200 and then stops `serve_forever` so the
   process exits 0.
 
@@ -163,6 +171,76 @@ the frozen executable.
   **Quit** button. Quit confirms, calls the shutdown route, then replaces the
   page with “Siege Replay Lab has stopped. You can close this tab.” No tray
   icon is added.
+
+## In-app updates from GitHub Releases
+
+`updater.py` checks the public repository
+`https://github.com/MrDesjardins/siege-replay-lab` (public GitHub API, generic
+`SiegeReplayLab-Updater` user agent, no personal information). The server checks
+once in a background thread shortly after startup, caches the result in memory
+and in `<data>\update-check.json`, and does not check automatically again for
+six hours. Offline or HTTP failures become a readable `error` state; they never
+stop the app.
+
+**Release contract (step 4 must match).** Each release is tagged `v<semver>`
+and contains exactly:
+
+- `SiegeReplayLab-Setup-<version>.exe` — the Inno Setup per-user installer,
+  where `<version>` is the tag without the leading `v` (for example
+  `v0.2.0` → `SiegeReplayLab-Setup-0.2.0.exe`).
+- `SHA256SUMS.txt` — sha256sum lines of `<64 hex>  <filename>`.
+
+The updater selects both assets by exact name. If either is missing the result
+is a "no installable update" message with the missing name, not a broken
+install. Drafts and prereleases are skipped; prerelease tags sort below the
+matching release, and a `-dev` build (including `0.0.0-dev`) is not offered an
+update unless `SRL_UPDATE_FORCE_CHECK=1`.
+
+**Flow.** The UI shows a banner when a newer release is available. Clicking
+**Download and install** calls `POST /api/app/update/install`; the server
+streams the installer to `<data>\updates\<name>.part` (500 MB cap, progress
+reported as bytes done/total), downloads `SHA256SUMS.txt`, verifies the
+installer's SHA-256 against its exact line (hex compared case-insensitively)
+and only then renames the file to its final name. A mismatch deletes the file
+and reports an error; nothing launches. On success the app starts the installer
+detached and asks the local server to shut down after about a second so the
+HTTP response can leave first. The page then polls `/api/health` every two
+seconds, reloads when the restarted app answers, and gives up after two minutes
+with an instruction to reopen the app from the Start menu.
+
+**Installer CLI contract.** The app launches the downloaded installer with:
+
+```
+/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SRLRELAUNCH=1
+```
+
+The Inno script must treat `/SRLRELAUNCH=1` as a request to relaunch the app
+after a silent install. The other flags are standard Inno Setup silent-install
+switches.
+
+**Environment overrides (offline tests and development):**
+
+- `SRL_UPDATE_FEED` — a local file path or URL returning the same JSON shape as
+  the GitHub release endpoint. Asset `browser_download_url`s may then be
+  `file://` paths. Only with this override may asset URLs be off GitHub's
+  hosts.
+- `SRL_UPDATE_FORCE_CHECK=1` — allow a `-dev` build to check for releases.
+- `SRL_UPDATE_ALLOW_DEV_INSTALL=1` — allow a development build to run the
+  download/verify/launch path (tests normally inject the launcher instead).
+- `SRL_UPDATE_DRY_RUN=1` — the launcher logs the exact command instead of
+  starting the installer; used by the offline end-to-end smoke. The server
+  still performs the download, checksum and shutdown path.
+
+Without `SRL_UPDATE_FEED`, download URLs must be HTTPS on `github.com`,
+`objects.githubusercontent.com` or `release-assets.githubusercontent.com`;
+redirects are followed and the final host is checked again. The client never
+supplies a URL, path or file name to either update endpoint.
+
+**Security boundary.** `SHA256SUMS.txt` from the same release detects a
+truncated or corrupted download, but not a compromised GitHub account or a
+malicious release: an attacker who can publish the installer can publish a
+matching checksum. Code-signing the installer (and pinning the publisher) is the
+next step.
 
 ## Known boundary: map auto-build
 

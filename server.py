@@ -76,6 +76,7 @@ if str(_HERE) not in sys.path:
 
 import app_paths  # noqa: E402  (installed vs. source filesystem locations)
 import asset_installer  # noqa: E402  (first-run Ubisoft asset download)
+import updater  # noqa: E402  (GitHub Releases update checks and install)
 from match_stats import build_match_stats
 from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
@@ -1769,13 +1770,14 @@ class ReplayHTTPServer(ThreadingHTTPServer):
 
     def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None,
                  aim: "AimService | None" = None, app: AppRuntime | None = None,
-                 assets=None, assets_dir: Path | None = None):
+                 assets=None, assets_dir: Path | None = None, updates=None):
         super().__init__(address, ReplayRequestHandler)
         self.library = library
         self.ui_dir = ui_dir
         self.aim = aim
         self.app = app if app is not None else AppRuntime(library)
         self.assets = assets
+        self.updates = updates
         if assets_dir is not None:
             self.assets_dir = Path(assets_dir)
         elif assets is not None:
@@ -1889,23 +1891,48 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         segments = [part for part in path.split("/") if part]
         return path, segments, url.query
 
+    def _body_length(self) -> int:
+        try:
+            return max(0, int(self.headers.get("Content-Length") or 0))
+        except ValueError:
+            return 0
+
+    def _reject_app_token(self, message: str, extra: dict) -> None:
+        # Drain an unread request body after a rejection so a client that is
+        # still uploading sees the 403 instead of a Windows socket reset.
+        length = self._body_length()
+        if 0 < length <= 8 * MAX_BODY_BYTES:
+            self._drain_after_error = length
+        raise ApiError(403, message, extra)
+
+    def _discard_body(self) -> None:
+        """Consume a body for mutation routes that do not read it."""
+        length = self._body_length()
+        if not length:
+            return
+        try:
+            self.rfile.read(length)
+        except TimeoutError:
+            self.close_connection = True
+
     def _require_app_token(self) -> None:
         """Strict guard for mutation routes: token, Host and Origin must match."""
         supplied = self.headers.get("X-SRL-Token")
         token = getattr(self.server, "app_token", None)
         if not token or not supplied or not secrets.compare_digest(supplied, token):
-            raise ApiError(403, "A valid session token is required.", {"code": "token_required"})
+            self._reject_app_token("A valid session token is required.",
+                                   {"code": "token_required"})
         port = self.server.server_address[1]
         host = self.headers.get("Host")
         allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         if host not in allowed_hosts:
-            raise ApiError(403, "The Host header is not the local app address.",
-                           {"code": "host_rejected"})
+            self._reject_app_token("The Host header is not the local app address.",
+                                   {"code": "host_rejected"})
         origin = self.headers.get("Origin")
         if origin is not None and origin not in (f"http://127.0.0.1:{port}",
                                                  f"http://localhost:{port}"):
-            raise ApiError(403, "The Origin header is not the local app origin.",
-                           {"code": "origin_rejected"})
+            self._reject_app_token("The Origin header is not the local app origin.",
+                                   {"code": "origin_rejected"})
 
     def do_OPTIONS(self):  # noqa: N802
         try:
@@ -1987,6 +2014,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             assets = getattr(self.server, "assets", None)
             if assets is not None:
                 payload["assets"] = assets.status()
+            updates = getattr(self.server, "updates", None)
+            if updates is not None:
+                payload["update"] = updates.summary()
             self._send_json(200, payload)
             return
         if segments == ["api", "app", "assets"]:
@@ -2001,10 +2031,42 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "method not allowed")
             self._require_app_token()
+            self._discard_body()
             assets = getattr(self.server, "assets", None)
             if assets is None:
                 raise ApiError(503, "the asset installer is not available")
             self._send_json(202, assets.start())
+            return
+        if segments == ["api", "app", "update"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            self._send_json(200, updates.status())
+            return
+        if segments == ["api", "app", "update", "check"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            self._send_json(202, updates.force_check())
+            return
+        if segments == ["api", "app", "update", "install"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            updates = getattr(self.server, "updates", None)
+            if updates is None:
+                raise ApiError(503, "the update service is not available")
+            try:
+                self._send_json(202, updates.start_install())
+            except updater.UpdateError as exc:
+                raise ApiError(409, str(exc), {"code": "update_not_installable"}) from exc
             return
         if segments == ["api", "app", "replay-root"]:
             if method != "POST":
@@ -2017,6 +2079,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "method not allowed")
             self._require_app_token()
+            self._discard_body()
             self._send_json(200, {"ok": True, "stopping": True})
             threading.Thread(target=self.server.shutdown, name="srl-shutdown", daemon=True).start()
             return
@@ -2258,8 +2321,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | None,
                   aim: "AimService | None" = None,
                   app: AppRuntime | None = None,
-                  assets=None, assets_dir: Path | None = None) -> ReplayHTTPServer:
-    return ReplayHTTPServer((host, port), library, ui_dir, aim, app, assets, assets_dir)
+                  assets=None, assets_dir: Path | None = None, updates=None) -> ReplayHTTPServer:
+    return ReplayHTTPServer((host, port), library, ui_dir, aim, app, assets, assets_dir, updates)
 
 
 def _default_root() -> Path | None:
@@ -2382,8 +2445,19 @@ def main(argv: list[str] | None = None) -> int:
                      data_dir=app_paths.user_data_dir(), log_file=log_path,
                      replay_root_source=root_source)
     assets = asset_installer.AssetInstaller(app.assets_dir)
+    server_ref: dict[str, ReplayHTTPServer] = {}
+
+    def request_shutdown() -> None:
+        current = server_ref.get("server")
+        if current is not None:
+            threading.Thread(target=current.shutdown, name="srl-update-shutdown",
+                             daemon=True).start()
+
+    updates = updater.UpdateService(app.data_dir, shutdown=request_shutdown)
     try:
-        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app, assets)
+        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app,
+                               assets, updates=updates)
+        server_ref["server"] = server
     except OSError as exc:
         if _identifies_replay_lab(args.port):
             log(f"Siege Replay Lab is already running at http://127.0.0.1:{args.port}/")
@@ -2406,6 +2480,7 @@ def main(argv: list[str] | None = None) -> int:
     log(f"serving {url}")
     if open_browser:
         _open_browser(url, log)
+    updates.maybe_check_on_startup()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

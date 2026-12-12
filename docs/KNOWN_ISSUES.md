@@ -102,3 +102,17 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** The installed (frozen) launcher constructs `MapAutoBuilder` with `available=False` and never spawns `sys.executable` build scripts. Imported tracks are still cached under the user data folder, bundled `research/map3d` geometry is read, and the API reports `{"state": "unavailable"}` with a clear reason instead of queuing a build.
 - **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
 - **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
+
+## In-app update has not been exercised across two real releases
+
+- **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.
+- **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run in this step; the Inno side is step 4.
+- **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release until step 4 builds one. The UI also cannot show a real release's notes/HTML URL until a published release exists.
+- **Next check:** Publish two real tagged releases, install the first, update to the second on a clean Windows user profile, confirm the installer runs silently, the app relaunches and `/api/app/update` reports the new version.
+
+## The Windows installer is unsigned
+
+- **Expected:** SmartScreen and browser download warnings do not scare users away from a legitimate update.
+- **Observed:** The release contract produces an unsigned Inno Setup executable; the updater verifies `SHA256SUMS.txt` from the same release, which detects a corrupted download but not a compromised GitHub account that publishes both files.
+- **Impact:** Windows may show "Unknown publisher"/SmartScreen prompts, and the checksum cannot establish publisher identity. Code signing and publisher pinning are the next security step.
+- **Next check:** Sign the installer with a trusted certificate, document the publisher in the release process, and confirm the signed build installs and updates without SmartScreen blocking it.

@@ -3458,6 +3458,20 @@ kbd {
   white-space: nowrap;
 }
 
+.topbar__update-check {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.topbar__update-note {
+  max-width: 260px;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .btn--compact {
   padding: 6px 10px;
   border-radius: 8px;

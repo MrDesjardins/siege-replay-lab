@@ -50,6 +50,43 @@ export interface AssetStatus {
   lastRun: string | null;
 }
 
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'error'
+  | 'disabled_dev'
+  | 'downloading'
+  | 'verifying'
+  | 'launching';
+
+export interface UpdateRelease {
+  version: string;
+  tag: string;
+  name: string;
+  publishedAt: string | null;
+  notes: string;
+  htmlUrl: string | null;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  state: UpdateState;
+  updateCheck?: UpdateState;
+  latest: UpdateRelease | null;
+  progress: { done: number; total: number } | null;
+  error: string | null;
+  checkedAt: string | null;
+}
+
+export interface UpdateSummary {
+  state: UpdateState;
+  updateCheck?: UpdateState;
+  latestVersion: string | null;
+  error: string | null;
+}
+
 export interface AppStatus {
   version: string;
   frozen: boolean;
@@ -61,6 +98,7 @@ export interface AppStatus {
   dataDir: string;
   logFile: string | null;
   assets?: AssetStatus;
+  update?: UpdateSummary;
 }
 
 export interface ApiErrorBody {

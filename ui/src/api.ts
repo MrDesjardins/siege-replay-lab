@@ -9,6 +9,7 @@ import type {
   MatchesResponse,
   NativePayload,
   ReviewResponse,
+  UpdateStatus,
 } from './types';
 import { readSrlToken } from './lib/appToken';
 import type {
@@ -84,12 +85,34 @@ export function fetchAppStatus(): Promise<AppStatus> {
   return request<AppStatus>('/api/app/status');
 }
 
+/** True while the local service answers its health route (used after updates). */
+export async function fetchHealth(): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_BASE}/api/health`, { cache: 'no-store' });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function fetchAssetStatus(): Promise<AssetStatus> {
   return request<AssetStatus>('/api/app/assets');
 }
 
 export function installAssets(): Promise<AssetStatus> {
   return request<AssetStatus>('/api/app/assets/install', { method: 'POST', body: '{}' });
+}
+
+export function fetchUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update');
+}
+
+export function checkForUpdates(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update/check', { method: 'POST', body: '{}' });
+}
+
+export function installUpdate(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update/install', { method: 'POST', body: '{}' });
 }
 
 export function setReplayRoot(path: string): Promise<AppStatus> {

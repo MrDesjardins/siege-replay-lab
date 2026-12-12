@@ -14,12 +14,16 @@ export interface AppHeaderProps {
   appVersion?: string;
   onOpenReplayFolder?: () => void;
   onQuit?: () => void;
+  onCheckForUpdates?: () => void;
+  updateCheckBusy?: boolean;
+  updateCheckMessage?: string | null;
   children?: ReactNode;
 }
 
 export function AppHeader({
   selectedMatch, mode = 'Review', aimHref, reviewHref = '#review', children,
   appVersion, onOpenReplayFolder, onQuit,
+  onCheckForUpdates, updateCheckBusy = false, updateCheckMessage = null,
 }: AppHeaderProps) {
   return (
     <header className="topbar">
@@ -68,6 +72,21 @@ export function AppHeader({
         )}
         {appVersion && (
           <span className="topbar__version" title="App version">v{appVersion}</span>
+        )}
+        {onCheckForUpdates && (
+          <button
+            type="button"
+            className="link-btn topbar__update-check"
+            disabled={updateCheckBusy}
+            onClick={onCheckForUpdates}
+          >
+            {updateCheckBusy ? 'Checking…' : 'Check for updates'}
+          </button>
+        )}
+        {updateCheckMessage && (
+          <span className="topbar__update-note" role="status" aria-live="polite">
+            {updateCheckMessage}
+          </span>
         )}
         {onQuit && (
           <button type="button" className="btn btn--ghost btn--compact" onClick={onQuit}>
