@@ -7,7 +7,7 @@ import {
 import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
 import { buildReelFrame } from '../src/roundRecap/reelFrame.ts';
-import { recapFormatLabel } from '../src/roundRecap/clip.ts';
+import { avcConfigFromSample, recapFormatLabel, withInBandAvcConfig } from '../src/roundRecap/clip.ts';
 
 const player = (name, teamIndex) => ({ name, teamIndex });
 const entry = (kind, event_index, actor, target, seconds = null, clock = null) => ({ kind, event_index, actor, target, seconds, clock });
@@ -239,6 +239,36 @@ test('the 30 fps reel reaches the located downed body before switching to POV le
   assert.ok(frames[120].time < 82);
 });
 
+test('a killer or victim shot keeps one camera for the whole third instead of flickering into POV', () => {
+  // 5 Hz round track: a yaw is only "fresh" within a tick of its sample, so a
+  // per-frame freshness test toggled POV several times a second.
+  const fiveHz = (x, yaw = (t) => 90) => Array.from({ length: 101 }, (_, i) => {
+    const t = 70 + i * 0.2;
+    return [t, x, 4, 2, yaw(t)];
+  });
+  const event = packet('kill', 7, 82, 'A', 'B', { victimPos: [8, 4, 2], killerPos: [2, 4, 2] });
+  const thirds = (model) => {
+    const chapters = [{ featured: 'A', opponent: 'B', caption: 'Review the approach.', event: model.eliminations[0] }];
+    const frames = Array.from({ length: TEAMMATE_SECONDS * 30 }, (_, i) => buildReelFrame(chapters, i / 30, model));
+    return { killer: frames.slice(120, 240), victim: frames.slice(240) };
+  };
+  const tracked = thirds(buildRecapRound(decoded(), native([event], { A: fiveHz(2), B: fiveHz(8) })));
+  for (const shot of [tracked.killer, tracked.victim]) {
+    assert.ok(shot.every(frame => frame.cinematic.pov), 'every frame of a covered shot uses POV');
+    assert.equal(new Set(shot.map(frame => frame.cameraLabel)).size, 1);
+  }
+  assert.equal(tracked.killer[0].cinematic.pov.name, 'A');
+  assert.equal(tracked.victim[0].cinematic.pov.name, 'B');
+
+  // The killer's yaw drops out for part of the lead-in: the whole shot stays room context.
+  const gappy = thirds(buildRecapRound(decoded(), native([event], {
+    A: fiveHz(2, (t) => (t > 79.9 && t < 81.95 ? null : 90)), B: fiveHz(8),
+  })));
+  assert.ok(gappy.killer.every(frame => !frame.cinematic.pov));
+  assert.ok(gappy.killer.every(frame => /^KILLER VIEW UNAVAILABLE/.test(frame.cameraLabel)));
+  assert.ok(gappy.victim.every(frame => frame.cinematic.pov));
+});
+
 test('preview and export caption both actors at the frame time before elimination', () => {
   const model = buildRecapRound(decoded(), null);
   model.players.find(player => player.name === 'A').stance = [[90, 0], [99.9, 2]];
@@ -253,6 +283,27 @@ test('preview and export caption both actors at the frame time before eliminatio
   const elimination = buildReelFrame(chapters, 3.99, model);
   assert.ok(elimination.time > 99.9);
   assert.match(elimination.caption, /A: Prone · candidate/);
+});
+
+test('the MP4 header is rebuilt from the keyframe’s own SPS and PPS', () => {
+  // First sample of an Edge (Microsoft H.264 Encoder) team recap that Windows
+  // Media Player refused: its avcC repeated each parameter set's header byte.
+  const hex = (text) => Uint8Array.from(text.match(/../g), (byte) => parseInt(byte, 16));
+  const sps = hex('6742c01f95b014016e840000030004000003 00f03682211b80'.replace(/ /g, ''));
+  const pps = hex('68ca8f20');
+  const nal = (bytes) => [0, 0, 0, bytes.length, ...bytes];
+  const sample = Uint8Array.from([...nal([0x09, 0x10]), ...nal(sps), ...nal(pps), ...nal([0x65, 0x88, 0x84, 0x00])]);
+  const avcC = avcConfigFromSample(sample);
+  assert.deepEqual([...avcC], [1, 0x42, 0xc0, 0x1f, 0xff, 0xe1, 0, 25, ...sps, 1, 0, 4, ...pps]);
+  assert.equal(avcConfigFromSample(Uint8Array.from(nal([0x65, 0x88]))), null);
+  assert.equal(avcConfigFromSample(Uint8Array.from([0, 0, 0, 9, 0x67])), null);
+
+  const broken = hex('01 42 c0 1f ff e1 00 1a 67'.replace(/ /g, ''));
+  const chunk = (type) => ({ type, byteLength: sample.length, copyTo: (target) => target.set(sample) });
+  const meta = { decoderConfig: { codec: 'avc1.42c01f', description: broken } };
+  assert.deepEqual([...withInBandAvcConfig(chunk('key'), meta).decoderConfig.description], [...avcC]);
+  assert.equal(withInBandAvcConfig(chunk('delta'), meta), meta);
+  assert.equal(withInBandAvcConfig(chunk('key'), undefined), undefined);
 });
 
 test('the summary checks this browser’s H.264 encoder instead of assuming MP4', async () => {

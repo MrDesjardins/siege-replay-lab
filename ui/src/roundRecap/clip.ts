@@ -73,7 +73,7 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
       const target = new ArrayBufferTarget();
       const muxer = new Muxer({ target, video: { codec: 'avc', width, height, frameRate: fps }, fastStart: 'in-memory' });
       let failure: DOMException | null = null;
-      const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: error => { failure = error; } });
+      const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, withInBandAvcConfig(chunk, meta)), error: error => { failure = error; } });
       try {
         encoder.configure(config);
         const total = Math.ceil(durationMs * fps / 1000);
@@ -156,3 +156,43 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
   }
 }
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+
+/**
+ * Build an AVCDecoderConfigurationRecord (the MP4 `avcC` box) from the SPS and
+ * PPS that a keyframe carries in band, as 4-byte length-prefixed NAL units.
+ * Returns null when the sample has no SPS or PPS.
+ */
+export function avcConfigFromSample(sample: Uint8Array): Uint8Array | null {
+  let sps: Uint8Array | null = null, pps: Uint8Array | null = null;
+  for (let at = 0; at + 4 <= sample.length;) {
+    const size = ((sample[at] << 24) | (sample[at + 1] << 16) | (sample[at + 2] << 8) | sample[at + 3]) >>> 0;
+    at += 4;
+    if (size === 0 || at + size > sample.length) return null;
+    const type = sample[at] & 0x1f;
+    if (type === 7 && !sps) sps = sample.subarray(at, at + size);
+    else if (type === 8 && !pps) pps = sample.subarray(at, at + size);
+    at += size;
+  }
+  if (!sps || !pps || sps.length < 4 || sps.length > 0xffff || pps.length > 0xffff) return null;
+  const out = new Uint8Array(11 + sps.length + pps.length);
+  // version, profile, compatibility, level, 4-byte NAL lengths, one SPS.
+  out.set([1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 0xff]);
+  out.set(sps, 8);
+  out.set([1, pps.length >> 8, pps.length & 0xff], 8 + sps.length);
+  out.set(pps, 11 + sps.length);
+  return out;
+}
+
+/**
+ * Edge's H.264 encoder can hand back a `decoderConfig.description` with each
+ * parameter set's header byte doubled (`67 67 42 ...`). Players that trust the
+ * MP4 header, such as Windows Media Player, then refuse the file. The keyframe
+ * itself carries correct SPS and PPS, so describe the stream from those.
+ */
+export function withInBandAvcConfig(chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata): EncodedVideoChunkMetadata | undefined {
+  if (!meta?.decoderConfig || chunk.type !== 'key') return meta;
+  const sample = new Uint8Array(chunk.byteLength);
+  chunk.copyTo(sample);
+  const description = avcConfigFromSample(sample);
+  return description ? { ...meta, decoderConfig: { ...meta.decoderConfig, description } } : meta;
+}

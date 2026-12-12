@@ -306,11 +306,15 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       const wideFov = 2 * Math.atan(worldHeight / (2 * wideDistance));
       const fov = THREE.MathUtils.lerp(wideFov, THREE.MathUtils.degToRad(37), move.close);
       const subjectOpponent = cinematic.opponent === subject?.name ? cinematic.featured : cinematic.opponent;
-      const opponent = poses.find(p => p.player.name === subjectOpponent);
-      const separation = subject && opponent ? Math.hypot(opponent.point[0] - subject.point[0], opponent.point[1] - subject.point[1], opponent.point[2] - subject.point[2]) : 0;
+      // When the opponent's live pose drops out for a few frames (a track gap,
+      // or a feed death just before the event tick), frame its verified event
+      // anchor instead; otherwise the shot snaps to a close-up and back.
+      const opponent = poses.find(p => p.player.name === subjectOpponent)?.point
+        ?? (event?.result && subjectOpponent ? subjectOpponent === event.target ? event.targetPosition : subjectOpponent === event.actor ? event.actorPosition : null : null);
+      const separation = subject && opponent ? Math.hypot(opponent[0] - subject.point[0], opponent[1] - subject.point[1], opponent[2] - subject.point[2]) : 0;
       if (subject) {
         scratch.set(subject.point[0], subject.point[1], subject.point[2] + 0.92);
-        if (opponent) scratch.lerp(points.bounds.min.set(opponent.point[0], opponent.point[1], opponent.point[2] + 0.92), 0.42);
+        if (opponent) scratch.lerp(points.bounds.min.set(opponent[0], opponent[1], opponent[2] + 0.92), 0.42);
         to.lerp(scratch, move.center);
       }
       // Interpolate the view size logarithmically so the last meters don't rush past the actor.
