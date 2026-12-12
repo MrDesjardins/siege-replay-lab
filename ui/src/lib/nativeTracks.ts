@@ -274,9 +274,12 @@ export function recapHeading(track: NativeSample[] | undefined, t: number): numb
 /**
  * For an event-anchored body only. A victim's track usually stops shortly before
  * the feed time, so the last yaw it recorded is held for up to the gap rule.
+ * For a victim (`upToEvent`), samples after the event are ignored: a yaw recorded
+ * after the elimination is not evidence of the facing at it.
  */
-export function eventHeading(track: NativeSample[] | undefined, t: number): number | null {
-  const samples = sampleTrack(track);
+export function eventHeading(track: NativeSample[] | undefined, t: number, upToEvent = false): number | null {
+  const all = sampleTrack(track);
+  const samples = upToEvent ? all.filter(sample => sample[0] <= t + 1e-9) : all;
   const end = samples.at(-1)?.[0];
   if (end === undefined || t <= end) return recapHeading(samples, t);
   for (let i = samples.length - 1; i >= 0 && t - samples[i][0] <= MAX_GAP_SECONDS; i--) {

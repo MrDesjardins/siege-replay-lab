@@ -34,7 +34,7 @@ export function withAimCaption(chapter: CoachChapter, match: AimMatch, number: n
     Math.abs((row.playerDeathT ?? row.t) - event.time!) <= 0.8);
   if (candidates?.length !== 1) return chapter;
   const hit = candidates[0];
-  if (hit.facingKiller === false) return { ...chapter, caption: 'Was not facing the killer ½ s before death.', takeaway: 'Review when to turn toward that angle, or ask a teammate to watch it.' };
+  if (hit.facingKiller === false) return { ...chapter, caption: 'Heading was more than 30° off the killer ½ s before death.', takeaway: 'Review when to turn toward that angle, or ask a teammate to watch it.' };
   if (hit.verticalErrorKillDeg != null && Number.isFinite(hit.verticalErrorKillDeg) && Math.abs(hit.verticalErrorKillDeg) >= 2) {
     return { ...chapter, caption: `Near elimination, the recorded pitch was ${Math.abs(hit.verticalErrorKillDeg).toFixed(1)}° ${hit.verticalErrorKillDeg > 0 ? 'above' : 'below'} the equal-eye-height estimate.`, takeaway: `Check the original POV before practicing a ${hit.verticalErrorKillDeg > 0 ? 'lower' : 'higher'} pre-aim.` };
   }
@@ -63,12 +63,15 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
   const other = round.players.find(player => player.name === (victim ? event.actor : event.target));
   const featured = round.players.find(player => player.name === name);
   const at = event.time - 0.5;
-  const subject = sampleAt(featured?.track, at, []);
+  // A claim about the moment before a death uses only what was recorded up to that death.
+  const own = victim ? sampleTrack(featured?.track).filter(sample => sample[0] <= event.time! + 1e-9) : featured?.track;
+  const subject = sampleAt(own, at, []);
   const target = sampleAt(other?.track, at, []);
-  // Same rule as the drawn body, so the caption never denies a heading the stage shows.
-  // Only a yaw sampled at that instant is stated as measured.
-  const measured = subject?.headingSource === 'observed';
-  const heading = measured ? subject.heading : recapHeading(featured?.track, at);
+  // The yaw rule of the drawn body, so the caption never denies a heading the stage shows.
+  // Only a yaw sampled within 50 ms of that instant is stated as measured.
+  const sampled = nearestYaw(own, at, 0.05);
+  const measured = sampled !== null;
+  const heading = measured ? sampled : recapHeading(own, at);
   if (victim && subject && target && heading !== null &&
       Math.hypot(target.x - subject.x, target.y - subject.y) > 0.25) {
     const angle = Math.atan2(target.y - subject.y, target.x - subject.x) * 180 / Math.PI - heading;
@@ -77,7 +80,7 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
       if (error >= 30) return `Heading was ${Math.round(error)}° off the killer ½ s before the recorded elimination. Review the angle you were holding.`;
       return `Heading was within ${Math.round(error)}° of the killer ½ s before the elimination. Check the POV for vertical placement and cover.`;
     }
-    const basis = yawBasis(featured!.track, at, subject);
+    const basis = yawBasis(own!, at, subject);
     if (error >= 30) return `About ${Math.round(error)}° off the killer ½ s before the elimination (${basis}). Review that angle.`;
     return `Within about ${Math.round(error)}° of the killer ½ s before the elimination (${basis}). Check POV and cover.`;
   }
@@ -85,6 +88,16 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
     return `Eliminated ${event.target}. Review the approach and how this angle was set up.`;
   }
   return 'Not enough heading or position evidence to diagnose aim. Review the approach in the original POV.';
+}
+
+/** The recorded yaw nearest to `at`, if one lies within `window` seconds. */
+function nearestYaw(track: NativeSample[] | undefined, at: number, window: number): number | null {
+  let best: number | null = null, gap = Infinity;
+  for (const sample of sampleTrack(track)) {
+    const d = Math.abs(sample[0] - at);
+    if (typeof sample[4] === 'number' && Number.isFinite(sample[4]) && d <= window + 1e-9 && d < gap) { best = sample[4]; gap = d; }
+  }
+  return best;
 }
 
 /** How an unmeasured yaw was obtained: turned between two samples, or one held from another instant. */

@@ -241,7 +241,7 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
     if (marker) {
       // The event verifies the position; the facing still comes from the track, under the same gap rule.
-      return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: eventHeading(player.track, time), stance }];
+      return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: eventHeading(player.track, time, Boolean(victim)), stance }];
     }
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
