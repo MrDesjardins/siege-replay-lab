@@ -134,9 +134,11 @@ def _map_label(rounds_json: Sequence[Mapping[str, Any]]) -> str | None:
 
 
 _MAP_ID_GUESSES = {
-    "436375283234": ("Coastline", "coastline"),
-    "441408792952": ("Kanal", "kanal"),
-    "434715462383": ("Oregon", "oregon"),
+    "436375283234": ("Coastline", "coastline", "bomb sites"),
+    "441408792952": ("Kanal", "kanal", "bomb sites"),
+    "434715462383": ("Oregon", "oregon", "bomb sites"),
+    # Quick Match names no bomb site; the recording player named this map.
+    "447445273533": ("Stadium Alpha", "stadiumalpha", "player label"),
 }
 _MAP_SITE_HINTS = (
     (re.compile(r"hookah lounge|billiards room|penthouse.*theater|service entrance", re.I),
@@ -152,7 +154,7 @@ def _map_guess(rounds_json: Sequence[Mapping[str, Any]]) -> dict | None:
         if match:
             known = _MAP_ID_GUESSES.get(match.group(1))
             if known:
-                return {"name": known[0], "slug": known[1], "source": "bomb sites"}
+                return {"name": known[0], "slug": known[1], "source": known[2]}
         else:
             return None
     sites = " · ".join(str(raw.get("site") or "") for raw in rounds_json)

@@ -36,7 +36,12 @@ export const MAP_ID_SLUGS: Record<string, string> = {
   '441408792952': 'kanal',
   '434715462383': 'oregon',
   '419965653950': 'calypso',
+  // Named by the recording player (a Quick Match on build Y11S4 with no bomb site).
+  '447445273533': 'stadiumalpha',
 };
+
+/** Ids identified by the player rather than from bomb sites. */
+export const MAP_ID_PLAYER_LABELLED = new Set(['447445273533']);
 
 const SLUG_ALIASES: Record<string, string> = {
   calypsocasino: 'calypso', herefordbase: 'hereford', kafedostoyevsky: 'kafe',

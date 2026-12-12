@@ -230,6 +230,7 @@ class LoaderTests(unittest.TestCase):
     def test_native_label_lookup(self):
         self.assertEqual(map3d.slug_for_native("ClubHouseY10"), "clubhouse")
         self.assertEqual(map3d.slug_for_native("Map(436375283234)"), "coastline")
+        self.assertEqual(map3d.slug_for_native("Map(447445273533)"), "stadiumalpha")
         self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
         self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
         self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")
