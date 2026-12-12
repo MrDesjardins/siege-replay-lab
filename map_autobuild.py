@@ -110,7 +110,8 @@ def build_reason(slug: str, match_name: str | None, geometry: Mapping[str, Any] 
 def run_build(slug: str, staging: Path) -> None:
     """Default runner: the build script in a child process, outputs in ``staging``."""
     cmd = [sys.executable, str(BUILD_SCRIPT), slug, "--no-scan", "--trial", str(staging)]
-    flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    flags = (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
     proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=BUILD_TIMEOUT_S, creationflags=flags,
                           env={**os.environ, "PYTHONIOENCODING": "utf-8"})
