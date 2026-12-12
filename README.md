@@ -73,6 +73,18 @@ Point the service at the folder containing your saved match folders.
 python server.py --root "C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Tom Clancy's Rainbow Six Siege X\MatchReplay"
 ```
 
+`--root` is optional. Without it the app checks `R6_REPLAY_ROOT`, then a saved
+`replay_root` in `config.json`, then the usual Ubisoft and Steam install
+folders. When no folder is configured, the first-run screen lets you pick a
+detected folder or paste a path, and **Replay folder** in the header changes it
+later.
+
+Launcher flags: `--no-browser` prevents opening a browser (the installed app
+opens one by default), `--open-browser` opts a source checkout in, and
+`--log-file PATH` writes startup/error logs. The installed app stores data under
+`%LOCALAPPDATA%\SiegeReplayLab` and logs to `logs\server.log`. See
+[distribution and the launcher](docs/DISTRIBUTION.md).
+
 Open `http://127.0.0.1:8765`. To try the synthetic 3D encounter without a replay library, use the [Aim fixture walkthrough](docs/AIM_REVIEW.md#how-to-test).
 
 ## Native replay and coaching

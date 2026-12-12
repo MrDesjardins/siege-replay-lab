@@ -14,8 +14,14 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+import app_paths
+
 SCHEMA = "map3d/1"
-DATA_DIR = Path(__file__).resolve().parent / "research" / "map3d"
+# Read-only geometry shipped with the app.  DATA_DIR stays the bundled path for
+# callers and tests that check the generated artifacts.
+BUNDLED_DATA_DIR = app_paths.bundled_map3d_dir()
+WRITABLE_DATA_DIR = app_paths.writable_map3d_dir()
+DATA_DIR = BUNDLED_DATA_DIR
 DEFAULT_M_PER_PX = 0.08  # standalone drawing scale for unregistered maps
 
 # ``sheets`` lists (sheet number, floor label) bottom-up; sheet n is
@@ -193,7 +199,13 @@ def slug_for_native(label: str | None) -> str | None:
 def map_path(slug: str) -> Path | None:
     if not isinstance(slug, str) or slug not in MAPS:
         return None
-    return DATA_DIR / f"{slug}.json"
+    # A writable copy (dev: research/map3d; frozen: user data) wins when both
+    # exist, so a local re-fit can override the bundled geometry.
+    name = f"{slug}.json"
+    writable = WRITABLE_DATA_DIR / name
+    if writable.is_file():
+        return writable
+    return BUNDLED_DATA_DIR / name
 
 
 def load_map(slug: str) -> dict | None:

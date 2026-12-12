@@ -1,4 +1,5 @@
 import type {
+  AppStatus,
   BlueprintCalibration,
   CoachingResponse,
   DecodeResponse,
@@ -8,6 +9,7 @@ import type {
   NativePayload,
   ReviewResponse,
 } from './types';
+import { readSrlToken } from './lib/appToken';
 import type {
   AimMatch,
   AimOverview,
@@ -34,12 +36,18 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (path.startsWith('/api/app/') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+    const token = readSrlToken();
+    if (token) headers.set('X-SRL-Token', token);
+  }
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    });
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch {
     throw new ApiError(
       'The local Replay Lab service is unreachable. Start it on 127.0.0.1:8765, then retry.',
@@ -69,6 +77,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return body as T;
+}
+
+export function fetchAppStatus(): Promise<AppStatus> {
+  return request<AppStatus>('/api/app/status');
+}
+
+export function setReplayRoot(path: string): Promise<AppStatus> {
+  return request<AppStatus>('/api/app/replay-root', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function shutdownApp(): Promise<{ ok: boolean; stopping?: boolean }> {
+  return request<{ ok: boolean; stopping?: boolean }>('/api/app/shutdown', {
+    method: 'POST',
+    body: '{}',
+  });
 }
 
 export function listMatches(): Promise<MatchesResponse> {

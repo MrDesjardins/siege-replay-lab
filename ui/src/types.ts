@@ -39,6 +39,18 @@ export interface MatchesResponse {
   matches: MatchSummary[];
 }
 
+export interface AppStatus {
+  version: string;
+  frozen: boolean;
+  replayRoot: string | null;
+  replayRootSource: 'cli' | 'env' | 'config' | 'auto' | null;
+  replayRootOk: boolean;
+  parserOk: boolean;
+  candidates: string[];
+  dataDir: string;
+  logFile: string | null;
+}
+
 export interface ApiErrorBody {
   error: string;
 }

@@ -3,6 +3,7 @@
 ## Start here
 
 - [Run the app and rebuild the parser](../README.md)
+- [Distribution, data folders and the launcher](DISTRIBUTION.md) — installed vs. source paths, replay-folder detection, token guard and launcher flags
 - [Current status and priorities](STATUS.md) — what exists, what has been checked, and what still needs evidence
 - [Siege Custom Match checklist](CUSTOM_MATCH_CAPTURE.md) — exactly what to capture and send back
 - [Decisions](DECISIONS.md) and [known issues](KNOWN_ISSUES.md) — rationale, limitations, and reopen criteria

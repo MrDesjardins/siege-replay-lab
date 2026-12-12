@@ -88,3 +88,10 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** [Independent review 4](reviews/review-4.md) rated team/opponent review 8/10 and the other categories 7/10, before subsequent fixes. Helper tests cover some of the fixes, but do not measure browser paint latency or certify keyboard focus and narrow-layout behavior.
 - **Impact:** The old scores are useful for choosing regressions to retest, not for judging the current build.
 - **Next check:** Repeat the [scorecard](SCORECARD.md) on desktop and phone widths, including timeline clusters, focus after an event jump, and input-to-painted-map scrub latency.
+
+## Map auto-build is unavailable in the installed app
+
+- **Expected:** A new map with no bundled geometry could be fitted from imported replays, as it is in a source checkout.
+- **Observed:** The installed (frozen) launcher constructs `MapAutoBuilder` with `available=False` and never spawns `sys.executable` build scripts. Imported tracks are still cached under the user data folder, bundled `research/map3d` geometry is read, and the API reports `{"state": "unavailable"}` with a clear reason instead of queuing a build.
+- **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
+- **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.

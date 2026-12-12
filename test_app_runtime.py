@@ -1,0 +1,296 @@
+"""Installed-app runtime tests: start without a replay root, the app status
+and replay-root routes, the session-token guard, shutdown, and index-token
+injection."""
+
+import json
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import server
+
+
+class AppRuntimeBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.temp = Path(self._tmp.name)
+        self.config_path = self.temp / "data" / "config.json"
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.servers = []
+
+    def _write_match(self, root: Path, name="Match-A"):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "R01.rec").write_bytes(b"R6REC R01")
+        return directory
+
+    def _start(self, root=None, *, parser=None, ui_dir=None, token="test-token",
+               source=None):
+        if parser is None:
+            parser = self.temp / "fake_parser.py"
+            parser.write_text("import sys\nprint('{}')\n", encoding="utf-8")
+        library = server.ReplayLibrary(root, parser=parser, cache_dir=self.temp / "cache")
+        app = server.AppRuntime(
+            library,
+            token=token,
+            config_path=self.config_path,
+            data_dir=self.temp / "data",
+            log_file=self.temp / "logs" / "server.log",
+            replay_root_source=source,
+        )
+        instance = server.create_server("127.0.0.1", 0, library, ui_dir, None, app)
+        instance.quiet = True
+        thread = threading.Thread(target=instance.serve_forever, daemon=True)
+        thread.start()
+        self.servers.append((instance, thread))
+        return instance, thread, instance.server_address[1], app
+
+    def tearDown(self):
+        for instance, thread in self.servers:
+            if thread.is_alive():
+                instance.shutdown()
+            instance.server_close()
+            thread.join(timeout=5)
+
+    def _request(self, port, method, path, body=None, headers=None):
+        data = None
+        extra = dict(headers or {})
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            extra.setdefault("Content-Type", "application/json")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}", data=data, method=method, headers=extra
+        )
+        try:
+            with self.opener.open(request, timeout=20) as response:
+                return response.status, dict(response.headers), response.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers), exc.read()
+
+    def _json(self, port, method, path, body=None, headers=None):
+        status, response_headers, raw = self._request(port, method, path, body, headers)
+        return status, response_headers, json.loads(raw) if raw else None
+
+
+class NoRootStartupTest(AppRuntimeBase):
+    def test_status_is_available_without_a_root_and_matches_reports_it(self):
+        instance, _, port, _ = self._start(root=None)
+        status, _, payload = self._json(port, "GET", "/api/app/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["version"], "0.0.0-dev")
+        self.assertFalse(payload["frozen"])
+        self.assertIsNone(payload["replayRoot"])
+        self.assertIsNone(payload["replayRootSource"])
+        self.assertFalse(payload["replayRootOk"])
+        self.assertTrue(payload["parserOk"])
+        self.assertEqual(payload["dataDir"], str(self.temp / "data"))
+        self.assertEqual(payload["logFile"], str(self.temp / "logs" / "server.log"))
+        self.assertIsInstance(payload["candidates"], list)
+
+        status, _, error = self._json(port, "GET", "/api/matches")
+        self.assertEqual(status, 409)
+        self.assertEqual(error["code"], "replay_root_missing")
+        self.assertIn("replay folder", error["error"].lower())
+
+        status, _, error = self._json(port, "GET", "/api/live-review")
+        self.assertEqual(status, 503)
+        self.assertEqual(error["code"], "replay_root_missing")
+
+    def test_missing_parser_keeps_the_server_up_and_decode_reports_parser_missing(self):
+        root = self.temp / "root"
+        self._write_match(root)
+        parser = self.temp / "no-such-r6d.exe"
+        instance, _, port, _ = self._start(root=root, parser=parser)
+
+        status, _, payload = self._json(port, "GET", "/api/app/status")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["replayRootOk"])
+        self.assertFalse(payload["parserOk"])
+
+        status, _, matches = self._json(port, "GET", "/api/matches")
+        self.assertEqual(status, 200)
+        match_id = matches["matches"][0]["id"]
+        status, _, error = self._json(
+            port, "POST", f"/api/matches/{match_id}/decode", {"files": ["R01.rec"]}
+        )
+        self.assertEqual(status, 503)
+        self.assertEqual(error["code"], "parser_missing")
+
+    def test_health_identifies_the_app(self):
+        _, _, port, _ = self._start(root=None)
+        status, _, payload = self._json(port, "GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["app"], "siege-replay-lab")
+        self.assertTrue(server._identifies_replay_lab(port))
+
+
+class ReplayRootRouteTest(AppRuntimeBase):
+    def test_valid_path_is_applied_persisted_and_returned(self):
+        real = self.temp / "real-replays"
+        self._write_match(real)
+        _, _, port, app = self._start(root=None)
+        status, _, payload = self._json(
+            port, "POST", "/api/app/replay-root", {"path": str(real)},
+            {"X-SRL-Token": "test-token"},
+        )
+        expected = str(server._real(real))
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["replayRootOk"])
+        self.assertEqual(payload["replayRoot"], expected)
+        self.assertEqual(payload["replayRootSource"], "config")
+        self.assertEqual(json.loads(self.config_path.read_text(encoding="utf-8")),
+                         {"replay_root": expected})
+        self.assertEqual(app.library.root, server._real(real))
+
+        status, _, matches = self._json(port, "GET", "/api/matches")
+        self.assertEqual(status, 200)
+        self.assertEqual([m["name"] for m in matches["matches"]], ["Match-A"])
+
+    def test_non_directory_or_missing_path_is_rejected_without_changing_root(self):
+        _, _, port, app = self._start(root=None)
+        file_path = self.temp / "not-a-folder.txt"
+        file_path.write_text("no", encoding="utf-8")
+        for value in (str(file_path), str(self.temp / "missing"), ""):
+            status, _, error = self._json(
+                port, "POST", "/api/app/replay-root", {"path": value},
+                {"X-SRL-Token": "test-token"},
+            )
+            self.assertEqual(status, 400, value)
+            self.assertEqual(error["code"], "invalid_path")
+        self.assertIsNone(app.library.root)
+        self.assertFalse(self.config_path.exists())
+
+    def test_missing_body_path_is_rejected(self):
+        _, _, port, _ = self._start(root=None)
+        status, _, error = self._json(
+            port, "POST", "/api/app/replay-root", {},
+            {"X-SRL-Token": "test-token"},
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(error["code"], "invalid_path")
+
+
+class TokenGuardTest(AppRuntimeBase):
+    def setUp(self):
+        super().setUp()
+        self.real = self.temp / "real-replays"
+        self.real.mkdir()
+        _, _, self.port, _ = self._start(root=None)
+        self.body = {"path": str(self.real)}
+
+    def test_missing_and_wrong_token_are_rejected(self):
+        status, _, error = self._json(self.port, "POST", "/api/app/replay-root", self.body)
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "token_required")
+        status, _, error = self._json(
+            self.port, "POST", "/api/app/replay-root", self.body,
+            {"X-SRL-Token": "wrong"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "token_required")
+
+    def test_wrong_host_is_rejected(self):
+        status, _, error = self._json(
+            self.port, "POST", "/api/app/replay-root", self.body,
+            {"X-SRL-Token": "test-token", "Host": f"evil.example:{self.port}"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "host_rejected")
+
+    def test_foreign_origin_is_rejected_even_when_loopback(self):
+        status, _, error = self._json(
+            self.port, "POST", "/api/app/replay-root", self.body,
+            {"X-SRL-Token": "test-token", "Origin": "http://127.0.0.1:1"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "origin_rejected")
+
+    def test_matching_token_host_and_origin_succeed(self):
+        status, _, payload = self._json(
+            self.port, "POST", "/api/app/replay-root", self.body,
+            {"X-SRL-Token": "test-token", "Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["replayRootOk"])
+
+    def test_options_advertises_the_token_header(self):
+        status, headers, _ = self._request(self.port, "OPTIONS", "/api/app/replay-root")
+        self.assertEqual(status, 204)
+        allowed = {key.lower(): value for key, value in headers.items()}
+        self.assertIn("X-SRL-Token", allowed["access-control-allow-headers"])
+
+
+class ShutdownTest(AppRuntimeBase):
+    def test_shutdown_returns_ok_then_stops_serve_forever(self):
+        instance, thread, port, _ = self._start(root=None)
+        status, _, payload = self._json(
+            port, "POST", "/api/app/shutdown", {},
+            {"X-SRL-Token": "test-token"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        deadline = time.monotonic() + 5
+        while thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(thread.is_alive())
+
+    def test_shutdown_requires_the_token(self):
+        _, thread, port, _ = self._start(root=None)
+        status, _, error = self._json(port, "POST", "/api/app/shutdown", {})
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "token_required")
+        self.assertTrue(thread.is_alive())
+
+
+class IndexTokenInjectionTest(AppRuntimeBase):
+    def test_index_html_gets_the_token_meta_without_changing_the_file(self):
+        ui = self.temp / "ui"
+        ui.mkdir()
+        index = ui / "index.html"
+        index.write_text("<!doctype html><html><head><title>x</title></head>"
+                         "<body><div id=root></div></body></html>", encoding="utf-8")
+        before = index.read_bytes()
+        _, _, port, _ = self._start(root=None, ui_dir=ui)
+
+        status, _, body = self._request(port, "GET", "/")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn('<meta name="srl-token" content="test-token">', text)
+        self.assertEqual(index.read_bytes(), before)
+
+        status, _, spa = self._request(port, "GET", "/review/anything")
+        self.assertEqual(status, 200)
+        self.assertIn('name="srl-token"', spa.decode("utf-8"))
+
+
+class MapAutoBuildDisabledTest(unittest.TestCase):
+    def test_disabled_builder_never_runs_and_reports_a_clear_status(self):
+        from map_autobuild import MapAutoBuilder
+
+        calls = []
+        builder = MapAutoBuilder(runner=lambda slug, staging: calls.append(slug), available=False)
+        self.assertEqual(builder.on_import("clubhouse", "Match-A", {}), None)
+        builder.enqueue("clubhouse", "first match on this map")
+        status = builder.status("clubhouse")
+        self.assertEqual(status["state"], "unavailable")
+        self.assertIn("installed app", status["reason"])
+        self.assertEqual(calls, [])
+
+    def test_frozen_default_disables_the_builder(self):
+        from map_autobuild import MapAutoBuilder
+
+        with mock.patch.object(sys, "frozen", True, create=True):
+            builder = MapAutoBuilder()
+        self.assertFalse(builder.available)
+        self.assertEqual(builder.status("clubhouse")["state"], "unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()

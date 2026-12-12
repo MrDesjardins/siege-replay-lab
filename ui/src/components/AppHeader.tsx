@@ -11,10 +11,16 @@ export interface AppHeaderProps {
   mode?: AppMode;
   aimHref: string;
   reviewHref?: string;
+  appVersion?: string;
+  onOpenReplayFolder?: () => void;
+  onQuit?: () => void;
   children?: ReactNode;
 }
 
-export function AppHeader({ selectedMatch, mode = 'Review', aimHref, reviewHref = '#review', children }: AppHeaderProps) {
+export function AppHeader({
+  selectedMatch, mode = 'Review', aimHref, reviewHref = '#review', children,
+  appVersion, onOpenReplayFolder, onQuit,
+}: AppHeaderProps) {
   return (
     <header className="topbar">
       <div className="brand">
@@ -55,6 +61,19 @@ export function AppHeader({ selectedMatch, mode = 'Review', aimHref, reviewHref 
           <span className="topbar__match topbar__match--empty">No match selected</span>
         )}
         {mode === 'Review' && <span className="topbar__divider" aria-hidden="true" />}
+        {onOpenReplayFolder && (
+          <button type="button" className="link-btn" onClick={onOpenReplayFolder}>
+            Replay folder
+          </button>
+        )}
+        {appVersion && (
+          <span className="topbar__version" title="App version">v{appVersion}</span>
+        )}
+        {onQuit && (
+          <button type="button" className="btn btn--ghost btn--compact" onClick={onQuit}>
+            Quit
+          </button>
+        )}
         {children ?? <span className="topbar__status">Local service · 127.0.0.1:8765</span>}
       </div>
     </header>

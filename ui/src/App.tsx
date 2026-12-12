@@ -1,8 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  decodeMatch, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch,
+  decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch, shutdownApp,
 } from './api';
 import type {
+  AppStatus,
   CoachingFinding,
   CoachingDeath,
   CoachingResponse,
@@ -35,6 +36,7 @@ import {
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
+import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
 import { LiveReview } from './live/LiveReview';
@@ -154,6 +156,10 @@ export default function App() {
   const [historyTraversal, setHistoryTraversal] = useState(0);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
+  const [appStatusError, setAppStatusError] = useState<string | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [stopped, setStopped] = useState(false);
 
   const [decode, setDecode] = useState<DecodeResponse | null>(null);
   const [decoding, setDecoding] = useState(false);
@@ -254,12 +260,44 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    fetchAppStatus()
+      .then((status) => {
+        if (!active) return;
+        setAppStatus(status);
+        setAppStatusError(null);
+      })
+      .catch((error) => {
+        if (active) setAppStatusError(errorMessage(error));
+      });
+    return () => { active = false; };
+  }, []);
+
+  const handleRootChanged = useCallback((next: AppStatus) => {
+    setAppStatus(next);
+    setFolderOpen(false);
+    window.location.reload();
+  }, []);
+
+  const handleQuit = useCallback(async () => {
+    if (!window.confirm('Quit Siege Replay Lab? The local service will stop.')) return;
+    try {
+      await shutdownApp();
+    } catch {
+      // The service may already be stopping; the tab is done either way.
+    }
+    setStopped(true);
+  }, []);
+
+  useEffect(() => {
     if (appMode !== 'Review' && appMode !== 'Decode') return;
     if (appMode === 'Review' && openedReviewLink.current === hash) return;
+    if (!appStatus && !appStatusError) return;
+    if (appStatus && !appStatus.replayRootOk) return;
     let active = true;
     void loadMatches().then(() => { if (active) setInventoryForHash(hash); });
     return () => { active = false; setInventoryForHash(null); };
-  }, [appMode, hash, historyTraversal, loadMatches]);
+  }, [appMode, hash, historyTraversal, loadMatches, appStatus?.replayRootOk, appStatusError]);
 
   const selectedMatch = useMemo(
     () => matches?.find((match) => match.id === selectedMatchId) ?? null,
@@ -1401,14 +1439,61 @@ export default function App() {
     setNativePlaying(false);
   };
 
+  const headerControls = {
+    appVersion: appStatus?.version,
+    onOpenReplayFolder: appStatus ? () => setFolderOpen(true) : undefined,
+    onQuit: () => void handleQuit(),
+  };
+  const folderDialog = folderOpen && appStatus ? (
+    <ReplayFolderDialog
+      status={appStatus}
+      onChanged={handleRootChanged}
+      onClose={() => setFolderOpen(false)}
+    />
+  ) : null;
+
+  if (stopped) {
+    return (
+      <div className="app app--stopped">
+        <main className="app-stopped" id="main">
+          <p className="eyebrow">Local service stopped</p>
+          <h1>Siege Replay Lab has stopped.</h1>
+          <p>You can close this tab.</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (appStatus && !appStatus.replayRootOk) {
+    return (
+      <div className="app app--setup">
+        <AppHeader
+          selectedMatch={null}
+          mode={appMode}
+          aimHref={defaultAimHref}
+          appVersion={appStatus.version}
+          onQuit={() => void handleQuit()}
+        >
+          <span className="topbar__status">Replay folder setup</span>
+        </AppHeader>
+        <main className="main main--setup" id="main">
+          <ReplayFolderSetup status={appStatus} onChanged={handleRootChanged} />
+        </main>
+      </div>
+    );
+  }
+
   if (appMode === 'Live') {
     return (
-      <div className="app app--live">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref}>
-          <span className="topbar__status">Saved replay feed</span>
-        </AppHeader>
-        <LiveReview />
-      </div>
+      <>
+        <div className="app app--live">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
+            <span className="topbar__status">Saved replay feed</span>
+          </AppHeader>
+          <LiveReview />
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
@@ -1417,28 +1502,32 @@ export default function App() {
     const trendsHref = aimHref({ view: 'home', player: route.view === 'invalid' ? player : route.player ?? player });
     const backHref = reviewScopeHref();
     return (
-      <div className="app app--aim">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined}>
-           {backHref && <a href={backHref} className="btn btn--ghost">
-            Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
-          </a>}
-          {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
-          {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
-            Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
-          </a>}
-        </AppHeader>
-        <main className="main main--aim" id="main">
-          <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
-            <AimHub />
-          </Suspense>
-        </main>
-      </div>
+      <>
+        <div className="app app--aim">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined} {...headerControls}>
+             {backHref && <a href={backHref} className="btn btn--ghost">
+              Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
+            </a>}
+            {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
+            {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
+              Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
+            </a>}
+          </AppHeader>
+          <main className="main main--aim" id="main">
+            <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
+              <AimHub />
+            </Suspense>
+          </main>
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
   return (
+    <>
     <div className="app" data-shortcut-scope onClickCapture={saveBeforeFollowingLink}>
-      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref}>
+      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
         {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
       </AppHeader>
 
@@ -1986,5 +2075,7 @@ export default function App() {
         </main>
       </div>
     </div>
+    {folderDialog}
+    </>
   );
 }
