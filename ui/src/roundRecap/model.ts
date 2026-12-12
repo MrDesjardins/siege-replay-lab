@@ -221,13 +221,12 @@ function decodedTime(event: DecodeEvent, kind: string, postPlant: boolean, actio
 
 export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim';
   /**
-   * Recorded yaw at this time: fresh at its 5 Hz sample, or the nearest recorded
-   * yaw within the track gap rule (``headingHeld``). Requiring a fresh yaw on
-   * every frame made bodies snap between the heading and east several times a
-   * second between samples.
+   * Recorded yaw at this time: fresh at its 5 Hz sample, turned between two
+   * samples, or the nearest recorded yaw held within the track gap rule. The
+   * stage does not flag which. Requiring a fresh yaw on every frame made bodies
+   * snap between the heading and east several times a second between samples.
    */
   heading: number | null;
-  headingHeld?: boolean;
   /** Candidate stance at this time; null stays unknown. */
   stance: StanceReading | null }
 
@@ -242,14 +241,12 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
     if (marker) {
       // The event verifies the position; the facing still comes from the track, under the same gap rule.
-      const heading = eventHeading(player.track, time);
-      return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading,
-        headingHeld: heading !== null && sampleAt(player.track, time, [])?.headingSource !== 'observed', stance }];
+      return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: eventHeading(player.track, time), stance }];
     }
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
     const pose = sampleAt(player.track, time, []);
-    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), headingHeld: pose.headingSource === 'held', stance }] : [];
+    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), stance }] : [];
   });
 }
 

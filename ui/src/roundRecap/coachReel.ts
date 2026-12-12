@@ -1,6 +1,7 @@
-import { recapHeading, sampleAt } from '../lib/nativeTracks.ts';
+import { displayHeading, recapHeading, sampleAt, sampleTrack, type NativePoint } from '../lib/nativeTracks.ts';
 import type { RecapEvent, RecapRound, Team } from './model';
 import type { AimMatch } from '../aim/types';
+import type { NativeSample } from '../types';
 
 export const TEAMMATE_SECONDS = 12;
 export interface CoachChapter { featured: string; event: RecapEvent | null; caption: string; takeaway?: string; opponent?: string; positioningTime?: number; aim?: { x: number | null; y: number | null; distance: number | null }; }
@@ -65,18 +66,35 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
   const subject = sampleAt(featured?.track, at, []);
   const target = sampleAt(other?.track, at, []);
   // Same rule as the drawn body, so the caption never denies a heading the stage shows.
-  const heading = recapHeading(featured?.track, at);
+  // Only a yaw sampled at that instant is stated as measured.
+  const measured = subject?.headingSource === 'observed';
+  const heading = measured ? subject.heading : recapHeading(featured?.track, at);
   if (victim && subject && target && heading !== null &&
       Math.hypot(target.x - subject.x, target.y - subject.y) > 0.25) {
     const angle = Math.atan2(target.y - subject.y, target.x - subject.x) * 180 / Math.PI - heading;
     const error = Math.abs(((angle % 360) + 540) % 360 - 180);
-    if (error >= 30) return `Heading was ${Math.round(error)}° off the killer ½ s before the recorded elimination. Review the angle you were holding.`;
-    return `Heading was within ${Math.round(error)}° of the killer ½ s before the elimination. Check the POV for vertical placement and cover.`;
+    if (measured) {
+      if (error >= 30) return `Heading was ${Math.round(error)}° off the killer ½ s before the recorded elimination. Review the angle you were holding.`;
+      return `Heading was within ${Math.round(error)}° of the killer ½ s before the elimination. Check the POV for vertical placement and cover.`;
+    }
+    const basis = yawBasis(featured!.track, at, subject);
+    if (error >= 30) return `About ${Math.round(error)}° off the killer ½ s before the elimination (${basis}). Review that angle.`;
+    return `Within about ${Math.round(error)}° of the killer ½ s before the elimination (${basis}). Check POV and cover.`;
   }
   if (!victim && event.actor === name && event.target && event.actor !== event.target) {
     return `Eliminated ${event.target}. Review the approach and how this angle was set up.`;
   }
   return 'Not enough heading or position evidence to diagnose aim. Review the approach in the original POV.';
+}
+
+/** How an unmeasured yaw was obtained: turned between two samples, or one held from another instant. */
+function yawBasis(track: NativeSample[], at: number, point: NativePoint): string {
+  const samples = sampleTrack(track);
+  if (displayHeading(samples, at) !== null) return 'estimated between yaw samples';
+  const age = point.headingAgeS!;
+  // A held yaw can come from either side of the instant.
+  const earlier = samples.some(sample => sample[4] === point.heading && Math.abs(sample[0] - (at - age)) < 1e-6);
+  return `${earlier ? 'last recorded yaw' : 'next recorded yaw'}, ${age.toFixed(1)} s ${earlier ? 'earlier' : 'later'}`;
 }
 
 export function coachFrame(chapters: CoachChapter[], elapsed: number) {

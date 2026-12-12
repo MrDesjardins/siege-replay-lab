@@ -36,6 +36,8 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   viewKey?: number;
   /** Changes on Reset camera: forget the held framing and ease back to the map view. */
   viewReset?: number;
+  /** Changes when a reel export or preview starts: forget the facings held for unknown yaws. */
+  facingKey?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
   /** Set while a reel export borrows the camera, so the manual pivot shot survives it. */
@@ -153,7 +155,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
   const lastFinal = useRef<CameraView | null>(null);
   const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number; pan: [number, number]; zoom: number } | null>(null);
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
-  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
+  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
     seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
   const pendingFrame = useRef(0);
@@ -408,6 +410,12 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       points.setXYZ(1, opposingPose.point[0], opposingPose.point[1], opposingPose.point[2] + 0.24);
       points.needsUpdate = true;
       bearing.computeLineDistances();
+    }
+    // A held facing depends on what was drawn before; a reel starts from the
+    // mount orientation so the same chapters always export the same way.
+    if ((moment.facingKey ?? 0) !== cam.facingKey) {
+      cam.facingKey = moment.facingKey ?? 0;
+      for (const token of tokens.current.values()) token.group.rotation.z = 0;
     }
     for (const token of tokens.current.values()) token.group.visible = false;
     const labels: { token: TokenParts; priority: number }[] = [];

@@ -222,8 +222,6 @@ test('a tracked body keeps its recorded yaw between 5 Hz samples instead of snap
   const headings = Array.from({ length: 60 }, (_, i) => recapPoses(model, 90 + i / 30, null)[0].heading);
   assert.ok(headings.every(h => h === 135), JSON.stringify(headings));
   const between = recapPoses(model, 90.1, null)[0];
-  assert.equal(between.headingHeld, true);
-  assert.equal(recapPoses(model, 90.2, null)[0].headingHeld, false);
   // Beyond the gap rule the yaw stays unknown rather than reaching across it.
   const gap = buildRecapRound(decoded(), native([], { A: [[90, 2, 4, 2, 135], [90.2, 2, 4, 2, null], [91.0, 2, 4, 2, null], [91.4, 2, 4, 2, null], [91.6, 2, 4, 2, null], [91.8, 2, 4, 2, null], [92, 2, 4, 2, null]] }));
   assert.equal(recapPoses(gap, 91.9, null)[0].heading, null);
@@ -381,7 +379,6 @@ test('event-anchored bodies keep the track’s recorded yaw instead of facing ea
     ], { A: tracks.A, B: [[118.2, 8, 4, 2, null], [end, 8, 4, 2, 210]] }));
     const victim = recapPoses(early, 120, early.events[0]).find(p => p.result === 'victim');
     assert.equal(victim.heading, heading, `track end ${end}`);
-    assert.equal(victim.headingHeld, heading !== null);
   }
   // With no recorded yaw near the event the marker stays unknown.
   const unknown = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
@@ -402,4 +399,22 @@ test('the first-person camera turns between 5 Hz yaws and the caption uses the s
   assert.ok(yaws.every((yaw, i) => i === 0 || yaw > yaws[i - 1]), `camera stepped: ${yaws}`);
   const caption = coachChapters(model, 1)[0].caption;
   assert.match(caption, /180° off the killer/);
+});
+
+test('the coach caption states a measured heading only for a yaw sampled ½ s before the event', () => {
+  // A is due -x of B, so B's error is 180° minus B's yaw. The caption moment is 119.5 s.
+  const captionFor = (samples) => {
+    const tracks = { A: [[119, 2, 4, 2, 0], [119.5, 2, 4, 2, 0], [120, 2, 4, 2, 0]], B: samples.map(([t, yaw]) => [t, 8, 4, 2, yaw]) };
+    const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([packet('kill', 0, 120, 'A', 'B')], tracks));
+    return coachChapters(model, 1)[0].caption;
+  };
+  const between = captionFor([[119.4, 0], [119.6, 40], [120, 40]]);
+  assert.match(between, /^About 160° off the killer .*\(estimated between yaw samples\)/);
+  const measured = captionFor([[119.4, 0], [119.5, 30], [119.6, 40], [120, 40]]);
+  assert.match(measured, /^Heading was 150° off the killer ½ s before the recorded elimination\./);
+  assert.doesNotMatch(measured, /About|estimated|recorded yaw/);
+  // A yaw held from another instant says which side of the moment it came from.
+  assert.match(captionFor([[119.1, 30], [119.4, null], [119.6, null], [120, null]]), /About 150° .*\(last recorded yaw, 0\.4 s earlier\)/);
+  assert.match(captionFor([[119.4, null], [119.6, 40], [120, 40]]), /About 140° .*\(next recorded yaw, 0\.1 s later\)/);
+  assert.match(captionFor([[119.4, 160], [119.6, 180], [120, 180]]), /^Within about 10° .*\(estimated between yaw samples\)/);
 });

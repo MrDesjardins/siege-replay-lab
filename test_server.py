@@ -952,4 +952,8 @@ class DisplayMapNameTest(unittest.TestCase):
         self.assertEqual(server._display_map_name("Map(419965653950)"), "Calypso Casino")
         self.assertEqual(server._display_map_name("ClubHouseY10"), "Clubhouse")
         self.assertEqual(server._display_map_name("Map(1)"), "Map(1)")
+        # An unlisted build suffix is named like the UI does, without selecting geometry.
+        self.assertEqual(server._display_map_name("TowerY11"), "Tower")
+        self.assertIsNone(server.map3d.slug_for_native("TowerY11"))
+        self.assertEqual(server._display_map_name("HouseboatY11"), "HouseboatY11")
         self.assertIsNone(server._display_map_name(None))

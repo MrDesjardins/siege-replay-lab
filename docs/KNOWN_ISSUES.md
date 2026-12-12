@@ -20,8 +20,8 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## A figure with unknown yaw keeps an earlier facing
 
 - **Expected:** A figure with no recorded yaw shows no facing.
-- **Observed:** The humanoid model always has a front. Team Recap, Aim and Custom keep its previous rotation and hide the arrow or cone, so after a seek it can face a direction recorded at another moment. A figure that never had a yaw stays at the default orientation.
-- **Impact:** Read facing only from the arrow or cone.
+- **Observed:** The humanoid model always has a front. Team Recap, Aim and Custom hide the arrow or cone, but before a figure's first known yaw it is drawn at the default 0° (east) orientation, and afterwards it keeps the last drawn facing, so after a seek it can face a direction recorded at another moment. A Team Recap reel export starts from the default orientation. Held yaws (up to 1.5 s old) are not flagged on screen.
+- **Impact:** In the interactive views, read facing only from the arrow or cone. The reel and export draw no heading arrow, and the look cue appears only for some featured or chapter players with a known yaw outside first-person shots, so a body's facing there is not evidence when its yaw is unknown.
 - **Next check:** Decide on a facing-free figure for this state. See [the decision](DECISIONS.md#2026-12-12--unknown-yaw-keeps-the-last-facing-and-0-0-is-not-a-result).
 
 ## Candidate stance is not verified footage
