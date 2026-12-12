@@ -1,4 +1,4 @@
-import { DEFUSE_SECONDS, MAX_GAP_SECONDS, PREP_SECONDS, ROUND_SECONDS, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
+import { DEFUSE_SECONDS, PREP_SECONDS, ROUND_SECONDS, eventHeading, recapHeading, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import type { DecodeEvent, DecodeRound, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
 import { healthAt, type HealthTrack } from '../lib/health.ts';
 import { stanceAt, timedStance, type StanceReading, type StanceTransition } from '../lib/stance.ts';
@@ -221,35 +221,14 @@ function decodedTime(event: DecodeEvent, kind: string, postPlant: boolean, actio
 
 export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim';
   /**
-   * Recorded yaw at this time: fresh at its 5 Hz sample, or the nearest recorded
-   * yaw within the track gap rule (``headingHeld``). Requiring a fresh yaw on
-   * every frame made bodies snap between the heading and east several times a
-   * second between samples.
+   * Recorded yaw at this time: fresh at its 5 Hz sample, turned between two
+   * samples, or the nearest recorded yaw held within the track gap rule. The
+   * stage does not flag which. Requiring a fresh yaw on every frame made bodies
+   * snap between the heading and east several times a second between samples.
    */
   heading: number | null;
-  headingHeld?: boolean;
   /** Candidate stance at this time; null stays unknown. */
   stance: StanceReading | null }
-
-/**
- * Turn a body smoothly between two recorded yaws of the 5 Hz track (the
- * shorter way round), like the Aim theater. Only inside one gap-free bracket
- * whose ends both carry a yaw; otherwise the caller keeps the sampled heading.
- */
-export function displayHeading(track: NativeSample[], t: number): number | null {
-  let lo = 0, hi = track.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (track[mid][0] <= t) lo = mid + 1; else hi = mid;
-  }
-  const left = track[lo - 1], right = track[lo];
-  if (!left || !right) return null;
-  const a = left[4], b = right[4];
-  const span = right[0] - left[0];
-  if (typeof a !== 'number' || typeof b !== 'number' || !(span > 0) || span > MAX_GAP_SECONDS) return null;
-  const turn = ((b - a + 540) % 360) - 180;
-  return a + turn * ((t - left[0]) / span);
-}
 
 export function recapPoses(round: RecapRound, time: number | null, event: RecapEvent | null): RecapPose[] {
   if (time === null) return [];
@@ -260,11 +239,14 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     const death = round.deaths.get(player.name);
     const stance = stanceAt(player.stance, time, death ?? null);
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
-    if (marker) return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: null, stance }];
+    if (marker) {
+      // The event verifies the position; the facing still comes from the track, under the same gap rule.
+      return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: eventHeading(player.track, time, Boolean(victim)), stance }];
+    }
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
     const pose = sampleAt(player.track, time, []);
-    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: displayHeading(player.track, time) ?? pose.heading, headingHeld: pose.headingSource === 'held', stance }] : [];
+    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), stance }] : [];
   });
 }
 

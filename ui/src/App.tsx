@@ -36,6 +36,7 @@ import {
   type PersonalLink,
 } from './lib/replay';
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
+import { knownMapName } from './lib/mapLabels';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
@@ -523,6 +524,8 @@ export default function App() {
         decodedFiles,
         changedFiles: [],
         reviewRounds: decodedFiles.length,
+        // The same title the server lists after its next scan.
+        mapName: knownMapName(data.map) ?? (data.map?.trim() || match.mapName),
       } : match) ?? previous);
       const index = decodedReviewIndex(data, decodedFiles, target);
       if (index < 0) {
@@ -805,7 +808,7 @@ export default function App() {
     return {
       matchId: selectedMatch?.id ?? decode?.id ?? '',
       matchName: selectedMatch?.name ?? decode?.name ?? '',
-      map: decode?.map ?? null,
+      map: knownMapName(decode?.map) ?? decode?.map ?? null,
       player: activePlayer,
       side,
       site: decodeRound?.site ?? reviewRound?.site ?? null,

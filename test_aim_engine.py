@@ -945,6 +945,27 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(m["meta"]["teamScores"], [1, 4])
         self.assertEqual(self.store.fingerprint("m1"), "fp")
 
+    def test_tied_or_unrecorded_score_is_not_a_loss(self):
+        payload = synthetic_payload()
+        built = ae.build_match(payload, None, ["A"])
+        cases = {
+            "tie": ([{"score": 3}, {"score": 3}], {"us": 3, "them": 3}),
+            "zero": ([{"score": 0}, {"score": 0}], None),
+            "missing": ([{}, {}], None),
+            "half": ([{"score": 2}, {}], None),
+            "noteams": (None, None),
+        }
+        for match_id, (teams, score) in cases.items():
+            with self.subTest(match_id):
+                raw = [{"map": {"name": "BankY10"}, **({"teams": teams} if teams else {})}]
+                record = ae.match_record(payload, raw, match_id=match_id, name="Match-2026-12-02_10-00-00-1",
+                                         fingerprint=match_id)
+                self.store.import_match(record, built["rounds"], built["engagements"], built["round_players"])
+                summary = ae.match_summary(self.store, self.store.get_match(match_id), "A")
+                self.assertIsNone(summary["won"])
+                self.assertEqual(summary["score"], score)
+        self.assertEqual(self.store.get_match("missing")["meta"]["teamScores"], [None, None])
+
     def test_match_detail_shape(self):
         d = ae.match_detail(self.store, "m1", "A")
         self.assertEqual(d["match"]["score"], {"us": 1, "them": 4})

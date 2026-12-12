@@ -2461,6 +2461,8 @@
   color: var(--faint);
 }
 
+.aim-stage__foot { display: contents; }
+
 .aim-stage__legend {
   position: absolute;
   left: 12px;
@@ -3148,12 +3150,29 @@
     min-height: 340px;
   }
   .aim-stage__legend {
-    right: 12px;
     column-gap: 10px;
     row-gap: 3px;
     font-size: 12px;
   }
-  .aim-stage__telemetry { bottom: 70px; }
+  /* The legend wraps to several lines here, so stack the overlays above it instead of guessing offsets. */
+  .aim-stage__foot {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .aim-stage__foot > .aim-stage__legend,
+  .aim-stage__foot > .aim-stage__telemetry,
+  .aim-stage__foot > .aim-stage-event { position: static; }
+  .aim-stage__foot > .aim-stage__legend { align-self: stretch; }
+  .aim-stage__foot > .aim-stage-event { align-self: flex-start; }
+  /* Leave the camera pad at the top right clear. */
+  .aim-stage__chips { right: 84px; }
   .aim-stage__cams kbd {
     display: none;
   }

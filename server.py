@@ -322,8 +322,25 @@ def _display_map_name(name: str | None) -> str | None:
     r6-dissect reports unnamed maps by numeric id. map3d records which ids
     were identified; unknown labels pass through unchanged.
     """
-    slug = map3d.slug_for_native(name)
+    slug = map3d.slug_for_native(name) or _map_title_slug(name)
     return map3d.MAPS[slug]["title"] if slug else name
+
+
+def _map_title_slug(name: str | None) -> str | None:
+    """Name a map from a label on an unlisted build (``TowerY11``), like the UI's ``mapKey``.
+
+    For titles only: geometry selection stays with the exact ``slug_for_native``.
+    """
+    def key(label: str) -> str:
+        return re.sub(r"[^a-z]", "", re.sub(r"y\d+$", "", label.strip().lower()))
+
+    wanted = key(name or "")
+    if wanted == "stadium":
+        return "stadiumalpha"
+    for slug, spec in map3d.MAPS.items():
+        if wanted in (slug, key(spec["title"])):
+            return slug
+    return None
 
 
 def _build_label(raw_rounds: Sequence[dict]) -> str | None:

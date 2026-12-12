@@ -221,9 +221,6 @@ test('a tracked body keeps its recorded yaw between 5 Hz samples instead of snap
   const model = buildRecapRound(decoded(), native([], { A: samples }));
   const headings = Array.from({ length: 60 }, (_, i) => recapPoses(model, 90 + i / 30, null)[0].heading);
   assert.ok(headings.every(h => h === 135), JSON.stringify(headings));
-  const between = recapPoses(model, 90.1, null)[0];
-  assert.equal(between.headingHeld, true);
-  assert.equal(recapPoses(model, 90.2, null)[0].headingHeld, false);
   // Beyond the gap rule the yaw stays unknown rather than reaching across it.
   const gap = buildRecapRound(decoded(), native([], { A: [[90, 2, 4, 2, 135], [90.2, 2, 4, 2, null], [91.0, 2, 4, 2, null], [91.4, 2, 4, 2, null], [91.6, 2, 4, 2, null], [91.8, 2, 4, 2, null], [92, 2, 4, 2, null]] }));
   assert.equal(recapPoses(gap, 91.9, null)[0].heading, null);
@@ -361,4 +358,74 @@ test('recorder-perspective score only maps to team colors when the recorder’s 
   const model = buildRecapRound(decoded(), null);
   assert.deepEqual(recapTeamScore(score, 'B', model.players), { teams: [1, 3], recorderRelative: null });
   assert.deepEqual(recapTeamScore(score, 'Missing', model.players), { teams: [null, null], recorderRelative: [3, 1] });
+});
+
+test('event-anchored bodies keep the track’s recorded yaw instead of facing east', () => {
+  // The killer is bracketed by samples; the victim's track ends on the event tick.
+  const tracks = {
+    A: [[119.8, 2, 4, 2, 80], [120.2, 2, 4, 2, 100]],
+    B: [[119.6, 8, 4, 2, 200], [120, 8, 4, 2, 210]],
+  };
+  const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+    packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+  ], tracks));
+  const poses = recapPoses(model, 120, model.events[0]);
+  assert.deepEqual(poses.map(p => [p.player.name, p.result, p.heading]), [['A', 'killer', 90], ['B', 'victim', 210]]);
+  // A victim track that stops before the feed time holds its last yaw, within the 1.5 s gap rule only.
+  for (const [end, heading] of [[118.6, 210], [118.4, null]]) {
+    const early = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+      packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+    ], { A: tracks.A, B: [[118.2, 8, 4, 2, null], [end, 8, 4, 2, 210]] }));
+    const victim = recapPoses(early, 120, early.events[0]).find(p => p.result === 'victim');
+    assert.equal(victim.heading, heading, `track end ${end}`);
+  }
+  // With no recorded yaw near the event the marker stays unknown.
+  const unknown = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+    packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+  ], { A: [[110, 2, 4, 2, 80], [120, 2, 4, 2, null]] }));
+  assert.deepEqual(recapPoses(unknown, 120, unknown.events[0]).map(p => p.heading), [null, null]);
+});
+
+test('the first-person camera turns between 5 Hz yaws and the caption uses the same yaw', () => {
+  // A yaws 0..90 while B looks away (+x), with B's caption moment 0.5 s before the event falling between samples.
+  const tracks = {
+    A: Array.from({ length: 16 }, (_, i) => [117 + i * 0.2, 2, 4, 2, i * 6]),
+    B: [[119, 8, 4, 2, 0], [119.4, 8, 4, 2, 0], [119.6, 8, 4, 2, 0], [120, 8, 4, 2, 0]],
+  };
+  const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([packet('kill', 0, 120, 'A', 'B')], tracks));
+  const chapters = coachChapters(model, 0);
+  const yaws = [0, 1, 2, 3].map(i => buildReelFrame(chapters, TEAMMATE_SECONDS / 3 + 1 + i / 30, model).cinematic.pov.yaw);
+  assert.ok(yaws.every((yaw, i) => i === 0 || yaw > yaws[i - 1]), `camera stepped: ${yaws}`);
+  const caption = coachChapters(model, 1)[0].caption;
+  assert.match(caption, /180° off the killer/);
+});
+
+test('the coach caption states a measured heading only for a yaw sampled ½ s before the event', () => {
+  // A is due -x of B, so B's error is 180° minus B's yaw. The caption moment is 119.5 s.
+  const captionFor = (samples) => {
+    const tracks = { A: [[119, 2, 4, 2, 0], [119.5, 2, 4, 2, 0], [120, 2, 4, 2, 0]], B: samples.map(([t, yaw]) => [t, 8, 4, 2, yaw]) };
+    const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([packet('kill', 0, 120, 'A', 'B')], tracks));
+    return coachChapters(model, 1)[0].caption;
+  };
+  const between = captionFor([[119.4, 0], [119.6, 40], [120, 40]]);
+  assert.match(between, /^About 160° off the killer .*\(estimated between yaw samples\)/);
+  const measured = captionFor([[119.4, 0], [119.5, 30], [119.6, 40], [120, 40]]);
+  assert.match(measured, /^Heading was 150° off the killer ½ s before the recorded elimination\./);
+  assert.doesNotMatch(measured, /About|estimated|recorded yaw/);
+  // A yaw held from another instant says which side of the moment it came from.
+  assert.match(captionFor([[119.1, 30], [119.4, null], [119.6, null], [120, null]]), /About 150° .*\(last recorded yaw, 0\.4 s earlier\)/);
+  assert.match(captionFor([[119.4, null], [119.6, 40], [120, 40]]), /About 140° .*\(next recorded yaw, 0\.1 s later\)/);
+  assert.match(captionFor([[119.4, 160], [119.6, 180], [120, 180]]), /^Within about 10° .*\(estimated between yaw samples\)/);
+  // A yaw sampled just after the moment is as measured as one just before it.
+  assert.match(captionFor([[119.3, 0], [119.54, 30], [120, 30]]), /^Heading was 150° off the killer ½ s before the recorded elimination\./);
+  // A yaw recorded after the elimination is not evidence of the facing before it.
+  assert.match(captionFor([[119, 8], [119.1, null], [120.05, 40], [120.4, 40]]), /^Not enough heading/);
+});
+
+test('a victim marker never turns toward a yaw recorded after the elimination', () => {
+  const model = buildRecapRound(decoded([entry('Kill', 0, 'A', 'B', 105)]), native([
+    packet('kill', 0, 120, 'A', 'B', { killerPos: [2, 4, 2], victimPos: [8, 4, 2] }),
+  ], { A: [[119.8, 2, 4, 2, 80], [120.2, 2, 4, 2, 100]], B: [[119.8, 8, 4, 2, 200], [120.2, 8, 4, 2, 300]] }));
+  const poses = recapPoses(model, 120, model.events[0]);
+  assert.deepEqual(poses.map(p => [p.result, p.heading]), [['killer', 90], ['victim', 200]]);
 });

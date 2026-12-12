@@ -3,7 +3,6 @@ import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@re
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import type { Map3D } from '../aim/types';
-import { sampleAt } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
 import { STANCE_ANCHOR_HEIGHT } from '../lib/stance';
@@ -37,8 +36,12 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   viewKey?: number;
   /** Changes on Reset camera: forget the held framing and ease back to the map view. */
   viewReset?: number;
+  /** Changes when a reel export or preview starts: forget the facings held for unknown yaws. */
+  facingKey?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
+  /** Set while a reel export borrows the camera, so the manual pivot shot survives it. */
+  holdPivot?: boolean;
   cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
@@ -152,7 +155,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
   const lastFinal = useRef<CameraView | null>(null);
   const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number; pan: [number, number]; zoom: number } | null>(null);
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
-  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
+  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
     seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
   const pendingFrame = useRef(0);
@@ -262,7 +265,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     }
     const zoom = moment.zoom ?? 1;
     const pivot = !cinematic ? moment.pivot ?? null : null;
-    if (!pivot) manualPivot.current = null;
+    if (!pivot) { if (!moment.holdPivot) manualPivot.current = null; }
     else if (manualPivot.current?.point !== pivot && lastFinal.current) {
       // Store the current look-target offset in camera coordinates. Reapplying
       // it at the new pivot preserves the shot until the next orbit input.
@@ -408,6 +411,12 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       points.needsUpdate = true;
       bearing.computeLineDistances();
     }
+    // A held facing depends on what was drawn before; a reel starts from the
+    // mount orientation so the same chapters always export the same way.
+    if ((moment.facingKey ?? 0) !== cam.facingKey) {
+      cam.facingKey = moment.facingKey ?? 0;
+      for (const token of tokens.current.values()) token.group.rotation.z = 0;
+    }
     for (const token of tokens.current.values()) token.group.visible = false;
     const labels: { token: TokenParts; priority: number }[] = [];
     for (const pose of poses) {
@@ -418,15 +427,15 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       const padding = 0.1;
       const radius = THREE.MathUtils.clamp(worldHeight * 0.017, 0.24, 1.55);
       const hero = subject?.name === pose.player.name;
-      // Event anchors replace track positions, but can keep the observed heading at that time.
-      const eventHeading = cinematic && pose.result && time !== null ? sampleAt(pose.player.track, time, []) : null;
-      const heading = pose.heading ?? (eventHeading?.headingSource === 'observed' ? eventHeading.heading : null);
+      const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
       const groupZ = cinematic ? 0.025 : padding;
       token.group.visible = true;
       token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + groupZ);
       token.group.scale.setScalar(1);
-      token.group.rotation.z = (heading ?? 0) * Math.PI / 180;
+      // An unknown yaw never turns the body to a made-up facing: it keeps the
+      // last rotation, and the arrow and look cues are hidden.
+      if (heading !== null) token.group.rotation.z = heading * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
       token.victim.scale.setScalar(cinematic ? 1 : radius);

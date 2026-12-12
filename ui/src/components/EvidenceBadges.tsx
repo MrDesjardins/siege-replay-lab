@@ -1,5 +1,6 @@
 import type { Coverage, NativePayload } from '../types';
 import { matchMap } from '../lib/matchMap';
+import { knownMapName } from '../lib/mapLabels';
 import { mappedPawns, validationText } from '../lib/evidence';
 import './EvidenceBadges.css';
 
@@ -63,7 +64,7 @@ export function NativeEvidenceDisclosure({
   const pawns = pawnsMapped(native);
   const source = native.source ?? 'native replay';
   const resolvedMap = matchMap(native);
-  const shownMap = map && !/^Map\(/.test(map) ? map : resolvedMap.name;
+  const shownMap = knownMapName(map) ?? (map && !/^Map\(/.test(map) ? map : resolvedMap.name);
   const provenance = native.provenance && typeof native.provenance === 'object'
     ? native.provenance as Record<string, unknown>
     : {};

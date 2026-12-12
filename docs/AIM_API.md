@@ -101,6 +101,8 @@ Starts a background import (decode → native tracks → engagements → store) 
 }
 ```
 
+`score` is `null` when the replays record no result (0-0 or a missing team score) or the player's team is unknown. `won` is `null` then, and also when the scores are equal; a client must not render `null` as a loss.
+
 ### `GET /api/aim/matches/<matchId>?player=`
 ```jsonc
 {

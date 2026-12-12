@@ -135,8 +135,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   // visible camera) and on Reset camera (the stage forgets the held framing).
   const viewKey = useRef(0);
   const viewReset = useRef(0);
+  const facingKey = useRef(0);
   const reelTime = useRef(0);
   const recording = useRef<AbortController | null>(null);
+  const exportHoldsPivot = useRef(false);
   const feed = useRef<HTMLOListElement>(null);
   const chapters = useMemo(() => recapChapters(model.eliminations), [model]);
   const lastChapter = chapters.at(-1);
@@ -186,8 +188,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     stageFrame.current = {
       ...next, overview, instant,
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
-      zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current,
+      zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
+      holdPivot: exportHoldsPivot.current,
       // Preserve the current camera by default. Pause, seek and selection clear
       // it explicitly through releaseCinematic, so a background re-render or map
       // load cannot flash the selected reel back to a manual view (or the
@@ -423,6 +426,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (!chosenReel.length) return;
     setOverview(false);
     if (reelTime.current >= teamDuration) reelTime.current = 0;
+    // From the top, the preview starts from the same facings as the export.
+    if (reelTime.current === 0) facingKey.current += 1;
     const next = buildReelFrame(chosenReel, reelTime.current, model);
     if (next) update({
       time: next.time, event: next.event, chapter: next.chapter,
@@ -469,6 +474,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     recording.current = controller;
     const previous = current.current;
     const visibleFrame = { ...firstMoment };
+    const pivot = stageFrame.current.pivot;
+    exportHoldsPivot.current = true;
+    facingKey.current += 1;
     let lastUi = -Infinity;
     setPlaying(null);
     setExporting(true);
@@ -486,7 +494,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             caption: next.caption, takeaway: next.takeaway, opponent: next.opponent,
             aim: next.aim, cameraLabel: next.cameraLabel,
           });
-          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current };
+          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current, pivot, holdPivot: true };
           stage.paint({ width: 1280, height: 720 });
           if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
         },
@@ -507,6 +515,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       // frame, so the last exported event never becomes what the camera follows.
       if (stage.canvas.isConnected) update(previous);
       releaseCinematic();
+      exportHoldsPivot.current = false;
+      stageFrame.current = { ...stageFrame.current, holdPivot: false };
       setExporting(false);
     }
   };
@@ -847,7 +857,7 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
     reticle.moveTo(x, y - 14); reticle.lineTo(x, y - 5); reticle.moveTo(x, y + 5); reticle.lineTo(x, y + 14);
     ctx.strokeStyle = '#0a1522'; ctx.lineWidth = 5; ctx.stroke(reticle);
     ctx.strokeStyle = '#ffe16a'; ctx.lineWidth = 2; ctx.stroke(reticle);
-    text('Recorded heading · assumed 1.6 m eye height · pitch drawn level', x + 20, y - 12, 14, '#ffe16a', 420, 750);
+    text('Heading from yaw samples · assumed 1.6 m eye height · pitch drawn level', x + 20, y - 12, 14, '#ffe16a', 420, 750);
   }
   const timelineX = 45, timelineW = width - 90, timelineY = height - 36;
   const timeline = (t: number) => timelineX + Math.max(0, Math.min(1, t / Math.max(1, duration))) * timelineW;

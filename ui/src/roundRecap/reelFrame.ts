@@ -1,4 +1,4 @@
-import { sampleAt } from '../lib/nativeTracks.ts';
+import { recapHeading, sampleAt } from '../lib/nativeTracks.ts';
 import { stanceAt, stanceText } from '../lib/stance.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { coachFrame, TEAMMATE_SECONDS } from './coachReel.ts';
@@ -71,8 +71,10 @@ export function buildReelFrame(
   // is only fresh within a tick of its sample.
   const shotHasPov = viewpoint && featured.view !== 'context'
     ? povCoversShot(chapters, featured.index, featured.view, viewpoint, model) : false;
-  const pov = shotHasPov && pose && pose.heading !== null
-    ? { point: [pose.x, pose.y, pose.z] as Position, yaw: pose.heading * Math.PI / 180, pitch: 0, name: viewpoint! }
+  // The same turning yaw the bodies use, so the camera does not step at the track's 5 Hz.
+  const yaw = shotHasPov && pose ? recapHeading(track, featured.time!) : null;
+  const pov = pose && yaw !== null
+    ? { point: [pose.x, pose.y, pose.z] as Position, yaw: yaw * Math.PI / 180, pitch: 0, name: viewpoint! }
     : undefined;
   const cameraLabel = featured.view === 'context' ? 'ROOM CONTEXT' : pov
     ? `${featured.view === 'killer' ? 'KILLER' : 'VICTIM'} VIEW · ${viewpoint} · HEADING ONLY`
