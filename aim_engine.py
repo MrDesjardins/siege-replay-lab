@@ -1607,6 +1607,22 @@ def _validation(payload):
     return {k: report[k] for k in ("status", "excludedRounds", "reasons")}
 
 
+def _team_score(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _recorded_scores(scores: Any) -> list[int] | None:
+    """Both teams' recorded scores, or None when the replays carry no result.
+
+    Siege awards every finished round to one team, so 0-0 is not a result:
+    single custom or practice rounds report zero for both sides.
+    """
+    if not isinstance(scores, (list, tuple)) or len(scores) != 2:
+        return None
+    values = [_team_score(value) for value in scores]
+    return None if None in values or values == [0, 0] else values
+
+
 def match_record(full_payload: Mapping[str, Any], rounds_json: Sequence[Mapping[str, Any]] | None,
                  *, match_id: str, name: str, fingerprint: str | None = None) -> dict[str, Any]:
     """The ``matches`` row (with ``meta``) for the store."""
@@ -1619,9 +1635,10 @@ def match_record(full_payload: Mapping[str, Any], rounds_json: Sequence[Mapping[
     sites = [r.get("site") for r in full_payload.get("rounds", [])]
     slug = map_slug(raw_map, sites)
     teams = (rounds_json[-1].get("teams") if rounds_json else None) or []
-    team_scores = [int((t or {}).get("score") or 0) for t in teams][:2]
+    # A score the parser did not report stays null, never a made-up zero.
+    team_scores = [_team_score((t or {}).get("score")) for t in teams][:2]
     while len(team_scores) < 2:
-        team_scores.append(0)
+        team_scores.append(None)
     recorder = match.get("recordingPlayer")
     recorder_team = None
     for rnd in full_payload.get("rounds", []):
@@ -1668,19 +1685,17 @@ def _match_map_name(match: Mapping[str, Any]) -> str:
 
 def match_summary(store, match: Mapping[str, Any], player: str, profile_id=None) -> dict[str, Any]:
     meta = match.get("meta") or {}
-    scores = meta.get("teamScores") or [0, 0]
+    scores = _recorded_scores(meta.get("teamScores"))
     team = _player_team(store, match["match_id"], player, profile_id)
-    if team in (0, 1):
-        us, them = scores[team], scores[1 - team]
-    else:
-        us = them = None
+    score = {"us": scores[team], "them": scores[1 - team]} if scores and team in (0, 1) else None
     validation = meta.get("validation")
     if not isinstance(validation, dict):
         validation = {"status": "unvalidated", "excludedRounds": [], "reasons": {}}
     return {"matchId": match["match_id"], "name": match.get("name"), "playedAt": match.get("played_at"),
             "map": match.get("map"), "mapName": _match_map_name(match),
-            "score": {"us": us, "them": them},
-            "won": None if us is None else us > them,
+            "score": score,
+            # Equal scores are not a loss: the result stays unknown.
+            "won": None if score is None or score["us"] == score["them"] else score["us"] > score["them"],
             "version": match.get("game_version"), "validation": validation}
 
 
