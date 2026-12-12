@@ -4,11 +4,16 @@ Every map's zip is listed explicitly in ``BLUEPRINTS`` (verified against the
 map pages on ubisoft.com). ``--discover`` re-scrapes those pages for the zip
 link instead, for when Ubisoft renames an archive.
 
-Sheets are written as ``ui/public/blueprints/<slug>-<n>.jpg``, numbered as in
-the archive (``map3d.MAPS`` records which number is which floor). Every sheet
-is normalised to a 1600x900 JPEG, because the wall tracer in
-``research/map3d/extract.py`` is tuned in pixels at that size. Sheets that are
-already 1600x900 JPEGs are copied byte for byte.
+Sheets are written as ``<output>/<slug>-<n>.jpg`` (the CLI defaults to
+``ui/public/blueprints``), numbered as in the archive (``map3d.MAPS`` records
+which number is which floor). Every sheet is normalised to a 1600x900 JPEG,
+because the wall tracer in ``research/map3d/extract.py`` is tuned in pixels at
+that size. Sheets that are already 1600x900 JPEGs are copied byte for byte.
+
+The download, extraction and normalisation steps are importable so the local
+service can install assets on request. They take an output directory and an
+optional progress callback. Pillow performs the resize; ffmpeg is no longer
+required.
 
 Slug convention: the map's common short name in lowercase letters only
 (``kafe`` for Kafe Dostoyevsky, ``nighthaven`` for Nighthaven Labs, ``plane``
@@ -19,11 +24,9 @@ from __future__ import annotations
 
 import argparse
 import re
-import shutil
-import subprocess
-import tempfile
 from io import BytesIO
 from pathlib import Path, PurePosixPath
+from typing import Callable
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
@@ -67,6 +70,12 @@ SLUGS = tuple(BLUEPRINTS)
 DEFAULT_ARCHIVE_MB = 20
 DEFAULT_SHEET_MB = 10
 
+DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / 'ui' / 'public' / 'blueprints'
+
+# progress(done, total, label) is called after each sheet is written.
+Progress = Callable[[int, int, str], None]
+Download = Callable[[str, int], bytes]
+
 # Archives that name sheets by floor instead of numbering them: bottom-up order.
 _FLOOR_WORDS = ('basement', '1f', '2f', '3f', '4f', 'roof')
 _IMAGE = re.compile(r'\.(jpe?g|png)$', re.I)
@@ -97,12 +106,20 @@ def sheet_number(name: str) -> int | None:
 
 
 def archive_sheets(slug: str, archive: bytes) -> dict[int, bytes]:
-    """The sheets of one blueprint archive, keyed by consecutive sheet number."""
+    """The sheets of one blueprint archive, keyed by consecutive sheet number.
+
+    Members are read into memory and written under a generated output name, so
+    an archive member name can never choose a path outside the output folder.
+    A member that tries to use ``..`` is rejected outright, and the declared
+    and actual uncompressed sizes are both capped.
+    """
     _, sheet_limit = limits(slug)
     found: dict[int, bytes] = {}
     with ZipFile(BytesIO(archive)) as folder:
         for item in folder.infolist():
             path = PurePosixPath(item.filename)
+            if '..' in path.parts or path.is_absolute():
+                raise ValueError(f'{slug}: unsafe archive member {item.filename!r}')
             if item.is_dir() or '__MACOSX' in path.parts or path.name.startswith('.'):
                 continue
             if not _IMAGE.search(path.name):
@@ -115,6 +132,8 @@ def archive_sheets(slug: str, archive: bytes) -> dict[int, bytes]:
             if number in found:
                 raise ValueError(f'{slug}: duplicate sheet {number}')
             image = folder.read(item)
+            if len(image) > sheet_limit:
+                raise ValueError(f'{slug}: sheet exceeds size limit')
             if not (image.startswith(b'\xff\xd8\xff') or image.startswith(b'\x89PNG\r\n\x1a\n')):
                 raise ValueError(f'{slug}: expected a JPEG or PNG sheet')
             found[number] = image
@@ -147,47 +166,76 @@ def jpeg_size(image: bytes) -> tuple[int, int] | None:
 
 
 def normalise(slug: str, image: bytes) -> bytes:
-    """Return a 1600x900 JPEG of ``image`` (unchanged if it already is one)."""
+    """Return a 1600x900 JPEG of ``image`` (unchanged if it already is one).
+
+    The former ffmpeg filter was ``scale=1600:900:flags=area``: a plain resize
+    to that exact frame with no padding or cropping. Pillow's BOX filter is the
+    closest match to ffmpeg's area averaging. Alpha PNGs are composited over
+    black, matching the opaque JPEG output.
+    """
     if jpeg_size(image) == SHEET_SIZE:
         return image
-    if shutil.which('ffmpeg') is None:
-        raise RuntimeError(f'{slug}: ffmpeg is needed to resize this sheet to 1600x900')
-    w, h = SHEET_SIZE
-    with tempfile.TemporaryDirectory() as tmp:
-        src = Path(tmp) / ('in.png' if image.startswith(b'\x89PNG') else 'in.jpg')
-        dst = Path(tmp) / 'out.jpg'
-        src.write_bytes(image)
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(src),
-                        '-vf', f'scale={w}:{h}:flags=area', '-q:v', '2', str(dst)], check=True)
-        out = dst.read_bytes()
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pragma: no cover - requirements.txt installs Pillow
+        raise RuntimeError(f'{slug}: Pillow is needed to resize this sheet to 1600x900') from exc
+    try:
+        with Image.open(BytesIO(image)) as source:
+            source.load()
+            if source.mode in ('RGBA', 'LA', 'P'):
+                converted = source.convert('RGBA')
+                background = Image.new('RGB', converted.size, (0, 0, 0))
+                background.paste(converted, mask=converted.getchannel('A'))
+                resized_source = background
+            else:
+                resized_source = source.convert('RGB')
+            resized = resized_source.resize(SHEET_SIZE, Image.Resampling.BOX)
+            output = BytesIO()
+            resized.save(output, 'JPEG', quality=90, optimize=True)
+    except Exception as exc:  # noqa: BLE001 - report the slug, not a decoder traceback
+        raise ValueError(f'{slug}: cannot normalise sheet to 1600x900 JPEG: {exc}') from exc
+    out = output.getvalue()
     if not out.startswith(b'\xff\xd8\xff') or jpeg_size(out) != SHEET_SIZE:
         raise ValueError(f'{slug}: normalised sheet is not a 1600x900 JPEG')
     return out
 
 
-def discover(slug: str) -> str:
+def download(url: str, limit: int, timeout: float = 60) -> bytes:
+    """Read at most ``limit`` bytes from ``url`` and reject a larger response."""
+    request = Request(url, headers={'User-Agent': 'Mozilla/5.0 (blueprint fetcher)'})
+    with urlopen(request, timeout=timeout) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('response exceeds size limit')
+    return data
+
+
+def discover(slug: str, *, downloader: Download = download) -> str:
     """Scrape the map's ubisoft.com page for its blueprint zip URL."""
     page = f'{PAGES}/{BLUEPRINTS[slug][0]}'
-    req = Request(page, headers={'User-Agent': 'Mozilla/5.0 (blueprint fetcher)'})
-    with urlopen(req, timeout=25) as response:
-        html = response.read(5 * MB).decode('utf-8', 'replace')
+    html = downloader(page, 5 * MB).decode('utf-8', 'replace')
     links = sorted(set(_ZIP_LINK.findall(html)))
     if len(links) != 1:
         raise ValueError(f'{slug}: expected one blueprint zip on {page}, found {links or "none"}')
     return links[0]
 
 
-def install(slug: str, output: Path, url: str | None = None) -> int:
+def install(slug: str, output: Path, url: str | None = None, *,
+            downloader: Download = download, progress: Progress | None = None) -> int:
+    """Download one archive and write its normalised sheets into ``output``."""
     archive_limit, _ = limits(slug)
     url = url or f'{CDN}/{BLUEPRINTS[slug][1]}'
-    with urlopen(url, timeout=60) as response:
-        archive = response.read(archive_limit + 1)
+    archive = downloader(url, archive_limit)
     if len(archive) > archive_limit:
         raise ValueError(f'{slug}: archive exceeds size limit')
     sheets = {n: normalise(slug, image) for n, image in archive_sheets(slug, archive).items()}
+    output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    for number, image in sheets.items():
-        (output / f'{slug}-{number}.jpg').write_bytes(image)
+    for index, (number, image) in enumerate(sheets.items(), start=1):
+        name = f'{slug}-{number}.jpg'
+        (output / name).write_bytes(image)
+        if progress is not None:
+            progress(index, len(sheets), name)
     print(f'{slug}: {len(sheets)} official sheets')
     return len(sheets)
 
@@ -200,7 +248,7 @@ def main():
     args = ap.parse_args()
     if set(args.map) - set(SLUGS):
         ap.error('Supported maps: ' + ', '.join(SLUGS))
-    output = Path(__file__).resolve().parents[1] / 'ui' / 'public' / 'blueprints'
+    output = DEFAULT_OUTPUT
     failed = []
     for slug in dict.fromkeys(args.map or SLUGS):
         try:

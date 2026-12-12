@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-11 — Download Ubisoft artwork on first run instead of bundling it
+
+- **Decision.** Keep map sheets and operator icons out of the public release. The installed app shows a dismissible notice and fetches them from Ubisoft only after an explicit **Download (~60 MB from Ubisoft)** click, into `<data>\assets\blueprints` and `<data>\assets\operators` (development: `out/assets`). The work runs in one background thread, stages files inside the assets root and atomically moves completed files into place. A strict filename pattern serves the installed copy first and falls back to `ui/dist`. The two research scripts became importable download/extract/normalise functions with an output directory and progress callback; Pillow replaces ffmpeg for the 1600x900 JPEG normalisation because it is a pinned Python dependency and the old filter was a plain stretch.
+- **Why.** Ubisoft's sheets and badges are not ours to redistribute in a public GitHub release. Shipping them would make the download convenient but the release questionable; making the download explicit keeps consent, licensing and the download source visible. Pillow removes a system-tool dependency from a friend's first run and produces the same exact frame size the map tracer expects.
+- **Revisit when** Ubisoft grants redistribution terms, the CDN or archive layout changes enough that first-run downloads break, or a stable package format makes a separately licensed optional asset pack practical. See [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
+
 ## 2026-12-10 — Show stance as a labelled candidate, never a verified pose
 
 - **Decision.** Decode only the two exact observed `3806`/`3808` payload extensions after their common-size boundaries, keep per-player raw snapshot-tick transitions independent of XYZ, and expose elapsed transitions only after a conservative phase-aware clock check. Display one shared resolver everywhere: Native Replay, Aim Theater and top-down tracks, Team Recap and export, Custom 3D, and Event detail/POV watchlist/Live Review at trusted event times. Annotation overlays show unknown unless the annotation carries its own stance. Candidate readings say `candidate`; a missing reading is an accessible `Stance unknown`. The figures change shape visually, but recorded positions, heading, floor, death precedence and the 1.6 m POV/eye-height assumption stay unchanged.

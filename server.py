@@ -75,6 +75,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 import app_paths  # noqa: E402  (installed vs. source filesystem locations)
+import asset_installer  # noqa: E402  (first-run Ubisoft asset download)
 from match_stats import build_match_stats
 from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
@@ -106,6 +107,10 @@ _REC_PRELUDE_SEPARATOR = b"\x01\x00\x00\x00"
 _REC_SECTION_BOUNDARY = 60
 _BLUEPRINT_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _CALIBRATION_SCHEMA = "blueprint-calibration/1"
+_ASSET_ROUTES = {
+    "blueprints": (re.compile(r"^[a-z0-9][a-z0-9_-]*-\d{1,2}\.jpg$"), "image/jpeg"),
+    "operators": (re.compile(r"^[a-z0-9][a-z0-9-]*\.png$"), "image/png"),
+}
 
 _COVERAGE = {"positions": False, "visibility": False}
 
@@ -1704,11 +1709,14 @@ class AppRuntime:
 
     def __init__(self, library: ReplayLibrary, *, token: str | None = None,
                  config_path: Path | None = None, data_dir: Path | None = None,
-                 log_file: Path | None = None, replay_root_source: str | None = None):
+                 log_file: Path | None = None, replay_root_source: str | None = None,
+                 assets_dir: Path | None = None):
         self.library = library
         self.token = token or secrets.token_urlsafe(32)
         self.config_path = Path(config_path) if config_path is not None else app_paths.config_path()
         self.data_dir = Path(data_dir) if data_dir is not None else app_paths.user_data_dir()
+        self.assets_dir = (Path(assets_dir) if assets_dir is not None
+                           else self.data_dir / "assets")
         self.log_file = (Path(log_file) if log_file is not None
                          else (app_paths.log_file() if app_paths.is_frozen() else None))
         self.replay_root_source = replay_root_source
@@ -1760,12 +1768,20 @@ class ReplayHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, address, library: ReplayLibrary, ui_dir: Path | None,
-                 aim: "AimService | None" = None, app: AppRuntime | None = None):
+                 aim: "AimService | None" = None, app: AppRuntime | None = None,
+                 assets=None, assets_dir: Path | None = None):
         super().__init__(address, ReplayRequestHandler)
         self.library = library
         self.ui_dir = ui_dir
         self.aim = aim
         self.app = app if app is not None else AppRuntime(library)
+        self.assets = assets
+        if assets_dir is not None:
+            self.assets_dir = Path(assets_dir)
+        elif assets is not None:
+            self.assets_dir = Path(assets.directory)
+        else:
+            self.assets_dir = self.app.assets_dir
         self.app_token = self.app.token
         self.quiet = False
 
@@ -1949,6 +1965,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 })
             elif segments[:1] == ["api"]:
                 raise ApiError(404, "not found")
+            elif method in ("GET", "HEAD") and segments[:1] in (["blueprints"], ["operators"]):
+                self._serve_asset(segments)
             elif method in ("GET", "HEAD"):
                 self._serve_static(path)
             else:
@@ -1965,7 +1983,28 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if segments == ["api", "app", "status"]:
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
-            self._send_json(200, self.server.app.status())
+            payload = self.server.app.status()
+            assets = getattr(self.server, "assets", None)
+            if assets is not None:
+                payload["assets"] = assets.status()
+            self._send_json(200, payload)
+            return
+        if segments == ["api", "app", "assets"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            assets = getattr(self.server, "assets", None)
+            if assets is None:
+                raise ApiError(503, "the asset installer is not available")
+            self._send_json(200, assets.status())
+            return
+        if segments == ["api", "app", "assets", "install"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            assets = getattr(self.server, "assets", None)
+            if assets is None:
+                raise ApiError(503, "the asset installer is not available")
+            self._send_json(202, assets.start())
             return
         if segments == ["api", "app", "replay-root"]:
             if method != "POST":
@@ -2131,6 +2170,30 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     # -- static UI --------------------------------------------------------
 
+    def _serve_asset(self, segments: list[str]) -> None:
+        """Serve a validated map sheet or operator icon, installed copy first."""
+        if len(segments) != 2:
+            raise ApiError(404, "not found")
+        kind, name = segments
+        pattern, content_type = _ASSET_ROUTES[kind]
+        if pattern.fullmatch(name) is None:
+            raise ApiError(404, "not found")
+        candidates = [self.server.assets_dir / kind]
+        ui_dir = self.server.ui_dir
+        if ui_dir is not None:
+            candidates.append(ui_dir / kind)
+        for base in candidates:
+            target = base / name
+            if not target.is_file() or not _within(base, target):
+                continue
+            try:
+                data = target.read_bytes()
+            except OSError:
+                continue
+            self._send_bytes(200, data, content_type, cache_control="no-cache")
+            return
+        raise ApiError(404, "not found")
+
     def _serve_static(self, path: str) -> None:
         ui_dir = self.server.ui_dir
         if ui_dir is None or not ui_dir.is_dir():
@@ -2194,8 +2257,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
 def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | None,
                   aim: "AimService | None" = None,
-                  app: AppRuntime | None = None) -> ReplayHTTPServer:
-    return ReplayHTTPServer((host, port), library, ui_dir, aim, app)
+                  app: AppRuntime | None = None,
+                  assets=None, assets_dir: Path | None = None) -> ReplayHTTPServer:
+    return ReplayHTTPServer((host, port), library, ui_dir, aim, app, assets, assets_dir)
 
 
 def _default_root() -> Path | None:
@@ -2317,8 +2381,9 @@ def main(argv: list[str] | None = None) -> int:
     app = AppRuntime(library, config_path=app_paths.config_path(),
                      data_dir=app_paths.user_data_dir(), log_file=log_path,
                      replay_root_source=root_source)
+    assets = asset_installer.AssetInstaller(app.assets_dir)
     try:
-        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app)
+        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app, assets)
     except OSError as exc:
         if _identifies_replay_lab(args.port):
             log(f"Siege Replay Lab is already running at http://127.0.0.1:{args.port}/")

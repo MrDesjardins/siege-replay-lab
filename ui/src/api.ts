@@ -1,5 +1,6 @@
 import type {
   AppStatus,
+  AssetStatus,
   BlueprintCalibration,
   CoachingResponse,
   DecodeResponse,
@@ -81,6 +82,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function fetchAppStatus(): Promise<AppStatus> {
   return request<AppStatus>('/api/app/status');
+}
+
+export function fetchAssetStatus(): Promise<AssetStatus> {
+  return request<AssetStatus>('/api/app/assets');
+}
+
+export function installAssets(): Promise<AssetStatus> {
+  return request<AssetStatus>('/api/app/assets/install', { method: 'POST', body: '{}' });
 }
 
 export function setReplayRoot(path: string): Promise<AppStatus> {

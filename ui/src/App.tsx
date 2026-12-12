@@ -36,6 +36,7 @@ import {
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
+import { AssetNotice } from './components/AssetNotice';
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
@@ -1476,6 +1477,7 @@ export default function App() {
         >
           <span className="topbar__status">Replay folder setup</span>
         </AppHeader>
+        <AssetNotice initial={appStatus.assets ?? null} />
         <main className="main main--setup" id="main">
           <ReplayFolderSetup status={appStatus} onChanged={handleRootChanged} />
         </main>
@@ -1530,6 +1532,7 @@ export default function App() {
       <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
         {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
       </AppHeader>
+      <AssetNotice initial={appStatus?.assets ?? null} />
 
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
@@ -1939,7 +1942,8 @@ export default function App() {
                     {mapView === 'Blueprint' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:blueprint`} start={windowStart} end={windowEnd}
                       time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
                     <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
-                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT} player={nativeFocus ?? player} />
+                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
+                       player={nativeFocus ?? player} frozen={appStatus?.frozen ?? false} />
                   </details>
                    <details className="replay-reference" hidden={mapView !== 'Tracks'} open={!replayHasTracks || undefined}>
                     <summary>Decoded tracks and imported annotations</summary>

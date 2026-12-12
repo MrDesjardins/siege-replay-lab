@@ -60,7 +60,12 @@ npm.cmd --prefix ui ci
 npm.cmd --prefix ui run build
 ```
 
-Optional map sheets and operator icons come from the local asset installers. If you install them after building, run the build again.
+Optional map sheets and operator icons come from Ubisoft and are not in the
+public release. The installed app offers a **Download (~60 MB from Ubisoft)**
+notice that fetches them into its data folder on request. In a source checkout
+you can run the same installers yourself (Pillow handles the 1600x900 resize;
+ffmpeg is no longer needed). If you install them into `ui/public` after
+building, run the UI build again.
 
 ```powershell
 python research/fetch_blueprints.py

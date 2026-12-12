@@ -1,9 +1,10 @@
 # Distribution, data folders and the launcher
 
 This page describes the code that makes Siege Replay Lab run as an installed
-app. Packaging, first-run asset downloads, updates and the release workflow are
-later steps; this page records what the current checkout implements and what
-has not been verified on a machine with a real Ubisoft/Steam install.
+app. Packaging, updates and the release workflow are later steps; first-run
+asset downloads are implemented (below). This page also records what the
+current checkout implements and what has not been verified on a machine with a
+real Ubisoft/Steam install.
 
 ## Data locations
 
@@ -22,10 +23,55 @@ user data.
 | Map track cache / debug images | `out/map3d/` | `<data>\map3d\` |
 | Bundled map geometry (read) | `research/map3d/` | bundle `research/map3d/` |
 | Map geometry publishing (dev only) | `research/map3d/` | `<data>\map3d\` (builds disabled) |
-| First-run assets (later step) | `out/assets/` | `<data>\assets\` |
+| First-run Ubisoft assets (downloaded on request) | `out/assets/` | `<data>\assets\` |
 
 `SRL_DATA_DIR` overrides the writable root for tests or a portable setup, even
 in a frozen build. The helpers live in `app_paths.py`.
+
+## First-run Ubisoft assets
+
+The public GitHub release cannot redistribute Ubisoft's blueprint sheets or
+operator badges. A source checkout and an installed build therefore start with
+no artwork; the app keeps working with the explicit "not installed" fallbacks
+(floor-plan message and operator initials).
+
+- **Source.** The same Ubisoft endpoints as the research scripts:
+  `ubistatic-a.ubisoft.com` blueprint archives (27 maps) and
+  `staticctf.ubisoft.com` operator PNGs advertised on the roster pages.
+- **Size and files.** About 60 MB in total: roughly 53 MB of map sheets
+  (1600x900 JPEGs) and 0.3 MB of operator icons. The expected map-sheet list is
+  derived from `map3d.MAPS` (103 files); the expected operator list is the
+  known 78-slug roster in `research/fetch_operator_icons.py`.
+- **Where it is stored.** `<data>\assets\blueprints` and
+  `<data>\assets\operators` (development: `out/assets/...`). Downloads go to a
+  `.staging-*` directory inside the assets root and each completed file is moved
+  into place with an atomic replace.
+- **Consent by click.** Nothing is downloaded until the UI sends
+  `POST /api/app/assets/install`. The request needs the session token, starts
+  one background thread (a second click is a no-op), and never blocks the
+  server. `GET /api/app/assets` reports
+  `state` (`missing`/`partial`/`downloading`/`ready`/`error`), per-kind
+  `have`/`expected` counts, per-file progress, the last error and `lastRun`.
+  `GET /api/app/status` includes the same summary under `assets`.
+- **Failures.** Per-map and per-operator failures are recorded and the run
+  continues. A run that leaves some files present reports `partial`; one that
+  leaves none reports `error`. Both carry a readable message and can be retried.
+- **Pillow, not ffmpeg.** `research/fetch_blueprints.py` now normalises sheets
+  with Pillow (`scale=1600:900:flags=area` was a plain stretch; the Pillow code
+  resizes to exactly 1600x900 with the BOX filter and JPEG quality 90). The
+  scripts still work from the command line with their old defaults
+  (`ui/public/blueprints`, `ui/public/operators`) and flags.
+- **Serving.** `GET`/`HEAD` `/blueprints/<file>` and `/operators/<file>` are
+  checked before the generic static handler. A strict filename pattern allows
+  only `slug-N.jpg` / `slug.png`; the installed assets directory wins, then the
+  compiled UI (`ui/dist`) is the development/existing-build fallback. Missing or
+  invalid names are 404s, never the SPA shell.
+- **Verification (2026-12-11).** Automated tests use a local fake zip/image and
+  injected downloaders/installers: Pillow output is 1600x900 JPEG, `..` archive
+  members and oversize members are rejected, installed assets win over
+  `ui/dist`, and the installer transitions `missing -> downloading -> ready`,
+  `partial` and `error`, is idempotent and requires the token. No live download
+  of all 181 files was performed.
 
 ## Replay folder config and precedence
 
@@ -75,7 +121,11 @@ games installed.
 
 - `GET /api/app/status` returns the version, frozen state, replay root and its
   source (`cli`/`env`/`config`/`auto`), root/parser health, detected candidates,
-  data directory and log file.
+  data directory, log file and the asset-state summary.
+- `GET /api/app/assets` returns the first-run asset state; see
+  [First-run Ubisoft assets](#first-run-ubisoft-assets).
+- `POST /api/app/assets/install` starts (or joins) the background asset
+  download. It requires the session token and returns 202 with the state.
 - `POST /api/app/replay-root {"path": "..."}` resolves the path, rejects
   non-directories with 400, rebinds the library (clearing caches tied to the
   old root), persists it to `config.json` and returns the new status.

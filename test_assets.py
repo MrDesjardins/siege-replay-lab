@@ -1,0 +1,452 @@
+"""First-run asset tests: importable fetch helpers, Pillow normalisation,
+safe zip extraction, asset routes and the background installer service.
+
+No network is used. Blueprint archives and operator pages are served by injected
+fake downloaders, and the installer is driven by injected fake installers.
+"""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+import server
+from asset_installer import AssetInstaller, blueprint_filenames
+from research import fetch_blueprints as bp
+from research import fetch_operator_icons as icons
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover - requirements.txt installs Pillow
+    Image = None
+
+PNG_HEADER = b'\x89PNG\r\n\x1a\n'
+
+
+def make_jpeg(size=(120, 80)):
+    buffer = BytesIO()
+    Image.new('RGB', size, (24, 96, 160)).save(buffer, 'JPEG')
+    return buffer.getvalue()
+
+
+def make_png(size=(48, 48)):
+    buffer = BytesIO()
+    Image.new('RGBA', size, (200, 60, 40, 255)).save(buffer, 'PNG')
+    return buffer.getvalue()
+
+
+def make_zip(members):
+    buffer = BytesIO()
+    with ZipFile(buffer, 'w') as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+@unittest.skipIf(Image is None, 'Pillow is required for asset normalisation tests')
+class BlueprintFetchTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.out = Path(self._tmp.name) / 'blueprints'
+
+    def test_install_normalises_sheets_to_1600x900_jpeg_and_reports_progress(self):
+        archive = make_zip([
+            ('r6-maps-bank-blueprint-1.jpg', make_jpeg((320, 180))),
+            ('r6-maps-bank-blueprint-2.jpg', make_jpeg((100, 100))),
+        ])
+        seen_urls = []
+
+        def downloader(url, limit):
+            seen_urls.append(url)
+            self.assertLessEqual(len(archive), limit)
+            return archive
+
+        progress = []
+        count = bp.install('bank', self.out, downloader=downloader,
+                           progress=lambda done, total, label: progress.append((done, total, label)))
+
+        self.assertEqual(count, 2)
+        self.assertEqual(seen_urls, [f'{bp.CDN}/{bp.BLUEPRINTS["bank"][1]}'])
+        self.assertEqual([name for _, _, name in progress], ['bank-1.jpg', 'bank-2.jpg'])
+        self.assertEqual([(done, total) for done, total, _ in progress], [(1, 2), (2, 2)])
+        for number in (1, 2):
+            with Image.open(self.out / f'bank-{number}.jpg') as image:
+                self.assertEqual(image.size, (1600, 900))
+                self.assertEqual(image.format, 'JPEG')
+
+    def test_already_normal_sheets_are_copied_unchanged(self):
+        image = make_jpeg((1600, 900))
+        self.assertIs(bp.normalise('bank', image), image)
+
+    def test_unsafe_archive_member_is_rejected_without_writing_outside(self):
+        archive = make_zip([
+            ('../evil.jpg', make_jpeg((40, 40))),
+            ('r6-maps-bank-blueprint-1.jpg', make_jpeg((40, 40))),
+        ])
+
+        with self.assertRaises(ValueError):
+            bp.install('bank', self.out, downloader=lambda url, limit: archive)
+
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.out.parent / 'evil.jpg').exists())
+
+    def test_oversized_member_is_rejected_from_its_declared_size(self):
+        oversized = PNG_HEADER + b'\0' * (10 * bp.MB + 1)
+        archive = make_zip([('r6-maps-bank-blueprint-1.png', oversized)])
+
+        with self.assertRaisesRegex(ValueError, 'size limit'):
+            bp.install('bank', self.out, downloader=lambda url, limit: archive)
+
+    def test_archive_limit_is_enforced(self):
+        with self.assertRaisesRegex(ValueError, 'exceeds size limit'):
+            bp.install('bank', self.out, downloader=lambda url, limit: b'x' * (limit + 1))
+
+
+class OperatorFetchTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.out = Path(self._tmp.name) / 'operators'
+        self.page = (b'<html><img alt="Ash icon" '
+                     b'src="https://staticctf.ubisoft.com/badges/ash.png"></html>')
+        self.png = make_png()
+
+    def downloader(self, url, limit):
+        if url.endswith('/ash'):
+            return self.page
+        self.assertEqual(url, 'https://staticctf.ubisoft.com/badges/ash.png')
+        return self.png
+
+    def test_install_writes_the_advertised_png(self):
+        progress = []
+        target = icons.install('ash', self.out, downloader=self.downloader,
+                               progress=lambda done, total, label: progress.append(label))
+        self.assertEqual(target, self.out / 'ash.png')
+        self.assertEqual(target.read_bytes(), self.png)
+        self.assertEqual(progress, ['ash.png'])
+
+    def test_missing_badge_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, 'no official badge'):
+            icons.install('ash', self.out, downloader=lambda url, limit: b'<html></html>')
+
+    def test_known_roster_is_non_empty_and_unique(self):
+        self.assertEqual(len(icons.OPERATOR_SLUGS), len(set(icons.OPERATOR_SLUGS)))
+        self.assertIn('ash', icons.OPERATOR_SLUGS)
+        self.assertIn('solid-snake', icons.OPERATOR_SLUGS)
+
+
+def wait_until(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+class AssetInstallerTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.directory = Path(self._tmp.name) / 'assets'
+        self.blueprints = ['bank-1.jpg', 'bank-2.jpg']
+        self.operators = ['ash', 'sledge']
+
+    def fake_blueprint(self, source_names=None):
+        def install(slug, output):
+            output = Path(output)
+            output.mkdir(parents=True, exist_ok=True)
+            names = source_names if source_names is not None else [f'{slug}-1.jpg', f'{slug}-2.jpg']
+            for name in names:
+                (output / name).write_bytes(b'blueprint')
+        return install
+
+    def fake_operator(self):
+        def install(slug, output):
+            output = Path(output)
+            output.mkdir(parents=True, exist_ok=True)
+            (output / f'{slug}.png').write_bytes(b'operator')
+        return install
+
+    def test_constructor_downloads_nothing(self):
+        AssetInstaller(self.directory)
+        self.assertFalse(self.directory.exists())
+
+    def test_start_is_idempotent_and_moves_files_into_place(self):
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+
+        def blueprint(slug, output):
+            started.set()
+            release.wait(5)
+            calls.append(slug)
+            self.fake_blueprint()(slug, output)
+
+        installer = AssetInstaller(
+            self.directory,
+            blueprint_installer=blueprint,
+            operator_installer=self.fake_operator(),
+            blueprint_files=self.blueprints,
+            operator_slugs=self.operators,
+        )
+        self.assertEqual(installer.status()['state'], 'missing')
+
+        first = installer.start()
+        self.assertEqual(first['state'], 'downloading')
+        self.assertTrue(started.wait(2))
+        installer.start()
+        self.assertEqual(calls, [])  # still blocked inside the one run
+        release.set()
+
+        self.assertTrue(wait_until(lambda: installer.status()['state'] == 'ready'))
+        self.assertEqual(calls, ['bank'])
+        status = installer.status()
+        self.assertEqual(status['blueprints'], {'have': 2, 'expected': 2})
+        self.assertEqual(status['operators'], {'have': 2, 'expected': 2})
+        self.assertEqual(status['progress']['done'], 4)
+        self.assertIsNotNone(status['lastRun'])
+        self.assertTrue((self.directory / 'blueprints' / 'bank-1.jpg').is_file())
+        self.assertTrue((self.directory / 'operators' / 'ash.png').is_file())
+        self.assertEqual([p.name for p in self.directory.iterdir() if p.name.startswith('.staging')], [])
+
+    def test_per_item_failure_is_recorded_and_other_items_finish(self):
+        def blueprint(slug, output):
+            if slug == 'bad':
+                raise RuntimeError('boom')
+            self.fake_blueprint()(slug, output)
+
+        installer = AssetInstaller(
+            self.directory,
+            blueprint_installer=blueprint,
+            operator_installer=self.fake_operator(),
+            blueprint_files=['bank-1.jpg', 'bank-2.jpg', 'bad-1.jpg', 'bad-2.jpg'],
+            operator_slugs=['ash'],
+        )
+        installer.start()
+        self.assertTrue(wait_until(lambda: installer.status()['state'] != 'downloading'))
+
+        status = installer.status()
+        self.assertEqual(status['state'], 'partial')
+        self.assertIn('bad: boom', status['error'])
+        self.assertEqual(status['blueprints'], {'have': 2, 'expected': 4})
+        self.assertEqual(status['operators'], {'have': 1, 'expected': 1})
+        self.assertIsNotNone(status['lastRun'])
+
+    def test_total_failure_reports_error(self):
+        def blueprint(slug, output):
+            raise OSError('network down')
+
+        installer = AssetInstaller(
+            self.directory,
+            blueprint_installer=blueprint,
+            operator_installer=self.fake_operator(),
+            blueprint_files=['bank-1.jpg'],
+            operator_slugs=[],
+        )
+        installer.start()
+        self.assertTrue(wait_until(lambda: installer.status()['state'] == 'error'))
+        self.assertIn('network down', installer.status()['error'])
+
+    def test_injected_downloader_drives_the_default_fetchers(self):
+        archive = make_zip([('r6-maps-bank-blueprint-1.jpg', make_jpeg((80, 60)))])
+        png = make_png()
+        seen = []
+
+        def downloader(url, limit):
+            seen.append(url)
+            if url.endswith('.zip'):
+                return archive
+            if url.endswith('/ash'):
+                return b'<img alt="Ash icon" src="https://staticctf.ubisoft.com/ash.png">'
+            return png
+
+        installer = AssetInstaller(
+            self.directory,
+            downloader=downloader,
+            blueprint_files=['bank-1.jpg'],
+            operator_slugs=['ash'],
+        )
+        installer.start()
+        self.assertTrue(wait_until(lambda: installer.status()['state'] == 'ready'))
+        self.assertTrue((self.directory / 'blueprints' / 'bank-1.jpg').is_file())
+        self.assertTrue((self.directory / 'operators' / 'ash.png').is_file())
+        self.assertTrue(any(url.endswith('.zip') for url in seen))
+        self.assertTrue(any(url.endswith('/ash') for url in seen))
+
+    def test_already_present_items_are_skipped(self):
+        final = self.directory / 'blueprints'
+        final.mkdir(parents=True)
+        (final / 'bank-1.jpg').write_bytes(b'old')
+        (final / 'bank-2.jpg').write_bytes(b'old')
+        calls = []
+
+        def blueprint(slug, output):
+            calls.append(slug)
+
+        installer = AssetInstaller(
+            self.directory,
+            blueprint_installer=blueprint,
+            operator_installer=self.fake_operator(),
+            blueprint_files=self.blueprints,
+            operator_slugs=[],
+        )
+        installer.start()
+        self.assertTrue(wait_until(lambda: installer.status()['state'] == 'ready'))
+        self.assertEqual(calls, [])
+        self.assertEqual((final / 'bank-1.jpg').read_bytes(), b'old')
+
+
+class AssetRouteTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.temp = Path(self._tmp.name)
+        self.ui = self.temp / 'ui'
+        self.assets = self.temp / 'data' / 'assets'
+        (self.ui / 'blueprints').mkdir(parents=True)
+        (self.assets / 'blueprints').mkdir(parents=True)
+        (self.ui / 'blueprints' / 'bank-1.jpg').write_bytes(b'ui-copy')
+        (self.ui / 'blueprints' / 'bank-2.jpg').write_bytes(b'ui-only')
+        (self.assets / 'blueprints' / 'bank-1.jpg').write_bytes(b'installed-copy')
+        (self.assets / 'operators').mkdir(parents=True)
+        (self.assets / 'operators' / 'ash.png').write_bytes(b'installed-icon')
+        self.installer = AssetInstaller(
+            self.assets,
+            blueprint_installer=lambda slug, output: None,
+            operator_installer=lambda slug, output: None,
+            blueprint_files=['bank-1.jpg'],
+            operator_slugs=['ash'],
+        )
+        self.servers = []
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._start()
+
+    def _start(self):
+        parser = self.temp / 'fake_parser.py'
+        parser.write_text("print('{}')\n", encoding='utf-8')
+        library = server.ReplayLibrary(None, parser=parser, cache_dir=self.temp / 'cache')
+        app = server.AppRuntime(
+            library, token='test-token', config_path=self.temp / 'config.json',
+            data_dir=self.temp / 'data', assets_dir=self.assets,
+        )
+        instance = server.create_server('127.0.0.1', 0, library, self.ui, None, app, self.installer)
+        instance.quiet = True
+        thread = threading.Thread(target=instance.serve_forever, daemon=True)
+        thread.start()
+        self.servers.append((instance, thread))
+        self.port = instance.server_address[1]
+
+    def tearDown(self):
+        for instance, thread in self.servers:
+            if thread.is_alive():
+                instance.shutdown()
+            instance.server_close()
+            thread.join(timeout=5)
+
+    def request(self, method, path, headers=None):
+        request = urllib.request.Request(
+            f'http://127.0.0.1:{self.port}{path}', data=None, method=method,
+            headers=dict(headers or {}),
+        )
+        try:
+            with self.opener.open(request, timeout=20) as response:
+                return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+
+    def test_installed_assets_win_and_ui_is_the_fallback(self):
+        status, headers, body = self.request('GET', '/blueprints/bank-1.jpg')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'installed-copy')
+        self.assertEqual(headers['content-type'], 'image/jpeg')
+        self.assertEqual(headers['cache-control'], 'no-cache')
+
+        status, _, body = self.request('GET', '/blueprints/bank-2.jpg')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'ui-only')
+
+        status, headers, body = self.request('GET', '/operators/ash.png')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'installed-icon')
+        self.assertEqual(headers['content-type'], 'image/png')
+
+    def test_bad_or_traversing_names_are_404_not_spa_shells(self):
+        for path in (
+            '/blueprints/%2e%2e/server.py',
+            '/blueprints/../server.py',
+            '/blueprints/..%5cserver.py',
+            '/blueprints/Bank-1.jpg',
+            '/blueprints/bank-1.png',
+            '/blueprints/bank.jpg',
+            '/operators/Ash.png',
+            '/operators/ash.jpg',
+            '/operators/../server.py',
+        ):
+            status, _, body = self.request('GET', path)
+            self.assertEqual(status, 404, path)
+            self.assertIn('error', json.loads(body))
+
+    def test_missing_asset_is_404_even_though_the_spa_shell_exists(self):
+        (self.ui / 'index.html').write_text('<!doctype html><title>shell</title>', encoding='utf-8')
+        status, _, body = self.request('GET', '/blueprints/coastline-1.jpg')
+        self.assertEqual(status, 404)
+        self.assertIn('error', json.loads(body))
+
+    def test_head_returns_headers_without_a_body(self):
+        status, headers, body = self.request('HEAD', '/blueprints/bank-1.jpg')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b'')
+        self.assertEqual(headers['content-length'], str(len(b'installed-copy')))
+        self.assertEqual(headers['content-type'], 'image/jpeg')
+
+    def test_asset_status_is_public_but_install_requires_the_token(self):
+        status, _, payload = self.request('GET', '/api/app/assets')
+        self.assertEqual(status, 200)
+        self.assertEqual(payload and json.loads(payload)['state'], 'ready')
+
+        status, _, _ = self.request('POST', '/api/app/assets/install')
+        self.assertEqual(status, 403)
+
+        calls = []
+
+        def start():
+            calls.append(1)
+            return self.installer.status()
+
+        self.installer.start = start
+        status, _, payload = self.request(
+            'POST', '/api/app/assets/install', {'X-SRL-Token': 'test-token'}
+        )
+        self.assertEqual(status, 202)
+        self.assertEqual(calls, [1])
+        self.assertEqual(json.loads(payload)['state'], 'ready')
+
+    def test_app_status_includes_the_asset_summary(self):
+        status, _, payload = self.request('GET', '/api/app/status')
+        self.assertEqual(status, 200)
+        assets = json.loads(payload)['assets']
+        self.assertEqual(assets['blueprints'], {'have': 1, 'expected': 1})
+        self.assertEqual(assets['operators'], {'have': 1, 'expected': 1})
+
+
+class BlueprintManifestTest(unittest.TestCase):
+    def test_manifest_matches_the_shared_map_catalogue(self):
+        import map3d
+        expected = sum(len(meta['sheets']) for meta in map3d.MAPS.values())
+        filenames = blueprint_filenames()
+        self.assertEqual(len(filenames), expected)
+        self.assertEqual(len(filenames), len(set(filenames)))
+        self.assertIn('coastline-1.jpg', filenames)
+        self.assertIn('bank-4.jpg', filenames)
+
+
+if __name__ == '__main__':
+    unittest.main()

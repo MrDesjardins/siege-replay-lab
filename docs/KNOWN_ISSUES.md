@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## First-run asset downloads depend on Ubisoft's CDN and archive layout
+
+- **Expected:** Clicking **Download** fetches all 27 map archives and 78 operator badges, so the installed app can show official sheets and icons.
+- **Observed:** The installer reuses the research scripts' fixed archive table and page scraping (`ubistatic-a.ubisoft.com`, `staticctf.ubisoft.com`) and normalises every sheet with Pillow. Automated tests use injected downloaders and a local fake archive only. A complete live run of all 181 files was not performed on this checkout, and Ubisoft may rename an archive, change the roster page markup, move the operator image host or block requests.
+- **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
+- **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
+
 ## Candidate stance is not verified footage
 
 - **Expected:** A stance readout that can be trusted at a playhead or event time.

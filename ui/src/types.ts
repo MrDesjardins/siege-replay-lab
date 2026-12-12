@@ -39,6 +39,17 @@ export interface MatchesResponse {
   matches: MatchSummary[];
 }
 
+export type AssetState = 'missing' | 'partial' | 'downloading' | 'ready' | 'error';
+
+export interface AssetStatus {
+  state: AssetState;
+  blueprints: { have: number; expected: number };
+  operators: { have: number; expected: number };
+  progress: { done: number; total: number; current: string | null };
+  error: string | null;
+  lastRun: string | null;
+}
+
 export interface AppStatus {
   version: string;
   frozen: boolean;
@@ -49,6 +60,7 @@ export interface AppStatus {
   candidates: string[];
   dataDir: string;
   logFile: string | null;
+  assets?: AssetStatus;
 }
 
 export interface ApiErrorBody {

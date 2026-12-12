@@ -81,7 +81,7 @@ def log_file() -> Path:
 
 
 def assets_dir() -> Path:
-    """Destination for first-run Ubisoft asset downloads (later step)."""
+    """Destination for first-run Ubisoft map sheets and operator icons."""
     return user_data_dir() / "assets"
 
 
