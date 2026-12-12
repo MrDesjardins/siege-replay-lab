@@ -35,7 +35,8 @@ class DevAndFrozenPathsTest(unittest.TestCase):
 
     def test_frozen_paths_use_bundle_for_resources_and_localappdata_for_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resource_dir() resolves; the CI temp dir is an 8.3 short path.
+            root = Path(tmp).resolve()
             bundle = root / "bundle"
             appdata = root / "LocalAppData"
             executable = root / "Program Files" / "SiegeReplayLab.exe"
@@ -64,7 +65,8 @@ class DevAndFrozenPathsTest(unittest.TestCase):
 
     def test_frozen_falls_back_to_executable_dir_without_meipass(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resource_dir() resolves; the CI temp dir is an 8.3 short path.
+            root = Path(tmp).resolve()
             executable = root / "SiegeReplayLab.exe"
             executable.write_text("", encoding="utf-8")
             with mock.patch.object(sys, "frozen", True, create=True), \
@@ -137,7 +139,8 @@ class CandidateDetectionTest(unittest.TestCase):
 
     def test_ubisoft_bases_and_steam_library_vdf(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resource_dir() resolves; the CI temp dir is an 8.3 short path.
+            root = Path(tmp).resolve()
             ubisoft_game = self._siege_folder(root / "ubisoft-games")
             legacy_game = self._siege_folder(root / "ubisoft-games",
                                              "Tom Clancy's Rainbow Six Siege")
@@ -172,7 +175,8 @@ class CandidateDetectionTest(unittest.TestCase):
 
     def test_ubisoft_launcher_registry_install_dir_is_used(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resource_dir() resolves; the CI temp dir is an 8.3 short path.
+            root = Path(tmp).resolve()
             install = root / "Ubisoft Launcher"
             game = self._siege_folder(install / "games")
 
@@ -190,7 +194,8 @@ class CandidateDetectionTest(unittest.TestCase):
 
     def test_only_existing_dirs_are_returned_and_duplicates_are_removed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resource_dir() resolves; the CI temp dir is an 8.3 short path.
+            root = Path(tmp).resolve()
             present = self._siege_folder(root / "games")
             missing = root / "games" / "Tom Clancy's Rainbow Six Siege" / "MatchReplay"
             self.assertFalse(missing.exists())
