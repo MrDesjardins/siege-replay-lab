@@ -118,6 +118,10 @@ test('compatible cues use later replay timestamps, not note creation dates', () 
   };
   const earlier = { ...other, id: 'earlier', matchName: 'Match-2026-12-05_20-00-00-1' };
   const differentMap = { ...other, id: 'map', map: 'Border' };
+  // A cue saved before map titles were stored still matches the same map.
+  const rawCue = { ...cue, map: 'CoastlineY10' };
+  const idCue = { ...other, id: 'raw', map: 'Map(436375283234)' };
+  assert.deepEqual(compatibleCues(rawCue, [other, idCue, differentMap]).map(entry => entry.id), [other.id, 'raw']);
   const matches = compatibleCues(cue, [cue, other, earlier, differentMap]);
   assert.deepEqual(matches.map((entry) => entry.id), ['other']);
 });

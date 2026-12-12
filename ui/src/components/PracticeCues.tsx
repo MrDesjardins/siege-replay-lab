@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { knownMapName } from '../lib/mapLabels';
 import type { CoachingFinding, CoachingRound } from '../types';
 import type { PracticeCue, PracticeCuesStore } from '../lib/practiceCues';
 import {
@@ -71,7 +72,7 @@ export function PracticeCues({
                   </div>
                   <h3 className="practice-note__title">{cue.title}</h3>
                   <p className="practice-note__meta">
-                    {cue.category.replace(/_/g, ' ')} · {cue.map ?? 'map unknown'} · {cue.site ?? 'site unknown'} · {cue.side ?? 'side unknown'}
+                    {cue.category.replace(/_/g, ' ')} · {knownMapName(cue.map) ?? cue.map ?? 'map unknown'} · {cue.site ?? 'site unknown'} · {cue.side ?? 'side unknown'}
                     {cue.eventId ? ` · ${cue.eventId}` : ''}
                   </p>
                   <label className="field-label" htmlFor={`cue-note-${cue.id}`}>Your observation or practice goal</label>
