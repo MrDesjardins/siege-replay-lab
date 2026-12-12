@@ -38,6 +38,8 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   viewReset?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
+  /** Set while a reel export borrows the camera, so the manual pivot shot survives it. */
+  holdPivot?: boolean;
   cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
@@ -261,9 +263,8 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     }
     const zoom = moment.zoom ?? 1;
     const pivot = !cinematic ? moment.pivot ?? null : null;
-    // Scripted reel and export frames leave the manual pivot for afterwards.
-    if (!cinematic && !pivot) manualPivot.current = null;
-    else if (pivot && manualPivot.current?.point !== pivot && lastFinal.current) {
+    if (!pivot) { if (!moment.holdPivot) manualPivot.current = null; }
+    else if (manualPivot.current?.point !== pivot && lastFinal.current) {
       // Store the current look-target offset in camera coordinates. Reapplying
       // it at the new pivot preserves the shot until the next orbit input.
       const offset = new THREE.Vector3().fromArray(lastFinal.current.center).sub(points.scratch.fromArray(pivot));

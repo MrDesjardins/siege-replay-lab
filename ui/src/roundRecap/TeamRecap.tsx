@@ -137,6 +137,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const viewReset = useRef(0);
   const reelTime = useRef(0);
   const recording = useRef<AbortController | null>(null);
+  const exportHoldsPivot = useRef(false);
   const feed = useRef<HTMLOListElement>(null);
   const chapters = useMemo(() => recapChapters(model.eliminations), [model]);
   const lastChapter = chapters.at(-1);
@@ -188,6 +189,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
       zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
+      holdPivot: exportHoldsPivot.current,
       // Preserve the current camera by default. Pause, seek and selection clear
       // it explicitly through releaseCinematic, so a background re-render or map
       // load cannot flash the selected reel back to a manual view (or the
@@ -470,6 +472,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     const previous = current.current;
     const visibleFrame = { ...firstMoment };
     const pivot = stageFrame.current.pivot;
+    exportHoldsPivot.current = true;
     let lastUi = -Infinity;
     setPlaying(null);
     setExporting(true);
@@ -487,7 +490,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             caption: next.caption, takeaway: next.takeaway, opponent: next.opponent,
             aim: next.aim, cameraLabel: next.cameraLabel,
           });
-          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, pivot };
+          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, pivot, holdPivot: true };
           stage.paint({ width: 1280, height: 720 });
           if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
         },
@@ -508,6 +511,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       // frame, so the last exported event never becomes what the camera follows.
       if (stage.canvas.isConnected) update(previous);
       releaseCinematic();
+      exportHoldsPivot.current = false;
+      stageFrame.current = { ...stageFrame.current, holdPivot: false };
       setExporting(false);
     }
   };
