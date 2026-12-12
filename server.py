@@ -97,6 +97,9 @@ MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
 PARSER_TIMEOUT_SECONDS = 180
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
+# Without an explicit --port, try the default and then these neighbours, so
+# another program on 8765 does not stop the app from starting.
+FALLBACK_PORT_COUNT = 10
 SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
 LIVE_SETTLE_SECONDS = 5
@@ -2449,6 +2452,41 @@ def _identifies_replay_lab(port: int, timeout: float = 2.0) -> bool:
     return isinstance(payload, dict) and payload.get("app") == "siege-replay-lab"
 
 
+def _bind_first_free(ports, make_server, identifies):
+    """Bind the first free port in *ports*, or find a running Siege Replay Lab.
+
+    Returns ``("server", server, port)`` after a successful bind,
+    ``("existing", None, port)`` when a port is held by Siege Replay Lab
+    (single instance: reuse it), or ``("failed", None, errors)`` with one
+    ``(port, exception)`` entry per port when nothing could be used.
+    """
+    errors = []
+    for port in ports:
+        try:
+            return "server", make_server(port), port
+        except OSError as exc:
+            if identifies(port):
+                return "existing", None, port
+            errors.append((port, exc))
+    return "failed", None, errors
+
+
+def _show_error_dialog(message: str) -> None:
+    """Show a Windows error box in the installed (windowed) app; else no-op.
+
+    A frozen build has no console, so a startup failure would otherwise be
+    invisible to the user.
+    """
+    if not app_paths.is_frozen() or os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, message, "Siege Replay Lab", 0x10)
+    except Exception:  # noqa: BLE001 - the log already has the details
+        pass
+
+
 def _open_browser(url: str, log: Callable[[str], None]) -> None:
     try:
         log(f"opening {url}")
@@ -2466,7 +2504,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Read-only replay root (default: --root > $R6_REPLAY_ROOT > config.json > auto-detect)",
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Port (default: {DEFAULT_PORT})")
+    parser.add_argument(
+        "--port", type=int, default=None,
+        help=(f"Port (default: {DEFAULT_PORT}, or the next free one up to "
+              f"{DEFAULT_PORT + FALLBACK_PORT_COUNT} when it is taken)"),
+    )
     parser.add_argument(
         "--parser",
         type=Path,
@@ -2562,6 +2604,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (OSError, ValueError) as exc:
         log(f"could not start Siege Replay Lab: {exc}")
+        _show_error_dialog(f"Siege Replay Lab could not start: {exc}\n\n"
+                           f"Details are in the log:\n{log_path}")
         return 1
 
     app = AppRuntime(library, config_path=app_paths.config_path(),
@@ -2585,18 +2629,37 @@ def main(argv: list[str] | None = None) -> int:
         threading.Thread(target=stop, name="srl-update-shutdown", daemon=True).start()
 
     updates = updater.UpdateService(app.data_dir, shutdown=request_shutdown)
-    try:
-        server = create_server(args.host, args.port, library, ui_dir.resolve(), aim, app,
-                               assets, updates=updates)
-        server_ref["server"] = server
-    except OSError as exc:
-        if _identifies_replay_lab(args.port):
-            log(f"Siege Replay Lab is already running at http://127.0.0.1:{args.port}/")
-            if open_browser:
-                _open_browser(f"http://127.0.0.1:{args.port}/", log)
-            return 0
-        log(f"could not listen on {args.host}:{args.port}: {exc}")
+    if args.port is not None:
+        ports = [args.port]
+    else:
+        ports = list(range(DEFAULT_PORT, DEFAULT_PORT + FALLBACK_PORT_COUNT + 1))
+    outcome, server, detail = _bind_first_free(
+        ports,
+        lambda port: create_server(args.host, port, library, ui_dir.resolve(), aim, app,
+                                   assets, updates=updates),
+        _identifies_replay_lab,
+    )
+    if outcome == "existing":
+        log(f"Siege Replay Lab is already running at http://127.0.0.1:{detail}/")
+        if open_browser:
+            _open_browser(f"http://127.0.0.1:{detail}/", log)
+        return 0
+    if outcome == "failed":
+        for port, exc in detail:
+            log(f"could not listen on {args.host}:{port}: {exc}")
+        span = (f"port {ports[0]}" if len(ports) == 1
+                else f"ports {ports[0]}-{ports[-1]}")
+        _show_error_dialog(
+            f"Siege Replay Lab could not start because {span} "
+            f"{'is' if len(ports) == 1 else 'are'} in use by other programs.\n\n"
+            f"Close the program using {span} and try again.\n\n"
+            f"Details are in the log:\n{log_path}"
+        )
         return 1
+    server_ref["server"] = server
+    if server.server_address[1] != DEFAULT_PORT and args.port is None:
+        log(f"port {DEFAULT_PORT} is in use by another program; using "
+            f"{server.server_address[1]} instead")
 
     shown_host = args.host
     if shown_host in ("0.0.0.0", "::"):
@@ -2619,6 +2682,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - log, then exit nonzero
         log(f"server stopped with an error: {exc}")
         log(traceback.format_exc())
+        _show_error_dialog(f"Siege Replay Lab stopped with an error.\n\n"
+                           f"Details are in the log:\n{log_path}")
         return 1
     finally:
         server.server_close()

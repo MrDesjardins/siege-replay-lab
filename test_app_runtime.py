@@ -3,6 +3,7 @@ and replay-root routes, the session-token guard, shutdown, and index-token
 injection."""
 
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -280,6 +281,74 @@ class SingleInstanceBindTest(AppRuntimeBase):
         with self.assertRaises(OSError):
             second = server.create_server("127.0.0.1", port, library, None, None)
             second.server_close()
+
+
+class PortFallbackTest(unittest.TestCase):
+    def test_skips_ports_held_by_other_programs(self):
+        tried = []
+
+        def make(port):
+            tried.append(port)
+            if port < 8767:
+                raise OSError("in use")
+            return f"server@{port}"
+
+        outcome, server_obj, port = server._bind_first_free(
+            [8765, 8766, 8767, 8768], make, lambda port: False)
+        self.assertEqual((outcome, server_obj, port), ("server", "server@8767", 8767))
+        self.assertEqual(tried, [8765, 8766, 8767])
+
+    def test_reuses_a_running_instance_on_a_fallback_port(self):
+        def make(port):
+            raise OSError("in use")
+
+        outcome, server_obj, port = server._bind_first_free(
+            [8765, 8766, 8767], make, lambda port: port == 8766)
+        self.assertEqual((outcome, server_obj, port), ("existing", None, 8766))
+
+    def test_reports_every_failure_when_nothing_is_free(self):
+        def make(port):
+            raise OSError(f"busy {port}")
+
+        outcome, server_obj, errors = server._bind_first_free(
+            [8765, 8766], make, lambda port: False)
+        self.assertEqual(outcome, "failed")
+        self.assertIsNone(server_obj)
+        self.assertEqual([port for port, _ in errors], [8765, 8766])
+
+    def test_main_falls_back_when_the_default_port_is_taken_by_another_program(self):
+        import socket
+        holder = socket.socket()
+        if os.name == "nt":
+            holder.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            holder.bind(("127.0.0.1", 0))
+        except OSError:
+            holder.close()
+            self.skipTest("cannot reserve a port")
+        holder.listen(1)
+        busy = holder.getsockname()[1]
+        self.addCleanup(holder.close)
+        bound = []
+        real_create = server.create_server
+
+        def fake_create(host, port, *args, **kwargs):
+            instance = real_create(host, port, *args, **kwargs)
+            bound.append(instance.server_address[1])
+            return instance
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                mock.patch.object(server, "DEFAULT_PORT", busy), \
+                mock.patch.object(server, "FALLBACK_PORT_COUNT", 3), \
+                mock.patch.object(server, "create_server", side_effect=fake_create), \
+                mock.patch.object(server.ReplayHTTPServer, "serve_forever",
+                                  lambda self, *a, **k: None), \
+                mock.patch.dict(os.environ, {"SRL_DATA_DIR": tmp, "R6_REPLAY_ROOT": tmp}):
+            code = server.main(["--no-browser", "--cache-dir", tmp])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(bound), 1)
+        self.assertNotEqual(bound[0], busy)
+        self.assertIn(bound[0], range(busy + 1, busy + 4))
 
 
 class HostPolicyTest(AppRuntimeBase):

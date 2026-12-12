@@ -259,9 +259,14 @@ the frozen executable.
 - `--log-file PATH` writes startup and unhandled errors there. A frozen build
   defaults to `<data>\logs\server.log`; when stdout/stderr are unavailable in a
   windowed build they are redirected to it.
-- If the port is already in use, the launcher asks `127.0.0.1:<port>/api/health`.
-  When it identifies as Siege Replay Lab it opens the existing app and exits 0;
-  otherwise it logs the bind error and exits nonzero. On Windows the listener
+- Without `--port`, the launcher tries 8765 and then 8766-8775. For each busy
+  port it asks `127.0.0.1:<port>/api/health`: when that identifies as Siege
+  Replay Lab it opens the existing app and exits 0; otherwise it tries the next
+  port. If every port is busy (or an explicit `--port` is busy and not this
+  app), it logs each bind error and exits nonzero. The installed app also shows
+  a Windows error box for this and other startup failures, since it has no
+  console. (Before 2026-12-11 a busy 8765 made the installed app exit with only
+  a log line, so launching from the Start menu appeared to do nothing.) On Windows the listener
   binds with `SO_EXCLUSIVEADDRUSE` rather than `SO_REUSEADDR`; with
   `SO_REUSEADDR` a second process could listen on the same busy port, so the
   bind never failed and the check never ran (seen in the local silent-update
