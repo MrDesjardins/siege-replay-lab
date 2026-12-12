@@ -226,6 +226,53 @@
 .live-insight__question { margin-top: 7px; color: var(--muted); }
 .live-review__note { color: var(--faint); font-size: 0.8rem; }
 
+.live-deaths__note { margin-top: 10px; color: var(--warning); }
+.live-deaths__list { list-style: none; margin: 12px 0 0; padding: 0; }
+
+.live-deaths__row {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr) auto auto;
+  grid-template-areas: 'clock detail hs action';
+  align-items: start;
+  gap: 6px 14px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.live-deaths__row--you { box-shadow: inset 3px 0 0 var(--accent); padding-inline-start: 10px; }
+
+.live-deaths__clock {
+  grid-area: clock;
+  display: grid;
+  gap: 2px;
+  color: var(--cyan);
+  font: 650 0.88rem var(--mono);
+}
+
+.live-deaths__clock small { color: var(--faint); font: 0.68rem var(--sans); }
+.live-deaths__detail { grid-area: detail; display: grid; gap: 4px; min-width: 0; }
+
+.live-deaths__names { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+.live-deaths__names strong { color: var(--text); }
+.live-deaths__names span { color: var(--muted); font-size: 0.9rem; }
+.live-deaths__names .live-deaths__by { color: var(--faint); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.live-deaths__how { color: var(--muted); line-height: 1.4; }
+.live-deaths__aim { color: var(--accent); font-size: 0.82rem; }
+
+.live-deaths__hs {
+  grid-area: hs;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--muted);
+  font: 650 0.72rem var(--mono);
+  white-space: nowrap;
+}
+
+.live-deaths__hs--yes { border-color: var(--warning); color: var(--warning); }
+.live-deaths__action { grid-area: action; justify-self: end; white-space: nowrap; align-self: center; }
+
 @media (max-width: 880px) {
   .live-review__grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -249,6 +296,15 @@
   .live-moments__action { justify-self: start; }
   .live-cues__list li { grid-template-columns: minmax(0, 1fr); }
   .live-cues__action { justify-self: start; }
+  .live-deaths__row {
+    grid-template-columns: 5.2em minmax(0, 1fr) auto;
+    grid-template-areas:
+      'clock detail hs'
+      'clock detail action';
+    align-items: start;
+    row-gap: 6px;
+  }
+  .live-deaths__action { justify-self: start; align-self: start; }
 }
 
 @media (max-width: 420px) {

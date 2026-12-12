@@ -822,6 +822,7 @@ class ReplayLibrary:
             "winningTeam": gains.index(1),
             "teams": [dict(team, score=scores[i]) for i, team in enumerate(lab["teams"])],
             "moments": [moment for moment in lab["moments"] if moment["tags"]],
+            "deaths": lab["deaths"],
             "players": lab["players"],
         }
 

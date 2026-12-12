@@ -1,12 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchLiveReview } from '../api';
+import { getMatch } from '../aim/data';
+import type { AimMatch } from '../aim/types';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { HealthBar } from '../components/HealthBar';
 import { healthAt } from '../lib/health';
 import { candidateStance } from '../lib/stance';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
-import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource } from '../types';
+import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
+import { aimDeathFacts, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import './live.css';
@@ -66,6 +69,113 @@ function ReviewLink({ href, disabled, className, label, children }: {
   return <a className={className} href={href} aria-label={label}>{children}</a>;
 }
 
+/** Fetch the Aim index per victim once per file revision. Never blocks the panel. */
+function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[]) {
+  const [facts, setFacts] = useState<Record<number, AimDeathFacts>>({});
+  const cache = useRef(new Map<string, AimMatch | null>());
+  const revisionKey = `${round.matchId}|${round.fileRevision}`;
+  useEffect(() => {
+    setFacts({});
+  }, [revisionKey]);
+  useEffect(() => {
+    let active = true;
+    const victims = [...new Set(deaths.filter((death) => death.killer && death.clock).map((death) => death.victim))];
+    if (!victims.length) return () => { active = false; };
+    void Promise.all(victims.map(async (victim) => {
+      const key = `${revisionKey}|${victim.toLowerCase()}`;
+      let match = cache.current.get(key);
+      if (match === undefined) {
+        try {
+          match = await getMatch(round.matchId, victim);
+        } catch {
+          match = null;
+        }
+        cache.current.set(key, match);
+      }
+      return [victim, match] as const;
+    })).then((entries) => {
+      if (!active) return;
+      const found: Record<number, AimDeathFacts> = {};
+      for (const death of deaths) {
+        const match = entries.find(([victim]) => victim === death.victim)?.[1];
+        const row = match ? aimDeathFacts(match, round.number, death) : null;
+        if (row) found[death.index] = row;
+      }
+      setFacts(found);
+    });
+    return () => { active = false; };
+  }, [revisionKey, round.matchId, round.number, deaths]);
+  return facts;
+}
+
+function aimFactsText(facts: AimDeathFacts): string {
+  const parts: string[] = [];
+  if (facts.distanceM !== null) parts.push(`${facts.distanceM.toFixed(1)} m`);
+  if (facts.facingKiller === null) parts.push('facing unknown');
+  else {
+    const error = facts.facingKillerErrorDeg;
+    parts.push(`${facts.facingKiller ? 'facing killer' : 'not facing killer'}${error === null ? '' : ` (${error >= 0 ? '+' : ''}${error.toFixed(1)}°)`}`);
+  }
+  if (facts.timeToAlignMs !== null) parts.push(`${Math.round(facts.timeToAlignMs)} ms to align`);
+  if (facts.traded) parts.push('Aim outcome: traded');
+  return `Aim index: ${parts.join(' · ')}`;
+}
+
+function DeathsPanel({ round, selectedPlayer, linksDisabled }: {
+  round: LiveReviewRound;
+  selectedPlayer: string | null;
+  linksDisabled: boolean;
+}) {
+  const { deaths, team } = useMemo(() => teamDeaths(round, selectedPlayer), [round, selectedPlayer]);
+  const ordered = useMemo(() => sortDeaths(deaths), [deaths]);
+  const facts = useAimDeathFacts(round, ordered);
+  return (
+    <section className="live-card live-deaths" aria-labelledby="live-deaths-title">
+      <div className="live-card__head">
+        <h2 id="live-deaths-title">Deaths this round</h2>
+        <span className="live-card__detail">{team === null
+          ? 'Team unknown · every elimination in the feed'
+          : 'Your team · elapsed order, untimed last'}</span>
+      </div>
+      {team === null && <p className="live-deaths__note">Team unknown for this round, so every elimination is shown.</p>}
+      {ordered.length ? <ol className="live-deaths__list">{ordered.map((death) => {
+        const you = round.recordingPlayer !== null && death.victim === round.recordingPlayer;
+        const href = deathAimHref(round, death);
+        const aim = facts[death.index];
+        return (
+          <li key={death.index} className={`live-deaths__row${you ? ' live-deaths__row--you' : ''}`}>
+            <span className="live-deaths__clock" title={death.t === null
+              ? 'The feed clock could not be converted to elapsed round time.'
+              : 'In-game countdown label from the feed'}>
+              {death.clock || '—'}
+              {death.t === null && <small>Time unverified</small>}
+            </span>
+            <div className="live-deaths__detail">
+              <p className="live-deaths__names">
+                <strong>{death.victim}{you ? ' (You)' : ''}</strong>
+                <span>{death.victimOperator ?? 'operator unknown'}</span>
+                <span className="live-deaths__by">killed by</span>
+                <strong>{death.killer ?? 'unknown'}</strong>
+                {death.killer && <span>{death.killerOperator ?? 'operator unknown'}</span>}
+              </p>
+              <p className="live-deaths__how">{deathHow(death, ordered)}</p>
+              {aim && <p className="live-deaths__aim">{aimFactsText(aim)}</p>}
+            </div>
+            <span className={`live-deaths__hs${death.headshot === true ? ' live-deaths__hs--yes' : ''}`}>
+              {death.headshot === true ? 'HS' : death.headshot === false ? 'No HS' : 'HS unknown'}
+            </span>
+            {href ? <ReviewLink className="link-btn live-deaths__action" disabled={linksDisabled}
+              label={`Open ${death.victim}'s death in 3D`} href={href}>Open in 3D</ReviewLink>
+              : <span className="live-deaths__action" aria-hidden="true" />}
+          </li>
+        );
+      })}</ol> : <p className="live-card__empty">{team === null
+        ? 'No eliminations were recorded in the saved feed.'
+        : 'No deaths were recorded for your team this round.'}</p>}
+    </section>
+  );
+}
+
 function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
   round: LiveReviewRound;
   selectedPlayer: string | null;
@@ -114,6 +224,8 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
           <span className="live-hero__caption">{day.format(new Date(round.savedAt))} · local file time</span>
         </div>
       </section>
+
+      <DeathsPanel round={round} selectedPlayer={selectedPlayer} linksDisabled={linksDisabled} />
 
       {Boolean(round.story?.length) && <section className="live-card live-cues" aria-labelledby="live-cues-title">
         <div className="live-card__head">

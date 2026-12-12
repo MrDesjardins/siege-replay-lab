@@ -31,3 +31,60 @@ class RoundLabTest(unittest.TestCase):
         self.assertEqual(review_round(raw, 'A')['kills'], 1)
         self.assertIsNone(review_round(raw, 'A')['won'])
         self.assertNotIn('startingScore', raw['teams'][0])
+
+    def test_deaths_include_untagged_kills_with_operator_and_team(self):
+        raw = round_fixture([event('A', 'X', 120), event('B', 'Y', 90)])
+        raw['players'] += [{'username': 'C', 'teamIndex': 0, 'operator': {'name': 'C'}},
+                           {'username': 'Z', 'teamIndex': 1, 'operator': {'name': 'Z'}}]
+        lab = build_round_lab(raw)
+        # B's kill is 3v2 -> 3v1: not first pick, not evened, not last.
+        self.assertEqual(lab['moments'][1]['tags'], [])
+        self.assertEqual([death['index'] for death in lab['deaths']], [0, 1])
+        first, second = lab['deaths']
+        self.assertEqual((first['victim'], first['victimOperator'], first['victimTeam']), ('X', 'X', 1))
+        self.assertEqual((first['killer'], first['killerOperator'], first['killerTeam']), ('A', 'A', 0))
+        self.assertEqual((second['victim'], second['killer']), ('Y', 'B'))
+        self.assertEqual((second['before'], second['after']), ([3, 2], [3, 1]))
+        self.assertEqual(second['tags'], [])
+        self.assertEqual(first['insight'], 'opening_duel')
+        self.assertEqual(second['insight'], 'personal_elimination')
+
+    def test_standalone_death_has_no_killer_and_keeps_elapsed_time(self):
+        raw = round_fixture([{'type': {'name': 'Death'}, 'username': 'B', 'time': '1:30', 'timeInSeconds': 90}])
+        death = build_round_lab(raw)['deaths'][0]
+        self.assertEqual((death['victim'], death['clock'], death['t']), ('B', '1:30', 135.0))
+        self.assertIsNone(death['killer'])
+        self.assertIsNone(death['killerOperator'])
+        self.assertIsNone(death['killerTeam'])
+        self.assertEqual(death['before'], [2, 2])
+
+    def test_off_roster_names_keep_one_row_and_leave_team_unknown(self):
+        raw = round_fixture([event('A', 'guest-rsvt2265', 120), event('guest-rsvt2265', 'B', 90)])
+        lab = build_round_lab(raw)
+        victim, killer = lab['deaths']
+        self.assertEqual(victim['victim'], 'guest-rsvt2265')
+        self.assertIsNone(victim['victimOperator'])
+        self.assertIsNone(victim['victimTeam'])
+        self.assertIsNone(victim['insight'])
+        self.assertEqual(victim['killer'], 'A')
+        self.assertEqual(killer['victim'], 'B')
+        self.assertEqual(killer['killer'], 'guest-rsvt2265')
+        self.assertIsNone(killer['killerOperator'])
+        self.assertIsNone(killer['killerTeam'])
+        # A Kill and a Death event for the same feed name are one elimination.
+        raw['matchFeedback'].append({'type': {'name': 'Death'}, 'username': 'guest-rsvt2265', 'timeInSeconds': 88})
+        self.assertEqual(len(build_round_lab(raw)['deaths']), 2)
+
+    def test_headshot_flag_passes_through_and_missing_flag_stays_unknown(self):
+        raw = round_fixture([
+            {'type': {'name': 'Kill'}, 'username': 'A', 'target': 'X', 'time': '2:00', 'timeInSeconds': 120, 'headshot': True},
+            {'type': {'name': 'Kill'}, 'username': 'B', 'target': 'Y', 'time': '1:30', 'timeInSeconds': 90, 'headshot': False},
+            {'type': {'name': 'Death'}, 'username': 'B', 'time': '1:00', 'timeInSeconds': 60},
+        ])
+        self.assertEqual([death['headshot'] for death in build_round_lab(raw)['deaths']], [True, False, None])
+
+    def test_untimed_death_keeps_a_null_elapsed_value(self):
+        raw = round_fixture([{'type': {'name': 'Kill'}, 'username': 'A', 'target': 'X', 'time': '2:00'}])
+        death = build_round_lab(raw)['deaths'][0]
+        self.assertEqual(death['clock'], '2:00')
+        self.assertIsNone(death['t'])

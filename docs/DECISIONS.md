@@ -2,6 +2,14 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-12 — Deaths are feed-first and Aim facts need an existing index
+
+**Decision.** The Live Review deaths panel is built from every `Kill`/`Death` feed entry, not from tagged moments. Team scope comes from `recordingPlayer` and the roster, falls back to the selected review player, and otherwise shows every elimination with an explicit **Team unknown** note; a feed name outside the roster is shown but never attributed to a team. Elapsed order uses `t`, with untimed deaths last and marked **Time unverified**. The how line uses decoded facts only; a kill-feed reply is labelled **Feed-order reply** and **not a timed trade**, because no 3 s or 5 s window is applied. **Open in 3D** reuses the existing review link and Replay3D chooser, so an unindexed match shows the existing Index button instead of the watcher starting an import. Aim facts (distance, facing killer, time to align, Aim `traded`) appear only when the match is already indexed and exactly one kill-anchored death row matches round, victim, enemy and feed clock.
+
+**Why.** The user needs a fast between-round answer for the whole team, and ordinary deaths were missing because the live payload only kept tagged moments. A feed-first list is available immediately after a save and does not depend on an Aim import. Reusing the review link keeps one source for revision, event and elapsed time. Labelling feed order avoids implying a timed trade the data does not establish, and leaving off-roster victims unattributed avoids inventing a team.
+
+**Revisit when** the parser exposes a stable team for guest names, a labelled trade window is verified, or a background Aim index can populate facts without the user clicking Index.
+
 ## 2026-12-12 — Unknown yaw keeps the last facing, and 0-0 is not a result
 
 **Unknown yaw.** Team Recap, Aim and Custom turned a figure to 0° ("facing east") whenever its yaw was unknown. An unknown yaw now keeps the last drawn rotation and hides the heading arrow or cone. This is not a facing-free state: before a figure's first known yaw it is still drawn at the default 0° (east) orientation, and afterwards it depends on history, so after a seek it can show an earlier facing. Team Recap's reel export (and a preview from the start) resets that history, so the same chapters export with the same initial facings. An event marker holds the last recorded yaw for up to 1.5 s after the track ends, because saved victim tracks stop before the feed time; a held yaw is not flagged on screen. Coach captions state a heading as measured only when a yaw was sampled within 50 ms of that moment and otherwise word it as an estimate. Victim markers and captions ignore yaw recorded after the elimination.

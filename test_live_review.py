@@ -78,6 +78,24 @@ class LiveReviewTest(ServerTestBase):
         self._stamp(next_match / "R01.rec")
         self.assertEqual(self._check()["round"]["key"], "next-match:1")
 
+    def test_live_summary_includes_every_elimination(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        (self.match_a / "R02.json").write_text(json.dumps(round_payload(1, site="Deaths", score=(1, 0))))
+        self._stamp(self.match_a / "R01.rec", age=120)
+        self._stamp(self.match_a / "R02.rec", age=30)
+        reviewed = self._check()["round"]
+        self.assertEqual((reviewed["number"], reviewed["site"]), (1, "Deaths"))
+        self.assertEqual([death["victim"] for death in reviewed["deaths"]], ["Cara", "Alice", "Dan"])
+        first = reviewed["deaths"][0]
+        self.assertEqual((first["killer"], first["killerOperator"], first["killerTeam"]), ("Alice", "Ash", 0))
+        self.assertEqual((first["victimOperator"], first["victimTeam"]), ("Valkyrie", 1))
+        self.assertEqual(first["headshot"], True)
+        self.assertEqual(first["t"], 105.0)
+        self.assertEqual(reviewed["deaths"][1]["headshot"], False)
+        # Moments keep their tag filter; deaths do not.
+        self.assertEqual([moment["index"] for moment in reviewed["moments"]], [0, 1, 2])
+        self.assertEqual([death["index"] for death in reviewed["deaths"]], [0, 1, 2])
+
     def test_settling_incomplete_and_locked_rounds_are_retried(self):
         self.srv, self.port = self._serve(self.match_a, None)
         for file in self.match_a.glob("*.rec"):

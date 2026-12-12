@@ -146,6 +146,30 @@ export interface DecodeRound {
   spatial?: SpatialRoundData | null;
 }
 
+export interface RoundDeath {
+  /** Feed index, the same stable value used by moments and review links. */
+  index: number;
+  /** In-game countdown label from the feed. */
+  clock: string | null;
+  /** Round-elapsed seconds, or null when the feed time cannot be converted. */
+  t: number | null;
+  victim: string;
+  victimOperator: string | null;
+  /** Roster team index, or null when the feed name is not in the roster. */
+  victimTeam: number | null;
+  /** Killer from a Kill event; null for a standalone Death event. */
+  killer: string | null;
+  killerOperator: string | null;
+  killerTeam: number | null;
+  /** Kill-feed flag when the feed carries it, otherwise null. */
+  headshot: boolean | null;
+  before: number[];
+  after: number[];
+  tags: string[];
+  /** The victim's personal insight code for this death, when one applies. */
+  insight: string | null;
+}
+
 export interface RoundLabData {
   teams: { side: string | null; won: boolean | null; players: string[] }[];
   moments: { index: number; clock: string | null; t?: number | null; tags: string[]; actor: string | null; victim: string | null;
@@ -156,6 +180,8 @@ export interface RoundLabData {
     stanceObservedT?: Record<string, number>;
     /** Direct bracketed stance timestamp used for the join, when one exists. */
     stanceT?: number | null }[];
+  /** Every elimination in the feed, including untagged and off-roster deaths. */
+  deaths: RoundDeath[];
   players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
 }
 
@@ -180,6 +206,7 @@ export interface LiveReviewRound {
   winningTeam: number;
   teams: (RoundLabData['teams'][number] & { score: number })[];
   moments: RoundLabData['moments'];
+  deaths: RoundLabData['deaths'];
   players: RoundLabData['players'];
 }
 
