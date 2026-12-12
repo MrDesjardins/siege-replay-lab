@@ -87,6 +87,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   });
   const [playing, setPlaying] = useState<Playback | null>(null);
   const [playbackOrigin, setPlaybackOrigin] = useState<Playback | null>(null);
+  // One Play/Pause transport: this chooses what it plays. The selected-reel
+  // preview lives with the export chapters it previews.
+  const [playMode, setPlayMode] = useState<'round' | 'highlights'>('round');
+  // Bumped when a seek continues round playback, so the loop restarts there.
+  const [playKey, setPlayKey] = useState(0);
   const [overview, setOverview] = useState(false);
   const [requestedFloor, setFloorChoice] = useState('auto');
   const floorOptions = map?.floors ?? floors;
@@ -277,7 +282,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, exporting, reelDuration, chapters, model, model.duration, update, chosenReel, teamDuration, releaseCinematic]);
+  }, [playing, playKey, exporting, reelDuration, chapters, model, model.duration, update, chosenReel, teamDuration, releaseCinematic]);
 
   const activeId = moment.event?.id;
   useEffect(() => {
@@ -344,7 +349,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const seek = (time: number, focus?: Pick<Moment, 'focusPlayers' | 'focusPoints'>) => {
     explicitSeek.current = true;
     const next = Math.min(model.duration, Math.max(0, time));
-    setPlaying(null);
+    // Like a media player: a seek during full-round playback keeps playing from
+    // the new time. Highlights and the reel preview pause, since the seek leaves
+    // their sequence.
+    const resume = playing === 'round' && !focus && next < model.duration;
+    setPlaying(resume ? 'round' : null);
+    if (resume) setPlayKey(key => key + 1);
     setPlaybackOrigin(null);
     reelTime.current = 0;
     releaseCinematic();
@@ -422,6 +432,17 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setPlaybackOrigin('reel');
     setPlaying('reel');
   };
+  const togglePlay = () => {
+    if (playing === 'reel') { toggleReel(); return; }
+    if (playMode === 'highlights') toggleHighlights(); else toggleRound();
+  };
+  const choosePlayMode = (mode: 'round' | 'highlights') => {
+    if (mode === playMode) return;
+    setPlayMode(mode);
+    // Switching while round or highlights play continues in the new mode.
+    if (playing === 'round' && mode === 'highlights') toggleHighlights();
+    else if (playing === 'highlights' && mode === 'round') toggleRound();
+  };
   const toggleChapter = (key: string) => {
     setSelectedChapters(previous => {
       const next = new Set(previous);
@@ -437,9 +458,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       seek((current.current.time ?? 0) + (event.shiftKey ? 5 : 1) * (event.key === 'ArrowRight' ? 1 : -1));
     } else if (event.code === 'Space') {
       event.preventDefault();
-      if (playing === 'reel' || (playing === null && playbackOrigin === 'reel')) toggleReel();
-      else if (playing === 'highlights' || (playing === null && playbackOrigin === 'highlights')) toggleHighlights();
-      else toggleRound();
+      togglePlay();
     }
   };
 
@@ -632,17 +651,18 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             <div className="recap-scrubber__ends"><span>0:00</span><span>{fmtSeconds(model.duration)} elapsed</span></div>
           </div>
           <div className="recap-controls">
-            <button type="button" className="recap-button recap-button--primary" disabled={exporting || !chapters.length}
-              title="Starts at the selected moment; restarts at the first highlight after the last" onClick={toggleHighlights}>
-              <TransportIcon playing={playing === 'highlights'} />{playing === 'highlights' ? 'Pause highlights' : 'Play highlights'}
+            <button type="button" className="recap-button recap-button--primary recap-play"
+              disabled={exporting || (playMode === 'highlights' ? !chapters.length : !hasSpatial || stageFailed) && playing !== 'reel'}
+              aria-label={playing ? `Pause ${playing === 'reel' ? 'reel preview' : playing === 'highlights' ? 'highlights' : 'full round'}` : `Play ${playMode === 'highlights' ? 'highlights' : 'full round'}`}
+              title="Space also plays and pauses" onClick={togglePlay}>
+              <TransportIcon playing={Boolean(playing)} />{playing ? 'Pause' : 'Play'}
             </button>
-            <button type="button" className="recap-button" disabled={exporting || !chosenReel.length || stageFailed} onClick={toggleReel}
-              title="Preview the selected export chapters">
-              <TransportIcon playing={playing === 'reel'} />{playing === 'reel' ? 'Pause selected' : 'Preview selected'}
-            </button>
-            <button type="button" className="recap-button" disabled={exporting || !hasSpatial || stageFailed} onClick={toggleRound}>
-              <TransportIcon playing={playing === 'round'} />{playing === 'round' ? 'Pause round' : 'Play full round'}
-            </button>
+            <div className="recap-mode" role="group" aria-label="What Play plays">
+              <button type="button" aria-pressed={playMode === 'round'} disabled={exporting || !hasSpatial || stageFailed}
+                title="Play the whole round from the timeline position" onClick={() => choosePlayMode('round')}>Full round</button>
+              <button type="button" aria-pressed={playMode === 'highlights'} disabled={exporting || !chapters.length}
+                title="Jump between eliminations, starting at the selected moment; restarts at the first highlight after the last" onClick={() => choosePlayMode('highlights')}>Highlights</button>
+            </div>
             {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
               disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
             {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
@@ -697,6 +717,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           <div className="recap-chapters__head">
             <h3 id="recap-chapters-title">Export chapters</h3>
             <div>
+              <button type="button" className="recap-button" disabled={exporting || !chosenReel.length || stageFailed} onClick={toggleReel}
+                title="Play the selected chapters with the same camera and captions as the download">
+                <TransportIcon playing={playing === 'reel'} />{playing === 'reel' ? 'Pause preview' : 'Preview reel'}
+              </button>
               <button type="button" className="recap-button" disabled={exporting}
                 onClick={() => setSelectedChapters(new Set(plan.filter(item => item.usable).map(item => item.key)))}>All usable</button>
               <button type="button" className="recap-button" disabled={exporting}

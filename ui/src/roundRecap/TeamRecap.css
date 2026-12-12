@@ -54,6 +54,13 @@
 .recap-button:disabled { opacity: .43; cursor: default; }
 .recap-button--primary { background: #79dbf5; color: #081825; border-color: #79dbf5; }
 .recap-button--primary:hover:not(:disabled) { background: #b2edfb; color: #081825; border-color: #b2edfb; }
+.recap-play { min-width: 96px; }
+.recap-mode { display: inline-flex; border: 1px solid #435a72; border-radius: 7px; overflow: hidden; }
+.recap-mode > button { min-height: 38px; padding: 8px 12px; border: 0; background: #152436; color: #b9cadb; font: inherit; font-weight: 700; cursor: pointer; }
+.recap-mode > button + button { border-left: 1px solid #435a72; }
+.recap-mode > button[aria-pressed=true] { background: #2a4a63; color: #fff; box-shadow: inset 0 -3px 0 #79dbf5; }
+.recap-mode > button:hover:not(:disabled):not([aria-pressed=true]) { background: #233c53; }
+.recap-mode > button:disabled { opacity: .43; cursor: default; }
 .team-recap :is(button, input, [tabindex]):focus-visible { outline: 2px solid #90e7fb; outline-offset: 3px; }
 .recap-desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 31%); align-items: stretch; }
 .recap-screen { min-width: 0; }

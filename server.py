@@ -316,6 +316,16 @@ def _map_name(raw_rounds: Sequence[dict]) -> str | None:
     return None
 
 
+def _display_map_name(name: str | None) -> str | None:
+    """Human map title for the library, e.g. ``Map(419965653950)`` -> ``Calypso Casino``.
+
+    r6-dissect reports unnamed maps by numeric id. map3d records which ids
+    were identified; unknown labels pass through unchanged.
+    """
+    slug = map3d.slug_for_native(name)
+    return map3d.MAPS[slug]["title"] if slug else name
+
+
 def _build_label(raw_rounds: Sequence[dict]) -> str | None:
     for raw in raw_rounds:
         for key in ("gameVersion", "codeVersion"):
@@ -648,7 +658,7 @@ class ReplayLibrary:
                 # These come only from the in-memory decode snapshot. Without a
                 # decode they stay null and the library says "unknown" rather
                 # than inferring a mode or roster from the folder name.
-                "mapName": _map_name(raw_rounds) if raw_rounds else None,
+                "mapName": _display_map_name(_map_name(raw_rounds)) if raw_rounds else None,
                 "mode": _mode_label(raw_rounds) if raw_rounds else None,
                 "players": _roster_names(raw_rounds) if raw_rounds else None,
                 "reviewRounds": len(decoded),
@@ -2221,7 +2231,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                     match["aimIndexed"] = fresh and match["id"] not in pending
                     if not fresh:
                         continue
-                    match["mapName"] = match.get("mapName") or entry.get("map_name")
+                    match["mapName"] = match.get("mapName") or _display_map_name(entry.get("map_name"))
                     meta = entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
                     validation = meta.get("validation") if isinstance(meta.get("validation"), dict) else None
                     rounds = meta.get("rounds")

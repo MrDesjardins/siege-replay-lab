@@ -216,6 +216,23 @@ test('a deep-linked event or playhead seeds the Team Recap selection', () => {
   assert.equal(untimed.time, null);
 });
 
+test('a tracked body keeps its recorded yaw between 5 Hz samples instead of snapping east', () => {
+  const samples = Array.from({ length: 11 }, (_, i) => [90 + i * 0.2, 2, 4, 2, 135]);
+  const model = buildRecapRound(decoded(), native([], { A: samples }));
+  const headings = Array.from({ length: 60 }, (_, i) => recapPoses(model, 90 + i / 30, null)[0].heading);
+  assert.ok(headings.every(h => h === 135), JSON.stringify(headings));
+  const between = recapPoses(model, 90.1, null)[0];
+  assert.equal(between.headingHeld, true);
+  assert.equal(recapPoses(model, 90.2, null)[0].headingHeld, false);
+  // Beyond the gap rule the yaw stays unknown rather than reaching across it.
+  const gap = buildRecapRound(decoded(), native([], { A: [[90, 2, 4, 2, 135], [90.2, 2, 4, 2, null], [91.0, 2, 4, 2, null], [91.4, 2, 4, 2, null], [91.6, 2, 4, 2, null], [91.8, 2, 4, 2, null], [92, 2, 4, 2, null]] }));
+  assert.equal(recapPoses(gap, 91.9, null)[0].heading, null);
+  // Between two recorded yaws the body turns the short way round.
+  const turning = buildRecapRound(decoded(), native([], { A: [[90, 2, 4, 2, 350], [90.2, 2, 4, 2, 10], [90.4, 2, 4, 2, 40]] }));
+  assert.ok(Math.abs(recapPoses(turning, 90.1, null)[0].heading - 360) < 1e-6);
+  assert.ok(Math.abs(recapPoses(turning, 90.3, null)[0].heading - 25) < 1e-6);
+});
+
 test('preview and export share one cinematic reel frame', () => {
   const model = buildRecapRound(decoded([entry('Kill', 7, 'A', 'B', 105)]), null);
   const chapters = coachChapters(model, 0);

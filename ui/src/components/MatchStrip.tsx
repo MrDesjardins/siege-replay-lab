@@ -77,8 +77,8 @@ export function ReplayTransport({ native, round, time, playing, speed, onTime, o
   const plantT = plantTime(round);
   const phase = phaseLabel(time, plantT);
   const markers = useMemo(() => timelineMarkers(round, native.bounds.floors), [round, native.bounds.floors]);
+  // Seeking keeps the current play state, like a media player.
   const seek = (value: number) => {
-    onPlaying(false);
     onTime(Math.max(0, Math.min(value, duration)));
   };
   return <section className="replay-transport" aria-label="Round playback">

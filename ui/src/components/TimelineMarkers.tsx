@@ -25,7 +25,7 @@ function markerClock(marker: TimelineMarker, plantT: number | null): string {
 }
 
 function markerLabel(marker: TimelineMarker): string {
-  return `${markerName(marker)} · ${marker.estimated ? 'Estimated feed time' : marker.floor ?? 'Floor unavailable'}`;
+  return `${markerName(marker)} · ${marker.estimated ? 'Estimated feed time, no verified time to seek' : marker.floor ?? 'Floor unavailable'}`;
 }
 
 interface Cluster {

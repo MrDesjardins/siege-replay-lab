@@ -2561,7 +2561,9 @@
 
 .aim-stage__telemetry {
   position: absolute;
-  bottom: 12px;
+  /* Sit above the legend row: the stage beside the review panel is narrow
+     enough at 1440 px for the legend to run under a bottom-right readout. */
+  bottom: 58px;
   right: 12px;
   pointer-events: none;
 }
@@ -2585,9 +2587,7 @@
 .aim-telemetry.is-gap span { color: var(--warning); }
 .aim-telemetry.is-gap strong { font-size: 14px; }
 
-@media (max-width: 1180px) {
-  .aim-stage__telemetry { bottom: 58px; }
-}
+
 
 /* transport */
 

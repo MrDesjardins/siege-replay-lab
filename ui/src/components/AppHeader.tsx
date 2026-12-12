@@ -77,6 +77,7 @@ export function AppHeader({
           <button
             type="button"
             className="link-btn topbar__update-check"
+            title={appVersion ? `Siege Replay Lab v${appVersion}. Check GitHub Releases for a newer version.` : 'Check GitHub Releases for a newer version.'}
             disabled={updateCheckBusy}
             onClick={onCheckForUpdates}
           >

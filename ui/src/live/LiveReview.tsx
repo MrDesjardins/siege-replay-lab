@@ -236,7 +236,7 @@ export function LiveReview() {
           <p>Quick feedback after a round is saved. Updates automatically as new replay files arrive.</p>
         </div>
         <div className="live-review__controls" role="group" aria-label="Replay watcher controls">
-          <button type="button" className="btn btn--ghost" onClick={() => setPaused(!paused)}>{paused ? 'Resume' : 'Pause'}</button>
+          <button type="button" className="btn btn--ghost" title={paused ? 'Start checking the replay folder for new rounds again' : 'Stop checking the replay folder for new rounds'} onClick={() => setPaused(!paused)}>{paused ? 'Resume auto-check' : 'Pause auto-check'}</button>
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void checkNow()}>{busy ? 'Checking…' : 'Check now'}</button>
         </div>
       </header>
