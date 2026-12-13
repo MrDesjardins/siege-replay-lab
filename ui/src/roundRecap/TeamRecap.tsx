@@ -17,7 +17,7 @@ import { StanceGlyph } from '../components/StanceGlyph';
 import { healthFill, healthText } from '../lib/health';
 import { stanceAt } from '../lib/stance';
 import { planCoachChapters, summarizeRecapSelection } from './plan';
-import { buildReelFrame } from './reelFrame';
+import { exportReelFrame, previewReelFrame } from './reelFrame';
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
 import type { RappelContext } from './rappel';
 import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
@@ -297,7 +297,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       if (refresh) lastUi = now;
       if (playing === 'round') update({ time: elapsed, event: null, chapter: null }, refresh, undefined, false, true);
       else if (playing === 'reel') {
-        const next = buildReelFrame(reelPlan, elapsed, model);
+        const next = previewReelFrame(reelPlan, elapsed, model);
         reelTime.current = elapsed;
         if (next) update({
           time: next.time, event: next.event, chapter: next.chapter,
@@ -459,7 +459,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (reelTime.current >= teamDuration) reelTime.current = 0;
     // From the top, the preview starts from the same facings as the export.
     if (reelTime.current === 0) facingKey.current += 1;
-    const next = buildReelFrame(reelPlan, reelTime.current, model);
+    const next = previewReelFrame(reelPlan, reelTime.current, model);
     if (next) update({
       time: next.time, event: next.event, chapter: next.chapter,
       featured: next.featured, caption: next.caption, takeaway: next.takeaway,
@@ -519,7 +519,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     try {
       const { blob, extension } = await captureRecap({ canvas: stage.canvas, durationMs: duration * 1000, signal: controller.signal,
         beforeFrame: elapsed => {
-          const next = buildReelFrame(reelPlan, elapsed / 1000, model);
+          const next = exportReelFrame(reelPlan, elapsed, model);
           if (!next) return;
           lastTransition = next.transition?.progress ?? null;
           const refresh = elapsed - lastUi >= 100 || visibleFrame.chapter !== next.chapter;

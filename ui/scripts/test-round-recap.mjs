@@ -6,9 +6,9 @@ import {
 } from '../src/roundRecap/model.ts';
 import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
-import { buildReelFrame } from '../src/roundRecap/reelFrame.ts';
+import { buildReelFrame, exportReelFrame, previewReelFrame } from '../src/roundRecap/reelFrame.ts';
 import {
-  REEL_CHAPTER_SECONDS, REEL_MAX_CHAPTERS, REEL_MAX_SECONDS, REEL_OUTRO_SECONDS, REEL_SLOW_RATE,
+  REEL_CHAPTER_SECONDS, REEL_EVENT_VIDEO_SECONDS, REEL_MAX_CHAPTERS, REEL_MAX_SECONDS, REEL_OUTRO_SECONDS, REEL_SLOW_RATE,
   REEL_TITLE_SECONDS, buildReelPlan, defaultReelSelection, rankReelChapters, rawPeakYaw, reelRateAt, reelReplayAt,
 } from '../src/roundRecap/reelPlan.ts';
 import { inferRappelAt, RAPPEL_LABEL } from '../src/roundRecap/rappel.ts';
@@ -257,9 +257,14 @@ test('preview and export share one deterministic reel plan and frame', () => {
   assert.equal(shot.cinematic.featured, 'A');
   assert.equal(shot.cinematic.mode, 'orbit');
   assert.ok(shot.cinematic.progress >= 0 && shot.cinematic.progress <= 1);
-  // Same inputs give byte-identical frame descriptors for preview and export.
-  assert.equal(JSON.stringify(buildReelFrame(plan, REEL_TITLE_SECONDS + 1.2, model)),
-    JSON.stringify(buildReelFrame(plan, REEL_TITLE_SECONDS + 1.2, model)));
+  // The stage renders at the reel's own video seconds; the encoder reports
+  // captured milliseconds. Compare those two entry points, not two calls of
+  // the shared builder.
+  const preview = previewReelFrame(plan, 1.2, model);
+  const exported = exportReelFrame(plan, 1200, model);
+  assert.equal(JSON.stringify(exported), JSON.stringify(preview));
+  assert.equal(JSON.stringify(exportReelFrame(plan, 1234, model)),
+    JSON.stringify(previewReelFrame(plan, 1.234, model)));
 });
 
 test('the speed ramp slows across the elimination and keeps a fast approach and post-roll', () => {
@@ -311,7 +316,8 @@ test('the 30 fps reel shows the recorded downed body at the elimination', () => 
   const chapters = [{ featured: 'A', opponent: 'B', caption: 'Review the approach.', event: model.eliminations[0] }];
   const frames = framesOf(planOf(chapters, model), model);
   const downed = frames.filter(frame => recapPoses(model, frame.time, frame.event).some(pose => pose.result === 'victim'));
-  assert.ok(downed.length >= 2, `downed frames: ${downed.length}`);
+  // The 0.35 s freeze at 30 fps holds the recorded body for 10-11 frames.
+  assert.ok(downed.length >= 10, `downed frames: ${downed.length}`);
   assert.ok(downed.every(frame => frame.cinematic.mode === 'orbit'));
   assert.ok(frames.some(frame => frame.time !== null && frame.time < 82));
   assert.ok(frames.some(frame => frame.time !== null && frame.time > 82));
@@ -353,6 +359,74 @@ test('one camera per chapter: killer POV when covered and slow, else victim POV,
   const fastPlan = planOf(chapter(fastModel), fastModel);
   assert.equal(fastPlan.shots[0].mode, 'orbit');
   assert.ok(rawPeakYaw(fast(2), fastPlan.shots[0].startReplay, fastPlan.shots[0].endReplay) > 240);
+});
+
+test('the yaw gate measures the bracket the renderer interpolates across', () => {
+  // The last in-window instant is interpolated toward the first sample after
+  // the window, so a sharp turn there still reaches the rendered frames.
+  assert.ok(rawPeakYaw([[0, 0, 0, 0, 0], [1, 0, 0, 0, 0], [1.05, 0, 0, 0, 60]], 0, 1) > 1000);
+
+  const event = packet('kill', 7, 82, 'A', 'B', { victimPos: [8, 4, 4], killerPos: [2, 4, 4] });
+  const start = reelReplayAt(82, 0);
+  const end = reelReplayAt(82, REEL_CHAPTER_SECONDS);
+  const steadyThenWhip = (x) => {
+    const out = [];
+    for (let t = 70; t < end - 0.2; t += 0.2) out.push([t, x, 4, 4, 90]);
+    out.push([end - 0.02, x, 4, 4, 90], [end + 0.05, x, 4, 4, 150]);
+    return out;
+  };
+  const gapYaw = (x) => Array.from({ length: 101 }, (_, i) => {
+    const t = 70 + i * 0.2;
+    return [t, x, 4, 4, Math.round(t * 5) % 2 ? null : 90];
+  });
+  const model = buildRecapRound(decoded(), native([event], { A: steadyThenWhip(2), B: gapYaw(8) }));
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Whip.', event: model.eliminations[0] }], model);
+  // The old gate reported peak 0 here while the last rendered frames turned
+  // over 600 deg/s, so it chose the killer POV.
+  assert.ok(rawPeakYaw(steadyThenWhip(2), start, end) > 600);
+  assert.equal(plan.shots[0].mode, 'orbit');
+});
+
+test('a held yaw is not coverage for a first-person camera', () => {
+  const event = packet('kill', 7, 82, 'A', 'B', { victimPos: [8, 4, 4], killerPos: [2, 4, 4] });
+  const gapYaw = (x) => Array.from({ length: 101 }, (_, i) => {
+    const t = 70 + i * 0.2;
+    return [t, x, 4, 4, Math.round(t * 5) % 2 ? null : 90];
+  });
+  const model = buildRecapRound(decoded(), native([event], { A: gapYaw(2), B: gapYaw(8) }));
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Held.', event: model.eliminations[0] }], model);
+  // Every other row drops its yaw. sampleAt would hold a neighbour's yaw, but
+  // the renderer only turns between recorded yaw brackets, so no POV is safe.
+  assert.equal(plan.shots[0].mode, 'orbit');
+});
+
+test('a victim camera never borrows a sample after the elimination', () => {
+  const eventT = 82;
+  const event = packet('kill', 7, eventT, 'A', 'B', { victimPos: [8, 4, 4], killerPos: [2, 4, 4] });
+  const killer = Array.from({ length: 101 }, (_, i) => {
+    const t = 70 + i * 0.2;
+    return [t, 2, 4, 4, Math.round(t * 5) % 2 ? null : 90];
+  });
+  const victim = [];
+  for (let t = 70; t < eventT - 0.1; t += 0.2) victim.push([t, 8, 4, 4, 90]);
+  // A 3 m, 60 deg sample just after the elimination sits inside the gap rule;
+  // the old renderer interpolated toward it and borrowed both.
+  victim.push([eventT + 0.05, 11, 7, 4, 150]);
+  const model = buildRecapRound(decoded(), native([event], { A: killer, B: victim }));
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Freeze.', event: model.eliminations[0] }], model);
+  assert.equal(plan.shots[0].mode, 'victim');
+  assert.equal(plan.shots[0].povName, 'B');
+  const atElimination = buildReelFrame(plan, REEL_TITLE_SECONDS + REEL_EVENT_VIDEO_SECONDS, model);
+  const after = buildReelFrame(plan, REEL_TITLE_SECONDS + REEL_EVENT_VIDEO_SECONDS + 0.7, model);
+  for (const frame of [atElimination, after]) {
+    assert.deepEqual(frame.cinematic.pov.point, [8, 4, 4]);
+    assert.ok(Math.abs(frame.cinematic.pov.yaw - Math.PI / 2) < 1e-9);
+  }
+  assert.ok(atElimination.time !== null && atElimination.time <= eventT);
+  // Replay time keeps advancing, but the victim camera stays on the last
+  // recorded pre-death pose.
+  assert.ok(after.time !== null && after.time > eventT);
+  assert.equal(after.cinematic.pov.frozen, true);
 });
 
 test('the default reel keeps at most six moments, kills and cross-floor first, under 60 s', () => {
@@ -427,9 +501,11 @@ test('preview and export caption both actors at the frame time before eliminatio
   const elimination = buildReelFrame(plan, REEL_TITLE_SECONDS + 2.4, model);
   assert.ok(elimination.time >= 99.9);
   assert.match(elimination.caption, /A: Prone · candidate/);
-  // Captions hold at least max(2 s, words / 3 s).
-  const words = lead.caption.trim().split(/\s+/).length;
-  assert.equal(lead.captionHoldSeconds, Math.max(2, words / 3));
+  // The renderer draws `frame.caption` directly; it has no separate hold timer.
+  // Every frame of the chapter therefore carries caption text to draw.
+  const chapterFrames = framesOf(plan, model).filter(frame => frame.chapter === 0);
+  assert.ok(chapterFrames.length >= 30 * REEL_CHAPTER_SECONDS - 2);
+  assert.ok(chapterFrames.every(frame => typeof frame.caption === 'string' && frame.caption.length > 0));
 });
 
 test('the MP4 header is rebuilt from the keyframe’s own SPS and PPS', () => {

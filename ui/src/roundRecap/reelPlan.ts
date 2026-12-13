@@ -7,7 +7,7 @@
 import type { NativeFloor, NativeSample } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position, type RecapRound } from './model.ts';
-import { sampleAt } from '../lib/nativeTracks.ts';
+import { MAX_GAP_SECONDS, displayHeading, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import { inferRappelAt, isRappelling, type RappelContext, type RappelReading } from './rappel.ts';
 
 /** Video-time phases inside one chapter: 1 + 3.2 + 1.6 + 0.6 = 6.4 s. */
@@ -142,35 +142,60 @@ function wrapDelta(a: number, b: number): number {
   return ((b - a + 540) % 360) - 180;
 }
 
-/** Highest peak turn rate between consecutive raw yaw samples inside the window. */
+/**
+ * Highest peak turn rate between consecutive raw yaw samples the renderer will
+ * interpolate across inside the window. The interval that ends at the first
+ * sample after the window counts too: the last in-window instant is
+ * interpolated toward that sample, so skipping it hid a fast turn.
+ */
 export function rawPeakYaw(track: NativeSample[] | undefined, from: number, to: number): number | null {
   if (!Array.isArray(track)) return null;
+  const measure = (previous: NativeSample | null, sample: NativeSample) => {
+    if (!previous) return 0;
+    const dt = sample[0] - previous[0];
+    const before = previous[4];
+    const yaw = sample[4];
+    if (!(dt > 0) || typeof before !== 'number' || !Number.isFinite(before)
+      || typeof yaw !== 'number' || !Number.isFinite(yaw)) return 0;
+    return Math.abs(wrapDelta(before, yaw)) / dt;
+  };
   let previous: NativeSample | null = null;
   let peak = 0;
   for (const sample of track) {
     if (sample[0] < from - 1e-9) { previous = sample; continue; }
-    if (sample[0] > to + 1e-9) break;
-    const yaw = sample[4];
-    if (typeof yaw === 'number' && Number.isFinite(yaw) && previous) {
-      const dt = sample[0] - previous[0];
-      const before = previous[4];
-      if (dt > 0 && typeof before === 'number' && Number.isFinite(before)) {
-        peak = Math.max(peak, Math.abs(wrapDelta(before, yaw)) / dt);
-      }
+    if (sample[0] > to + 1e-9) {
+      peak = Math.max(peak, measure(previous, sample));
+      break;
     }
+    peak = Math.max(peak, measure(previous, sample));
     previous = sample;
   }
   return peak;
 }
 
-/** Every replay instant in the window has a tracked pose and a recorded yaw. */
+/**
+ * Every replay instant in the window has a tracked pose and a recorded yaw
+ * bracket. A held yaw from a neighbouring row is not coverage: the renderer
+ * only turns between two recorded yaws, so a missing row's yaw must reject the
+ * shot rather than pass on a borrowed heading. An instant exactly on a sample
+ * may use that row's own recorded yaw.
+ */
 export function povCoversReplay(track: NativeSample[] | undefined, from: number, to: number): boolean {
+  const samples = sampleTrack(track);
+  if (!samples.length || to < from) return false;
   for (let i = 0; i <= POV_CHECKS; i++) {
     const t = from + (to - from) * (i / POV_CHECKS);
-    const point = sampleAt(track, t, []);
-    if (!point || point.heading === null) return false;
+    const point = sampleAt(samples, t, []);
+    if (!point) return false;
+    if (point.headingSource === 'observed') continue;
+    if (displayHeading(samples, t) === null) return false;
   }
   return true;
+}
+
+/** Samples up to an elimination; a victim camera never sees past it. */
+export function samplesUpTo(track: NativeSample[] | undefined, t: number): NativeSample[] {
+  return sampleTrack(track).filter((sample) => sample[0] <= t + 1e-9);
 }
 
 function focusPoint(chapter: CoachChapter, eventT: number | null, model: RecapRound, floors: NativeFloor[]): Position | null {
@@ -226,17 +251,24 @@ function chooseMode(chapter: CoachChapter, eventT: number | null, model: RecapRo
   ];
   for (const candidate of candidates) {
     if (!candidate.name || !sameFloor) continue;
-    const track = model.players.find((player) => player.name === candidate.name)?.track;
-    if (!track?.length) continue;
+    const full = model.players.find((player) => player.name === candidate.name)?.track;
+    if (!full?.length) continue;
     const death = model.deaths.get(candidate.name) ?? Infinity;
-    const coverageTo = candidate.mode === 'victim' ? Math.min(endReplay, eventT) : endReplay;
+    const victim = candidate.mode === 'victim';
+    const coverageTo = victim ? Math.min(endReplay, eventT) : endReplay;
     // The viewpoint must be alive for the whole portion it can see. A victim
-    // dies at the elimination, so their shot ends there and holds the pose.
+    // dies at the elimination, so their shot ends there and freezes on the last
+    // sample at or before it; a sample after the elimination is never used.
     if (death < coverageTo - 1e-9) continue;
-    if (!povCoversReplay(track, startReplay, coverageTo)) continue;
-    const peak = rawPeakYaw(track, startReplay, coverageTo);
+    const track = victim ? samplesUpTo(full, eventT) : sampleTrack(full);
+    const lastSample = track.at(-1)?.[0] ?? null;
+    if (lastSample === null || lastSample < startReplay) continue;
+    const coveredTo = victim ? Math.min(coverageTo, lastSample) : coverageTo;
+    if (victim && coverageTo - coveredTo > MAX_GAP_SECONDS) continue;
+    if (!povCoversReplay(track, startReplay, coveredTo)) continue;
+    const peak = rawPeakYaw(track, startReplay, coveredTo);
     if (peak === null || peak > REEL_MAX_RAW_YAW) continue;
-    return { mode: candidate.mode, povName: candidate.name, frozenPov: candidate.mode === 'victim',
+    return { mode: candidate.mode, povName: candidate.name, frozenPov: victim,
       startReplay, eventReplay: eventT, endReplay, actionStartReplay, actionEndReplay, rawPeakYaw: peak };
   }
   return { mode: 'orbit', povName: null, frozenPov: false, startReplay, eventReplay: eventT, endReplay,

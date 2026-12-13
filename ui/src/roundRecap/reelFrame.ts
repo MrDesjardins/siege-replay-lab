@@ -1,8 +1,8 @@
-import { recapHeading, sampleAt } from '../lib/nativeTracks.ts';
+import { MAX_GAP_SECONDS, eventHeading, recapHeading, sampleAt, sampleAtHeld, sampleTrack } from '../lib/nativeTracks.ts';
 import { stanceAt, stanceText } from '../lib/stance.ts';
 import type { CoachChapter } from './coachReel.ts';
 import type { Position, RecapRound } from './model.ts';
-import { buildReelPlan, REEL_CHAPTER_SECONDS, reelReplayAt, reelSegment, type ReelPlan, type ReelShot } from './reelPlan.ts';
+import { buildReelPlan, samplesUpTo, REEL_CHAPTER_SECONDS, reelReplayAt, reelSegment, type ReelPlan, type ReelShot } from './reelPlan.ts';
 import { type RappelContext, type RappelReading } from './rappel.ts';
 
 export interface ReelCamera {
@@ -33,30 +33,8 @@ export interface ReelFrame {
   card: 'title' | 'outro' | null;
   floorLabel: string;
   rappel: RappelReading | null;
-  /** Seconds the caption must stay on screen: max(2 s, words / 3 s). */
-  captionHoldSeconds: number;
   /** Crossfade metadata at the start of a shot. */
   transition: { progress: number; fromChapter: number } | null;
-}
-
-/** Points checked across one killer or victim shot (the whole chapter window). */
-export function povCoversShot(chapters: CoachChapter[], index: number, view: 'killer' | 'victim', viewpoint: string, model: RecapRound): boolean {
-  const chapter = chapters[index];
-  const eventT = chapter?.event?.time ?? null;
-  if (eventT === null) return false;
-  const track = model.players.find((player) => player.name === viewpoint)?.track;
-  if (!track?.length) return false;
-  const death = model.deaths.get(viewpoint) ?? Infinity;
-  const from = reelReplayAt(eventT, 0);
-  const to = view === 'victim' ? Math.min(reelReplayAt(eventT, REEL_CHAPTER_SECONDS), eventT)
-    : reelReplayAt(eventT, REEL_CHAPTER_SECONDS);
-  if (death < to - 1e-9) return false;
-  for (let i = 0; i <= 24; i++) {
-    const t = from + (to - from) * (i / 24);
-    const pose = sampleAt(track, t, []);
-    if (!pose || pose.heading === null) return false;
-  }
-  return true;
 }
 
 function stanceCaption(chapter: CoachChapter, featured: string, opponent: string | undefined, time: number | null, model: RecapRound): string {
@@ -69,17 +47,19 @@ function stanceCaption(chapter: CoachChapter, featured: string, opponent: string
   return stance ? `${chapter.caption} · ${stance}` : chapter.caption;
 }
 
-function wordCount(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
 function povFor(shot: ReelShot, replayTime: number, model: RecapRound, frozen: boolean): ReelCamera['pov'] {
   if (shot.mode === 'orbit' || !shot.povName) return undefined;
-  const track = model.players.find((player) => player.name === shot.povName)?.track;
+  const full = model.players.find((player) => player.name === shot.povName)?.track;
+  // A victim camera only uses samples up to the elimination. The frozen frame
+  // holds the last recorded pose instead of interpolating across the death
+  // toward a post-death sample, which would borrow a later position and yaw.
+  const track = shot.frozenPov ? samplesUpTo(full, shot.eventReplay) : sampleTrack(full);
   const clamped = frozen ? shot.eventReplay : replayTime;
-  const pose = sampleAt(track, clamped, []);
+  const pose = shot.frozenPov ? sampleAtHeld(track, clamped, [], MAX_GAP_SECONDS) : sampleAt(track, clamped, []);
   if (!pose) return undefined;
-  const yaw = recapHeading(track, clamped);
+  const yaw = (shot.frozenPov
+    ? recapHeading(track, clamped) ?? eventHeading(track, clamped, true)
+    : recapHeading(track, clamped));
   if (yaw === null) return undefined;
   return { point: [pose.x, pose.y, pose.z] as Position, yaw: yaw * Math.PI / 180, pitch: 0, name: shot.povName, frozen };
 }
@@ -106,7 +86,6 @@ export function buildReelFrame(plan: ReelPlan, elapsed: number, model: RecapRoun
       card: segment.kind,
       floorLabel: '',
       rappel: null,
-      captionHoldSeconds: title ? plan.titleSeconds : plan.outroSeconds,
       transition: null,
     };
   }
@@ -145,9 +124,18 @@ export function buildReelFrame(plan: ReelPlan, elapsed: number, model: RecapRoun
     card: null,
     floorLabel: shot.floor.label,
     rappel: shot.rappel,
-    captionHoldSeconds: Math.max(2, wordCount(caption) / 3),
     transition,
   };
+}
+
+/** The preview stage's frame at the reel's own elapsed video seconds. */
+export function previewReelFrame(plan: ReelPlan, videoSeconds: number, model: RecapRound): ReelFrame | null {
+  return buildReelFrame(plan, videoSeconds, model);
+}
+
+/** The encoder's frame at a captured elapsed time in milliseconds. */
+export function exportReelFrame(plan: ReelPlan, elapsedMs: number, model: RecapRound): ReelFrame | null {
+  return buildReelFrame(plan, elapsedMs / 1000, model);
 }
 
 /** Convenience for tests and callers that still hold chapters. */
