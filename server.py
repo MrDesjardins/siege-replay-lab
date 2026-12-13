@@ -878,19 +878,37 @@ class ReplayLibrary:
         if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
             return None, "settling"
         review = self._live_summary(match, item, raw)
-        if review and str(raw.get("codeVersion")) == str(player_health.BUILD) and time.monotonic() < deadline:
+        wants_health = bool(review) and str(raw.get("codeVersion")) == str(player_health.BUILD)
+        wants_ammo = bool(review) and str(raw.get("codeVersion")) == str(weapon_ammo.BUILD)
+        stream = None
+        stream_error = False
+        if wants_health or wants_ammo:
+            if time.monotonic() >= deadline:
+                if wants_ammo:
+                    return None, "retrying"
+            else:
+                try:
+                    stream = extract.load_stream(sealed.path)
+                except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
+                    stream_error = True
+        if wants_health and stream is not None:
             try:
-                health, moments = player_health.live_moments(extract.load_stream(sealed.path), raw, review["moments"])
+                health, moments = player_health.live_moments(stream, raw, review["moments"])
             except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
                 health = {}
             if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
                 return None, "settling"
             if health:
                 review.update(health=health, moments=moments)
-        if review and str(raw.get("codeVersion")) == str(weapon_ammo.BUILD) and time.monotonic() < deadline:
+        if wants_ammo:
+            if stream is None and not stream_error:
+                return None, "retrying"
             try:
-                ammo = weapon_ammo.summaries_for_deaths(
-                    extract.load_stream(sealed.path), raw, review["deaths"])
+                ammo = (weapon_ammo.summaries_for_deaths(
+                    stream, raw, review["deaths"], deadline=deadline)
+                    if stream is not None else {})
+            except weapon_ammo.DeadlineReached:
+                return None, "retrying"
             except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
                 ammo = {}
             if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:

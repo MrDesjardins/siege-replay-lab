@@ -111,6 +111,21 @@ class LiveReviewTest(ServerTestBase):
         self.assertEqual([death["index"] for death in reviewed["deaths"]], [0, 1])
         self.assertNotIn(1, [moment["index"] for moment in reviewed["moments"]])
 
+    def test_ammo_deadline_retries_instead_of_caching_without_ammo(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        payload = round_payload(1, site="Deadline", score=(1, 0))
+        payload["codeVersion"] = server.weapon_ammo.BUILD
+        (self.match_a / "R02.json").write_text(json.dumps(payload))
+        self._stamp(self.match_a / "R01.rec", age=120)
+        self._stamp(self.match_a / "R02.rec", age=30)
+        with mock.patch.object(server, "LIVE_RETRY_SECONDS", 0):
+            with mock.patch.object(server.weapon_ammo, "summaries_for_deaths",
+                                   side_effect=server.weapon_ammo.DeadlineReached):
+                result = self._check()
+            self.assertEqual(result["state"], "retrying")
+            self.assertEqual(result["round"]["file"], "R01.rec")
+            self.assertNotEqual(result["round"]["file"], "R02.rec")
+
     def test_settling_incomplete_and_locked_rounds_are_retried(self):
         self.srv, self.port = self._serve(self.match_a, None)
         for file in self.match_a.glob("*.rec"):

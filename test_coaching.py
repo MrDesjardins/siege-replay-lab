@@ -808,6 +808,7 @@ class LowAmmoDeathTest(unittest.TestCase):
             "weapons": [],
             "kills": [{
                 "feedIndex": 5, "killer": "A0", "victim": "D0", "t": 191.286,
+                "timeBasis": "packet_bracketed",
                 "victimKnown": known, "victimMagAtDeath": mag,
                 "victimMidReload": mid if known else None,
                 "victimWeapon": "f0000001" if owner else None,
@@ -833,6 +834,12 @@ class LowAmmoDeathTest(unittest.TestCase):
 
     def test_unresolved_owner_is_not_reported(self):
         built = coaching.build_round(self._ammo_round(known=False, owner=False), FLOORS)
+        self.assertFalse(any(item["category"] == "low_ammo_death" for item in built["findings"]))
+
+    def test_missing_packet_timed_elimination_is_not_reported(self):
+        round_record = self._ammo_round()
+        round_record["ammo"]["kills"][0]["timeBasis"] = None
+        built = coaching.build_round(round_record, FLOORS)
         self.assertFalse(any(item["category"] == "low_ammo_death" for item in built["findings"]))
 
 

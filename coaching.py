@@ -207,8 +207,9 @@ METHODS: dict[str, str] = {
                                  "terminal 0 HP run with no later above-0 reading.",
     "caught_together": "Health updates within 0.25 s of the victim's death: another teammate losing at least 25 HP, "
                        "5 m or less away on the same floor.",
-    "low_ammo_death": "Recorded weapon ammunition at the death: the latest magazine-style counter at or before "
-                      "the death, plus any upward jump (reload or pickup) within 2.5 s after it.",
+    "low_ammo_death": "Recorded weapon ammunition at a packet-timed death: a fresh (?3 s) magazine-style "
+                      "counter with no intervening untimed sample, plus any upward jump (reload or pickup) "
+                      "within 2.5 s after it. Absence of a jump stays unknown.",
 }
 
 LIMIT_BY_CATEGORY: dict[str, str] = {
@@ -228,8 +229,8 @@ LIMIT_BY_CATEGORY: dict[str, str] = {
     "caught_together": "A heuristic, not decoded utility state: HP loss is measured from the previous health "
                        "reading, not from the exact damage packet.",
     "low_ammo_death": "Weapon ownership is inferred from prefix refs, the exact field (magazine vs. chamber) is "
-                      "not decoded, and packets can aggregate rounds. Read the counter as recorded evidence, "
-                      "not a HUD value.",
+                      "not decoded, and packets can aggregate rounds. The finding needs a packet-timed "
+                      "elimination and a fresh counter; read it as recorded evidence, not a HUD value.",
 }
 _IMPACT = {
     "clutch_win": 96,
@@ -2672,6 +2673,11 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
     for kill in kills:
         summary = (ammo_by_feed or {}).get(kill.get("feedIndex"))
         if not summary or not summary.get("victimKnown"):
+            continue
+        if (summary.get("timeBasis") != "packet_bracketed"
+                or not summary.get("victimOwnerBasis")
+                or summary.get("victimMagAgeS") is None
+                or summary["victimMagAgeS"] > 3.0 + 1e-9):
             continue
         mag = summary.get("victimMagAtDeath")
         if type(mag) is not int or mag > 3:
