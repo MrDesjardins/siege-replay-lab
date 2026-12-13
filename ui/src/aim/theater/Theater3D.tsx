@@ -11,7 +11,9 @@ import { HealthBar } from '../../components/HealthBar';
 import { healthAt, type HealthTrack } from '../../lib/health';
 import { bodyHeading, STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../../lib/stance';
 import { createHumanoidFigure, humanoidHitBounds, renderStance } from '../../three/humanoid';
-import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG, TILT_STEP_DEG, ROTATE_STEP_DEG, ZOOM_STEP } from '../../lib/cameraNav';
+import { orbitAboutPivot, wheelZoomScale, zoomAboutPivot, type Vec3 } from '../../three/cursorPivot';
+import { applyOrbitState, orbitState } from '../../three/cameraOrbit';
+import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragDelta, TILT_STEP_DEG, ROTATE_STEP_DEG, ZOOM_STEP } from '../../lib/cameraNav';
 import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
 import { actionFloorStates, blueprintStairs, visualFootZ } from './mapSurfaces';
 import { useClock, type PlaybackClock } from './clock';
@@ -88,11 +90,11 @@ export default function Theater3D(props: TheaterProps) {
   // Shared nav-pad commands operate on the orbit offset around the pivot, so
   // rotate/tilt/zoom/north-up keep the camera at the same distance and target.
   const navActions = useRef<CameraNavActions | null>(null);
-  const navigate = (change: (state: ReturnType<typeof cameraState>) => Partial<ReturnType<typeof cameraState>>) => {
+  const navigate = (change: (state: ReturnType<typeof orbitState>) => Partial<ReturnType<typeof orbitState>>) => {
     const control = controls.current;
     if (!control) return;
-    const state = cameraState(control);
-    applyCameraState(control, { ...state, ...change(state) }, !reducedMotion.matches);
+    const state = orbitState(control);
+    void applyOrbitState(control, { ...state, ...change(state) }, !reducedMotion.matches);
   };
   navActions.current = {
     rotateLeft: () => navigate((state) => ({ azimuth: state.azimuth - ROTATE_STEP_DEG * DEG2RAD })),
@@ -114,6 +116,8 @@ export default function Theater3D(props: TheaterProps) {
 
   const doubleClickPoint = (event: ThreeEvent<MouseEvent>) => {
     if (preset !== 'orbit' && preset !== 'overhead') return;
+    // R3F otherwise delivers the same click to the ground plane behind the map.
+    event.stopPropagation();
     const point: [number, number, number] = [event.point.x, event.point.y, event.point.z];
     setPivot((prev) => ({ point, nonce: (prev?.nonce ?? 0) + 1 }));
   };
@@ -327,7 +331,7 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
         </>
       ) : null}
       <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt}
-        controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} />
+        controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} geometry={geometry} />
     </>
   );
 }
@@ -797,36 +801,6 @@ function EventLabel({ position, occluders, children }: { position: [number, numb
 
 /* ---------- camera ---------- */
 
-interface CameraState {
-  target: THREE.Vector3;
-  radius: number;
-  /** Degrees above the floor plane. */
-  elevation: number;
-  /** Radians around world +z from the pivot to the camera. */
-  azimuth: number;
-}
-
-function cameraState(controls: CameraControls): CameraState {
-  const target = controls.getTarget(new THREE.Vector3());
-  const position = controls.getPosition(new THREE.Vector3());
-  const offset = position.sub(target);
-  const radius = Math.max(0.001, offset.length());
-  const elevation = THREE.MathUtils.clamp(Math.asin(offset.z / radius), -1, 1) * RAD2DEG;
-  return { target, radius, elevation, azimuth: Math.atan2(offset.y, offset.x) };
-}
-
-function applyCameraState(controls: CameraControls, state: CameraState, animate: boolean): void {
-  const elevation = clampElevation(state.elevation, 1, MAX_ELEVATION_DEG) * DEG2RAD;
-  const horizontal = Math.cos(elevation) * state.radius;
-  const { target } = state;
-  void controls.setLookAt(
-    target.x + Math.cos(state.azimuth) * horizontal,
-    target.y + Math.sin(state.azimuth) * horizontal,
-    target.z + Math.sin(elevation) * state.radius,
-    target.x, target.y, target.z, animate,
-  );
-}
-
 function CameraRig({
   detail,
   clock,
@@ -839,6 +813,7 @@ function CameraRig({
   refit,
   pivot,
   onPreset,
+  geometry,
 }: {
   detail: PlayableEngagement;
   clock: PlaybackClock;
@@ -851,8 +826,10 @@ function CameraRig({
   refit: number;
   pivot: { point: [number, number, number]; nonce: number } | null;
   onPreset: (preset: CameraPreset) => void;
+  geometry: RefObject<THREE.Group>;
 }) {
   const controls = controlsRef;
+  const invalidate = useThree((s) => s.invalidate);
   const canvas = useThree(s => s.gl.domElement);
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const aspect = useThree(({ size }) => size.width / Math.max(1, size.height));
@@ -862,6 +839,9 @@ function CameraRig({
   const onPresetRef = useRef(onPreset);
   onPresetRef.current = onPreset;
   const followPreset = preset === 'pov' || preset === 'enemy' || preset === 'chase';
+  const followPresetRef = useRef(followPreset);
+  followPresetRef.current = followPreset;
+  const handoffDrag = useRef(false);
 
   useLayoutEffect(() => { cameraRef.current = camera; }, [camera, cameraRef]);
   // Re-entering a follow preset restores its tracking after a free-orbit hand-off.
@@ -945,12 +925,15 @@ function CameraRig({
     }
   }, [preset, nonce, refit, eventAt, scrubEvent, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Double-click on map geometry re-pivots without moving the camera.
+  // Double-click on map geometry recentres the camera on the clicked point.
   useEffect(() => {
     const c = controls.current;
     if (!c || !pivot || (preset !== 'orbit' && preset !== 'overhead')) return;
-    c.stop();
-    c.setOrbitPoint(pivot.point[0], pivot.point[1], pivot.point[2]);
+    const position = c.getPosition(new THREE.Vector3(), false);
+    const target = c.getTarget(new THREE.Vector3(), false);
+    const shift = new THREE.Vector3(...pivot.point).sub(target);
+    void c.setLookAt(position.x + shift.x, position.y + shift.y, position.z + shift.z,
+      pivot.point[0], pivot.point[1], pivot.point[2], !reducedMotion.matches);
   }, [pivot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Starting a drag or wheel in a follow preset hands off to free orbit at the
@@ -972,7 +955,8 @@ function CameraRig({
       pending = { id: event.pointerId, x: event.clientX, y: event.clientY };
       if (!c) return;
       shiftHeld.current = event.shiftKey;
-      c.mouseButtons = { ...c.mouseButtons, left: event.shiftKey ? CameraControlsImpl.ACTION.TRUCK : CameraControlsImpl.ACTION.ROTATE };
+      handoffDrag.current = true;
+      applyButtons();
       c.enabled = true;
     };
     const move = (event: PointerEvent) => {
@@ -984,46 +968,141 @@ function CameraRig({
     const up = (event: PointerEvent) => {
       if (!pending || pending.id !== event.pointerId) return;
       pending = null;
-      if (!handoff.current && c) c.enabled = false;
+      if (!handoff.current && c) c.enabled = !followPresetRef.current;
     };
     const wheel = (event: WheelEvent) => {
-      if (!event.deltaY || handoff.current) return;
+      if (!event.deltaY || event.ctrlKey || event.metaKey || handoff.current) return;
       commit();
     };
     canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
     window.addEventListener('pointermove', move, { capture: true, passive: true });
     window.addEventListener('pointerup', up, { capture: true, passive: true });
+    window.addEventListener('pointercancel', up, { capture: true, passive: true });
     canvas.addEventListener('wheel', wheel, { capture: true, passive: true });
     return () => {
       canvas.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointermove', move, true);
       window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
       canvas.removeEventListener('wheel', wheel, true);
-      if (!handoff.current && c) c.enabled = false;
+      // The new preset owns `enabled`; the old follow effect must not disable it.
     };
   }, [followPreset, canvas]);
 
-  // Shift+left-drag pans. camera-controls has no modifier mapping, so track the
-  // key and rewrite the left button action; it is read on every drag move.
-  useEffect(() => {
+  const applyButtons = () => {
     const c = controls.current;
-    if (!c) return undefined;
-    const apply = () => {
-      c.mouseButtons = { ...c.mouseButtons, left: shiftHeld.current ? CameraControlsImpl.ACTION.TRUCK : CameraControlsImpl.ACTION.ROTATE };
+    if (!c) return;
+    const ownRotate = followPresetRef.current || handoffDrag.current;
+    c.mouseButtons = {
+      left: shiftHeld.current ? CameraControlsImpl.ACTION.TRUCK : ownRotate ? CameraControlsImpl.ACTION.ROTATE : CameraControlsImpl.ACTION.NONE,
+      middle: CameraControlsImpl.ACTION.TRUCK,
+      right: CameraControlsImpl.ACTION.TRUCK,
+      wheel: CameraControlsImpl.ACTION.NONE,
     };
-    apply();
-    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = true; apply(); } };
-    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = false; apply(); } };
-    const blur = () => { shiftHeld.current = false; apply(); };
+  };
+  useLayoutEffect(applyButtons, [followPreset]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = true; applyButtons(); } };
+    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = false; applyButtons(); } };
+    const blur = () => { shiftHeld.current = false; applyButtons(); };
+    const release = () => { if (handoffDrag.current) { handoffDrag.current = false; applyButtons(); } };
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', blur);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
     return () => {
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', blur);
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
     };
-  }, [controls]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const raycaster = useMemo(() => new THREE.Raycaster(), []);
+  const pickPoint = (clientX: number, clientY: number): Vec3 => {
+    const rect = canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2((clientX - rect.left) / rect.width * 2 - 1, -(clientY - rect.top) / rect.height * 2 + 1);
+    camera.updateMatrixWorld();
+    raycaster.setFromCamera(ndc, camera);
+    const surfaces: THREE.Object3D[] = [];
+    geometry.current?.traverseVisible((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      if (mesh.material.visible && (!mesh.material.transparent || mesh.material.opacity >= 0.3)) surfaces.push(mesh);
+    });
+    const hit = raycaster.intersectObjects(surfaces, false)[0];
+    if (hit) return [hit.point.x, hit.point.y, hit.point.z];
+    const c = controls.current;
+    const target = c ? c.getTarget(new THREE.Vector3(), false) : new THREE.Vector3();
+    const ray = raycaster.ray;
+    if (Math.abs(ray.direction.z) > 1e-4) {
+      const along = (target.z - ray.origin.z) / ray.direction.z;
+      if (along > 0 && along < 400) return [ray.origin.x + ray.direction.x * along, ray.origin.y + ray.direction.y * along, target.z];
+    }
+    const point = ray.at(c ? c.distance : 20, new THREE.Vector3());
+    return [point.x, point.y, point.z];
+  };
+  const pose = (destination: boolean) => {
+    const c = controls.current!;
+    const p = c.getPosition(new THREE.Vector3(), destination);
+    const t = c.getTarget(new THREE.Vector3(), destination);
+    return { position: [p.x, p.y, p.z] as Vec3, target: [t.x, t.y, t.z] as Vec3 };
+  };
+  useEffect(() => {
+    let drag: { id: number; x: number; y: number; pivot: Vec3; pose: ReturnType<typeof pose> } | null = null;
+    const down = (event: PointerEvent) => {
+      if (!event.isPrimary || event.button !== 0 || event.shiftKey || event.pointerType === 'touch') return;
+      if (followPresetRef.current || handoffDrag.current || !controls.current) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pivot: pickPoint(event.clientX, event.clientY), pose: pose(false) };
+    };
+    const move = (event: PointerEvent) => {
+      const c = controls.current;
+      if (!drag || !c || drag.id !== event.pointerId) return;
+      if ((event.buttons & 1) === 0) { drag = null; return; }
+      const [dAzimuth, dElevation] = orbitDragDelta(event.clientX - drag.x, event.clientY - drag.y, canvas.getBoundingClientRect().height);
+      const current = drag.pose;
+      const next = orbitAboutPivot(current.position, current.target, drag.pivot,
+        dAzimuth, dElevation, 1, MAX_ELEVATION_DEG);
+      drag.x = event.clientX; drag.y = event.clientY;
+      drag.pose = next;
+      void c.setLookAt(...next.position, ...next.target, false);
+      invalidate();
+    };
+    const up = (event: PointerEvent) => { if (drag?.id === event.pointerId) drag = null; };
+    canvas.addEventListener('pointerdown', down);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      canvas.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, [canvas, camera]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let anchor: { x: number; y: number; at: number; pivot: Vec3 } | null = null;
+    const wheel = (event: WheelEvent) => {
+      const c = controls.current;
+      if (!c || !event.deltaY || event.ctrlKey || event.metaKey) return;
+      const now = performance.now();
+      let destination = true;
+      if (!anchor || now - anchor.at > 300 || Math.hypot(event.clientX - anchor.x, event.clientY - anchor.y) > 3) {
+        anchor = { x: event.clientX, y: event.clientY, at: now, pivot: pickPoint(event.clientX, event.clientY) };
+        destination = false;
+      }
+      anchor.at = now;
+      const current = pose(destination);
+      const next = zoomAboutPivot(current.position, current.target, anchor.pivot, wheelZoomScale(event.deltaY, event.deltaMode));
+      c.smoothTime = 0.12;
+      void c.setLookAt(...next.position, ...next.target, !reducedMotion.matches);
+      invalidate();
+    };
+    canvas.addEventListener('wheel', wheel, { passive: true });
+    return () => canvas.removeEventListener('wheel', wheel);
+  }, [canvas, camera]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Double-click focus on one actor.
   useEffect(() => {
@@ -1107,13 +1186,11 @@ function CameraRig({
       maxDistance={400}
       minPolarAngle={0}
       maxPolarAngle={Math.PI * 0.5}
-      mouseButtons={{ left: CameraControlsImpl.ACTION.ROTATE, middle: CameraControlsImpl.ACTION.TRUCK, right: CameraControlsImpl.ACTION.TRUCK, wheel: CameraControlsImpl.ACTION.DOLLY }}
       touches={{
         one: CameraControlsImpl.ACTION.TOUCH_ROTATE,
         two: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK,
         three: CameraControlsImpl.ACTION.TOUCH_DOLLY_TRUCK,
       }}
-      dollyToCursor
     />
   );
 }

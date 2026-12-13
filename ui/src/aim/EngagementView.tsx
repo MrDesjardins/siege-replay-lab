@@ -604,7 +604,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </div>
           <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
             role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
-            title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel or pinch to zoom · double-click the map to pivot there. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
+            title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel to zoom toward the pointer · pinch to zoom · double-click to center a map point. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
             {stageView === '3d' ? scene3d : <EncounterTracks clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
               floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} />}
             <div className="aim-stage__chips">

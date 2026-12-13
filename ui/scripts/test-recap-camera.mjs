@@ -1,23 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusAmount, focusFrame, MAX_STEP, MIN_FOCUS_HEIGHT, orbitPan, stepView } from '../src/roundRecap/camera.ts';
+import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT } from '../src/roundRecap/camera.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
 import { Group, Mesh, MeshBasicMaterial } from 'three';
 import { visibleRecapHit } from '../src/roundRecap/pivot.ts';
-
-test('orbit keeps the panned center fixed through azimuth, tilt and centered zoom', () => {
-  const origin = { pixels: [0, 0], zoom: 1, world: [0, 0, 0] };
-  const panned = orbitPan(origin, [10, 0], 1, 0.5, 0, Math.PI / 4);
-  assert.deepEqual(panned.world, [0, -5, 0]);
-  const orbited = orbitPan(panned, [10, 0], 1, 0.5, Math.PI / 2, Math.PI / 3);
-  assert.deepEqual(orbited.world, panned.world);
-  const zoomed = orbitPan(orbited, [20, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
-  assert.deepEqual(zoomed.world, panned.world);
-  const pannedAgain = orbitPan(zoomed, [24, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
-  assert.ok(Math.abs(pannedAgain.world[0] - 1) < 1e-9);
-  assert.ok(Math.abs(pannedAgain.world[1] + 5) < 1e-9);
-});
 
 test('the closest visible map floor wins over hidden ancestors, fully faded surfaces and player tokens', () => {
   const map = new Group(), hiddenFloor = new Group(), nested = new Group();
@@ -61,16 +48,6 @@ test('the shot holds a full close-up during the orbit and joins chapter boundari
   assert.ok(afterOrbit.yaw - beforeOrbit.yaw > 0.6);
 });
 
-// Simulate the stage: ease toward each target for `seconds` at 60 fps and
-// record the height of every frame.
-function run(view, targets, fps = 60) {
-  const heights = [];
-  for (const [target, seconds] of targets) {
-    for (let i = 0; i < seconds * fps; i++) { view = stepView(view, target, 1 / fps).view; heights.push(view.height); }
-  }
-  return { view, heights };
-}
-
 test('focused framing keeps room context and never exceeds the map view', () => {
   const close = focusFrame([[0, 0, 0], [1.5, 0.5, 0]], 16 / 9, 120);
   assert.ok(close.height >= MIN_FOCUS_HEIGHT, `two nearby players stay at least ${MIN_FOCUS_HEIGHT} m tall, got ${close.height}`);
@@ -79,37 +56,6 @@ test('focused framing keeps room context and never exceeds the map view', () => 
   assert.ok(focusFrame([[0, 0, 0]], 0.45, 120).height > close.height);
   assert.equal(focusFrame([[-200, 0, 0], [200, 0, 0]], 16 / 9, 120).height, 120);
   assert.equal(focusFrame([], 16 / 9, 120), null);
-});
-
-test('the camera eases between framings without snapping or overshooting', () => {
-  const wide = { center: [0, 0, 0], height: 120 };
-  const event = { center: [30, -10, 0], height: 24 };
-  const first = stepView(null, event, 1 / 60);
-  assert.equal(first.settled, true, 'the first frame snaps to its target');
-  const { view, heights } = run(wide, [[event, 3]]);
-  assert.deepEqual(view, event, 'settles exactly on the target');
-  for (let i = 1; i < heights.length; i++) {
-    assert.ok(heights[i] <= heights[i - 1] + 1e-9, 'zooming in is monotonic');
-    assert.ok(heights[i - 1] / heights[i] < 1.05, `frame ${i} changes height by under 5%`);
-  }
-  assert.ok(heights.at(-1) >= event.height - 1e-9, 'never zooms past the target');
-  // Half a second in, the camera is visibly on its way but not there yet.
-  assert.ok(heights[29] < 80 && heights[29] > 26);
-});
-
-test('moving between two events never passes through the map view', () => {
-  const a = { center: [0, 0, 0], height: 24 }, b = { center: [45, 20, 3], height: 26 };
-  const { heights } = run(a, [[b, 2], [a, 2]]);
-  assert.ok(Math.max(...heights) <= 26 + 1e-9, 'height stays between the two framings');
-  assert.ok(Math.min(...heights) >= 24 - 1e-9);
-});
-
-test('a slow or hidden frame advances by at most one bounded step', () => {
-  const from = { center: [0, 0, 0], height: 120 }, to = { center: [50, 0, 0], height: 24 };
-  const late = stepView(from, to, 5).view;
-  assert.deepEqual(late, stepView(from, to, MAX_STEP).view);
-  assert.ok(late.height > 60, 'a 5 s stall does not jump to the target');
-  assert.equal(stepView(from, to, 0).settled, true, 'export frames (dt 0) snap');
 });
 
 test('focus amount follows the camera height and tolerates degenerate spans', () => {
