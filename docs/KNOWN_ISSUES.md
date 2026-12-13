@@ -13,7 +13,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
-- **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. The `caught_together` spacing cue is a heuristic from same-tick HP loss and proximity, not decoded utility state.
+- **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
 - **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md).
 
 ## Live Review does not attribute off-roster victims to a team

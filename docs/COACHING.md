@@ -101,18 +101,23 @@ findings use it without pretending to know more:
 
 - **`killer_already_eliminated`** - when the credited killer's trusted
   elimination time (a kill/death event with a packet time, or a 0 HP reading with
-  no later above-0 reading) is earlier than the kill. The card says **device or
-  other (weapon not decoded)** and never names the device or trigger actor. This
-  death is not also emitted as `untraded_death`, because no gunfight happened.
-  Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's 0:34
-  death after being eliminated at 1:21, 46.9 s earlier.
+  no later above-0 reading) is earlier than the kill. A packet-timed elimination
+  gives the firm wording (**a posthumous kill, not a gunfight**); a terminal 0 HP
+  run is hedged (**a possible posthumous or device kill**) because it is not a
+  decoded death. The card says the damage source is not decoded and never names
+  the device or trigger actor. A packet-timed posthumous death is not also emitted
+  as `untraded_death`, because no gunfight was possible; HP-only evidence does not
+  suppress that verdict. Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with
+  noSleep_rb6's 0:34 death after being eliminated at 1:21, 46.9 s earlier.
 - **`caught_together`** - a spacing heuristic, not decoded utility state. When a
   teammate's death tick is within `0.25 s` of another teammate losing at least
   `25 HP` within `5 m` on the same floor, the coach emits one cue for both
-  players. The HP loss is measured from the previous recorded health reading,
-  because the track only samples changes; the distance is measured at the kill
-  tick on the same floor. R6: aliciadakilla lost 62 HP at the same 191.094 s tick,
-  about 4 m away on 2F from noSleep_rb6's death.
+  players. The two windows can join readings up to about `0.5 s` apart, so the
+  cue says **within ~0.5 s** unless the recorded timestamps are equal. The HP
+  loss is measured from the previous recorded health reading, because the track
+  only samples changes; the distance is measured at the kill tick on the same
+  floor. R6: aliciadakilla lost 62 HP at the 191.094 s health tick, about 4 m away
+  on 2F from noSleep_rb6's death.
 
 Both thresholds are named constants (`CAUGHT_TOGETHER_HP_LOSS`,
 `CAUGHT_TOGETHER_DISTANCE_M`, `CAUGHT_TOGETHER_WINDOW_S`) and both findings state

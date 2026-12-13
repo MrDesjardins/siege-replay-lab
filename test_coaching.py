@@ -626,11 +626,48 @@ class PosthumousAndSpacingTest(unittest.TestCase):
         self.assertAlmostEqual(caught["evidence"]["distanceM"], 4.05, delta=0.1)
         self.assertEqual(caught["evidence"]["floor"], "2F")
         self.assertTrue(caught["evidence"]["posthumous"])
+        self.assertAlmostEqual(caught["evidence"]["teammateT"], 191.094, places=2)
         # Empty subject keeps the cue visible for either player's "For you" scope.
         self.assertEqual(caught["subject"], "")
         self.assertIn("D0", caught["players"])
         self.assertIn("D1", caught["players"])
-        self.assertIn("does not decode which device or who triggered it", caught["whyItMatters"])
+        self.assertIn("The damage source is not decoded", caught["whyItMatters"])
+        # The two readings are 0.19 s apart, so they are not a same tick.
+        self.assertIn("within ~0.5 s", caught["title"])
+        self.assertNotIn("same tick", caught["title"])
+        self.assertNotIn("same instant", caught["whyItMatters"])
+
+    def test_health_only_posthumous_claim_is_hedged_and_names_no_source(self):
+        round_record = self._round(killer_alive=True)
+        round_record["health"]["A0"] = {"scale": 110, "samples": [[144.553, 0, 0, False]]}
+        built = coaching.build_round(round_record, FLOORS)
+        categories = [item["category"] for item in built["findings"]]
+        self.assertIn("killer_already_eliminated", categories)
+        # HP-only evidence does not attach the firm posthumous context to the
+        # spacing cue; only a packet-timed elimination does.
+        caught = next(item for item in built["findings"] if item["category"] == "caught_together")
+        self.assertFalse(caught["evidence"]["posthumous"])
+        posthumous = next(item for item in built["findings"]
+                          if item["category"] == "killer_already_eliminated")
+        self.assertEqual(posthumous["evidence"]["eliminationBasis"], "health 0 (no death event)")
+        text = f"{posthumous['title']} {posthumous['whyItMatters']}"
+        self.assertIn("possible posthumous or device kill", text)
+        self.assertIn("not a decoded death", text)
+        self.assertIn("decodes no damage source", text)
+        self.assertNotIn("No gunfight was possible", text)
+        self.assertNotIn("this was a device", text.lower())
+
+    def test_caught_together_says_same_recorded_tick_only_for_equal_stamps(self):
+        round_record = self._round()
+        round_record["health"]["D1"]["samples"] = [
+            [46.043, 125, 0, False], [138.524, 91, 0, False],
+            [191.286, 4, 0, False], [202.343, 0, 0, False],
+        ]
+        built = coaching.build_round(round_record, FLOORS)
+        caught = next(item for item in built["findings"] if item["category"] == "caught_together")
+        self.assertEqual(caught["evidence"]["teammateT"], caught["t"])
+        self.assertIn("at the same recorded tick", caught["title"])
+        self.assertNotIn("within ~0.5 s", caught["title"])
 
     def test_an_alive_killer_is_not_posthumous(self):
         built = coaching.build_round(self._round(killer_alive=True), FLOORS)
