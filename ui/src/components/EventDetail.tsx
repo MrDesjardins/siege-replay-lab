@@ -1,4 +1,5 @@
-import type { DecodeEvent, EncounterResponse, Insight, PersonalEvent, RoundPlayer } from '../types';
+import type { AmmoDeathSummary, DecodeEvent, EncounterResponse, Insight, PersonalEvent, RoundPlayer } from '../types';
+import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
 import { OperatorIcon } from './OperatorIcon';
 import { aliveLabel, clockLabel, eventHeadline, kindLabel } from '../lib/format';
 import type { EventLink } from '../lib/replay';
@@ -31,6 +32,7 @@ export interface EventDetailProps {
   mapLocation?: { label: string; floor: string | null; onShow: () => void };
   eventHealth?: (name: string) => HealthReading | null;
   eventStance?: (name: string) => StanceReading | null;
+  ammo?: AmmoDeathSummary | null;
   onOpenSourceIndex?: (sourceIndex: number) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -75,6 +77,7 @@ export function EventDetail({
   mapLocation,
   eventHealth,
   eventStance,
+  ammo = null,
   onOpenSourceIndex,
   onPrev,
   onNext,
@@ -117,6 +120,7 @@ export function EventDetail({
     : event
       ? eventHeadline(event)
       : 'No event selected';
+  const ammoLine = ammoFactsLine(ammo, isDeath);
 
   const position = selectedIndex !== null ? selectedIndex + 1 : null;
   const atStart = selectedIndex === null || selectedIndex <= 0;
@@ -174,6 +178,7 @@ export function EventDetail({
               </div>;
             })}
           </div>}
+          {ammoLine && <p className="event-ammo" title={AMMO_INFERRED_NOTE}>{ammoLine}</p>}
           <div className="event-topline">
             <span className="event-clock">{clock}</span>
             {involvement ? (

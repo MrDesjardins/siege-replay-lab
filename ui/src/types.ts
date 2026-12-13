@@ -168,6 +168,72 @@ export interface RoundDeath {
   tags: string[];
   /** The victim's personal insight code for this death, when one applies. */
   insight: string | null;
+  /** Recorded ammunition joined at this elimination; owner is inferred, not HUD. */
+  ammo?: AmmoDeathSummary | null;
+}
+
+/**
+ * One elimination's recorded ammunition. Fields are null when the killer or
+ * victim weapon owner did not resolve. `killerRoundsBefore` sums recorded round
+ * drops in the 3 s before the kill and may aggregate a burst.
+ */
+export interface AmmoDeathSummary {
+  feedIndex: number | null;
+  killer: string | null;
+  victim: string | null;
+  t: number | null;
+  killerWeapon: string | null;
+  killerOwnerBasis: string | null;
+  killerShotsBefore: number | null;
+  killerRoundsBefore: number | null;
+  killerMagAtKill: number | null;
+  killerMagAgeS: number | null;
+  killerReloadedAfter: boolean | null;
+  killerKnown: boolean;
+  victimWeapon: string | null;
+  victimOwnerBasis: string | null;
+  victimMagAtDeath: number | null;
+  victimMagAgeS: number | null;
+  victimMidReload: boolean | null;
+  victimKnown: boolean;
+  known: boolean;
+  reason: string | null;
+}
+
+export interface NativeAmmoShot {
+  t: number;
+  rounds: number;
+}
+
+export interface NativeAmmoReload {
+  t: number;
+  from: number;
+  to: number;
+}
+
+export interface NativeAmmoSample {
+  t: number;
+  tick: number | null;
+  value: number;
+  timeBasis: string | null;
+}
+
+export interface NativeWeaponAmmo {
+  entity: string;
+  owner: string | null;
+  ownerBasis: string | null;
+  ownerRefDistance: number | null;
+  samples: NativeAmmoSample[];
+  shots: NativeAmmoShot[];
+  shotCount: number;
+  reloads: NativeAmmoReload[];
+  reloadCount: number;
+}
+
+export interface NativeAmmo {
+  weapons: NativeWeaponAmmo[];
+  kills: AmmoDeathSummary[];
+  coverage: { entities: number; owned: number; samples: number; shots: number; reloads: number };
 }
 
 export interface RoundLabData {
@@ -679,6 +745,7 @@ export interface NativeRound {
   tracks: Record<string, NativeSample[]>;
   stance?: Record<string, NativeStanceTrack>;
   health?: HealthTracks;
+  ammo?: NativeAmmo;
   gadgets?: NativeGadget[];
   events: NativeEvent[];
   validation: NativeRoundValidation;

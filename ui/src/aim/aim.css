@@ -2885,6 +2885,11 @@
   stroke-dasharray: 2 3;
 }
 
+.aim-series__marker--ammo-shot-player { stroke: var(--accent); opacity: .55; }
+.aim-series__marker--ammo-shot-enemy { stroke: var(--warning); opacity: .5; }
+.aim-series__marker--ammo-reload-player { stroke: var(--success); stroke-dasharray: 2 2; }
+.aim-series__marker--ammo-reload-enemy { stroke: var(--warning); stroke-dasharray: 2 2; }
+
 .aim-series__playhead {
   stroke: #fff;
   stroke-width: 1.5;

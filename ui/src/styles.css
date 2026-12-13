@@ -1982,6 +1982,11 @@ kbd {
   gap: 14px;
 }
 
+.event-ammo {
+  color: var(--warning);
+  font-size: var(--text-sm);
+}
+
 .event-topline {
   display: flex;
   align-items: center;

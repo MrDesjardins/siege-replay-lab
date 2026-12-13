@@ -390,6 +390,19 @@ export interface EngagementActor {
   stance?: [number, number | null][];
   stanceTimebase?: 'elapsed' | (string & {});
   stanceUncertainty?: string;
+  /** Recorded magazine markers clipped to the encounter; owner is inferred, not HUD. */
+  ammo?: EngagementAmmo | null;
+}
+
+export interface EngagementAmmo {
+  entity: string;
+  ownerBasis?: string | null;
+  /** `[elapsedSeconds, value]` at each recorded change. */
+  samples: [number, number][];
+  /** Times of recorded decrements (shots). */
+  shots: number[];
+  /** Times of upward jumps (reload or pickup). */
+  reloads: number[];
 }
 
 export interface EngagementEvent {
