@@ -4,7 +4,7 @@ import test from 'node:test';
 import { isSameEncounterMoment, movingActors, playableTeammate, replay3DChoices, resolveReplay3DChoice, teammateRows } from '../src/lib/replay3d.ts';
 import { aimHref, parseAimHash } from '../src/aim/route.ts';
 import { activeFloor, DEFAULT_TRACK_VIEW, zoomTrack } from '../src/aim/theater/view.ts';
-import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../src/lib/replayFloorPlan.ts';
+import { registeredReplayBands, registeredReplayFloor, registeredSheetFloor, sheetTransform } from '../src/lib/replayFloorPlan.ts';
 import { floorForZ } from '../src/lib/nativeTracks.ts';
 import { interiorCoverage, interiorReference } from '../src/aim/theater/interiorReference.ts';
 
@@ -71,6 +71,18 @@ test('registered floors override heuristic names and include negative basement e
   assert.equal(registeredReplayFloor(geo, { ...band, zMin: 7 }), null);
   assert.equal(registeredReplayFloor(geo, { ...band, name: 'Outside' }), null);
   assert.equal(registeredReplayFloor({ ...geo, floors: [{ ...floor, zBand: null }] }, band), null);
+});
+
+test('any sheet of a registered map reuses its registered corners; unregistered maps get none', () => {
+  const corners = [[-10, 5], [10, 5], [10, -5], [-10, -5]];
+  const roof = { name: 'Roof', sheet: 4, zBand: null, imageCorners: corners };
+  const geo = { registration: { status: 'fitted' }, floors: [{ name: '1F', sheet: 2, zBand: [-1, 2], imageCorners: corners }, roof] };
+  assert.equal(registeredSheetFloor(geo, 4), roof);
+  assert.equal(registeredSheetFloor({ ...geo, registration: { status: 'approximate' } }, 4), roof);
+  assert.equal(registeredSheetFloor(geo, 9), null);
+  assert.equal(registeredSheetFloor({ ...geo, registration: { status: 'unregistered' } }, 4), null);
+  assert.equal(registeredSheetFloor({ ...geo, floors: [{ ...roof, imageCorners: null }] }, 4), null);
+  assert.equal(registeredSheetFloor(null, 4), null);
 });
 
 test('a standalone death matches the selected victim and clock without inventing an attacker', () => {
