@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ammoFactsLine } from '../src/lib/ammo.ts';
+import { markerKey } from '../src/aim/markers.ts';
 
 function summary(overrides = {}) {
   return {
@@ -74,4 +75,11 @@ test('a transfer reading is shown as unknown, not a low magazine', () => {
   }), true);
   assert.match(line, /^Your counter at death unknown/);
   assert.match(line, /reload in progress/);
+});
+
+test('coincident aim marks get distinct keys', () => {
+  const first = markerKey({ kind: 'ammo-shot-player', t: 188.469 }, 0);
+  const second = markerKey({ kind: 'ammo-shot-player', t: 188.469 }, 1);
+  assert.notEqual(first, second);
+  assert.equal(first, 'ammo-shot-player-188.469-0');
 });

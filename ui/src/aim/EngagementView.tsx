@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { markerKey } from './markers';
 import { createPortal } from 'react-dom';
 import { ErrorBanner } from '../components/Feedback';
 import { RailSection } from '../components/ReviewRail';
@@ -1589,7 +1590,7 @@ function Transport({
         ))}
         <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
         {markers.map((m, index) => (
-          <span key={`${m.kind}-${m.t}-${index}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
+          <span key={markerKey(m, index)} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
             title={`${m.label} · ${m.source}`} />
         ))}
         <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />
