@@ -2729,6 +2729,20 @@
 }
 .aim-scrub__mark--other { background: var(--warning); }
 
+.aim-scrub__mark--ammo-shot-player,
+.aim-scrub__mark--ammo-shot-enemy,
+.aim-scrub__mark--ammo-reload-player,
+.aim-scrub__mark--ammo-reload-enemy {
+  top: 6px;
+  width: 1px;
+  height: 20px;
+}
+
+.aim-scrub__mark--ammo-shot-player { background: var(--accent); opacity: .7; }
+.aim-scrub__mark--ammo-shot-enemy { background: var(--warning); opacity: .7; }
+.aim-scrub__mark--ammo-reload-player { background: var(--success); opacity: .9; }
+.aim-scrub__mark--ammo-reload-enemy { background: var(--warning); opacity: .9; }
+
 .aim-scrub__head {
   position: absolute;
   top: 6px;

@@ -1257,9 +1257,9 @@ def _ammo_markers(ctx, name: str, t0: float, t1: float) -> dict[str, Any] | None
         "ownerBasis": weapon.get("ownerBasis"),
         "samples": [[sample["t"], sample["value"]] for sample in samples],
         "shots": [shot["t"] for shot in weapon.get("shots") or []
-                  if t0 - 1e-9 <= shot["t"] <= t1 + 1e-9],
+                  if shot.get("t") is not None and t0 - 1e-9 <= shot["t"] <= t1 + 1e-9],
         "reloads": [reload["t"] for reload in weapon.get("reloads") or []
-                    if t0 - 1e-9 <= reload["t"] <= t1 + 1e-9],
+                    if reload.get("t") is not None and t0 - 1e-9 <= reload["t"] <= t1 + 1e-9],
     }
 
 

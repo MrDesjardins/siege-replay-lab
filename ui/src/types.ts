@@ -182,9 +182,13 @@ export interface AmmoDeathSummary {
   killer: string | null;
   victim: string | null;
   t: number | null;
+  /** `packet_bracketed` when a packet-timed elimination supported the summary. */
+  timeBasis: string | null;
+  tick: number | null;
   killerWeapon: string | null;
   killerOwnerBasis: string | null;
   killerShotsBefore: number | null;
+  /** Sum of recorded counter drops strictly before the kill, within 3 s. */
   killerRoundsBefore: number | null;
   killerMagAtKill: number | null;
   killerMagAgeS: number | null;
@@ -196,19 +200,26 @@ export interface AmmoDeathSummary {
   victimMagAgeS: number | null;
   victimMidReload: boolean | null;
   victimKnown: boolean;
+  killerReason: string | null;
+  victimReason: string | null;
   known: boolean;
   reason: string | null;
 }
 
 export interface NativeAmmoShot {
-  t: number;
+  /** Null when the projected time was non-monotonic; the drop still counts. */
+  t: number | null;
   rounds: number;
+  timeBasis?: string | null;
+  timeUnknown?: boolean;
 }
 
 export interface NativeAmmoReload {
-  t: number;
+  t: number | null;
   from: number;
   to: number;
+  timeBasis?: string | null;
+  timeUnknown?: boolean;
 }
 
 export interface NativeAmmoSample {
@@ -216,6 +227,7 @@ export interface NativeAmmoSample {
   tick: number | null;
   value: number;
   timeBasis: string | null;
+  offset?: number;
 }
 
 export interface NativeWeaponAmmo {
@@ -224,16 +236,19 @@ export interface NativeWeaponAmmo {
   ownerBasis: string | null;
   ownerRefDistance: number | null;
   samples: NativeAmmoSample[];
+  /** Byte offsets of untimed or rejected observations; they break freshness. */
+  unsupported?: number[];
   shots: NativeAmmoShot[];
   shotCount: number;
   reloads: NativeAmmoReload[];
   reloadCount: number;
+  transfers?: { t: number | null; from: number; to: number }[];
 }
 
 export interface NativeAmmo {
   weapons: NativeWeaponAmmo[];
   kills: AmmoDeathSummary[];
-  coverage: { entities: number; owned: number; samples: number; shots: number; reloads: number };
+  coverage: { entities: number; owned: number; samples: number; shots: number; reloads: number; transfers?: number };
 }
 
 export interface RoundLabData {

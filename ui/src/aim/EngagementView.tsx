@@ -617,15 +617,19 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
             {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Heading within 30° of the opponent' : 'Heading more than 30° off the opponent'}</dd></div>}
             {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
-            {(playerActor?.ammo || enemyActor?.ammo) && <div><dt>Recorded magazine · inferred owner</dt><dd>
-              {[playerActor, enemyActor].filter((actor) => actor?.ammo).map((actor) => {
-                const ammo = actor!.ammo!;
-                const last = ammo.samples[ammo.samples.length - 1];
-                const shots = `${ammo.shots.length} decrement${ammo.shots.length === 1 ? '' : 's'}`;
-                const reloads = `${ammo.reloads.length} reload${ammo.reloads.length === 1 ? '' : 's'}/pickup`;
-                return `${actor!.name}: ${last ? `${last[1]} rounds at ${last[0].toFixed(1)} s` : 'no sample'} · ${shots} · ${reloads}`;
-              }).join(' · ')}
-              <br /><small className="aim-muted">Recorded counter changes, not decoded per-bullet shots: one decrement is shown per recorded packet and can span a burst. The weapon owner is inferred, not a HUD reading.</small>
+            {(playerActor?.ammo || enemyActor?.ammo) && <div><dt>Recorded counter · inferred owner</dt><dd>
+              <ul className="aim-fight-samples">
+                {[playerActor, enemyActor].filter((actor) => actor?.ammo).map((actor) => {
+                  const ammo = actor!.ammo!;
+                  const last = ammo.samples[ammo.samples.length - 1];
+                  const drops = `${ammo.shots.length} counter drop${ammo.shots.length === 1 ? '' : 's'}`;
+                  const reloads = `${ammo.reloads.length} possible reload${ammo.reloads.length === 1 ? '' : 's'}/pickup`;
+                  return <li key={actor!.name}>{actor!.name}: {last
+                    ? `last recorded counter ${last[1]} at ${last[0].toFixed(1)} s elapsed`
+                    : 'no recorded counter in this window'} · {drops} · {reloads} (inferred owner)</li>;
+                })}
+              </ul>
+              <small className="aim-muted">Recorded counter changes, not decoded per-bullet shots: one drop is shown per recorded packet and can span a burst. The weapon owner is inferred, not a HUD reading; absence of a reload jump is unknown.</small>
             </dd></div>}
           </dl>
           {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
