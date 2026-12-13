@@ -291,6 +291,10 @@ class _LiveEntry:
     review: dict | None
     state: str
     checked_at: float
+    # Parsed feed kept so an ammo retry never re-runs the parser. ``stream`` is
+    # reloaded from disk on the retry; only the small JSON is cached.
+    raw: dict | None = None
+    ammo_pending: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -862,62 +866,105 @@ class ReplayLibrary:
             "players": lab["players"],
         }
 
-    def _live_file(self, match: Match, item: ReplayFile, deadline: float) -> tuple[dict | None, str]:
-        # Seal using the inventoried path, then compare the original directory
-        # entry again after parsing to catch replacement as well as append.
+    def _live_enrich(self, match: Match, item: ReplayFile, raw: dict, review: dict,
+                     deadline: float) -> tuple[dict | None, str, bool]:
+        """Attach health and ammo to a verified feed review.
+
+        The feed review is published regardless of enrichment. An ammo deadline
+        or a transient stream error leaves ``ammoState: "pending"`` so a later
+        poll retries enrichment (with the cached parse) instead of discarding
+        the round; a definitive empty decode marks it ``unavailable``.
+        Returns ``(review, state, ammo_pending)``.
+        """
+        wants_health = str(raw.get("codeVersion")) == str(player_health.BUILD)
+        wants_ammo = (str(raw.get("codeVersion")) == str(weapon_ammo.BUILD)
+                      and bool(review.get("deaths")))
+        if not (wants_health or wants_ammo):
+            return review, "ready", False
+        # Re-verify the file before reading it: a replacement must not mix a
+        # stream from one save with the parsed feed of another.
         sealed = self._seal(match, [item])[0]
         if sealed != item or _real(match.directory / item.name) != item.path:
-            return None, "settling"
-        complete = _live_container_complete(sealed.path, sealed.size, deadline)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return None, "checking"
-        if not complete:
-            return None, "retrying"
-        raw = self._parse(sealed, timeout=remaining)
-        if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
-            return None, "settling"
-        review = self._live_summary(match, item, raw)
-        wants_health = bool(review) and str(raw.get("codeVersion")) == str(player_health.BUILD)
-        wants_ammo = bool(review) and str(raw.get("codeVersion")) == str(weapon_ammo.BUILD)
-        stream = None
-        stream_error = False
-        if wants_health or wants_ammo:
-            if time.monotonic() >= deadline:
-                if wants_ammo:
-                    return None, "retrying"
-            else:
-                try:
-                    stream = extract.load_stream(sealed.path)
-                except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
-                    stream_error = True
-        if wants_health and stream is not None:
+            return None, "settling", False
+        if time.monotonic() >= deadline:
+            if wants_ammo:
+                review["ammoState"] = "pending"
+                return review, "ready", True
+            return review, "ready", False
+        try:
+            stream = extract.load_stream(sealed.path)
+        except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
+            if wants_ammo:
+                review["ammoState"] = "pending"
+                review["ammoReason"] = "the replay stream could not be read"
+                return review, "ready", True
+            return review, "ready", False
+        if wants_health:
             try:
                 health, moments = player_health.live_moments(stream, raw, review["moments"])
             except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
                 health = {}
             if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
-                return None, "settling"
+                return None, "settling", False
             if health:
                 review.update(health=health, moments=moments)
         if wants_ammo:
-            if stream is None and not stream_error:
-                return None, "retrying"
+            if time.monotonic() >= deadline:
+                review["ammoState"] = "pending"
+                return review, "ready", True
             try:
-                ammo = (weapon_ammo.summaries_for_deaths(
+                ammo = weapon_ammo.summaries_for_deaths(
                     stream, raw, review["deaths"], deadline=deadline)
-                    if stream is not None else {})
             except weapon_ammo.DeadlineReached:
-                return None, "retrying"
+                review["ammoState"] = "pending"
+                return review, "ready", True
             except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
-                ammo = {}
+                review["ammoState"] = "pending"
+                review["ammoReason"] = "ammo decode failed"
+                return review, "ready", True
             if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
-                return None, "settling"
+                return None, "settling", False
+            review.pop("ammoReason", None)
             if ammo:
                 review["deaths"] = [{**death, **({"ammo": ammo[death["index"]]}
                                                  if death.get("index") in ammo else {})}
                                     for death in review["deaths"]]
-        return review, "ready" if review is not None else "retrying"
+                review["ammoState"] = "ready"
+            else:
+                # Unsupported build/clock, no anchors, no frames or no decodable
+                # weapon: a definitive result, not a transient failure.
+                review["ammoState"] = "unavailable"
+            return review, "ready", False
+        return review, "ready", False
+
+    def _live_file(self, match: Match, item: ReplayFile, deadline: float,
+                   entry: _LiveEntry | None = None
+                   ) -> tuple[dict | None, str, dict | None, bool]:
+        # An entry that already has a verified feed only needs enrichment; do
+        # not re-run the parser.
+        if entry is not None and entry.raw is not None and entry.review is not None:
+            review, state, pending = self._live_enrich(
+                match, item, entry.raw, entry.review, deadline)
+            return review, state, (entry.raw if review is not None else None), pending
+        # Seal using the inventoried path, then compare the original directory
+        # entry again after parsing to catch replacement as well as append.
+        sealed = self._seal(match, [item])[0]
+        if sealed != item or _real(match.directory / item.name) != item.path:
+            return None, "settling", None, False
+        complete = _live_container_complete(sealed.path, sealed.size, deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, "checking", None, False
+        if not complete:
+            return None, "retrying", None, False
+        raw = self._parse(sealed, timeout=remaining)
+        if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
+            return None, "settling", None, False
+        review = self._live_summary(match, item, raw)
+        if review is None:
+            return None, "retrying", None, False
+        review, state, pending = self._live_enrich(match, item, raw, review, deadline)
+        return review, state, (raw if review is not None else None), pending
 
     def _live_source(self, latest: dict, matches: Sequence[Match]) -> dict:
         """How the displayed round's source file stands right now.
@@ -1043,32 +1090,45 @@ class ReplayLibrary:
                     if not item.size or item.mtime_ns > cutoff:
                         states[key] = order, "settling"
                     elif entry is not None and entry.file == item and entry.review is not None:
+                        # Publish the verified feed immediately; if ammo is
+                        # still pending, schedule an enrichment-only retry (no
+                        # re-parse) without downgrading the displayed round.
                         consider((*order, entry.review["number"]), entry.review, entry.file)
+                        if entry.ammo_pending and now >= entry.checked_at + LIVE_RETRY_SECONDS:
+                            candidates.append((entry.checked_at, order, match, item, entry))
                     elif (entry is not None and entry.file == item and entry.state == "retrying"
                           and now < entry.checked_at + LIVE_RETRY_SECONDS):
                         states[key] = order, entry.state
                     else:
                         states[key] = order, "checking"
-                        candidates.append((entry.checked_at if entry else -math.inf, order, match, item))
+                        # Force a full parse: a changed file, a missing review
+                        # or an exhausted retry window must not reuse the
+                        # previously cached parse.
+                        candidates.append((entry.checked_at if entry else -math.inf,
+                                           order, match, item, None))
 
             # Within the work cap, check untried files first, then the least
             # recently attempted. Even unchanged, slow failures can't keep
             # consuming the whole budget before other candidates get a turn.
             attempts = 0
-            for _, order, match, item in sorted(candidates, key=lambda candidate: candidate[0]):
+            for _, order, match, item, entry in sorted(candidates, key=lambda candidate: candidate[0]):
                 if latest_order is not None and order < latest_order[:2]:
                     continue
                 if attempts >= MAX_LIVE_DECODES_PER_CHECK or time.monotonic() >= deadline:
                     break
                 attempts += 1
                 try:
-                    review, state = self._live_file(match, item, deadline)
+                    review, state, raw, ammo_pending = self._live_file(
+                        match, item, deadline, entry)
                 except (ApiError, OSError, KeyError, ValueError, TypeError, IndexError):
-                    review, state = None, "retrying"
+                    review, state, raw, ammo_pending = None, "retrying", None, False
                 key = (match.id, item.name)
-                self._live_cache[key] = _LiveEntry(item, review, state, time.monotonic())
+                self._live_cache[key] = _LiveEntry(
+                    item, review, state, time.monotonic(), raw=raw,
+                    ammo_pending=ammo_pending)
                 if review is not None:
-                    del states[key]
+                    # An enrichment retry was never added to ``states``.
+                    states.pop(key, None)
                     consider((*order, review["number"]), review, item)
                 else:
                     states[key] = order, state

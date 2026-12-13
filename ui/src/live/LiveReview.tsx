@@ -146,6 +146,12 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
           : 'Your team · elapsed order, untimed last'}</span>
       </div>
       {team === null && <p className="live-deaths__note">Team unknown for this round, so every elimination is shown.</p>}
+      {round.ammoState === 'pending' && (
+        <p className="live-deaths__note">Ammunition is still being decoded from this replay. The feed above is final and updates on the next poll.</p>
+      )}
+      {round.ammoState === 'unavailable' && (
+        <p className="live-deaths__note">Ammunition is unavailable for this round{round.ammoReason ? ` (${round.ammoReason})` : ''}.</p>
+      )}
       {ordered.length ? <ol className="live-deaths__list">{ordered.map((death) => {
         const you = round.recordingPlayer !== null && death.victim === round.recordingPlayer;
         const href = deathAimHref(round, death);

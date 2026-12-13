@@ -212,6 +212,8 @@ export interface NativeAmmoShot {
   rounds: number;
   timeBasis?: string | null;
   timeUnknown?: boolean;
+  /** Time of the previous reading; a window count needs it inside the window. */
+  fromT?: number | null;
 }
 
 export interface NativeAmmoReload {
@@ -228,6 +230,8 @@ export interface NativeAmmoSample {
   value: number;
   timeBasis: string | null;
   offset?: number;
+  /** This reading is a magazine/reserve transfer, not a magazine value. */
+  transferState?: boolean;
 }
 
 export interface NativeWeaponAmmo {
@@ -289,6 +293,14 @@ export interface LiveReviewRound {
   moments: RoundLabData['moments'];
   deaths: RoundLabData['deaths'];
   players: RoundLabData['players'];
+  /**
+   * Round-level ammunition enrichment state. `pending` means the verified feed
+   * is published and ammo is decoded on a later poll; `unavailable` means a
+   * definitive empty decode. Absent when the build does not support ammo.
+   */
+  ammoState?: 'pending' | 'ready' | 'unavailable';
+  /** Why ammo is pending or unavailable, when the server supplies one. */
+  ammoReason?: string;
 }
 
 export interface LiveReviewSource {
