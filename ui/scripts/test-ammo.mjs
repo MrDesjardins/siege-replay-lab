@@ -55,3 +55,23 @@ test('unknown stays unknown with a visible reason', () => {
   assert.equal(line, 'Counter at death unknown (no packet-timed elimination)');
   assert.equal(ammoFactsLine(null, false), null);
 });
+
+test('a fully unknown personal death still names the subject', () => {
+  const line = ammoFactsLine(summary({
+    known: false,
+    reason: 'no packet-timed elimination',
+    victimKnown: false,
+    victimReason: null,
+  }), true);
+  assert.equal(line, 'Your counter at death unknown (no packet-timed elimination)');
+});
+
+test('a transfer reading is shown as unknown, not a low magazine', () => {
+  const line = ammoFactsLine(summary({
+    victimKnown: false,
+    victimMagAtDeath: null,
+    victimReason: 'reload in progress (counter moved to reserve)',
+  }), true);
+  assert.match(line, /^Your counter at death unknown/);
+  assert.match(line, /reload in progress/);
+});

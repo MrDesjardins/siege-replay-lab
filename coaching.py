@@ -2686,8 +2686,10 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
         findings.append(finding(
             "low_ammo_death", round_number, kill["t"], kill["clock"], None,
             [kill["victim"], kill["killer"]],
-            (f"{kill['victim']} died with {mag} round{'s' if mag != 1 else ''} left"
-             + (" during a likely reload" if mid else "")),
+            # State the recorded counter, not a claim that the player was
+            # reloading: a transfer or a missing reload jump is unknown.
+            (f"{kill['victim']}'s weapon counter read {mag} at death (inferred owner)"
+             + (" and a possible reload or pickup followed" if mid else "")),
             {"magazine": mag, "midReload": mid, "weapon": summary.get("victimWeapon"),
              "ownerBasis": summary.get("victimOwnerBasis"),
              "magAgeS": summary.get("victimMagAgeS")},

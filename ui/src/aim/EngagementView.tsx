@@ -619,8 +619,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
             {(playerActor?.ammo || enemyActor?.ammo) && <div><dt>Recorded counter · inferred owner</dt><dd>
               <ul className="aim-fight-samples">
-                {[playerActor, enemyActor].filter((actor) => actor?.ammo).map((actor) => {
-                  const ammo = actor!.ammo!;
+                {[playerActor, enemyActor].map((actor) => {
+                  if (!actor) return null;
+                  const ammo = actor.ammo;
+                  if (!ammo) return <li key={actor.name}>{actor.name}: counter unknown</li>;
                   const last = ammo.samples[ammo.samples.length - 1];
                   const drops = `${ammo.shots.length} counter drop${ammo.shots.length === 1 ? '' : 's'}`;
                   const reloads = `${ammo.reloads.length} possible reload${ammo.reloads.length === 1 ? '' : 's'}/pickup`;
@@ -1586,8 +1588,8 @@ function Transport({
             title={state === 'held' ? 'Yaw gap: last heading held' : 'Heading unknown: no yaw sample covers this time'} />
         ))}
         <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
-        {markers.map((m) => (
-          <span key={`${m.kind}${m.t}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
+        {markers.map((m, index) => (
+          <span key={`${m.kind}-${m.t}-${index}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
             title={`${m.label} · ${m.source}`} />
         ))}
         <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />

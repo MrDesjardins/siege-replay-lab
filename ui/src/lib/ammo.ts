@@ -15,16 +15,18 @@ export const AMMO_INFERRED_NOTE =
  */
 export function ammoFactsLine(ammo: AmmoDeathSummary | null | undefined, you: boolean): string | null {
   if (!ammo) return null;
-  if (!ammo.known) {
-    return `Counter at death unknown${ammo.reason ? ` (${ammo.reason})` : ''}`;
-  }
   if (you) {
-    if (!ammo.victimKnown || ammo.victimMagAtDeath === null) {
-      return `Your counter at death unknown${ammo.victimReason ? ` (${ammo.victimReason})` : ' (inferred owner)'}`;
+    // A fully unknown personal death still names the subject.
+    if (!ammo.known || !ammo.victimKnown || ammo.victimMagAtDeath === null) {
+      const reason = ammo.victimReason ?? ammo.reason;
+      return `Your counter at death unknown${reason ? ` (${reason})` : ' (inferred owner)'}`;
     }
     const parts = [`Your counter at death: ${ammo.victimMagAtDeath} (inferred owner)`];
     parts.push(ammo.victimMidReload === true ? 'possible reload or pickup' : 'reload or pickup unknown');
     return parts.join(' · ');
+  }
+  if (!ammo.known) {
+    return `Counter at death unknown${ammo.reason ? ` (${ammo.reason})` : ''}`;
   }
   if (!ammo.killerKnown) {
     return `Killer's counter unknown${ammo.killerReason ? ` (${ammo.killerReason})` : ''}`;

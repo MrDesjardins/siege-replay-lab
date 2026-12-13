@@ -827,6 +827,8 @@ class LowAmmoDeathTest(unittest.TestCase):
         self.assertEqual(found[0]["subject"], "D0")
         self.assertEqual(found[0]["evidence"]["magazine"], 2)
         self.assertTrue(found[0]["evidence"]["midReload"])
+        self.assertNotIn("likely reload", found[0]["title"])
+        self.assertIn("counter read 2", found[0]["title"])
 
     def test_high_magazine_death_is_not_reported(self):
         built = coaching.build_round(self._ammo_round(mag=18, mid=False), FLOORS)
