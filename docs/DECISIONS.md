@@ -2,6 +2,18 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-13 — Mine display stairs from saved climbs instead of tracing them
+
+- **Decision.** Stair flights for every fitted map come from `research/map3d/stairs.py`. It finds stair-like slopes in the cached 5 Hz tracks, paints them into 0.25 m cells and stores them in a `research/map3d/stairs/<slug>.json` sidecar, which `map3d.load_map` merges. The hand-traced Clubhouse flight was removed because the miner rediscovers it. A mined tread takes precedence over the slab lift when the recorded height is near it. Flights are drawn when either floor is shown.
+- **Why.** Chalet R6 showed a defender on the basement stair hanging in mid-air, which looked like rappelling. Hand tracing does not scale across maps. The sidecar keeps the fitted registration files untouched.
+- **Revisit when** independent footage or surveys show the corridors misplace treads, or when a stair that matters has no saved climb. See [the research](research/MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs).
+
+## 2026-12-13 — Drive the Team Recap camera with camera-controls
+
+- **Decision.** Replace the Recap's hand-written orbit (spring easing toward an auto-framing target plus pixel pan, zoom and orbit offsets) with `camera-controls`, configured like the Aim theater. Automatic framing is now issued as commands and stops at the first manual drag or wheel step. A rotate drag pivots on the visible surface at screen center. Keep the orthographic camera and set `truckSpeed` to 1 so a pan follows the cursor 1:1.
+- **Why.** The user reported Recap navigation as awkward and the Aim tab as working well. Correcting the old pan math alone was not enough. The auto-framing target kept moving under the user, and the orbit pivoted on that target rather than on what was at screen center. Keeping the orthographic view leaves labels, floor fades and README captures unchanged.
+- **Revisit when** users want follow to continue through a manual orbit, the orthographic view should become perspective to match Aim visually, or touch gestures prove awkward.
+
 ## 2026-12-10 — Ground figures on the fitted display surface
 
 - **Decision.** Raise rendered feet when a supported position is within the reference footprint and at most 1.25 m below the fitted slab or the schematic stair tread. Keep floor classification, recorded tracks, camera aim measurements and evidence on the recorded coordinates.

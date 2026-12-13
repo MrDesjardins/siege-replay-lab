@@ -47,7 +47,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 ## Floor geometry remains schematic
 
-Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Clubhouse's east stair is the only stair flight currently traced. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
+Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Stair flights are now mined from saved climbs on every fitted map with local replays. A stair no one climbed in a saved replay is still missing, and flight outlines are blocky corridors, not surveyed steps. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
 
 ## Camera, gadget and world state are incomplete
 

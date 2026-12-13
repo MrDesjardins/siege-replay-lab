@@ -12,8 +12,12 @@ dependency.
 python research/map3d/build_map3d.py              # every map
 python research/map3d/build_map3d.py coastline    # one map
 python research/map3d/build_map3d.py bank kanal lair oregon --replays out/map3d/no-replay-scan  # cached tracks only
+python research/map3d/stairs.py                   # re-mine stair flights from out/map3d/tracks
 python -m unittest test_map3d -v
 ```
+
+Re-run `stairs.py` after new replays are cached or a map is refitted: it reads the fitted
+`<slug>.json` floors and writes the `stairs/<slug>.json` sidecar.
 
 Requirements: `ffmpeg`/`ffprobe` on PATH, and for matches that are not cached yet, `r6d.exe` plus the
 replay folder (`--replays`, read-only). `research/map3d/collect_tracks.py` caches decoded positions in
@@ -33,6 +37,7 @@ are ignored by Git because they contain individual replay samples.
 | `research/map3d/extract.py` | Sheet → wall boxes, diagonal segments, hatches, footprint |
 | `research/map3d/imaging.py` | Stdlib raster ops (ffmpeg decode, big-integer morphology, run-based components) |
 | `research/map3d/collect_tracks.py` | Decodes every local replay through `native_tracks.build_payload`, then caches the positions |
+| `research/map3d/stairs.py` | Mines stair flights from the cached tracks into `research/map3d/stairs/<slug>.json` (merged by `load_map`) |
 
 ## Method
 
@@ -172,11 +177,29 @@ In build `10050079`, the saved Coastline Round 2 engagement 1957 has 60 position
 
 In the shared 3D map, the west 2F patch uses the roof sheet for the deck surface. It removes the underlying room outlines in that patch and traces low exterior rails. The neighboring interior wall and the rest of the 2F reference use the original sheet. Both actors retain their recorded tracks and 2F assignment. The rails and deck boundaries are schematic, with the location checked against this saved engagement and the supplied balcony identification.
 
+## 2026-12-13 — Stair flights mined from saved climbs
+
+**Report.** In the saved Chalet match `2026-12-12_20-09-36` (build `10050079`), Round 6, joecho4a (Defense, Kapkan) appeared to be rappelling at 158.4 s. The 5 Hz track shows a stair climb between B (fitted slab −3.7 m) and 1F (0.1 m): from (−3.90, −23.72, −3.02) at 153.2 s to (−0.44, −26.02, −1.03) at 156.2 s, a pause, and a step back to (−1.79, −25.41, −1.96) at 161.0 s. Near 158.4 s he is at z ≈ −1.16 m, about 2.5 m above B and 1.26 m below the 1F slab. That is just outside the 1.25 m display lift, and Chalet had no stair geometry. The body was drawn in mid-air beside the south wall. No code labels anyone as rappelling; the look came from the missing stair.
+
+**Method.** `research/map3d/stairs.py` reads every cached track (`out/map3d/tracks`, 5 Hz) for a fitted map. It splits a track at gaps over 0.5 s, steps over 2 m or height jumps over 0.45 m. A one-second window is stair-like when the height changes monotonically, horizontal travel is at least 0.5 m, and |dz| / path is between 0.3 and 1.3. Rappels, ladders and hatch drops are near-vertical. Floors and gentle ramps are near-flat. Each stair-like step between two adjacent floor levels paints a ±0.55 m corridor into 0.25 m cells, and each cell keeps its median height. Connected cells of one floor pair form a flight if they rise at least 0.6 m and cover at least six cells. A flight is kept if at least half its cells lie inside the two floor footprints, or if its median distance to a blueprint wall is at most 1.5 m. Open outdoor slopes are snow and terrain, so they are dropped. Each flight records its climbs, players, rounds and matches. Flights with a single climb are marked `single-climb`. Each flight also stores its two floor names, and `load_map` drops a flight whose names no longer match its floor indices, for example after a refit.
+
+**Coverage.** 30 replay folders exist locally. Three new matches (`2026-12-12_15-09-38`, `18-50-35` and `19-00-07`) failed in `r6d.exe` (`index out of range [-1]` in `roundEnd`) and are not cached. Mined flights, with the observed (two or more climbs) count in parentheses: Bank 20 (10), Calypso 5 (3), Chalet 13 (10), Clubhouse 46 (35), Coastline 26 (17), Consulate 19 (11), Kanal 35 (14), Lair 25 (17), Nighthaven 7 (6), Oregon 22 (14). These counts come from the 35 cached match files present at the final run; the cache grew while this was being written. Maps without a fitted registration or a saved climb get none.
+
+**Checks.**
+- The Chalet B→1F flight covers joecho4a's climb, and 13 climbs support it. Blueprint overlays of Chalet B/1F/2F, Clubhouse 1F/2F and Oregon 1F place the flights in stairwells. Before the footprint/wall filter, Chalet also had eight outdoor terrain blobs 3–27 m from any wall. The filter removed them and kept the garage stair, whose median distance to a wall is 0.9 m.
+- The Clubhouse east stair, previously traced by hand at sheet (1175, 420)→(1175, 351), is rediscovered as a 1F→2F flight with 26 climbs, and its treads rise toward 2F. The hand trace was removed.
+- The point Clubhouse 2356 used for StonedLadd (−0.50 m) lies on the top tread of a B→1F flight with 23 climbs, so the display now rests the feet on that tread. Before, they were lifted 1 m onto the fitted 1F slab.
+- In a browser (Recap, Chalet R6 at 2:38 elapsed, floor B), joecho4a stands on stepped treads in the south-west corner of the basement room.
+
+**Rendering.** Each cell is drawn as a column from the lower slab up to its tread, quantized to about 0.2 m steps between the two fitted slabs. The upper slab gets a hole above the high treads. A flight is drawn whenever either of its floors is shown. That way a player on a stair never floats beside a hidden floor. The feet rest on the tread when the recorded height is within 0.4 m above or 1.25 m below it. Recorded tracks, floor assignment and measurements are unchanged.
+
+**What this does not establish.** The cells show where saved players climbed. They are not a survey of the stair. Width is the painted corridor, so outlines are blocky, and the step count is schematic. Stairs nobody climbed in a saved replay are missing. A narrow, steep outdoor stair near a wall cannot be told apart from terrain near a wall. Nothing was checked against independent footage.
+
 ## Known caveats
 
 - The walls are a stylized plan traced from the blueprint. Window detection covers recognizable
-  symbols on axis-aligned walls, and window heights are approximate. Most stairs, ramps, props and
-  half-walls are not modelled.
+  symbols on axis-aligned walls, and window heights are approximate. Stairs come only from saved
+  climbs (see the 2026-12-13 section); ramps, props and half-walls are not modelled.
 - Breakable and solid walls come from blueprint colours. Players walking through opened breakable walls
   or hatches are expected and are not counted as wall hits; only solid walls count.
 - Roof sheets carry almost no wall ink, so any walls there are parapet fragments drawn at 1.2 m

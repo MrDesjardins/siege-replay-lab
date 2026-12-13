@@ -4,7 +4,7 @@ import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
-import { BLUEPRINT_STEPS, blueprintStairs, coastlineBalcony, type BlueprintStair } from './mapSurfaces';
+import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings, type BlueprintStair } from './mapSurfaces';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 
@@ -176,8 +176,8 @@ function holoTint(shader: { fragmentShader: string }) {
   );
 }
 
-function BlueprintSlab({ floor, state, opening, seeThrough, patch }: {
-  floor: Map3DFloor; state: FloorState; opening?: Vec2[]; seeThrough: boolean;
+function BlueprintSlab({ floor, state, openings, seeThrough, patch }: {
+  floor: Map3DFloor; state: FloorState; openings?: Vec2[][]; seeThrough: boolean;
   patch?: { image: string; outline: Vec2[] };
 }) {
   const texture = useSafeTexture(floor.imageCorners ? patch?.image ?? floor.image ?? null : null);
@@ -185,10 +185,10 @@ function BlueprintSlab({ floor, state, opening, seeThrough, patch }: {
     if (!floor.imageCorners) return null;
     const [tl, tr, br, bl] = floor.imageCorners;
     const z = floor.zBase + 0.005;
-    if (opening || patch) {
+    if (openings?.length || patch) {
       const path = (points: Vec2[]) => points.map(([x, y]) => new THREE.Vector2(x, y));
       const shape = new THREE.Shape(path(patch?.outline ?? [tl, tr, br, bl]));
-      if (opening) shape.holes.push(new THREE.Path(path(opening)));
+      for (const opening of openings ?? []) shape.holes.push(new THREE.Path(path(opening)));
       const g = new THREE.ShapeGeometry(shape);
       const pos = g.getAttribute('position'), uv = g.getAttribute('uv');
       const ux = tr[0] - tl[0], uy = tr[1] - tl[1], vx = bl[0] - tl[0], vy = bl[1] - tl[1];
@@ -207,11 +207,11 @@ function BlueprintSlab({ floor, state, opening, seeThrough, patch }: {
     const cross = (tr[0] - tl[0]) * (bl[1] - tl[1]) - (tr[1] - tl[1]) * (bl[0] - tl[0]);
     g.setIndex(cross < 0 ? [0, 3, 1, 1, 3, 2] : [0, 1, 3, 1, 2, 3]);
     return g;
-  }, [floor, opening, patch]);
+  }, [floor, openings, patch]);
   useEffect(() => () => geometry?.dispose(), [geometry]);
   if (state === 'hidden') return null;
   const ghost = state === 'ghost';
-  if (geometry && (texture || opening || patch)) {
+  if (geometry && (texture || openings?.length || patch)) {
     return (
       <mesh geometry={geometry} receiveShadow renderOrder={ghost ? 2 : 0} userData={{ recapRoomSurface: true }}>
         <meshStandardMaterial map={texture} color={texture ? ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6' : '#233246'} roughness={1}
@@ -240,19 +240,34 @@ function BlueprintSlab({ floor, state, opening, seeThrough, patch }: {
   );
 }
 
-function BlueprintSteps({ stair, map }: { stair: BlueprintStair; map: Map3D }) {
-  const [x, y] = stair.bottom;
-  const dx = stair.top[0] - x, dy = stair.top[1] - y;
-  const run = Math.hypot(dx, dy), steps = BLUEPRINT_STEPS;
-  const z = map.floors[stair.from].zBase;
-  const rise = (map.floors[stair.to].zBase - z) / steps;
-  const rotation = Math.atan2(dy, dx);
-  return <group position={[x, y, z]} rotation={[0, 0, rotation]}>
-    {Array.from({ length: steps }, (_, i) => <mesh key={i} position={[(i + 0.5) * run / steps, 0, (i + 0.5) * rise]}>
-      <boxGeometry args={[run / steps + 0.004, stair.width, rise]} />
-      <meshStandardMaterial color={i % 2 ? '#6b7d91' : '#758799'} roughness={0.92} />
-    </mesh>)}
-  </group>;
+const STEP_COLORS = [new THREE.Color('#6b7d91'), new THREE.Color('#7f91a4')];
+
+/** Mined stair treads as one instanced mesh: a column per cell from the lower slab to its tread. */
+function StairColumns({ stair, faded }: { stair: BlueprintStair; faded: boolean }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const matrix = new THREE.Matrix4();
+    stair.columns.forEach(({ x, y, bottom, top, step }, i) => {
+      const height = Math.max(0.02, top - bottom);
+      matrix.makeScale(stair.cell + 0.004, stair.cell + 0.004, height).setPosition(x, y, bottom + height / 2);
+      mesh.setMatrixAt(i, matrix);
+      mesh.setColorAt(i, STEP_COLORS[step % 2]);
+    });
+    mesh.count = stair.columns.length;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    invalidate();
+  }, [stair, invalidate]);
+  if (!stair.columns.length) return null;
+  return <instancedMesh ref={ref} args={[undefined, undefined, stair.columns.length]} receiveShadow
+    userData={{ minedStair: { climbs: stair.evidence.climbs, confidence: stair.evidence.confidence } }}>
+    <boxGeometry args={[1, 1, 1]} />
+    <meshStandardMaterial roughness={0.92} transparent={faded} opacity={faded ? 0.18 : 1} depthWrite={!faded} />
+  </instancedMesh>;
 }
 
 function Hatches({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
@@ -342,12 +357,30 @@ function InteriorReference({ map, floor, state }: { map: string; floor: Map3DFlo
   </group>;
 }
 
+function insideQuad(quad: Vec2[], x: number, y: number): boolean {
+  let sign = 0;
+  for (let i = 0; i < quad.length; i++) {
+    const [ax, ay] = quad[i], [bx, by] = quad[(i + 1) % quad.length];
+    const cross = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
+    if (cross && sign && cross !== sign) return false;
+    if (cross) sign = cross;
+  }
+  return true;
+}
+
 export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, seeThroughFloors }: {
   map: Map3D; floorStates: FloorState[]; cutaway: boolean; geometryRef: RefObject<THREE.Group>; showInterior?: boolean;
   seeThroughFloors?: number[];
 }) {
   const stairs = useMemo(() => blueprintStairs(map), [map]);
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
+  const openings = useMemo(() => map.floors.map((floor, i) => {
+    const balcony = balconies[i]?.outline;
+    const corners = floor.imageCorners;
+    const holes = stairOpenings(stairs, i).filter(hole => (!balcony || !overlaps(hole, balcony))
+      && (!corners || hole.every(([x, y]) => insideQuad(corners, x, y))));
+    return balcony ? [balcony, ...holes] : holes;
+  }), [map, stairs, balconies]);
   return (
     <group ref={geometryRef}>
       {map.floors.map((floor, i) => {
@@ -360,10 +393,16 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
         const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
           <group key={floor.name}>
-            <BlueprintSlab floor={floor} state={state} opening={balcony?.outline ?? stairs.find(stair => stair.to === i)?.opening} seeThrough={seeThrough} />
+            <BlueprintSlab floor={floor} state={state} openings={openings[i]} seeThrough={seeThrough} />
             {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} />}
-            {state !== 'hidden' && stairs.filter(stair => stair.from === i && floorStates[stair.to] !== 'hidden')
-              .map(stair => <BlueprintSteps key={stair.to} stair={stair} map={map} />)}
+            {stairs.map((stair, k) => {
+              if (stair.from !== i) return null;
+              // Draw a flight whenever either end is shown, so a climb never floats beside a hidden floor.
+              const upper = floorStates[stair.to] ?? 'active';
+              if (state === 'hidden' && upper === 'hidden') return null;
+              const faded = (state === 'ghost' || state === 'hidden') && (upper === 'ghost' || upper === 'hidden');
+              return <StairColumns key={k} stair={stair} faded={faded} />;
+            })}
             {showInterior && <InteriorReference map={map.map} floor={floor} state={state} />}
             <WallSet walls={walls} windows={windowFloor.windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
             <WallSet walls={walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />

@@ -9,7 +9,8 @@ import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
 import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
 import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
 import { deathTime, eliminationRecorded, floorIndexAt } from '../src/aim/theater/sample.ts';
-import { actionFloorStates, blueprintStairs, coastlineBalcony, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
+import { actionFloorStates, blueprintStairs, coastlineBalcony, stairTread, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
+import { existsSync } from 'node:fs';
 import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
 import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
 
@@ -21,7 +22,17 @@ const point = (engagementId, band, head, vertical, extra = {}) => ({
   horizontalErrorDeg: head, verticalErrorDeg: vertical, ...extra,
 });
 
-const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+const savedMap = name => {
+  const map = JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+  // Same merge as map3d.load_map: the mined stair sidecar rides along with the fitted map.
+  const stairs = new URL(`../../research/map3d/stairs/${name}.json`, import.meta.url);
+  if (existsSync(stairs)) map.stairs = JSON.parse(readFileSync(stairs, 'utf8'));
+  return map;
+};
+const sheetToWorld = (map, u, v) => {
+  const [[a, b, c], [d, e, f]] = map.registration.pixelToWorld;
+  return [a * u + b * v + c, d * u + e * v + f];
+};
 
 test('Coastline 2F west deck replaces the outlines of the lower rooms', () => {
   const map = savedMap('coastline');
@@ -66,15 +77,52 @@ test('fitted reference surfaces clear saved floor clipping with bounded display 
     [coastline, 59.755, 39.897, 2.284, 3.125],
   ]) {
     const floor = floorIndexAt(map, z);
-    assert.ok(Math.abs(visualFootZ(map, floor, x, y, z, blueprintStairs(map)) - expected) < 1e-6);
+    assert.ok(Math.abs(visualFootZ(map, floor, x, y, z) - expected) < 1e-6);
     assert.equal(visualFootZ(map, floor, x + 1000, y, z), z);
     assert.equal(visualFootZ(map, floor, x, y, z - 2), z - 2);
     assert.equal(visualFootZ(map, null, x, y, z), z);
   }
+});
+
+test('mined stairs rediscover the traced Clubhouse east flight and stay display-only', () => {
+  const clubhouse = savedMap('clubhouse');
   const stairs = blueprintStairs(clubhouse);
-  assert.equal(stairs.length, 1);
-  assert.deepEqual(stairs.map(stair => [clubhouse.floors[stair.from].name, clubhouse.floors[stair.to].name]), [['1F', '2F']]);
-  assert.deepEqual(blueprintStairs(coastline), []);
+  assert.ok(stairs.length > 1);
+  assert.equal(blueprintStairs(clubhouse), stairs, 'flights are cached per map');
+  // The east stair traced on sheets 2/3 from (1175, 420) up to (1175, 351).
+  const treads = [405, 385, 360].map(v => {
+    const [x, y] = sheetToWorld(clubhouse, 1175, v);
+    const hits = stairs.filter(stair => clubhouse.floors[stair.from].name === '1F' && clubhouse.floors[stair.to].name === '2F')
+      .map(stair => stairTread(stair, x, y)).filter(top => top !== null);
+    assert.ok(hits.length, `no 1F->2F tread at sheet (1175, ${v})`);
+    return Math.max(...hits);
+  });
+  assert.ok(treads[0] < treads[1] && treads[1] < treads[2], `treads rise toward 2F: ${treads}`);
+  for (const stair of stairs) {
+    assert.ok(stair.columns.every(({ top, bottom }) => top > bottom && top <= clubhouse.floors[stair.to].zBase + 1e-9));
+  }
+  // Clubhouse 2356: StonedLadd at -0.50 m sits on the top tread of the basement stair that saved climbs
+  // put there, so the mined tread wins over lifting the feet 1 m onto the fitted 1F slab.
+  const top = visualFootZ(clubhouse, floorIndexAt(clubhouse, -0.499), -50.523, 85.133, -0.499, stairs);
+  assert.ok(Math.abs(top - (-0.475)) < 1e-6, `StonedLadd tread ${top}`);
+  const unregistered = { ...clubhouse, registration: { ...clubhouse.registration, status: 'approximate' } };
+  assert.deepEqual(blueprintStairs(unregistered), []);
+  assert.deepEqual(blueprintStairs({ ...clubhouse, stairs: undefined }), []);
+});
+
+test('a defender climbing the Chalet basement stair stands on a tread, not beside a wall', () => {
+  // Saved Chalet match 2026-12-12_20-09-36, Round 6: joecho4a (Defense) between B and 1F.
+  const chalet = savedMap('chalet');
+  const stairs = blueprintStairs(chalet);
+  for (const [t, x, y, z] of [[153.2, -3.9, -23.72, -3.02], [155.6, -1.11, -25.61, -1.55], [158.4, -0.64, -25.66, -1.16]]) {
+    const floor = floorIndexAt(chalet, z);
+    const flight = stairs.find(stair => chalet.floors[stair.from].name === 'B' && chalet.floors[stair.to].name === '1F'
+      && stairTread(stair, x, y) !== null);
+    assert.ok(flight, `no B->1F stair under joecho4a at ${t} s`);
+    const foot = visualFootZ(chalet, floor, x, y, z, stairs);
+    assert.ok(Math.abs(foot - z) <= 0.4, `${t} s: feet ${foot} stay near recorded ${z}`);
+    assert.ok(Math.abs(foot - 0.025 - stairTread(flight, x, y)) < 1e-9, `${t} s: feet rest on the drawn tread`);
+  }
 });
 
 test('compare home links retain filters, trim and cap selections without leaking into match links', () => {
