@@ -663,6 +663,23 @@ export default function App() {
     window.dispatchEvent(new Event('hashchange'));
   };
 
+  /**
+   * Replace the current review URL without adding a browser entry. The address
+   * bar, the React hash state and the opened-link marker must move together:
+   * otherwise navigateReview and recordMoment still compare against the old
+   * hash and silently do nothing.
+   */
+  function replaceReviewHref(href: string | null) {
+    if (!href || href === window.location.hash) return;
+    try {
+      window.history.replaceState(window.history.state, '', href);
+      openedReviewLink.current = href;
+      window.dispatchEvent(new Event('hashchange'));
+    } catch {
+      // The address bar refused the new URL; keep the current route and state.
+    }
+  }
+
   function applyReviewRoute(link: ReviewLink, data: DecodeResponse, index: number, incomingHash: string,
     partial?: Parameters<typeof reviewScopeHref>[0]) {
     const round = data.rounds[index];
@@ -900,7 +917,10 @@ export default function App() {
     } else {
       setLocatedEvent(null);
       setNativeHighlight([]);
-      setFloor(null);
+      // Keep the floor selected by a review URL or the header. Round and
+      // player changes reset it on their own navigation, so clearing it here
+      // would drop a `floor=` selection as soon as the round's native payload
+      // arrived.
     }
     setNativePlaying(false);
   }, [nativeRound]);
@@ -1168,10 +1188,7 @@ export default function App() {
   const handleFloorChange = (value: string | null) => {
     setFloor(value);
     if (!decode) return;
-    const href = reviewScopeHref({ floor: value });
-    if (href && href !== window.location.hash) {
-      try { window.history.replaceState(window.history.state, '', href); } catch { /* keep the current URL */ }
-    }
+    replaceReviewHref(reviewScopeHref({ floor: value }));
   };
 
   const handleWorkspace = (mode: ReviewMode) => {
@@ -1181,10 +1198,7 @@ export default function App() {
 
   const handleCoachTab = (tab: ReviewCoachTab) => {
     if (!decode) return;
-    const href = reviewScopeHref({ coach: tab === 'findings' ? null : tab });
-    if (href && href !== window.location.hash) {
-      try { window.history.replaceState(window.history.state, '', href); } catch { /* keep the current URL */ }
-    }
+    replaceReviewHref(reviewScopeHref({ coach: tab === 'findings' ? null : tab }));
   };
 
   const handleSelectRoundTab = async (number: number) => {
