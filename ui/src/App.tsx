@@ -1012,6 +1012,15 @@ export default function App() {
     const feed = index === null ? undefined : events[index];
     return nativeEventHealth(nativeRound, nativeRound && feed ? nativeEventForFeed(nativeRound, feed) : null, name);
   };
+  const ammoForEvent = (index: number | null) => {
+    if (!nativeRound?.ammo?.kills || index === null) return null;
+    const feed = events[index];
+    if (!feed) return null;
+    const nativeEvent = nativeEventForFeed(nativeRound, feed);
+    const feedIndex = nativeEvent?.feedIndex ?? feed.event_index ?? null;
+    if (feedIndex === null) return null;
+    return nativeRound.ammo.kills.find((row) => row.feedIndex === feedIndex) ?? null;
+  };
   const stanceForEvent = (index: number | null, name: string) => {
     if (!nativeRound) return null;
     const feed = index === null ? undefined : events[index];
@@ -2005,6 +2014,7 @@ export default function App() {
                             mapLocation={mapLocation}
                             eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
                             eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
+                            ammo={override ? null : ammoForEvent(selectedEvent)}
                             onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                             onPrev={handlePrevEvent}
                             onNext={handleNextEvent}

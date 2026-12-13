@@ -768,7 +768,8 @@ def _round_context(rnd: Mapping[str, Any]) -> dict[str, Any]:
             excluded.append(record)
         else:
             kills.append(record)
-    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {}, "stances": stances,
+    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {},
+            "ammo": rnd.get("ammo") or {}, "stances": stances,
             "kills": kills, "excluded": excluded, "deaths": deaths, "events": events,
             "death_records": death_records, "results": results}
 
@@ -1232,6 +1233,36 @@ def _error_series(player: Track, enemy: Track, t0: float, t1: float) -> dict[str
     return {"yawError": yaw_error, "verticalError": vertical, "distance": distance, "speed": speed}
 
 
+def _ammo_markers(ctx, name: str, t0: float, t1: float) -> dict[str, Any] | None:
+    """Recorded magazine markers for one owner inside the playback window.
+
+    The owner join is inferred from prefix refs, so the blob records the basis
+    and never presents the counter as a HUD reading. Missing owner or no
+    samples in the window yields ``None`` rather than an empty claim.
+    """
+    weapons = [weapon for weapon in (ctx.get("ammo") or {}).get("weapons") or []
+               if weapon.get("owner") == name and weapon.get("samples")]
+    if not weapons:
+        return None
+    def in_window(weapon):
+        return [sample for sample in weapon["samples"]
+                if t0 - 1e-9 <= sample["t"] <= t1 + 1e-9]
+    weapon = max(weapons, key=lambda item: (len(in_window(item)),
+                                            -abs(in_window(item)[0]["t"] - t0) if in_window(item) else -math.inf))
+    samples = in_window(weapon)
+    if not samples:
+        return None
+    return {
+        "entity": weapon["entity"],
+        "ownerBasis": weapon.get("ownerBasis"),
+        "samples": [[sample["t"], sample["value"]] for sample in samples],
+        "shots": [shot["t"] for shot in weapon.get("shots") or []
+                  if shot.get("t") is not None and t0 - 1e-9 <= shot["t"] <= t1 + 1e-9],
+        "reloads": [reload["t"] for reload in weapon.get("reloads") or []
+                    if reload.get("t") is not None and t0 - 1e-9 <= reload["t"] <= t1 + 1e-9],
+    }
+
+
 def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, aim_series=True) -> dict[str, Any]:
     actors = []
     for name, info in ctx["players"].items():
@@ -1269,6 +1300,9 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
             last = bisect.bisect_right(history, t1, key=lambda row: row[0])
             if first < last:
                 actors[-1]["health"] = {**health, "samples": history[first:last]}
+        if role in ("player", "enemy"):
+            if ammo := _ammo_markers(ctx, name, t0, t1):
+                actors[-1]["ammo"] = ammo
     order = {"player": 0, "enemy": 1, "teammate": 2, "opponent": 3}
     actors.sort(key=lambda a: (order[a["role"]], a["name"]))
     events = []

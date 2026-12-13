@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { markerKey } from './markers';
 import { createPortal } from 'react-dom';
 import { ErrorBanner } from '../components/Feedback';
 import { RailSection } from '../components/ReviewRail';
@@ -383,8 +384,22 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   }, [embedded, onKey]);
 
   const rel = (t: number) => (killT !== null ? t - killT : t - t0);
-  const markers: Marker[] = [...new Map(events.map((ev) => [`${ev.kind}:${ev.t}`, ev])).values()]
+  const feedMarkers: Marker[] = [...new Map(events.map((ev) => [`${ev.kind}:${ev.t}`, ev])).values()]
     .filter((ev) => ev.kind !== 'feed' || !events.some((a) => a.kind === 'kill' && a.t === ev.t));
+  // Recorded magazine decrements and upward jumps for the two fighters. The
+  // owner is inferred and a decrement can aggregate a burst, so these mark the
+  // counter, not a per-bullet shot log.
+  const ammoMarkers: Marker[] = (['player', 'enemy'] as const).flatMap((role) => {
+    const actor = detail.actors.find((item) => item.role === role);
+    if (!actor?.ammo) return [];
+    return [
+      ...actor.ammo.shots.map((t) => ({ t, kind: `ammo-shot-${role}`,
+        label: `${actor.name} magazine decrement`, source: 'recorded magazine drop; owner inferred' })),
+      ...actor.ammo.reloads.map((t) => ({ t, kind: `ammo-reload-${role}`,
+        label: `${actor.name} reload or pickup`, source: 'recorded magazine increase; owner inferred' })),
+    ];
+  });
+  const markers: Marker[] = [...feedMarkers, ...ammoMarkers];
   const aimLabel = contactT === null ? 'anchor' : 'contact';
   const aimFactLabel = contactEstimated ? AIM_FALLBACK_LABEL : `Looking at ${aimLabel}`;
   // In a mutual kill the death-side row carries the pre-death facing measurement.
@@ -603,6 +618,22 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
             {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Heading within 30° of the opponent' : 'Heading more than 30° off the opponent'}</dd></div>}
             {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
+            {(playerActor?.ammo || enemyActor?.ammo) && <div><dt>Recorded counter · inferred owner</dt><dd>
+              <ul className="aim-fight-samples">
+                {[playerActor, enemyActor].map((actor) => {
+                  if (!actor) return null;
+                  const ammo = actor.ammo;
+                  if (!ammo) return <li key={actor.name}>{actor.name}: counter unknown</li>;
+                  const last = ammo.samples[ammo.samples.length - 1];
+                  const drops = `${ammo.shots.length} counter drop${ammo.shots.length === 1 ? '' : 's'}`;
+                  const reloads = `${ammo.reloads.length} possible reload${ammo.reloads.length === 1 ? '' : 's'}/pickup`;
+                  return <li key={actor!.name}>{actor!.name}: {last
+                    ? `last recorded counter ${last[1]} at ${last[0].toFixed(1)} s elapsed`
+                    : 'no recorded counter in this window'} · {drops} · {reloads} (inferred owner)</li>;
+                })}
+              </ul>
+              <small className="aim-muted">Recorded counter changes, not decoded per-bullet shots: one drop is shown per recorded packet and can span a burst. The weapon owner is inferred, not a HUD reading; absence of a reload jump is unknown.</small>
+            </dd></div>}
           </dl>
           {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
             <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(e.playerDeathT! - .5); }}>Replay ½ second before death</button>}
@@ -1558,8 +1589,8 @@ function Transport({
             title={state === 'held' ? 'Yaw gap: last heading held' : 'Heading unknown: no yaw sample covers this time'} />
         ))}
         <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
-        {markers.map((m) => (
-          <span key={`${m.kind}${m.t}`} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
+        {markers.map((m, index) => (
+          <span key={markerKey(m, index)} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
             title={`${m.label} · ${m.source}`} />
         ))}
         <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />

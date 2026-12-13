@@ -263,6 +263,7 @@
 .live-deaths__names span { color: var(--muted); font-size: var(--text-md); }
 .live-deaths__names .live-deaths__by { color: var(--faint); font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.06em; }
 .live-deaths__how { color: var(--muted); line-height: 1.4; }
+.live-deaths__ammo { color: var(--warning); font-size: var(--text-sm); }
 .live-deaths__aim { color: var(--accent); font-size: var(--text-sm); }
 
 .live-deaths__hs {

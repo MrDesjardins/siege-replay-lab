@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { markerKey } from './markers';
 import type { AimPlotPoint, RollingPoint, SeriesPoint, TrendPoint } from './types';
 import { dateLabel, headingSourceText, headshotCoverage, headshotLabel, mapLabel, matchRolling, signedDeg, verticalDeg } from './format';
 import { contactMarkerLabel, dartboardData, ELIMINATION_NOT_COMPUTED, hasContactPoint, phaseCounts, plotPointRead, selectPhaseMarkers, type DartboardFight } from './plot';
@@ -752,8 +753,8 @@ export function SeriesChart({
         ))}
         {band ? <rect x={m.l} width={W - m.l - m.r} y={y(band)} height={Math.max(1, y(-band) - y(band))} className="aim-series__band" /> : null}
         {symmetric ? <line x1={m.l} x2={W - m.r} y1={y(0)} y2={y(0)} className="aim-series__zero" /> : null}
-        {markers.map((mk) => (
-          <line key={`${mk.kind}${mk.t}`} x1={x(mk.t)} x2={x(mk.t)} y1={m.t} y2={H - m.b} className={`aim-series__marker aim-series__marker--${mk.kind}`} />
+        {markers.map((mk, index) => (
+          <line key={markerKey(mk, index)} x1={x(mk.t)} x2={x(mk.t)} y1={m.t} y2={H - m.b} className={`aim-series__marker aim-series__marker--${mk.kind}`} />
         ))}
         <path d={d} className="aim-series__line" vectorEffect="non-scaling-stroke" />
         {historyOnly && <path d={ticks} className="aim-series__line" vectorEffect="non-scaling-stroke" />}

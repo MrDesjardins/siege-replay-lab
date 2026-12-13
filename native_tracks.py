@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/14"  # 14: candidate stance transitions (raw + validated timed)
+EXTRACTOR = "native_tracks/17"  # 17: transfer-state, gap and coverage rules for ammo
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -75,6 +75,10 @@ LIMITATIONS = [
     "standing/crouched/prone. Raw snapshot ticks are always kept; elapsed times are exposed only when "
     "the round clock passes a conservative phase-aware check. Initial stance and gaps between "
     "transitions stay unknown, and the field supplies no eye height or rendered-pose timing.",
+    "Weapon ammunition is a recorded magazine-style counter on build 10050079. One observed decrement "
+    "is one shot; an upward jump is a reload or pickup. Weapon identity is not decoded and weapon "
+    "ownership is inferred from prefix refs, so per-kill ammo lines can be missing or wrong for a "
+    "weapon with no unique ref.",
     "Plant attribution is unreliable on this build; planter names are surfaced as reported.",
     "Floor bands are clustered from observed z values per match and are only as precise as the "
     "sampled z distribution.",
@@ -609,6 +613,7 @@ def build_payload(
                                   for track in rnd.get("tracks", {}).values()
                                   for sample in track if len(sample) > 7),
             "health": any(rnd.get("health") for rnd in decoded),
+            "ammo": any(rnd.get("ammo") for rnd in decoded),
             "stance": any(rnd.get("stance") for rnd in decoded),
             "visibility": False,
             "utility": False,

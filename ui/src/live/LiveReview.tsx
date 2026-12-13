@@ -10,6 +10,7 @@ import { StanceGlyph } from '../components/StanceGlyph';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
 import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
+import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import { liveToolbarLinks } from '../lib/reviewModel';
@@ -145,6 +146,12 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
           : 'Your team · elapsed order, untimed last'}</span>
       </div>
       {team === null && <p className="live-deaths__note">Team unknown for this round, so every elimination is shown.</p>}
+      {round.ammoState === 'pending' && (
+        <p className="live-deaths__note">Ammunition is still being decoded from this replay. The feed above is final and updates on the next poll.</p>
+      )}
+      {round.ammoState === 'unavailable' && (
+        <p className="live-deaths__note">Ammunition is unavailable for this round{round.ammoReason ? ` (${round.ammoReason})` : ''}.</p>
+      )}
       {ordered.length ? <ol className="live-deaths__list">{ordered.map((death) => {
         const you = round.recordingPlayer !== null && death.victim === round.recordingPlayer;
         const href = deathAimHref(round, death);
@@ -166,6 +173,9 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
                 {death.killer && <span>{death.killerOperator ?? 'operator unknown'}</span>}
               </p>
               <p className="live-deaths__how">{deathHow(death, round.deaths ?? [])}</p>
+              {ammoFactsLine(death.ammo, you) && (
+                <p className="live-deaths__ammo" title={AMMO_INFERRED_NOTE}>{ammoFactsLine(death.ammo, you)}</p>
+              )}
               {aim && <p className="live-deaths__aim">{aimFactsText(aim)}</p>}
             </div>
             <span className={`live-deaths__hs${death.headshot === true ? ' live-deaths__hs--yes' : ''}`}>
