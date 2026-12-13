@@ -11,7 +11,13 @@ function messageOf(error: unknown): string {
 export function AssetNotice({ initial = null }: { initial?: AssetStatus | null }) {
   const [status, setStatus] = useState<AssetStatus | null>(initial);
   const [started, setStarted] = useState(initial?.state === 'downloading');
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    try { return window.localStorage.getItem('srl.assetNotice.dismissed') === '1'; } catch { return false; }
+  });
+  const dismiss = () => {
+    setDismissed(true);
+    try { window.localStorage.setItem('srl.assetNotice.dismissed', '1'); } catch { /* private mode */ }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,7 +78,7 @@ export function AssetNotice({ initial = null }: { initial?: AssetStatus | null }
         <div className="asset-notice__progress" aria-hidden="true"><span style={{ width: `${percent}%` }} /></div>
       </div>
       <div className="asset-notice__actions">
-        <button type="button" className="link-btn" onClick={() => setDismissed(true)}>Hide</button>
+        <button type="button" className="link-btn" onClick={dismiss}>Hide</button>
       </div>
     </aside>;
   }
@@ -111,7 +117,7 @@ export function AssetNotice({ initial = null }: { initial?: AssetStatus | null }
       <button type="button" className="btn btn--primary btn--compact" disabled={busy} onClick={() => void install()}>
         {busy ? 'Starting…' : 'Download (~60 MB from Ubisoft)'}
       </button>
-      <button type="button" className="link-btn" onClick={() => setDismissed(true)}>Not now</button>
+      <button type="button" className="link-btn" onClick={dismiss}>Not now</button>
     </div>
   </aside>;
 }

@@ -251,11 +251,12 @@ export function reportedCarrier(
 
 export const RAIL_STORAGE_KEY = 'srl.review.railCollapsed';
 
-export function railCollapsedFrom(storage: Pick<Storage, 'getItem'> | null | undefined): boolean {
+export function railCollapsedFrom(storage: Pick<Storage, 'getItem'> | null | undefined, fallback = false): boolean {
   try {
-    return storage?.getItem(RAIL_STORAGE_KEY) === '1';
+    const stored = storage?.getItem(RAIL_STORAGE_KEY);
+    return stored === null || stored === undefined ? fallback : stored === '1';
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -311,7 +312,8 @@ export function liveToolbarLinks(input: LiveToolbarInput, hrefFor: typeof review
   const sourceReason = input.current ? null : 'The displayed round file changed or was removed.';
   const playerReason = input.player ? null : 'Choose a review player.';
   const aimReason = input.aimIndexed ? null : 'Aim is not indexed for this round yet.';
-  const link = (key: LiveToolbarKey, label: string, extra: Parameters<typeof hrefFor>[0], reason: string | null,
+  type HrefInput = Parameters<typeof hrefFor>[0];
+  const link = (key: LiveToolbarKey, label: string, extra: Omit<HrefInput, 'matchId' | 'round' | 'player' | 'file' | 'revision'>, reason: string | null,
     scrollTo: string | null = null): LiveToolbarTarget => ({
     key,
     label,

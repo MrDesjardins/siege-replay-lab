@@ -640,3 +640,35 @@
   font-size: 12px;
   color: var(--muted);
 }
+
+.native-plan-control {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.native-plan-control__label { color: var(--faint); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.native-plan-control .map-btn { height: 24px; padding: 0 7px; font-size: 11px; }
+.native-plan-control__opacity { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 10px; }
+.native-plan-control__opacity input { width: 72px; }
+.native-plant-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 5px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}

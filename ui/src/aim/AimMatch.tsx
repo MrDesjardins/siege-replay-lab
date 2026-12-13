@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBanner, SkeletonLines } from '../components/Feedback';
 import { OperatorIcon } from '../components/OperatorIcon';
+import { PlayerSwitch } from '../components/PlayerSwitch';
 import { sideLabel, sideTone } from '../lib/format';
 import { Dartboard, InfoTip, type DartShot } from './charts';
 import { errorText, getMatch } from './data';
@@ -193,14 +194,13 @@ export function AimMatchView({ matchId, round, player, filter: requestedFilter, 
         })}
       </nav>
 
-      {data.roster && data.roster.length > 1 && <label className="aim-perspective">
-        <span>Review as</span>
-        <select value={data.roster.find((p) => p.profileId && p.profileId === perspective)?.profileId ??
-          (data.roster.find((p) => p.name === data.player)?.profileId || data.player)}
-          onChange={(event) => navigateAim({ view: 'match', matchId, round, player: event.currentTarget.value, filter })}>
-          {data.roster.map((p) => <option key={p.profileId || p.name} value={p.profileId || p.name}>{p.name}</option>)}
-        </select>
-      </label>}
+      {data.roster && data.roster.length > 1 && <div className="aim-perspective">
+        <PlayerSwitch compact label="Review as"
+          value={(data.roster.find((p) => p.profileId && p.profileId === perspective)?.profileId)
+            ?? (data.roster.find((p) => p.name === data.player)?.profileId || data.player)}
+          options={data.roster.map((p) => ({ name: p.name, value: p.profileId || p.name }))}
+          onChange={(value) => navigateAim({ view: 'match', matchId, round, player: value, filter })} />
+      </div>}
 
       <div className="aim-match-layout">
         <div className="aim-rounds" ref={roundsRef} tabIndex={-1}>

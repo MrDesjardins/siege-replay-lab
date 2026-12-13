@@ -28,7 +28,7 @@ type Playback = 'round' | 'highlights' | 'reel';
 type ExportStatus = { message: string; error?: boolean };
 
 export default function TeamRecap({ decoded, native, round, mapLabel, match, matchId, recorder,
-  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry }: {
+  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry, floor: sharedFloor, onFloor }: {
   decoded: DecodeRound;
   round: NativeRound | null;
   native: NativePayload | null;
@@ -44,6 +44,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   loading: boolean;
   error: string | null;
   onRetry: () => void;
+  floor?: string | null;
+  onFloor?: (floor: string | null) => void;
 }) {
   const model = useMemo(() => buildRecapRound(decoded, round), [decoded, round]);
   const mapIdentity = useMemo(() => {
@@ -99,6 +101,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   useEffect(() => {
     if (requestedFloor !== floorChoice) setFloorChoice(floorChoice);
   }, [requestedFloor, floorChoice]);
+  useEffect(() => {
+    if (sharedFloor !== undefined) setFloorChoice(sharedFloor ?? 'auto');
+  }, [sharedFloor]);
   const zoom = useRef(1);
   const pan = useRef<[number, number]>([0, 0]);
   const orbit = useRef(0);
@@ -625,6 +630,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           onPointerCancel={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
           onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
           {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
+          {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
+            <div className="recap-plant-banner" role="status">
+              Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
+            </div>
+          )}
           <div className="recap-stage__top">
             <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{meta.site && <small>{meta.site}</small>}</div>
             <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
@@ -678,7 +688,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
               disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
             {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
-              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => setFloorChoice(event.target.value)}>
+              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => { setFloorChoice(event.target.value); onFloor?.(event.target.value === 'auto' ? null : event.target.value); }}>
                 <option value="auto">Auto</option><option value="all">All floors</option>
                 {floorOptions.map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
               </select>

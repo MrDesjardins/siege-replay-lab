@@ -1,5 +1,7 @@
 import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { ErrorBanner } from '../components/Feedback';
+import { RailSection } from '../components/ReviewRail';
 import { OperatorIcon } from '../components/OperatorIcon';
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/Icons';
 import { isSameEncounterMoment, playableTeammate, samePlayer, teammateRows, type TeammateEncounter } from '../lib/replay3d';
@@ -149,7 +151,7 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
 }
 
 export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false,
-  sharedTime = null, onSharedTime }: {
+  sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true }: {
   detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null;
   roundScope?: number; players: AimStatus['players']; embedded?: boolean; initialEvent?: boolean; source?: { id: number; chosen: boolean; returnTo?: string };
   returnTo?: string; onOpenTeammate?: (target: TeammateEncounter, chosen: boolean) => void;
@@ -157,6 +159,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   /** Match Review's shared round cursor, applied only when this window permits it. */
   sharedTime?: number | null;
   onSharedTime?: (t: number) => void;
+  /** Shared Match Review floor band; the stage follows it when the map names it. */
+  floor?: string | null;
+  onFloor?: (floor: string | null) => void;
+  railHost?: HTMLElement | null;
+  railInline?: boolean;
 }) {
   const e = detail.engagement;
   // A match return keeps the validated round scope, player, filter and focus.
@@ -195,6 +202,13 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const [preset, setPreset] = useState<CameraPreset>('orbit');
   const [presetNonce, setPresetNonce] = useState(0);
   const [floorMode, setFloorMode] = useState<FloorMode>('auto');
+  useEffect(() => {
+    if (sharedFloor === undefined) return;
+    if (sharedFloor === null) { setFloorMode('auto'); return; }
+    if (sharedFloor.toLowerCase() === 'all') { setFloorMode('all'); return; }
+    const index = map?.floors.findIndex(entry => entry.name === sharedFloor) ?? -1;
+    if (index >= 0) setFloorMode(index);
+  }, [sharedFloor, map]);
   const [isolateFloor, setIsolateFloor] = useState(false);
   const floorGroup = useId();
   const [showOthers, setShowOthers] = useState(true);
@@ -342,9 +356,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       } else if (mapUsable && (ev.key === 'f' || ev.key === 'F')) {
         const floors = mapUsable && map ? map.floors.map((_, i) => i) : [];
         const choices: FloorMode[] = isolateFloor || stageView === 'tracks' ? ['auto', ...floors] : ['auto', 'all', ...floors];
-        setFloorMode((m) => choices[(choices.indexOf(m) + 1) % choices.length]);
+        const nextMode = choices[(choices.indexOf(floorMode) + 1) % choices.length];
+        setFloorMode(nextMode);
+        onFloor?.(nextMode === 'auto' ? null : nextMode === 'all' ? 'all' : map?.floors[nextMode]?.name ?? null);
       }
-  }, [clock, step, choosePreset, prev, next, killT, contactT, map, mapUsable, isolateFloor, scope, browsePlayer, e.matchId, roundScope, stageView, embedded, returnMatch, returnTo]);
+  }, [clock, step, choosePreset, prev, next, killT, contactT, map, mapUsable, isolateFloor, scope, browsePlayer, e.matchId, roundScope, stageView, embedded, returnMatch, returnTo, floorMode, onFloor]);
 
   useEffect(() => {
     if (embedded) return;
@@ -491,9 +507,209 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     ))}
   </div> : null;
 
+  const playbackPanel = (
+        <div className="aim-theater-playback" onKeyDown={embedded ? onKey : undefined}>
+          {embedded && sharedTime !== null && transfer?.kind === 'outside' && (
+            <p className="aim-shared-cursor-note" role="status">
+              The Match Review moment {sharedTime.toFixed(1)} s is outside this encounter&rsquo;s{' '}
+              {transfer.windowStart.toFixed(1)}&ndash;{transfer.windowEnd.toFixed(1)} s window. The stage shows its own encounter time;
+              seek or play here to move the shared cursor into this window.
+            </p>
+          )}
+          <div className="aim-panel-toggles" role="group" aria-label="Panels under the replay">
+            <span>Show</span>
+            {PANELS.filter((p) => p.key !== 'story' || storyAvailable).map((p) => (
+              <button key={p.key} type="button" className="aim-panel-toggle" aria-pressed={panels[p.key]}
+                disabled={focusView && p.key === 'placement'} title={focusView && p.key === 'placement' ? 'In focus view, placement is a tab on the right' : p.hint}
+                onClick={() => togglePanel(p.key)}>{p.label}</button>
+            ))}
+          </div>
+          {teammate && <TeammateLookup key={teammate.name} teammate={teammate} detail={detail} onOpen={openTeammate}
+            onClose={() => { setTeammate(null); setSelected(null); }} />}
+          {storyAvailable && <div hidden={!panels.story}>
+            <AimStory progression={aimEvidence!.progression!} contactEstimated={contactEstimated}
+              enemy={e.enemy || 'the opponent'} won={Boolean(e.playerKilled)} headshot={Boolean(e.headshot)} alignReason={e.timeToAlignMs == null ? e.reasons?.timeToAlignMs : undefined}
+              onSeek={(t) => { clock.setPlaying(false); clock.seek(t); }} />
+          </div>}
+          {/* Hidden rather than unmounted so a chosen reference engagement survives toggling. */}
+          <div hidden={!panels.placement || focusView}>
+            <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />
+          </div>
+          <div hidden={!panels.floors}>
+            <FighterFloors clock={clock} detail={detail} map={stageMap} mode={floorMode} preset={stageView === '3d' ? preset : null} />
+          </div>
+          <div hidden={!panels.coverage} className="aim-card aim-coverage-panel">
+            <CoverageStrip detail={detail} t0={t0} t1={t1} />
+            <AvailabilityStrip clock={clock} detail={detail} />
+          </div>
+        </div>
+  );
+  const fightBriefPanel = (
+        <section className="aim-card aim-fight-brief" aria-labelledby="fight-brief">
+          <p className="eyebrow">Review this moment</p>
+          <h3 id="fight-brief">{playerDied(e) ? 'What happened before the loss?' : 'What shaped this fight?'}</h3>
+          <dl>
+            {context?.samples.length ? <div><dt>{context.victim}’s heading samples before elimination</dt><dd>
+              <ul className="aim-fight-samples">
+                {context.samples.map((sample) => <li key={sample.time} className={sample.peak ? 'is-peak' : undefined}>
+                  <span className="aim-fight-samples__time">−{sample.secondsBeforeAnchor.toFixed(2)} s</span>
+                  <span>{signedDeg(sample.signedDegrees)} · opponent {sample.absDegrees >= 90 ? 'behind' : 'off'} the recorded heading</span>
+                  <span>{sample.height == null ? 'height unavailable' : Math.abs(sample.height) < 0.15 ? 'same height' : `${num(Math.abs(sample.height), 1, ' m')} ${sample.height > 0 ? 'higher' : 'lower'}`}</span>
+                  <span>{sample.support ? `nearest ${sample.support.name} ${num(sample.support.distance, 1, ' m')} (${sample.supportTracked}/${sample.supportEligible} tracked)` : `no tracked teammate position (0/${sample.supportEligible})`}</span>
+                   {sample.setupDistance != null && <span>{num(sample.setupDistance, 1, ' m')} horizontally from estimated setup</span>}
+                   <small>Position evidence: {sample.positionSources.join(' / ')}{sample.support && ` · teammate ${sample.support.source}`}</small>
+                  <button className="btn btn--ghost aim-fight-samples__seek" type="button"
+                    aria-label={`Show heading sample at ${sample.time.toFixed(3)} s`}
+                    onClick={() => { clock.setPlaying(false); clock.seek(sample.time); }}>Show</button>
+                </li>)}
+              </ul>
+              <small className="aim-muted">Observed heading rows with paired tracked positions. R = recorded heading right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
+            </dd></div> : context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
+              {context.killer} was {context.peak.degrees >= 90 ? 'behind their recorded heading' : 'off their recorded heading'} at one sampled moment: <strong>{Math.round(context.peak.degrees)}° off</strong> · {Math.round(((killT ?? context.peak.time) - context.peak.time) * 1000)} ms before the replay anchor.
+              {' '}<button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(context.peak!.time); }}>Show heading sample</button>
+            </dd></div>}
+            {context?.nearest && <div><dt>{context.victim}’s nearest tracked teammate · ½ s before elimination</dt><dd>
+              {context.nearest.name} · {num(context.nearest.distance, 1, ' m')} ({context.tracked}/{context.eligible} teammates with positions){Math.abs(context.nearest.elevation) >= 1.5 ? ` · ${num(Math.abs(context.nearest.elevation), 1, ' m')} ${context.nearest.elevation > 0 ? 'higher' : 'lower'}` : ''}.
+            </dd></div>}
+            {context?.setupDistance != null && <div><dt>Defender distance from setup · ½ s before elimination</dt><dd>
+              {num(context.setupDistance, 1, ' m')} horizontally from the estimated preparation center · {context.roam ? 'beyond' : 'within'} the {context.setup?.roamDistanceM} m roam threshold. This describes position, not the player’s role or intent.
+            </dd></div>}
+            {anchorAvailability.length ? <div><dt>Life state and HP at the replay anchor</dt><dd>
+              <ul className="replay-health-roster">{anchorAvailability.map(availability => <li key={availability.name}>
+                <span>{availabilityText(availability)}</span><HealthBar health={availability.health} />
+              </li>)}</ul>
+            </dd></div> : null}
+            <div><dt>Looking · {contactEstimated ? '2 s before elimination' : 'at contact'}</dt><dd>{e.horizontalErrorDeg != null ? `${signedDeg(e.horizontalErrorDeg)} horizontally` : 'Horizontal heading not measured'}{e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} vertically (est.)` : ' · no vertical estimate'}</dd></div>
+            {isFight(e) && killT !== null && e.horizontalErrorKillDeg != null && <div><dt>Heading · at elimination</dt><dd>{signedDeg(e.horizontalErrorKillDeg)} horizontally{e.verticalErrorKillDeg != null ? ` · ${verticalDeg(e.verticalErrorKillDeg)} vertically (nearest pitch estimate)` : ' · vertical not measured'}{e.playerKilled ? ` · ${headshotLabel(e.headshot)}` : ''}<br /><small className="aim-muted">Recorded heading at outcome time. The feed time can trail the shot by about a second.</small></dd></div>}
+            <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
+            {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Heading within 30° of the opponent' : 'Heading more than 30° off the opponent'}</dd></div>}
+            {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
+          </dl>
+          {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
+            <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(e.playerDeathT! - .5); }}>Replay ½ second before death</button>}
+          <p className="aim-footnote">Facing uses the recorded heading, a pawn-record heading that is not a verified camera direction. Visibility and shot outcomes before the recorded elimination are unavailable.</p>
+        </section>
+  );
+  const sidePanel = (
+        <aside className="aim-theater-side">
+          <ReplayEvents clock={clock} detail={detail} player={player} events={events} selected={selectedEvent} contexts={contexts} map={stageMap}
+            matchHref={matchHref} roundHref={roundHref}
+            onSeek={(event) => { setSelectedEvent(event.id); setPresetNonce((n) => n + 1); clock.setPlaying(false); clock.seek(event.t); }} />
+          <section className="aim-card">
+            <header className="aim-card__head">
+              <div>
+                <p className="eyebrow">View</p>
+                <h3>Floors &amp; players</h3>
+              </div>
+            </header>
+            {mapUsable && map ? (
+              <><div className="aim-floorsel" role="radiogroup" aria-label="Floors (F)">
+                 {(['auto', ...(stageView === '3d' && !isolateFloor ? ['all'] : [])] as FloorMode[]).concat(map.floors.map((_, i) => i)).map((m) => (
+                  <label key={m} className="aim-choice" title={typeof m === 'number' && map.floors[m].zBand === null ? 'No decoded altitude band for this floor' : undefined}>
+                     <input type="radio" name={floorGroup} value={m} checked={floorMode === m || (m === 'auto' && stageView === 'tracks' && floorMode === 'all')} onChange={() => { setFloorMode(m); onFloor?.(typeof m === 'number' ? map.floors[m].name : m === 'all' ? 'all' : null); }} />
+                    <span>{m === 'auto' ? 'Auto' : m === 'all' ? 'All' : `${map.floors[m].name}${map.floors[m].zBand === null ? ' · unbanded' : ''}`}</span>
+                  </label>
+                ))}
+               </div>{!isolateFloor && <FloorReadout clock={clock} map={map} detail={detail}
+                 mode={floorMode} followEnemy={stageView === '3d' && preset === 'enemy'} eventAt={eventAt} />}</>
+            ) : (
+              <p className="aim-muted">Floor geometry unavailable — grids show the native floor levels.</p>
+            )}
+            <label className="aim-toggle">
+              <input type="checkbox" checked={showOthers} onChange={(ev) => setShowOthers(ev.target.checked)} />
+              <span>Show other players on stage</span>
+            </label>
+            {stageView === '3d' && interior.floors > 0 && <label className="aim-toggle" title={INTERIOR_REFERENCE_HINT}>
+              <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
+              <span>Show blueprint props and outlines</span>
+            </label>}
+            <ul className="aim-actor-list">
+              {detail.actors.map((a) => (
+                <ActorRow key={a.name} actor={a} detail={detail} clock={clock} selected={selected === a.name || (a.role === 'enemy' && preset === 'enemy')}
+                  disabled={a.role === 'enemy' && !webgl} onSelect={() => selectActor(a)} />
+              ))}
+            </ul>
+          </section>
+
+
+          <details className="aim-card aim-keys aim-fight-details">
+            <summary>{embedded ? 'Playback shortcuts (while focused on playback)' : 'Playback shortcuts'}</summary>
+            <dl>
+              <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
+              <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step a sample (Shift = 1 s)</dd></div>
+              <div><dt><kbd>C</kbd> <kbd>K</kbd></dt><dd>Jump to contact / kill</dd></div>
+              <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Cameras</dd></div>
+              <div><dt><kbd>F</kbd></dt><dd>Cycle floors</dd></div>
+              {!embedded && <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>}
+              <div><dt>Orbit</dt><dd>Drag to orbit and tilt · right/middle or Shift+drag to pan · wheel or pinch to zoom</dd></div>
+              <div><dt>Double-click</dt><dd>A player: focus them · the map: orbit around that point</dd></div>
+            </dl>
+          </details>
+        </aside>
+  );
+  const analysisPanel = (
+        <div className="aim-theater-analysis">
+           <div className="aim-seg" role="group" aria-label="Encounter analysis">
+             {([...(focusView ? [['placement', 'Live placement']] as const : []), ['series', 'Aim & movement charts'], ['measurements', 'Measurements']] as const).map(([value, label]) =>
+               <button type="button" key={value} aria-pressed={analysisTab === value} className={analysisTab === value ? 'is-active' : ''} onClick={() => setAnalysisView(value)}>{label}</button>)}
+           </div>
+           {focusView && analysisTab === 'placement' && <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />}
+           {analysisTab === 'series' && <section className="aim-card" aria-label="Aim and movement charts"><EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} /></section>}
+           {analysisTab === 'measurements' && <section className="aim-card" aria-label="Measurements and coverage">
+              <p className="aim-footnote">{contactEstimated ? 'The opening reading uses the fallback 2 seconds before elimination.' : `The opening reading uses ${aimLabel}.`} Measurements use recorded headings, pitch and decoded positions.</p>
+              <FactGrid facts={facts} />
+              {aimEvidence && <div className="aim-evidence">
+                <h4>Sample-level evidence · same replay clock</h4>
+                <ul>
+                  {aimEvidence.best ? <li>
+                     <span>Best live paired sample · {aimEvidence.best.from.toFixed(3)}–{aimEvidence.best.to.toFixed(3)} s ({aimEvidence.best.n} heading samples)</span>
+                    <strong>{signedDeg(aimEvidence.best.signedDeg)} at {aimEvidence.best.time.toFixed(3)} s</strong>
+                    <button className="btn btn--ghost aim-evidence__seek" type="button" aria-label={`Seek to best alignment at ${aimEvidence.best.time.toFixed(3)} s`}
+                      onClick={() => { clock.setPlaying(false); clock.seek(aimEvidence.best!.time); }}>Seek</button>
+                  </li> : <li>
+                    <span>Best alignment · last 2 s before the elimination anchor</span>
+                    <strong>No stored signed heading sample</strong>
+                  </li>}
+                </ul>
+                <p className="aim-footnote">Derived from the stored signed heading series. Scopes are bounded to this engagement; seek uses the same replay clock. Heading response is not recoil, a shot, or proof of visibility.</p>
+              </div>}
+            </section>}
+        </div>
+  );
+  const stageControls = (
+          <div className="aim-stage-controls">
+            <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Encounter display">
+              <button type="button" disabled={!webgl} aria-pressed={stageView === '3d'} onClick={() => setStageView('3d')}>3D encounter</button>
+              <button type="button" aria-pressed={stageView === 'tracks'} onClick={() => setStageView('tracks')}>Top-down tracks</button>
+              {!webgl && <span>3D unavailable in this browser</span>}
+            </div>
+            {cameras}
+            <label className="aim-toggle aim-isolate-floor" title={!mapUsable ? 'Isolation requires a registered map floor' : 'Hide geometry and overlays outside the active floor'}>
+              <input type="checkbox" checked={isolateFloor} disabled={!mapUsable} onChange={(ev) => {
+                if (ev.target.checked && floorMode === 'all') setFloorMode('auto');
+                setIsolateFloor(ev.target.checked);
+              }} />
+              <span>Isolate active floor</span>
+            </label>
+            <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('placement'); setFocusView(!focusView); }}
+              title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>
+          </div>
+  );
+
+  const railPanels = (
+    <>
+      <RailSection title="Stage & cameras" defaultOpen>{stageControls}</RailSection>
+      <RailSection title="Show panels" defaultOpen>{playbackPanel}</RailSection>
+      <RailSection title="Fight brief" defaultOpen>{fightBriefPanel}</RailSection>
+      <RailSection title="Events, floors & players">{sidePanel}</RailSection>
+      <RailSection title="Analysis">{analysisPanel}</RailSection>
+    </>
+  );
+
   return (
     <div className={`${embedded ? 'aim-theater-embedded' : 'aim-page aim-page--wide'}${focusView ? ' aim-theater--focus' : ''}`}
       role={focusView ? 'dialog' : undefined} aria-modal={focusView || undefined} aria-label={focusView ? 'Encounter focus view' : undefined}>
+      {embedded && railHost ? createPortal(railPanels, railHost) : null}
       {focusView && <div className="aim-focus-bar">
         <strong>{playerActor?.name ?? 'Player'} vs {e.enemy || 'Unknown opponent'} · Round {e.round} · {e.clock ?? 'clock unknown'}</strong>
         <button type="button" className="btn btn--ghost" onClick={() => setFocusView(false)}>Exit focus view (Esc)</button>
@@ -566,23 +782,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       <div className="aim-theater-layout">
         {/* The dock never changes height while scrubbing: view controls, stage and scrubber stay together. */}
         <div className="aim-theater-dock" onKeyDown={embedded ? onKey : undefined}>
-          <div className="aim-stage-controls">
-            <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Encounter display">
-              <button type="button" disabled={!webgl} aria-pressed={stageView === '3d'} onClick={() => setStageView('3d')}>3D encounter</button>
-              <button type="button" aria-pressed={stageView === 'tracks'} onClick={() => setStageView('tracks')}>Top-down tracks</button>
-              {!webgl && <span>3D unavailable in this browser</span>}
-            </div>
-            {cameras}
-            <label className="aim-toggle aim-isolate-floor" title={!mapUsable ? 'Isolation requires a registered map floor' : 'Hide geometry and overlays outside the active floor'}>
-              <input type="checkbox" checked={isolateFloor} disabled={!mapUsable} onChange={(ev) => {
-                if (ev.target.checked && floorMode === 'all') setFloorMode('auto');
-                setIsolateFloor(ev.target.checked);
-              }} />
-              <span>Isolate active floor</span>
-            </label>
-            <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('placement'); setFocusView(!focusView); }}
-              title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>
-          </div>
+          {!(embedded && railHost) && railInline && stageControls}
           <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
             role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
             title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel or pinch to zoom · double-click the map to pivot there. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
@@ -611,167 +811,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </div>
           <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT} contactEstimated={contactEstimated} />
         </div>
-        <div className="aim-theater-playback" onKeyDown={embedded ? onKey : undefined}>
-          {embedded && sharedTime !== null && transfer?.kind === 'outside' && (
-            <p className="aim-shared-cursor-note" role="status">
-              The Match Review moment {sharedTime.toFixed(1)} s is outside this encounter&rsquo;s{' '}
-              {transfer.windowStart.toFixed(1)}&ndash;{transfer.windowEnd.toFixed(1)} s window. The stage shows its own encounter time;
-              seek or play here to move the shared cursor into this window.
-            </p>
-          )}
-          <div className="aim-panel-toggles" role="group" aria-label="Panels under the replay">
-            <span>Show</span>
-            {PANELS.filter((p) => p.key !== 'story' || storyAvailable).map((p) => (
-              <button key={p.key} type="button" className="aim-panel-toggle" aria-pressed={panels[p.key]}
-                disabled={focusView && p.key === 'placement'} title={focusView && p.key === 'placement' ? 'In focus view, placement is a tab on the right' : p.hint}
-                onClick={() => togglePanel(p.key)}>{p.label}</button>
-            ))}
-          </div>
-          {teammate && <TeammateLookup key={teammate.name} teammate={teammate} detail={detail} onOpen={openTeammate}
-            onClose={() => { setTeammate(null); setSelected(null); }} />}
-          {storyAvailable && <div hidden={!panels.story}>
-            <AimStory progression={aimEvidence!.progression!} contactEstimated={contactEstimated}
-              enemy={e.enemy || 'the opponent'} won={Boolean(e.playerKilled)} headshot={Boolean(e.headshot)} alignReason={e.timeToAlignMs == null ? e.reasons?.timeToAlignMs : undefined}
-              onSeek={(t) => { clock.setPlaying(false); clock.seek(t); }} />
-          </div>}
-          {/* Hidden rather than unmounted so a chosen reference engagement survives toggling. */}
-          <div hidden={!panels.placement || focusView}>
-            <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />
-          </div>
-          <div hidden={!panels.floors}>
-            <FighterFloors clock={clock} detail={detail} map={stageMap} mode={floorMode} preset={stageView === '3d' ? preset : null} />
-          </div>
-          <div hidden={!panels.coverage} className="aim-card aim-coverage-panel">
-            <CoverageStrip detail={detail} t0={t0} t1={t1} />
-            <AvailabilityStrip clock={clock} detail={detail} />
-          </div>
-        </div>
-        <section className="aim-card aim-fight-brief" aria-labelledby="fight-brief">
-          <p className="eyebrow">Review this moment</p>
-          <h3 id="fight-brief">{playerDied(e) ? 'What happened before the loss?' : 'What shaped this fight?'}</h3>
-          <dl>
-            {context?.samples.length ? <div><dt>{context.victim}’s heading samples before elimination</dt><dd>
-              <ul className="aim-fight-samples">
-                {context.samples.map((sample) => <li key={sample.time} className={sample.peak ? 'is-peak' : undefined}>
-                  <span className="aim-fight-samples__time">−{sample.secondsBeforeAnchor.toFixed(2)} s</span>
-                  <span>{signedDeg(sample.signedDegrees)} · opponent {sample.absDegrees >= 90 ? 'behind' : 'off'} the recorded heading</span>
-                  <span>{sample.height == null ? 'height unavailable' : Math.abs(sample.height) < 0.15 ? 'same height' : `${num(Math.abs(sample.height), 1, ' m')} ${sample.height > 0 ? 'higher' : 'lower'}`}</span>
-                  <span>{sample.support ? `nearest ${sample.support.name} ${num(sample.support.distance, 1, ' m')} (${sample.supportTracked}/${sample.supportEligible} tracked)` : `no tracked teammate position (0/${sample.supportEligible})`}</span>
-                   {sample.setupDistance != null && <span>{num(sample.setupDistance, 1, ' m')} horizontally from estimated setup</span>}
-                   <small>Position evidence: {sample.positionSources.join(' / ')}{sample.support && ` · teammate ${sample.support.source}`}</small>
-                  <button className="btn btn--ghost aim-fight-samples__seek" type="button"
-                    aria-label={`Show heading sample at ${sample.time.toFixed(3)} s`}
-                    onClick={() => { clock.setPlaying(false); clock.seek(sample.time); }}>Show</button>
-                </li>)}
-              </ul>
-              <small className="aim-muted">Observed heading rows with paired tracked positions. R = recorded heading right of target. Height is the tracked foot/elevation difference; support and setup are positions, not trade cover or intent. Shots and visibility are unavailable.</small>
-            </dd></div> : context?.peak && <div><dt>{context.victim}’s heading before elimination</dt><dd>
-              {context.killer} was {context.peak.degrees >= 90 ? 'behind their recorded heading' : 'off their recorded heading'} at one sampled moment: <strong>{Math.round(context.peak.degrees)}° off</strong> · {Math.round(((killT ?? context.peak.time) - context.peak.time) * 1000)} ms before the replay anchor.
-              {' '}<button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(context.peak!.time); }}>Show heading sample</button>
-            </dd></div>}
-            {context?.nearest && <div><dt>{context.victim}’s nearest tracked teammate · ½ s before elimination</dt><dd>
-              {context.nearest.name} · {num(context.nearest.distance, 1, ' m')} ({context.tracked}/{context.eligible} teammates with positions){Math.abs(context.nearest.elevation) >= 1.5 ? ` · ${num(Math.abs(context.nearest.elevation), 1, ' m')} ${context.nearest.elevation > 0 ? 'higher' : 'lower'}` : ''}.
-            </dd></div>}
-            {context?.setupDistance != null && <div><dt>Defender distance from setup · ½ s before elimination</dt><dd>
-              {num(context.setupDistance, 1, ' m')} horizontally from the estimated preparation center · {context.roam ? 'beyond' : 'within'} the {context.setup?.roamDistanceM} m roam threshold. This describes position, not the player’s role or intent.
-            </dd></div>}
-            {anchorAvailability.length ? <div><dt>Life state and HP at the replay anchor</dt><dd>
-              <ul className="replay-health-roster">{anchorAvailability.map(availability => <li key={availability.name}>
-                <span>{availabilityText(availability)}</span><HealthBar health={availability.health} />
-              </li>)}</ul>
-            </dd></div> : null}
-            <div><dt>Looking · {contactEstimated ? '2 s before elimination' : 'at contact'}</dt><dd>{e.horizontalErrorDeg != null ? `${signedDeg(e.horizontalErrorDeg)} horizontally` : 'Horizontal heading not measured'}{e.verticalErrorDeg != null ? ` · ${verticalDeg(e.verticalErrorDeg)} vertically (est.)` : ' · no vertical estimate'}</dd></div>
-            {isFight(e) && killT !== null && e.horizontalErrorKillDeg != null && <div><dt>Heading · at elimination</dt><dd>{signedDeg(e.horizontalErrorKillDeg)} horizontally{e.verticalErrorKillDeg != null ? ` · ${verticalDeg(e.verticalErrorKillDeg)} vertically (nearest pitch estimate)` : ' · vertical not measured'}{e.playerKilled ? ` · ${headshotLabel(e.headshot)}` : ''}<br /><small className="aim-muted">Recorded heading at outcome time. The feed time can trail the shot by about a second.</small></dd></div>}
-            <div><dt>Position · {kind === 'contact' ? 'at contact' : 'near elimination'}</dt><dd>{fightRange(e)} · {e.elevationRel ? elevationLabel(e.elevationRel) : 'elevation unavailable'}</dd></div>
-            {playerDied(e) && <div><dt>Facing · ½ second before death</dt><dd>{deathRow.facingKiller == null ? 'Heading not measured' : deathRow.facingKiller ? 'Heading within 30° of the opponent' : 'Heading more than 30° off the opponent'}</dd></div>}
-            {support && <div><dt>Nearest tracked teammate · ½ second before death</dt><dd>{support.name} · {num(support.range, 1, ' m')}{Math.abs(support.height) >= 1.5 ? ` · ${num(Math.abs(support.height), 1, ' m')} ${support.height > 0 ? 'higher' : 'lower'}` : ''}<br /><small className="aim-muted">{support.coverage}. Distance alone doesn’t establish trade coverage.</small></dd></div>}
-          </dl>
-          {playerDied(e) && e.playerDeathT != null && e.playerDeathT - .5 >= t0 && e.playerDeathT - .5 <= t1 &&
-            <button className="btn btn--ghost" type="button" onClick={() => { clock.setPlaying(false); clock.seek(e.playerDeathT! - .5); }}>Replay ½ second before death</button>}
-          <p className="aim-footnote">Facing uses the recorded heading, a pawn-record heading that is not a verified camera direction. Visibility and shot outcomes before the recorded elimination are unavailable.</p>
-        </section>
-        <aside className="aim-theater-side">
-          <ReplayEvents clock={clock} detail={detail} player={player} events={events} selected={selectedEvent} contexts={contexts} map={stageMap}
-            matchHref={matchHref} roundHref={roundHref}
-            onSeek={(event) => { setSelectedEvent(event.id); setPresetNonce((n) => n + 1); clock.setPlaying(false); clock.seek(event.t); }} />
-          <section className="aim-card">
-            <header className="aim-card__head">
-              <div>
-                <p className="eyebrow">View</p>
-                <h3>Floors &amp; players</h3>
-              </div>
-            </header>
-            {mapUsable && map ? (
-              <><div className="aim-floorsel" role="radiogroup" aria-label="Floors (F)">
-                 {(['auto', ...(stageView === '3d' && !isolateFloor ? ['all'] : [])] as FloorMode[]).concat(map.floors.map((_, i) => i)).map((m) => (
-                  <label key={m} className="aim-choice" title={typeof m === 'number' && map.floors[m].zBand === null ? 'No decoded altitude band for this floor' : undefined}>
-                     <input type="radio" name={floorGroup} value={m} checked={floorMode === m || (m === 'auto' && stageView === 'tracks' && floorMode === 'all')} onChange={() => setFloorMode(m)} />
-                    <span>{m === 'auto' ? 'Auto' : m === 'all' ? 'All' : `${map.floors[m].name}${map.floors[m].zBand === null ? ' · unbanded' : ''}`}</span>
-                  </label>
-                ))}
-               </div>{!isolateFloor && <FloorReadout clock={clock} map={map} detail={detail}
-                 mode={floorMode} followEnemy={stageView === '3d' && preset === 'enemy'} eventAt={eventAt} />}</>
-            ) : (
-              <p className="aim-muted">Floor geometry unavailable — grids show the native floor levels.</p>
-            )}
-            <label className="aim-toggle">
-              <input type="checkbox" checked={showOthers} onChange={(ev) => setShowOthers(ev.target.checked)} />
-              <span>Show other players on stage</span>
-            </label>
-            {stageView === '3d' && interior.floors > 0 && <label className="aim-toggle" title={INTERIOR_REFERENCE_HINT}>
-              <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
-              <span>Show blueprint props and outlines</span>
-            </label>}
-            <ul className="aim-actor-list">
-              {detail.actors.map((a) => (
-                <ActorRow key={a.name} actor={a} detail={detail} clock={clock} selected={selected === a.name || (a.role === 'enemy' && preset === 'enemy')}
-                  disabled={a.role === 'enemy' && !webgl} onSelect={() => selectActor(a)} />
-              ))}
-            </ul>
-          </section>
+        {!(embedded && railHost) && railInline && playbackPanel}
+        {!(embedded && railHost) && railInline && fightBriefPanel}
+        {!(embedded && railHost) && railInline && sidePanel}
+        {!(embedded && railHost) && railInline && analysisPanel}
 
-
-          <details className="aim-card aim-keys aim-fight-details">
-            <summary>{embedded ? 'Playback shortcuts (while focused on playback)' : 'Playback shortcuts'}</summary>
-            <dl>
-              <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
-              <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step a sample (Shift = 1 s)</dd></div>
-              <div><dt><kbd>C</kbd> <kbd>K</kbd></dt><dd>Jump to contact / kill</dd></div>
-              <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Cameras</dd></div>
-              <div><dt><kbd>F</kbd></dt><dd>Cycle floors</dd></div>
-              {!embedded && <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>}
-              <div><dt>Orbit</dt><dd>Drag to orbit and tilt · right/middle or Shift+drag to pan · wheel or pinch to zoom</dd></div>
-              <div><dt>Double-click</dt><dd>A player: focus them · the map: orbit around that point</dd></div>
-            </dl>
-          </details>
-        </aside>
-        <div className="aim-theater-analysis">
-           <div className="aim-seg" role="group" aria-label="Encounter analysis">
-             {([...(focusView ? [['placement', 'Live placement']] as const : []), ['series', 'Aim & movement charts'], ['measurements', 'Measurements']] as const).map(([value, label]) =>
-               <button type="button" key={value} aria-pressed={analysisTab === value} className={analysisTab === value ? 'is-active' : ''} onClick={() => setAnalysisView(value)}>{label}</button>)}
-           </div>
-           {focusView && analysisTab === 'placement' && <PlacementPanel clock={clock} detail={detail} players={players} player={player} compare={!embedded} />}
-           {analysisTab === 'series' && <section className="aim-card" aria-label="Aim and movement charts"><EngagementCharts clock={clock} detail={detail} markers={markers} yaw={yaw} /></section>}
-           {analysisTab === 'measurements' && <section className="aim-card" aria-label="Measurements and coverage">
-              <p className="aim-footnote">{contactEstimated ? 'The opening reading uses the fallback 2 seconds before elimination.' : `The opening reading uses ${aimLabel}.`} Measurements use recorded headings, pitch and decoded positions.</p>
-              <FactGrid facts={facts} />
-              {aimEvidence && <div className="aim-evidence">
-                <h4>Sample-level evidence · same replay clock</h4>
-                <ul>
-                  {aimEvidence.best ? <li>
-                     <span>Best live paired sample · {aimEvidence.best.from.toFixed(3)}–{aimEvidence.best.to.toFixed(3)} s ({aimEvidence.best.n} heading samples)</span>
-                    <strong>{signedDeg(aimEvidence.best.signedDeg)} at {aimEvidence.best.time.toFixed(3)} s</strong>
-                    <button className="btn btn--ghost aim-evidence__seek" type="button" aria-label={`Seek to best alignment at ${aimEvidence.best.time.toFixed(3)} s`}
-                      onClick={() => { clock.setPlaying(false); clock.seek(aimEvidence.best!.time); }}>Seek</button>
-                  </li> : <li>
-                    <span>Best alignment · last 2 s before the elimination anchor</span>
-                    <strong>No stored signed heading sample</strong>
-                  </li>}
-                </ul>
-                <p className="aim-footnote">Derived from the stored signed heading series. Scopes are bounded to this engagement; seek uses the same replay clock. Heading response is not recoil, a shot, or proof of visibility.</p>
-              </div>}
-            </section>}
-        </div>
       </div>
     </div>
   );

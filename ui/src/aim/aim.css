@@ -3479,3 +3479,8 @@
   .aim-theater--focus .aim-theater-dock .aim-stage,
   .aim-theater-embedded.aim-theater--focus .aim-theater-dock .aim-stage { height: max(260px, calc(100vh - 64px - 270px)); }
 }
+
+/* Match Review owns the page header and rail; keep the embedded stage tight. */
+.aim-theater-embedded .aim-eng-hero { display: none; }
+.aim-theater-embedded .aim-theater-layout { align-items: start; }
+.aim-theater-embedded .aim-theater-dock { align-self: start; }

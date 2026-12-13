@@ -207,4 +207,6 @@ test('rail collapse state persists through a storage object', () => {
   const broken = { getItem: () => { throw new Error('private mode'); }, setItem: () => { throw new Error('private mode'); } };
   assert.equal(railCollapsedFrom(broken), false);
   assert.doesNotThrow(() => saveRailCollapsed(broken, true));
+  assert.equal(railCollapsedFrom({ getItem: () => null }, true), true, 'a narrow viewport starts with the rail closed');
+  assert.equal(railCollapsedFrom(storage, true), false, 'a saved preference wins over the narrow fallback');
 });

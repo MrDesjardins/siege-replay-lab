@@ -37,6 +37,7 @@ import { getMap3D } from '../aim/data';
 import type { Map3D } from '../aim/types';
 import { matchMap } from '../lib/matchMap';
 import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../lib/replayFloorPlan';
+import { plantWindow } from '../lib/reviewModel';
 import { recorderTeam, teamRelation } from '../lib/teamLabels';
 import { TimelineMarkers } from './TimelineMarkers';
 import './NativeReplay.css';
@@ -279,7 +280,8 @@ export function NativeReplay({
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverCluster, setHoverCluster] = useState<string[]>([]);
-  const [overlay, setOverlay] = useState(false);
+  const [planMode, setPlanMode] = useState<'registered' | 'sheet' | 'off'>('registered');
+  const [planOpacity, setPlanOpacity] = useState(0.66);
   const [sheet, setSheet] = useState(1);
   const [calibration, setCalibration] = useState<BlueprintCalibration | null>(null);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
@@ -432,10 +434,10 @@ export function NativeReplay({
   useEffect(() => {
     setPendingPixels([]);
     setPendingWorld([['0', '0'], ['0', '0']]);
-  }, [overlay, slug, sheet]);
+  }, [planMode, slug, sheet]);
 
   useEffect(() => {
-    if (!overlay || !matchId || !slug) {
+    if (planMode !== 'sheet' || !matchId || !slug) {
       setCalibration(null);
       return;
     }
@@ -452,17 +454,17 @@ export function NativeReplay({
         );
       });
     return () => { cancelled = true; };
-  }, [overlay, matchId, slug, build, sheet]);
+  }, [planMode, matchId, slug, build, sheet]);
 
   useEffect(() => {
-    if (!overlay || !calibration || !slug) { setImage(null); return; }
+    if (planMode !== 'sheet' || !calibration || !slug) { setImage(null); return; }
     const asset = `/blueprints/${slug}-${calibration.sheet}.jpg`;
     const next = new Image();
     next.onload = () => { setImage(next); setImageFailed(false); };
     next.onerror = () => { setImage(null); setImageFailed(true); };
     next.src = asset;
     return () => { next.onload = null; next.onerror = null; };
-  }, [overlay, calibration, slug]);
+  }, [planMode, calibration, slug]);
 
   const worldFromPixel = useCallback((u: number, v: number): [number, number] | null => {
     if (!calibration) return null;
@@ -503,16 +505,16 @@ export function NativeReplay({
     ctx.fillStyle = mapBg;
     ctx.fillRect(0, 0, width, height);
 
-    if (planImage && planProjected) {
+    if (planMode === 'registered' && planImage && planProjected) {
       const transform = sheetTransform(plan?.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
         ctx.save();
-        ctx.globalAlpha = display === 'Blueprint' ? 0.94 : display === 'Tracks' ? 0.42 : 0.66;
+        ctx.globalAlpha = planOpacity;
         ctx.transform(...transform);
         ctx.drawImage(planImage, 0, 0, 1, 1);
         ctx.restore();
       }
-    } else if (!display && overlay && image && calibration && worldFromPixel) {
+    } else if (planMode === 'sheet' && image && calibration && worldFromPixel) {
       const corners = [
         worldFromPixel(0, 0), worldFromPixel(1, 0),
         worldFromPixel(1, 1), worldFromPixel(0, 1),
@@ -526,7 +528,7 @@ export function NativeReplay({
         const h = Math.max(...ys) - y0;
         if (w > 0 && h > 0) {
           ctx.save();
-          ctx.globalAlpha = 0.58;
+          ctx.globalAlpha = planOpacity;
           ctx.drawImage(image, x0, y0, w, h);
           ctx.restore();
           ctx.strokeStyle = 'rgba(76,201,240,0.5)';
@@ -814,7 +816,7 @@ export function NativeReplay({
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, overlay, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredBands]);
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredBands]);
 
   useEffect(() => {
     draw();
@@ -1027,6 +1029,7 @@ export function NativeReplay({
               markers={roundMarkers}
               duration={duration}
               plantT={plantT}
+              plantWindow={plantWindow(plantT)}
               onSeek={(value) => { onTime(value); onPlaying(false); }}
             />
           </div>
@@ -1078,8 +1081,25 @@ export function NativeReplay({
               {fitMode === 'all' ? 'Fit floor' : 'Fit all'}
             </button>
           </div>
+          <div className="native-plan-control" role="group" aria-label="Plan overlay">
+            <span className="native-plan-control__label">Plan</span>
+            {([['registered', 'Registered plan'], ['sheet', 'Sheet'], ['off', 'Off']] as const).map(([mode, label]) => (
+              <button key={mode} type="button" className="map-btn" aria-pressed={planMode === mode}
+                onClick={() => setPlanMode(mode)}>{label}</button>
+            ))}
+            <label className="native-plan-control__opacity" title="Plan overlay opacity">
+              <span>Opacity</span>
+              <input type="range" min={0.2} max={1} step={0.05} value={planOpacity}
+                disabled={planMode === 'off'} onChange={(event) => setPlanOpacity(Number(event.target.value))} />
+            </label>
+          </div>
         </div>
         {transport}
+        {plantT !== null && time >= plantT && (
+          <div className="native-plant-banner" role="status">
+            Defuser planted (decoded) · {clockLabel(plantT, plantT)}
+          </div>
+        )}
         {display && floorBar}
         {display ? <p className="native-note native-map-source">{planStatus}.
           {display === 'Native' && !planProjected && registeredBands.length === 0
@@ -1225,17 +1245,17 @@ export function NativeReplay({
         </ul>
       </div>
 
-      {!display && <details className="native-blueprint">
+      {chrome && <details className="native-blueprint">
         <summary>Blueprint overlay (manual, optional)</summary>
         <label className="native-toggle">
           <input
             type="checkbox"
-            checked={overlay}
-            onChange={(event) => setOverlay(event.target.checked)}
+            checked={planMode === 'sheet'}
+            onChange={(event) => setPlanMode(event.target.checked ? 'sheet' : 'registered')}
           />
           Show Ubisoft blueprint behind tracks
         </label>
-        {overlay ? (
+        {planMode === 'sheet' ? (
           <>
             <label className="native-speed">
               Sheet

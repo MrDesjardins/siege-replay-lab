@@ -1,0 +1,137 @@
+import type { MatchSummary } from '../types';
+import { formatSeconds } from '../lib/format';
+import { groupMatches, matchDisplay } from '../lib/matchLibrary';
+import type { FloorChoice, RoundTab, SiteFloorChip } from '../lib/reviewModel';
+import { PlayerSwitch, type ReviewPlayerOption } from './PlayerSwitch';
+import './ReviewHeader.css';
+
+export interface WorkspaceTab {
+  mode: string;
+  label: string;
+  hint: string;
+}
+
+export interface ReviewHeaderProps {
+  match: MatchSummary | null;
+  matches: MatchSummary[] | null;
+  mapLabel: string;
+  matchTime: string | null;
+  score: string | null;
+  rounds: readonly RoundTab[];
+  selectedNumber: number;
+  pendingRound: number | null;
+  onSelectRound: (number: number) => void;
+  onMatchChange: (id: string) => void;
+  playerOptions: readonly ReviewPlayerOption[];
+  player: string | null;
+  onPlayer: (value: string, name: string) => void;
+  floorChoices: readonly FloorChoice[];
+  floor: string | null;
+  onFloor: (value: string | null) => void;
+  siteChip: SiteFloorChip | null;
+  playerFloor: string | null;
+  playerName: string | null;
+  workspaces: readonly WorkspaceTab[];
+  workspace: string;
+  onWorkspace: (mode: string) => void;
+  plantT: number | null;
+  onSeekPlant: () => void;
+  carrier: { label: string; detail: string } | null;
+}
+
+function RoundTabButton({ tab, selected, pending, onSelect }: {
+  tab: RoundTab; selected: boolean; pending: boolean; onSelect: (number: number) => void;
+}) {
+  const result = tab.won === true ? 'W' : tab.won === false ? 'L' : null;
+  const side = tab.side ? (tab.side.toLowerCase().startsWith('atk') || tab.side.toLowerCase().startsWith('attack') ? 'ATK' : 'DEF') : null;
+  const title = [
+    `Round ${tab.number}`,
+    tab.decoded ? 'decoded' : 'not decoded — click to decode this round',
+    result ? (result === 'W' ? 'won' : 'lost') : null,
+    side ? side === 'ATK' ? 'attack' : 'defense' : null,
+    tab.site,
+  ].filter(Boolean).join(' · ');
+  return <button
+    type="button"
+    className={`review-round-tab${selected ? ' is-selected' : ''}${tab.decoded ? '' : ' is-undecoded'}${result ? ` is-${result === 'W' ? 'win' : 'loss'}` : ''}`}
+    aria-pressed={selected}
+    aria-current={selected ? 'true' : undefined}
+    aria-busy={pending || undefined}
+    title={title}
+    onClick={() => onSelect(tab.number)}
+  >
+    <span className="review-round-tab__num">R{tab.number}</span>
+    {pending ? <span className="spinner review-round-tab__spinner" aria-label="Decoding round" /> : <>
+      <span className="review-round-tab__result">{result ?? '·'}</span>
+      {side ? <span className="review-round-tab__side">{side}</span> : null}
+      {!tab.decoded && <span className="review-round-tab__dot" aria-hidden="true" />}
+    </>}
+  </button>;
+}
+
+export function ReviewHeader({
+  match, matches, mapLabel, matchTime, score, rounds, selectedNumber, pendingRound, onSelectRound,
+  onMatchChange, playerOptions, player, onPlayer, floorChoices, floor, onFloor,
+  siteChip, playerFloor, playerName, workspaces, workspace, onWorkspace, plantT, onSeekPlant, carrier,
+}: ReviewHeaderProps) {
+  const plantLabel = plantT !== null && Number.isFinite(plantT) ? formatSeconds(plantT) : null;
+  const selectedFloor = floorChoices.find(choice => choice.value === floor);
+  return (
+    <header className="review-header" aria-label="Match Review navigation">
+      <div className="review-header__row review-header__row--main">
+        <div className="review-header__identity">
+          <label className="review-header__match">
+            <span className="sr-only">Match</span>
+            <select value={match?.id ?? ''} onChange={(event) => onMatchChange(event.currentTarget.value)}>
+              {!match && <option value="">Choose a match</option>}
+              {groupMatches(matches ?? []).map(([day, entries]) => <optgroup key={day} label={day}>
+                {entries.map(item => <option key={item.id} value={item.id}>{matchDisplay(item)} · {item.files.length} R</option>)}
+              </optgroup>)}
+            </select>
+          </label>
+          <a className="btn btn--ghost btn--compact" href="#review">Browse</a>
+          <span className="review-header__facts" title={match?.name}>
+            <strong>{mapLabel}</strong>
+            {matchTime ? <span>{matchTime}</span> : null}
+            {score ? <span className="review-header__score">{score}</span> : null}
+          </span>
+          {carrier ? <span className="review-header__carrier" title={carrier.detail}>{carrier.label}</span> : null}
+        </div>
+        <div className="review-header__rounds" role="group" aria-label="Rounds">
+          {rounds.map(tab => <RoundTabButton key={`${tab.number}:${tab.file ?? ''}`} tab={tab}
+            selected={tab.number === selectedNumber} pending={pendingRound === tab.number} onSelect={onSelectRound} />)}
+        </div>
+        {plantLabel ? <button type="button" className="review-header__plant" onClick={onSeekPlant}
+          title="Decoded plant completion. Click to seek.">
+          Plant {plantLabel} <span>(decoded)</span>
+        </button> : null}
+      </div>
+
+      <div className="review-header__row review-header__row--controls">
+        <PlayerSwitch options={playerOptions} value={player} onChange={onPlayer} compact />
+        <div className="review-floor" role="group" aria-label="Plan floor">
+          <span className="review-floor__label">Floor:</span>
+          <span className="review-floor__value" aria-live="polite">
+            {selectedFloor?.label ?? 'Follow'}
+            {siteChip ? <span className={`review-floor__site${siteChip.floor ? '' : ' is-unknown'}`}
+              title={siteChip.floor ? `Round site maps to floor ${siteChip.floor}` : 'Round site does not map to a decoded floor'}>
+              Site: {siteChip.floor ?? siteChip.site}
+            </span> : null}
+            {playerName ? <span className="review-floor__player">
+              {playerName} on {playerFloor ?? 'floor unknown'}
+            </span> : null}
+          </span>
+          <div className="review-floor__choices">
+            {floorChoices.map(choice => <button key={choice.label} type="button" className="map-btn"
+              aria-pressed={floor === choice.value} onClick={() => onFloor(choice.value)}>{choice.label}</button>)}
+          </div>
+        </div>
+        <nav className="review-header__workspaces" aria-label="Review workspace">
+          {workspaces.map(tab => <button key={tab.mode} type="button" className="btn btn--ghost btn--compact"
+            aria-pressed={workspace === tab.mode} title={tab.hint}
+            onClick={() => onWorkspace(tab.mode)}>{tab.label}</button>)}
+        </nav>
+      </div>
+    </header>
+  );
+}

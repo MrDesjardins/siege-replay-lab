@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineMarker } from '../lib/nativeTracks';
 import { clockLabel } from '../lib/nativeTracks';
+import { PLANT_SECONDS } from '../lib/reviewModel';
 import type { NativeEvent } from '../types';
 import './TimelineMarkers.css';
 
@@ -38,12 +39,15 @@ export function TimelineMarkers({
   markers,
   duration,
   plantT,
+  plantWindow = null,
   onSeek,
   label = 'Round event markers',
 }: {
   markers: TimelineMarker[];
   duration: number;
   plantT: number | null;
+  /** The derived [T−7 s, T] planting band; never observed evidence. */
+  plantWindow?: { start: number; end: number } | null;
   onSeek: (t: number, event: NativeEvent) => void;
   label?: string;
 }) {
@@ -97,6 +101,14 @@ export function TimelineMarkers({
 
   return (
     <div className="timeline-markers" ref={rootRef} role="group" aria-label={label}>
+      {plantWindow && duration > 0 ? (
+        <div className="timeline-plant-window" aria-hidden="true"
+          style={{
+            left: `${Math.max(0, Math.min(100, (plantWindow.start / duration) * 100))}%`,
+            width: `${Math.max(0, Math.min(100, ((plantWindow.end - plantWindow.start) / duration) * 100))}%`,
+          }}
+          title={`Planting… (inferred: ${PLANT_SECONDS} s plant assumed)`} />
+      ) : null}
       {clusters.map((cluster, index) => {
         const clock = clockLabel(cluster.t, plantT);
         const count = cluster.markers.length;

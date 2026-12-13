@@ -259,6 +259,12 @@ class AssetInstallerTest(unittest.TestCase):
         self.directory = Path(self._tmp.name) / 'assets'
         self.blueprints = ['bank-1.jpg', 'bank-2.jpg']
         self.operators = ['ash', 'sledge']
+        # A developer checkout may keep real artwork in ui/public; tests that
+        # assert "missing" must not see it through the default bundled lookup.
+        empty_bundle = Path(self._tmp.name) / 'no-bundle'
+        patcher = mock.patch.object(asset_installer.app_paths, 'bundled_assets_dir', lambda: empty_bundle)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def fake_blueprint(self, source_names=None):
         def install(slug, output):
@@ -541,7 +547,7 @@ class AssetRouteTest(unittest.TestCase):
 
     def test_missing_asset_is_404_even_though_the_spa_shell_exists(self):
         (self.ui / 'index.html').write_text('<!doctype html><title>shell</title>', encoding='utf-8')
-        status, _, body = self.request('GET', '/blueprints/coastline-1.jpg')
+        status, _, body = self.request('GET', '/blueprints/definitely-missing-1.jpg')
         self.assertEqual(status, 404)
         self.assertIn('error', json.loads(body))
 

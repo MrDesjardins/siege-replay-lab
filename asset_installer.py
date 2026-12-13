@@ -65,11 +65,14 @@ class AssetInstaller:
                  downloader: Callable[..., bytes] | None = None,
                  blueprints_dirname: str = 'blueprints',
                  operators_dirname: str = 'operators',
-                 bundled_directory: Path | None = None):
+                 bundled_directory: Path | None = None,
+                 extra_directories: Sequence[Path] | None = None):
         self.directory = Path(directory) if directory is not None else app_paths.assets_dir()
         # Read-only copy shipped with the app; counts as installed.
         self.bundled_directory = (Path(bundled_directory) if bundled_directory is not None
                                   else app_paths.bundled_assets_dir())
+        # Development-only extra sources (for example ui/public artwork).
+        self.extra_directories = tuple(Path(entry) for entry in (extra_directories or ()))
         self.blueprints_dirname = blueprints_dirname
         self.operators_dirname = operators_dirname
         self.blueprint_files = tuple(blueprint_files) if blueprint_files is not None else blueprint_filenames()
@@ -88,7 +91,7 @@ class AssetInstaller:
 
     def _have(self, dirname: str, name: str) -> bool:
         return any((base / dirname / name).is_file()
-                   for base in (self.directory, self.bundled_directory))
+                   for base in (self.directory, self.bundled_directory, *self.extra_directories))
 
     def _counts(self) -> tuple[int, int]:
         blueprints = sum(1 for name in self.blueprint_files if self._have(self.blueprints_dirname, name))

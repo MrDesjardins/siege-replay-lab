@@ -3,6 +3,7 @@ import type { NativeEvent, NativePayload, NativeRound } from '../types';
 import {
   clockLabel, fmtSeconds, phaseLabel, plantTime, roundDuration, timelineMarkers,
 } from '../lib/nativeTracks';
+import { plantWindow } from '../lib/reviewModel';
 import { matchMap } from '../lib/matchMap';
 import { TimelineMarkers } from './TimelineMarkers';
 import type { RoundView } from './RoundRail';
@@ -135,6 +136,7 @@ export function ReplayTransport({ native, round, time, playing, speed, onTime, o
           markers={markers}
           duration={duration}
           plantT={plantT}
+          plantWindow={plantWindow(plantT)}
           onSeek={(_, event) => onEvent(event)}
         />
       </div>

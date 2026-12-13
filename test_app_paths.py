@@ -33,6 +33,17 @@ class DevAndFrozenPathsTest(unittest.TestCase):
                 self.assertEqual(app_paths.track_cache_dir(), REPO / "out" / "map3d" / "tracks")
                 self.assertEqual(app_paths.map3d_debug_dir(), REPO / "out" / "map3d")
 
+    def test_dev_public_artwork_has_its_own_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            public = root / "ui" / "public"
+            (public / "blueprints").mkdir(parents=True)
+            with mock.patch.object(sys, "frozen", False, create=True), \
+                    mock.patch.object(app_paths, "resource_dir", lambda: root):
+                self.assertEqual(app_paths.dev_public_assets_dir(), public)
+                self.assertEqual(app_paths.bundled_assets_dir(), root / "assets",
+                                 'the bundled installer directory is unchanged')
+
     def test_frozen_paths_use_bundle_for_resources_and_localappdata_for_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             # resource_dir() resolves; the CI temp dir is an 8.3 short path.
