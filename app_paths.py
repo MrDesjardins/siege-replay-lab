@@ -125,8 +125,13 @@ def log_file() -> Path:
 
 
 def assets_dir() -> Path:
-    """Destination for first-run Ubisoft map sheets and operator icons."""
+    """Destination for downloaded Ubisoft map sheets and operator icons."""
     return user_data_dir() / "assets"
+
+
+def bundled_assets_dir() -> Path:
+    """Map sheets and operator icons shipped inside the installed app (read-only)."""
+    return resource_dir() / "assets"
 
 
 def parser_path() -> Path:

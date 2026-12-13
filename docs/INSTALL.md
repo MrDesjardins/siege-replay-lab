@@ -36,10 +36,9 @@ default browser at `http://127.0.0.1:8765`.
   replay folders. If it finds one, it is used. If not, the first screen lets you
   pick a detected folder or paste the path to your `MatchReplay` folder. You can
   change it later with **Replay folder** in the header.
-- **Map artwork (optional).** Official map sheets and operator icons are not
-  included in the download. A notice offers **Download (~60 MB from Ubisoft)**
-  the first time; nothing is fetched until you click it. The app works without
-  it and shows plain floor-plan messages and operator initials.
+- **Map artwork.** Official map sheets and operator icons are included in the
+  installer, so there is nothing to download. (Builds before 0.2.4 offered a
+  **Download (~60 MB from Ubisoft)** notice instead.)
 
 To try the app without a replay library, use the synthetic Aim fixture
 described in the [Aim walkthrough](AIM_REVIEW.md#how-to-test).
