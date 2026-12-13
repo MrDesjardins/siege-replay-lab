@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aimDeathFacts, deathAimHref, deathHow, sortDeaths, teamDeaths } from '../src/live/deaths.ts';
+import { aimDeathFacts, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths } from '../src/live/deaths.ts';
 
 function round(overrides = {}) {
   return {
@@ -110,4 +110,16 @@ test('aimDeathFacts joins exactly one kill-anchored death row', () => {
 
   const traded = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, outcome: 'traded' }] }] }, 3, death());
   assert.equal(traded?.traded, true);
+});
+
+test('aimStatusText names the live index state and its failure reason', () => {
+  assert.deepEqual(aimStatusText({ state: 'indexed' }), { text: '3D fights ready', tone: 'ready' });
+  assert.deepEqual(aimStatusText({ state: 'importing' }), { text: 'Preparing 3D fights…', tone: 'busy' });
+  assert.deepEqual(aimStatusText({ state: 'queued' }), { text: 'Preparing 3D fights…', tone: 'busy' });
+  assert.deepEqual(aimStatusText({ state: 'failed', reason: 'unsupported round clock' }),
+    { text: '3D fights unavailable: unsupported round clock', tone: 'warn' });
+  assert.deepEqual(aimStatusText({ state: 'failed' }),
+    { text: '3D fights unavailable: the Aim import failed', tone: 'warn' });
+  assert.deepEqual(aimStatusText({ state: 'unavailable', reason: 'parser missing' }),
+    { text: '3D fights unavailable: parser missing', tone: 'warn' });
 });

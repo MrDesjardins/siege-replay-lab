@@ -548,6 +548,10 @@ class ReplayLibrary:
         # Fingerprint of the file that produced the displayed round, kept
         # separately from the retry cache (which records the latest attempt).
         self._live_source_file: ReplayFile | None = None
+        # Optional Aim hook: given a published Match and round, schedules a
+        # background index and returns its state for the response. Wired to
+        # AimService by create_server; absent when no Aim store is configured.
+        self.live_index: Callable[[Match, dict], dict] | None = None
 
     # -- root/parser state ------------------------------------------------
 
@@ -1016,9 +1020,28 @@ class ReplayLibrary:
             self._live_order = latest_order
             self._live_result = self._live_result_with_source(
                 pending[2] if pending else "ready", latest, matches)
-            return self._live_result
+            return self._with_live_index(self._live_result, latest, matches)
         finally:
             self._live_lock.release()
+
+    def _with_live_index(self, result: dict, latest: dict | None, matches: Sequence[Match]) -> dict:
+        """Attach the Aim index state for the published round, scheduling a
+        background import when the match is not fresh. Never blocks or fails
+        the live response: a hook error is logged and the response is unchanged.
+        """
+        hook = self.live_index
+        if hook is None or latest is None or result.get("source") is not None:
+            # Nothing to index without a current source, or no Aim service.
+            return result
+        match = next((entry for entry in matches if entry.id == latest.get("matchId")), None)
+        if match is None:
+            return result
+        try:
+            aim = hook(match, latest)
+        except Exception:  # noqa: BLE001 - status is optional, never break the poll
+            traceback.print_exc()
+            return result
+        return {**result, "aim": aim} if isinstance(aim, dict) else result
 
     def parse_match(self, match: Match) -> tuple[list[ReplayFile], tuple[dict, ...]]:
         """Seal and parse every file of a match with the same r6-dissect path as
@@ -1425,6 +1448,13 @@ class AimService:
             # Remove prototype imports; keep prior Tier A rows until a new
             # import replaces them atomically. Their fingerprints remain pending.
             purge("tierA/")
+        # Live Review scheduling state. Kept in memory so the hot GET path never
+        # waits on the store while an import holds its write lock.
+        self._indexed: dict[str, str | None] = {
+            row["match_id"]: row.get("fingerprint") for row in self.store.list_matches()}
+        self._queued: dict[str, Match] = {}
+        self._running: dict[str, str] = {}
+        self._failed: dict[str, tuple[str, str]] = {}
 
     # -- status -----------------------------------------------------------
 
@@ -1502,48 +1532,105 @@ class AimService:
         with self._state:
             if self._importing:
                 raise ApiError(409, "an import is already running")
-            self._importing = True
-            self._progress = {"done": 0, "total": len(targets), "current": None, "errors": [],
-                              "imported": [], "skipped": []}
+            self._begin_batch_locked(targets)
             self._thread = threading.Thread(target=self._run, args=(targets, force),
                                             name="aim-import", daemon=True)
             self._thread.start()
         return self.status()
+
+    def _begin_batch_locked(self, targets: list[Match]) -> None:
+        """Start a batch; caller holds ``_state``."""
+        self._importing = True
+        self._progress = {"done": 0, "total": len(targets), "current": None, "errors": [],
+                          "imported": [], "skipped": []}
+        self._running = {match.id: self._fingerprint(match) for match in targets}
 
     def wait(self, timeout: float | None = None) -> None:
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
 
+    def live_round(self, match: Match, review: dict) -> dict:
+        """Aim index state for a round Live Review just published.
+
+        Schedules the existing background importer when the match is not fresh.
+        Repeats coalesce, a running import is never interrupted, and a failed
+        fingerprint is not retried until the match's files change.
+        """
+        if not self.library.parser_ok:
+            return {"state": "unavailable",
+                    "reason": "The replay parser is not available, so the Aim index cannot be built."}
+        fingerprint = self._fingerprint(match)
+        if self._indexed.get(match.id) == fingerprint:
+            return {"state": "indexed"}
+        with self._state:
+            failure = self._failed.get(match.id)
+            if failure is not None and failure[0] == fingerprint:
+                return {"state": "failed", "reason": failure[1]}
+            if self._running.get(match.id) == fingerprint:
+                return {"state": "importing"}
+            if self._importing:
+                self._queued[match.id] = match
+                return {"state": "queued"}
+            self._begin_batch_locked([match])
+            self._thread = threading.Thread(target=self._run, args=([match], False),
+                                            name="aim-import", daemon=True)
+            self._thread.start()
+            return {"state": "importing"}
+
     def _run(self, targets: list[Match], force: bool) -> None:
         try:
-            for match in targets:
+            self._process(targets, force)
+            while True:
                 with self._state:
-                    self._progress["current"] = match.name
-                try:
-                    if self.import_match(match, force):
-                        bucket = "imported"
-                    else:
-                        bucket = "skipped"
-                    with self._state:
-                        self._progress[bucket].append(match.name)
-                except Exception as exc:  # never let one replay stop the import
-                    if isinstance(exc, ApiError):
-                        error = exc.message
-                    elif isinstance(exc, (native_tracks.NativeDependencyError, native_tracks.UnsupportedRoundClock)):
-                        error = str(exc)
-                    else:
-                        traceback.print_exc()
-                        error = f"{type(exc).__name__}: {exc}"
-                    self.store.record_import_error(match.id, match.name, error)
-                    with self._state:
-                        self._progress["errors"].append({"match": match.name, "error": error})
-                with self._state:
-                    self._progress["done"] += 1
-        finally:
+                    if not self._queued:
+                        # Flip the flag and check the queue under one lock so a
+                        # poll that arrives now starts its own batch instead of
+                        # being dropped by the tail of this one.
+                        self._importing = False
+                        self._running = {}
+                        self._progress["current"] = None
+                        return
+                    queued = list(self._queued.values())
+                    self._queued.clear()
+                    self._begin_batch_locked(queued)
+                self._process(queued, False)
+        except BaseException:
             with self._state:
                 self._importing = False
+                self._running = {}
                 self._progress["current"] = None
+            raise
+
+    def _process(self, targets: list[Match], force: bool) -> None:
+        for match in targets:
+            with self._state:
+                self._progress["current"] = match.name
+            try:
+                imported = self.import_match(match, force)
+                bucket = "imported" if imported else "skipped"
+                stored = self.store.fingerprint(match.id)
+                with self._state:
+                    if stored is not None:
+                        self._indexed[match.id] = stored
+                    self._failed.pop(match.id, None)
+                    self._progress[bucket].append(match.name)
+            except Exception as exc:  # never let one replay stop the import
+                if isinstance(exc, ApiError):
+                    error = exc.message
+                elif isinstance(exc, (native_tracks.NativeDependencyError, native_tracks.UnsupportedRoundClock)):
+                    error = str(exc)
+                else:
+                    traceback.print_exc()
+                    error = f"{type(exc).__name__}: {exc}"
+                self.store.record_import_error(match.id, match.name, error)
+                with self._state:
+                    fingerprint = self._running.get(match.id)
+                    if fingerprint is not None:
+                        self._failed[match.id] = (fingerprint, error)
+                    self._progress["errors"].append({"match": match.name, "error": error})
+            with self._state:
+                self._progress["done"] += 1
 
     def import_match(self, match: Match, force: bool = False) -> bool:
         """Import one match; returns False when it was unchanged and skipped."""
@@ -2466,6 +2553,10 @@ def create_server(host: str, port: int, library: ReplayLibrary, ui_dir: Path | N
                   aim: "AimService | None" = None,
                   app: AppRuntime | None = None,
                   assets=None, assets_dir: Path | None = None, updates=None) -> ReplayHTTPServer:
+    if aim is not None:
+        # Live Review schedules the same background importer after it publishes
+        # a round; the response carries the resulting state.
+        library.live_index = aim.live_round
     return ReplayHTTPServer((host, port), library, ui_dir, aim, app, assets, assets_dir, updates)
 
 

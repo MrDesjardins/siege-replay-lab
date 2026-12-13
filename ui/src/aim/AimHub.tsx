@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './aim.css';
+import { ApiError } from '../api';
 import { ErrorBanner } from '../components/Feedback';
 import { CrosshairIcon } from '../components/Icons';
 import { FIXTURE_MODE, errorText, getStatus, importMatches, isNotFound } from './data';
@@ -77,6 +78,25 @@ export default function AimHub() {
       setImportError(errorText(error));
     }
   };
+
+  // A match page that needs an index starts the same import automatically.
+  // One attempt per match; a failure leaves the explicit Index/Retry button.
+  const routeMatchId = route.view === 'match' ? route.matchId : null;
+  const autoStarted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!routeMatchId || !status || status.importing) return;
+    const pending = !status.matchesStored || status.pending?.some((entry) => entry.matchId === routeMatchId);
+    if (!pending || autoStarted.current === routeMatchId) return;
+    autoStarted.current = routeMatchId;
+    setImportError(null);
+    void importMatches({ matches: [routeMatchId] }).then((next) => {
+      setStatus(next);
+      if (!next.importing) setRefreshKey((k) => k + 1);
+    }).catch((error) => {
+      if (error instanceof ApiError && error.status === 409) autoStarted.current = null;
+      else setImportError(errorText(error));
+    });
+  }, [routeMatchId, status]);
 
   let body;
   const player = status?.defaultPlayer ?? status?.players[0]?.profileId ?? status?.players[0]?.name ?? null;

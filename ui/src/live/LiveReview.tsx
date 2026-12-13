@@ -8,8 +8,8 @@ import { healthAt } from '../lib/health';
 import { candidateStance } from '../lib/stance';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
-import type { LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
-import { aimDeathFacts, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
+import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
+import { aimDeathFacts, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import './live.css';
@@ -31,6 +31,7 @@ function useLiveReview() {
   const [state, setState] = useState<LiveReviewResponse['state']>('checking');
   const [round, setRound] = useState<LiveReviewRound | null>(null);
   const [source, setSource] = useState<LiveReviewSource | null>(null);
+  const [aim, setAim] = useState<LiveAimState | null>(null);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [poller] = useState(() => createLivePoller(async () => {
     setBusy(true);
@@ -38,6 +39,7 @@ function useLiveReview() {
       const result = await fetchLiveReview();
       setState(result.state);
       setSource(result.source ?? null);
+      setAim(result.aim ?? null);
       if (result.round) setRound(result.round);
       setError(null);
     } catch (failure) {
@@ -53,7 +55,7 @@ function useLiveReview() {
     return () => poller.setWatching(false);
   }, [paused, poller]);
 
-  return { busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
+  return { aim, busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
 function ReviewLink({ href, disabled, className, label, children }: {
@@ -69,16 +71,20 @@ function ReviewLink({ href, disabled, className, label, children }: {
   return <a className={className} href={href} aria-label={label}>{children}</a>;
 }
 
-/** Fetch the Aim index per victim once per file revision. Never blocks the panel. */
-function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[]) {
+/**
+ * Fetch the Aim index per victim once per file revision and index availability.
+ * Never blocks the panel; a pending live import is not queried.
+ */
+function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[], indexed: boolean) {
   const [facts, setFacts] = useState<Record<number, AimDeathFacts>>({});
   const cache = useRef(new Map<string, AimMatch | null>());
-  const revisionKey = `${round.matchId}|${round.fileRevision}`;
+  const revisionKey = `${round.matchId}|${round.fileRevision}|${indexed ? 'indexed' : 'pending'}`;
   useEffect(() => {
     setFacts({});
   }, [revisionKey]);
   useEffect(() => {
     let active = true;
+    if (!indexed) return () => { active = false; };
     const victims = [...new Set(deaths.filter((death) => death.killer && death.clock).map((death) => death.victim))];
     if (!victims.length) return () => { active = false; };
     void Promise.all(victims.map(async (victim) => {
@@ -104,7 +110,7 @@ function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[])
       setFacts(found);
     });
     return () => { active = false; };
-  }, [revisionKey, round.matchId, round.number, deaths]);
+  }, [revisionKey, indexed, round.matchId, round.number, deaths]);
   return facts;
 }
 
@@ -121,14 +127,18 @@ function aimFactsText(facts: AimDeathFacts): string {
   return `Aim index: ${parts.join(' · ')}`;
 }
 
-function DeathsPanel({ round, selectedPlayer, linksDisabled }: {
+function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
   round: LiveReviewRound;
   selectedPlayer: string | null;
   linksDisabled: boolean;
+  aim: LiveAimState | null;
 }) {
   const { deaths, team } = useMemo(() => teamDeaths(round, selectedPlayer), [round, selectedPlayer]);
   const ordered = useMemo(() => sortDeaths(deaths), [deaths]);
-  const facts = useAimDeathFacts(round, ordered);
+  // No Aim state means an older service: try the lookup as before. Once the
+  // live response reports a state, wait for `indexed` so a running import is
+  // not queried and the facts arrive without a reload when it finishes.
+  const facts = useAimDeathFacts(round, ordered, aim === null || aim.state === 'indexed');
   return (
     <section className="live-card live-deaths" aria-labelledby="live-deaths-title">
       <div className="live-card__head">
@@ -176,11 +186,12 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled }: {
   );
 }
 
-function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
+function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled, aim }: {
   round: LiveReviewRound;
   selectedPlayer: string | null;
   onPlayer: (name: string | null) => void;
   linksDisabled: boolean;
+  aim: LiveAimState | null;
 }) {
   const player = round.players.find(({ name }) => name === (selectedPlayer ?? round.recordingPlayer));
   const teamIndex = player ? round.teams.findIndex((team) => team.players.includes(player.name)) : -1;
@@ -225,7 +236,7 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
         </div>
       </section>
 
-      <DeathsPanel round={round} selectedPlayer={selectedPlayer} linksDisabled={linksDisabled} />
+      <DeathsPanel round={round} selectedPlayer={selectedPlayer} linksDisabled={linksDisabled} aim={aim} />
 
       {Boolean(round.story?.length) && <section className="live-card live-cues" aria-labelledby="live-cues-title">
         <div className="live-card__head">
@@ -329,7 +340,7 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled }: {
 }
 
 export function LiveReview() {
-  const { busy, checkNow, checkedAt, error, paused, setPaused, state, round, source } = useLiveReview();
+  const { aim, busy, checkNow, checkedAt, error, paused, setPaused, state, round, source } = useLiveReview();
   const [player, setPlayer] = useState<string | null>(null);
   const sourceState = !error && source?.state === 'removed' ? 'The last round’s source was removed'
     : !error && source?.state === 'changed' ? 'The last round’s file changed on disk' : null;
@@ -339,6 +350,7 @@ export function LiveReview() {
     : error || sourceState || state === 'retrying' || state === 'settling' ? 'warn' : 'watch';
   const showingLast = Boolean(round && (error || sourceState || state !== 'ready'));
   const linksDisabled = Boolean(source && source.state !== 'current');
+  const aimStatus = round && aim ? aimStatusText(aim) : null;
 
   return (
     <main className="main live-review" id="main">
@@ -361,9 +373,12 @@ export function LiveReview() {
           {sourceState && source?.detail ? <span className="live-watch__error">{source.detail}.</span> : null}
           {error && <span className="live-watch__error">{error}</span>}
         </div>
-        {checkedAt !== null && <span className="live-watch__checked">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{clock.format(checkedAt)}</time></span>}
+        <div className="live-watch__meta">
+          {aimStatus && <span className={`live-watch__aim live-watch__aim--${aimStatus.tone}`} role="status">{aimStatus.text}</span>}
+          {checkedAt !== null && <span className="live-watch__checked">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{clock.format(checkedAt)}</time></span>}
+        </div>
       </div>
-      {round ? <SavedRound round={round} selectedPlayer={player} onPlayer={setPlayer} linksDisabled={linksDisabled} /> : (
+      {round ? <SavedRound round={round} selectedPlayer={player} onPlayer={setPlayer} linksDisabled={linksDisabled} aim={aim} /> : (
         <section className="live-card live-review__empty">
           <p className="eyebrow">Saved replay feed</p>
           <h2>No completed round to show yet</h2>

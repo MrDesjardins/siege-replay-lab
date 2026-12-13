@@ -47,8 +47,13 @@
 }
 
 .live-watch__status strong { color: var(--text); }
+.live-watch__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .live-watch__checked { color: var(--faint); font: 0.78rem var(--mono); }
 .live-watch__error { width: 100%; overflow-wrap: anywhere; }
+.live-watch__aim { font: 0.78rem var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.live-watch__aim--ready { color: var(--success); border-color: currentColor; }
+.live-watch__aim--busy { color: var(--muted); }
+.live-watch__aim--warn { color: var(--warning); border-color: currentColor; }
 
 .live-watch__dot {
   width: 9px;

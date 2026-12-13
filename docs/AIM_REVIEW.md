@@ -13,6 +13,12 @@ Two checks on the local archive reproduced the structural coverage (86 rounds, 8
 
 Standard Replay and Replay 3D use 5 Hz tracks with heading only. Open a full-rate Aim encounter to review its observed pitch marks and estimated low/high placement. The match dartboard offers **Both axes** when the current selection has same-tick pairs. The 16-match index had such pairs for 466 of 1,220 eligible duel perspectives. The [vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) traces where data drops out and records the new raw health lead.
 
+## Automatic index after a saved round
+
+Live Review now keeps the Aim index ready without a click. When it publishes a new readable round, it checks that match's fingerprint and, if the stored index is stale or missing, queues one import on the existing background Aim thread. Imports never overlap: a request that arrives while one runs is queued once, and a failure is not retried until the files change. The live response reports `indexed`, `importing`, `queued`, `failed` or `unavailable`, and the page shows **Preparing 3D fights…**, **3D fights ready** or the failure reason. When the index becomes ready, the deaths panel reloads its Aim facts for the same file revision, so distance, facing and alignment appear in place.
+
+The embedded **3D & aim** view and an Aim match page (`#aim/match/...`) also start the import themselves when the match is pending, instead of waiting for **Index this match**. They show progress, open the requested fight when the index completes, and keep the button as a manual retry after a failure. The small in-app import still renders from decoded feed data and native tracks; the index only adds fights and measurements. A missing parser reports `unavailable`, an unsupported round clock or decode failure is recorded once per file fingerprint, and an extended Custom countdown remains unavailable rather than retried in a loop.
+
 ## Implemented in Aim
 
 1. **Shared playhead.** Both views use elapsed round time and distinguish contact (including fallback), elimination anchor, and feed time. Playback respects death cutoffs and supported pose spans; a resampled or held pose is labeled as such. On saved Kanal R1 (`f5c36e8056ba3265`) at `111.5 s`, encounters `2848` and `2862` reported the explicit outside-window state for `105.6–108.1 s` and `217.5–220.6 s`, while `2849` opened inside its window at `111.5 s`; returning to Replay kept `111.5 s`. See [Review 5](reviews/review-5.md#recorded-evidence-browser-validation-2026-12-10).

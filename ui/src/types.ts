@@ -217,11 +217,19 @@ export interface LiveReviewSource {
   detail: string | null;
 }
 
+export interface LiveAimState {
+  state: 'indexed' | 'importing' | 'queued' | 'failed' | 'unavailable';
+  /** Present for failed and unavailable states. */
+  reason?: string;
+}
+
 export interface LiveReviewResponse {
   state: 'checking' | 'ready' | 'waiting' | 'settling' | 'retrying';
   round: LiveReviewRound | null;
   /** Present only when the displayed round's source is changed or removed. */
   source?: LiveReviewSource;
+  /** Aim index state for the displayed round; absent without an Aim service. */
+  aim?: LiveAimState;
 }
 
 export interface Coverage {

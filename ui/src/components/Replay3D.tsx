@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { listMatches } from '../api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, listMatches } from '../api';
 import { errorText, getEngagement, getMap3D, getMatch, getStatus, importMatches, isNotFound } from '../aim/data';
 import { Theater } from '../aim/EngagementView';
 import { aimHref } from '../aim/route';
@@ -26,8 +26,12 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
 }) {
   const [index, setIndex] = useState<Index | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
   const [revision, setRevision] = useState(0);
+  // One automatic attempt per match revision; a failure keeps the retry button.
+  const autoImport = useRef(new Set<string>());
+  const autoKey = `${matchId}|${fileRevision ?? ''}`;
   const match = index?.match;
   const choices = useMemo(() => match && player ? replay3DChoices(match, matchId, round, player, event) : [],
     [match, matchId, round, player, event]);
@@ -41,6 +45,7 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
       try {
         const [status, inventory] = await Promise.all([getStatus(), listMatches()]);
         if (!active) return;
+        setUpdating(false);
         const saved = inventory.matches.find(item => item.id === matchId);
         if (!saved) throw new Error('The source replay is no longer in the replay folder.');
         if (file && fileRevision && saved.fileRevisions?.[file] !== fileRevision) {
@@ -49,7 +54,28 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
         const pending = status.pending?.some((entry) => entry.matchId === matchId);
         if (status.importing || pending) {
           setIndex({ status, needsUpdate: pending });
-          if (status.importing) timer = window.setTimeout(() => void check(), 1500);
+          if (status.importing) {
+            timer = window.setTimeout(() => void check(), 1500);
+          } else if (pending && !autoImport.current.has(autoKey)) {
+            // Index on arrival instead of waiting for the button. Repeats
+            // coalesce on the server, and a failure is not retried automatically.
+            autoImport.current.add(autoKey);
+            setUpdating(true);
+            setImportError(null);
+            try {
+              await importMatches({ matches: [matchId] });
+              if (active) timer = window.setTimeout(() => void check(), 1500);
+            } catch (reason) {
+              if (reason instanceof ApiError && reason.status === 409) {
+                // Another import holds the slot; let the next check try again.
+                autoImport.current.delete(autoKey);
+                if (active) timer = window.setTimeout(() => void check(), 1500);
+              } else if (active) {
+                setImportError(errorText(reason));
+                setUpdating(false);
+              }
+            }
+          }
           return;
         }
         try {
@@ -77,12 +103,12 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
   };
   const updateIndex = async () => {
     setUpdating(true);
-    setError(null);
+    setImportError(null);
     try {
       await importMatches({ matches: [matchId], force: index?.status.lastErrors?.some((entry) => entry.matchId === matchId) });
       refresh();
     } catch (reason) {
-      setError(errorText(reason));
+      setImportError(errorText(reason));
     } finally {
       setUpdating(false);
     }
@@ -94,13 +120,14 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
       <div className="panel replay-3d__body">
         {!player ? <p>Choose a review player to look up this round’s encounters.</p> : error && <p role="alert">{error}</p>}
         {player && !index && !error && <p role="status">Checking the Aim index for this match and player…</p>}
-        {index?.status.importing ? <p role="status">Aim is updating its index. Round replay remains available while it finishes.</p>
+        {index?.status.importing || updating ? <p role="status">Preparing 3D fights… Round replay remains available while the index finishes.</p>
           : (index?.needsUpdate || index?.missing) ? <>
             <p>{index.needsUpdate ? 'This match needs an Aim index update before its encounters can play.'
               : 'No Aim index was found for this match and player.'}</p>
             {importFailure && <p role="alert">{importFailure.error}</p>}
+            {importError && <p role="alert">{importError}</p>}
             <button type="button" className="btn btn--primary" disabled={updating} onClick={() => void updateIndex()}>
-              {updating ? 'Starting…' : importFailure ? 'Retry indexing this match' : 'Index this match'}
+              {importFailure || importError ? 'Retry indexing this match' : 'Index this match'}
             </button>
           </> : match && !choices.length ? <p>No encounters are indexed for {player} in round {round}. Try another round or review player.</p> : null}
         {match && selectedEncounter !== null && !current && <p role="alert">

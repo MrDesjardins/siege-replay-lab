@@ -1,6 +1,22 @@
 import type { AimMatch, EngagementSummary } from '../aim/types';
-import type { LiveReviewRound, RoundDeath } from '../types';
+import type { LiveAimState, LiveReviewRound, RoundDeath } from '../types';
 import { reviewHref } from './reviewLink.ts';
+
+export interface AimStatusLine {
+  text: string;
+  tone: 'ready' | 'busy' | 'warn';
+}
+
+/** Small Live Review status for the latest round's Aim index. */
+export function aimStatusText(aim: LiveAimState): AimStatusLine {
+  switch (aim.state) {
+    case 'indexed': return { text: '3D fights ready', tone: 'ready' };
+    case 'importing':
+    case 'queued': return { text: 'Preparing 3D fights…', tone: 'busy' };
+    case 'failed': return { text: `3D fights unavailable: ${aim.reason ?? 'the Aim import failed'}`, tone: 'warn' };
+    default: return { text: `3D fights unavailable: ${aim.reason ?? 'the Aim service is not available'}`, tone: 'warn' };
+  }
+}
 
 /** Aim index facts for one death, only when exactly one row matches. */
 export interface AimDeathFacts {
