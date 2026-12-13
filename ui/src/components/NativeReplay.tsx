@@ -35,8 +35,9 @@ import {
 import { fetchCalibration, saveCalibration } from '../api';
 import { getMap3D } from '../aim/data';
 import type { Map3D } from '../aim/types';
+import { blueprintMap, resolveBlueprintMap } from '../lib/blueprintMaps';
 import { matchMap } from '../lib/matchMap';
-import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../lib/replayFloorPlan';
+import { registeredReplayBands, registeredReplayFloor, registeredSheetFloor, sheetTransform } from '../lib/replayFloorPlan';
 import { plantWindow } from '../lib/reviewModel';
 import { recorderTeam, teamRelation } from '../lib/teamLabels';
 import { TimelineMarkers } from './TimelineMarkers';
@@ -46,23 +47,6 @@ const FALLBACK_W = 920;
 const FALLBACK_H = 560;
 const PAD = 38;
 const EVENT_OVERLAY_SECONDS = 0.8;
-
-const BLUEPRINTS: Record<string, number> = {
-  coastline: 3, bank: 4, clubhouse: 4, chalet: 4, kanal: 5, oregon: 5, lair: 4,
-};
-const ALIASES: Record<string, string> = {
-  'Map(436375283234)': 'coastline',
-  'Map(441408792952)': 'kanal',
-  'Map(434715462383)': 'oregon',
-};
-
-function resolveSlug(label?: string | null, site?: string | null): string | null {
-  const name = label?.toLowerCase().replace(/y\d+$/, '').replace(/[^a-z]/g, '');
-  if (name && Object.hasOwn(BLUEPRINTS, name)) return name;
-  if (label && Object.hasOwn(ALIASES, label)) return ALIASES[label];
-  if (/hookah lounge|penthouse.*theater/i.test(site ?? '')) return 'coastline';
-  return null;
-}
 
 function cssVar(element: HTMLElement, name: string, fallback: string): string {
   const value = getComputedStyle(element).getPropertyValue(name).trim();
@@ -273,6 +257,12 @@ export interface NativeReplayProps {
   onFitFloor?: () => void;
 }
 
+/** A two-point calibration fits a scale per axis, so both pixel deltas must be non-zero. */
+function worldFromPixelValid(calibration: BlueprintCalibration): boolean {
+  const [[u0, v0], [u1, v1]] = calibration.pixels;
+  return Math.abs(u1 - u0) >= 1e-6 && Math.abs(v1 - v0) >= 1e-6;
+}
+
 export function NativeReplay({
   round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
   speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
@@ -284,7 +274,8 @@ export function NativeReplay({
   const [hoverCluster, setHoverCluster] = useState<string[]>([]);
   const [planMode, setPlanMode] = useState<'registered' | 'sheet' | 'off'>('registered');
   const [planOpacity, setPlanOpacity] = useState(0.66);
-  const [sheet, setSheet] = useState(1);
+  // Null follows the registered sheet for the floor in view; a pick in the calibration panel overrides it.
+  const [sheetPick, setSheet] = useState<number | null>(null);
   const [calibration, setCalibration] = useState<BlueprintCalibration | null>(null);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
   const [image, setImage] = useState<HTMLImageElement | null>(null);
@@ -312,7 +303,9 @@ export function NativeReplay({
   }, []);
 
   const duration = roundDuration(round);
-  const slug = resolveSlug(mapLabel ?? payload.match.map, round.site);
+  const blueprint = resolveBlueprintMap(mapLabel ?? payload.match.map, round.site)?.map
+    ?? blueprintMap(matchMap(payload).slug);
+  const slug = blueprint?.slug ?? null;
   // Coaching uses this same component, so registration must load for both the
   // Match Review views and the coaching Follow map. Guarding it on `display`
   // left coaching on the coarse decoded z bands (Lair collapsed to "Roof") and
@@ -346,6 +339,18 @@ export function NativeReplay({
   const planAsset = plan?.image;
   const planImage = mapSheet?.src === planAsset ? mapSheet?.image ?? null : null;
   const planProjected = Boolean(planImage && sheetTransform(plan?.imageCorners, (x, y) => [x, y]));
+  /** The registered plan is on the canvas only in Registered plan mode; Sheet and Off fall back to the track grid. */
+  const registeredShown = planMode === 'registered' && planProjected;
+  const sheet = sheetPick ?? plan?.sheet ?? 1;
+  /**
+   * Every sheet of a registered map shares one image frame, so the chosen sheet can reuse the
+   * map's own registered corners. Unregistered maps carry placeholder corners and get none.
+   */
+  const registeredSheet = geometrySlug === slug ? registeredSheetFloor(geometry, sheet) : null;
+  const sheetAsset = !slug ? null
+    : calibration ? `/blueprints/${slug}-${calibration.sheet}.jpg`
+    : registeredSheet ? registeredSheet.image ?? `/blueprints/${slug}-${sheet}.jpg` : null;
+  const approximate = geometry?.registration.status === 'approximate';
 
   useEffect(() => {
     if (!geometrySlug) return;
@@ -364,7 +369,19 @@ export function NativeReplay({
     return () => { next.onload = null; next.onerror = null; };
   }, [planAsset]);
 
-  const planStatus = planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} Ubisoft plan · ${plan?.name}`
+  const sheetFloorName = blueprint?.sheets.find((entry) => entry.sheet === sheet)?.floor;
+  const sheetLabel = `sheet ${sheet}${sheetFloorName ? ` (${sheetFloorName})` : ''}`;
+  const manualShown = planMode === 'sheet' && Boolean(image && calibration && worldFromPixelValid(calibration));
+  const registeredSheetShown = planMode === 'sheet' && !calibration && Boolean(image && registeredSheet);
+  const planStatus = planMode === 'off' ? 'Plan off · track grid'
+    : planMode === 'sheet' ? (
+      !slug ? 'Track grid · no blueprint sheet is known for this map'
+      : manualShown ? `Manually calibrated sheet ${calibration!.sheet} · scale/offset fit, not a registered alignment`
+      : registeredSheetShown ? `Ubisoft ${sheetLabel} · ${approximate ? 'approximately aligned' : 'registered'} map alignment`
+      : sheetAsset && imageFailed ? `Track grid · ${sheetLabel} image unavailable`
+      : sheetAsset ? `Track grid · loading ${sheetLabel}…`
+      : `Track grid · this map has no registered alignment and ${sheetLabel} has no saved manual calibration; calibrate it below the player list`)
+    : planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} Ubisoft plan · ${plan?.name}`
     : geometrySlug && geometry === undefined ? 'Track grid · checking for a registered plan…'
     : planAsset && mapSheet?.src !== planAsset ? 'Track grid · loading the floor plan…'
     : planAsset && !planImage ? 'Track grid · registered sheet image unavailable'
@@ -433,6 +450,8 @@ export function NativeReplay({
     setView({ k: 1, dx: 0, dy: 0 });
   }, [locatedEvent]);
 
+  useEffect(() => { setSheet(null); }, [effectiveFloor, slug]);
+
   useEffect(() => {
     setPendingPixels([]);
     setPendingWorld([['0', '0'], ['0', '0']]);
@@ -459,14 +478,15 @@ export function NativeReplay({
   }, [planMode, matchId, slug, build, sheet]);
 
   useEffect(() => {
-    if (planMode !== 'sheet' || !calibration || !slug) { setImage(null); return; }
-    const asset = `/blueprints/${slug}-${calibration.sheet}.jpg`;
+    setImage(null);
+    setImageFailed(false);
+    if (planMode !== 'sheet' || !sheetAsset) return;
     const next = new Image();
     next.onload = () => { setImage(next); setImageFailed(false); };
     next.onerror = () => { setImage(null); setImageFailed(true); };
-    next.src = asset;
+    next.src = sheetAsset;
     return () => { next.onload = null; next.onerror = null; };
-  }, [planMode, calibration, slug]);
+  }, [planMode, sheetAsset]);
 
   const worldFromPixel = useCallback((u: number, v: number): [number, number] | null => {
     if (!calibration) return null;
@@ -516,6 +536,15 @@ export function NativeReplay({
         ctx.drawImage(planImage, 0, 0, 1, 1);
         ctx.restore();
       }
+    } else if (planMode === 'sheet' && image && !calibration && registeredSheet) {
+      const transform = sheetTransform(registeredSheet.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
+      if (transform) {
+        ctx.save();
+        ctx.globalAlpha = planOpacity;
+        ctx.transform(...transform);
+        ctx.drawImage(image, 0, 0, 1, 1);
+        ctx.restore();
+      }
     } else if (planMode === 'sheet' && image && calibration && worldFromPixel) {
       const corners = [
         worldFromPixel(0, 0), worldFromPixel(1, 0),
@@ -540,7 +569,7 @@ export function NativeReplay({
       }
     }
 
-    if (!planProjected) {
+    if (!registeredShown) {
       ctx.strokeStyle = grid;
       ctx.lineWidth = 1;
       for (let x = PAD; x <= width - PAD; x += 46) {
@@ -555,7 +584,7 @@ export function NativeReplay({
     // They are shown only in the explicit Native view, only when no registered
     // plan supersedes them, and only when the decoded bands could attribute a
     // floor (registered bands disable them everywhere).
-    const showFootprint = display === 'Native' && !planProjected && registeredBands.length === 0;
+    const showFootprint = display === 'Native' && !registeredShown && registeredBands.length === 0;
     const footprint = showFootprint
       ? (payload.footprint ?? []).filter((cell) => cell.floor === effectiveFloor) : [];
     ctx.fillStyle = footprintFill;
@@ -648,7 +677,7 @@ export function NativeReplay({
       }
     }
 
-    for (const player of display === 'Blueprint' && planProjected ? [] : round.players) {
+    for (const player of display === 'Blueprint' && registeredShown ? [] : round.players) {
       const samples = cleanedTracks[player.name];
       if (!samples || !isAlive(player.name, time, deaths)) continue;
       const segments = trailSegments(samples, time, floors, effectiveFloor, display === 'Tracks' ? 12 : 5);
@@ -696,7 +725,7 @@ export function NativeReplay({
       const y = projection.py(point.y);
       const emphasized = highlight.includes(player.name) || player.name === focus;
       const color = teamColor(player.team);
-      if (point.heading !== null && (display !== 'Blueprint' || !planProjected) && display !== 'Tracks') {
+      if (point.heading !== null && (display !== 'Blueprint' || !registeredShown) && display !== 'Tracks') {
         drawHeading(ctx, x, y, point.heading,
           point.headingSource !== 'observed' || point.positionSource === 'held');
       }
@@ -814,11 +843,11 @@ export function NativeReplay({
           : null;
       }).filter(Boolean),
       scale: projection.scale,
-      plan: planProjected ? plan?.name : null,
+      plan: registeredShown ? plan?.name : null,
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredBands]);
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet]);
 
   useEffect(() => {
     draw();
@@ -1107,12 +1136,12 @@ export function NativeReplay({
         )}
         {display && floorBar}
         {display ? <p className="native-note native-map-source" title={[
-          display === 'Native' && !planProjected && registeredBands.length === 0
+          display === 'Native' && !registeredShown && registeredBands.length === 0
             ? 'Shaded cells count observed defender positions during prep; they do not outline rooms.' : null,
-          display === 'Blueprint' && !planProjected ? 'Browse official sheets below as a separate reference.' : null,
+          display === 'Blueprint' && !registeredShown ? 'Browse official sheets below as a separate reference.' : null,
           display === 'Tracks' ? 'Showing up to 12 seconds of recorded movement on this floor.' : null,
         ].filter(Boolean).join(' ')}>{planStatus}.
-        </p> : <p className="native-note native-map-source" title={!planProjected && registeredBands.length === 0
+        </p> : <p className="native-note native-map-source" title={!registeredShown && registeredBands.length === 0
           ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}.
         </p>}
       </div>
@@ -1156,7 +1185,7 @@ export function NativeReplay({
         <div className="native-legend__items">
           <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
           <span><i className="native-swatch native-swatch--defense" /> Defender</span>
-          {(display !== 'Blueprint' || !planProjected) && legendTeams.map((team) => {
+          {(display !== 'Blueprint' || !registeredShown) && legendTeams.map((team) => {
             const side = sideForTeam(team);
             return (
               <span key={team}>
@@ -1253,23 +1282,23 @@ export function NativeReplay({
         </ul>
       </div>
 
-      {chrome && <details className="native-blueprint">
+      {(chrome || planMode === 'sheet') && <details className="native-blueprint" open={!chrome || undefined}>
         <summary>Blueprint overlay (manual, optional)</summary>
-        <label className="native-toggle">
+        {chrome && <label className="native-toggle">
           <input
             type="checkbox"
             checked={planMode === 'sheet'}
             onChange={(event) => setPlanMode(event.target.checked ? 'sheet' : 'registered')}
           />
           Show Ubisoft blueprint behind tracks
-        </label>
+        </label>}
         {planMode === 'sheet' ? (
           <>
             <label className="native-speed">
               Sheet
               <select value={sheet} onChange={(event) => setSheet(Number(event.target.value))}>
-                {Array.from({ length: BLUEPRINTS[slug ?? ''] ?? 4 }, (_, index) => index + 1)
-                  .map((value) => <option key={value} value={value}>Sheet {value}</option>)}
+                {(blueprint?.sheets ?? []).map(({ sheet: value, floor: name }) =>
+                  <option key={value} value={value}>Sheet {value} · {name}</option>)}
               </select>
             </label>
             {!slug && <p className="native-note">No blueprint slug could be inferred for this map.</p>}
@@ -1281,9 +1310,12 @@ export function NativeReplay({
             ) : slug ? (
               <div className="native-calibrate">
                 <p className="native-note">
-                  No saved calibration. Click two points on the reference sheet, then enter the
-                  world x/y metres for each. Saving writes to <code>out/calibrations/</code>.
-                  The overlay stays off until both points exist.
+                  {registeredSheet
+                    ? <>Drawn with this map's {approximate ? 'approximate' : 'registered'} alignment. To override it, click two
+                      points on the reference sheet and enter the world x/y metres for each.</>
+                    : <>This map has no registered alignment and no saved calibration. Click two points on the
+                      reference sheet, then enter the world x/y metres for each. The overlay stays off until both
+                      points exist.</>} Saving writes to <code>out/calibrations/</code>.
                 </p>
                 <img
                   src={`/blueprints/${slug}-${sheet}.jpg`}

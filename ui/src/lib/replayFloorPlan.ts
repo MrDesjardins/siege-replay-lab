@@ -13,6 +13,15 @@ export function registeredReplayFloor(map: Map3D | null | undefined, band: Nativ
   return map?.floors.find(floor => floor.name === band.name) ?? null;
 }
 
+/**
+ * A map's official sheets share one image frame, so any sheet of a fitted or approximate map can
+ * borrow its registered corners. Unregistered maps carry placeholder corners and return null.
+ */
+export function registeredSheetFloor(map: Map3D | null | undefined, sheet: number): Map3DFloor | null {
+  if (!registeredReplayBands(map).length) return null;
+  return map?.floors.find(floor => floor.sheet === sheet && floor.imageCorners?.length === 4) ?? null;
+}
+
 /** Canvas/SVG affine transform for a normalized sheet, including rotation or reflection. */
 export function sheetTransform(corners: Map3DFloor['imageCorners'], project: (x: number, y: number) => Vec2):
   [number, number, number, number, number, number] | null {
