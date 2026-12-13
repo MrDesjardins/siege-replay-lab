@@ -12,9 +12,9 @@ Record consequential choices with a date, rationale, and what would change the d
 
 ## 2026-12-13 — Drive the Team Recap camera with camera-controls
 
-- **Decision.** Replace the Recap's hand-written orbit (spring easing toward an auto-framing target plus pixel pan, zoom and orbit offsets) with `camera-controls`, configured like the Aim theater. Automatic framing is now issued as commands and stops at the first manual drag or wheel step. A rotate drag pivots on the visible surface at screen center. Keep the orthographic camera and set `truckSpeed` to 1 so a pan follows the cursor 1:1.
-- **Why.** The user reported Recap navigation as awkward and the Aim tab as working well. Correcting the old pan math alone was not enough. The auto-framing target kept moving under the user, and the orbit pivoted on that target rather than on what was at screen center. Keeping the orthographic view leaves labels, floor fades and README captures unchanged.
-- **Revisit when** users want follow to continue through a manual orbit, the orthographic view should become perspective to match Aim visually, or touch gestures prove awkward.
+- **Decision.** Replace the Recap's hand-written spring and pixel-pan orbit with `camera-controls` on the existing orthographic camera. Set `truckSpeed` to 1 for a 1:1 grab and zoom toward the cursor. Orbit on the visible surface at screen center unless a double-click picked the next pivot. Automatic framing stops at the first manual drag or wheel step; an explicit framing command takes it back even for a repeated goal. Scripted preview and export render through separate cameras and leave the interactive pose, projection and pivot alone.
+- **Why.** The user reported Recap navigation as awkward and the Aim tab as working well. Correcting the old pan math alone was not enough: automatic framing kept moving under the user, and orbit could swing around a point above or below the visible surface.
+- **Revisit when** users want follow to continue through manual navigation, the orthographic view should become perspective, or the touch gestures prove awkward. See [saved-replay verification](ROUND_RECAP.md#camera-controls-verification-2026-12-13).
 
 ## 2026-12-10 — Ground figures on the fitted display surface
 
@@ -319,7 +319,7 @@ Team Recap had three play buttons: **Play highlights**, **Preview selected** and
 
 ## 2026-12-08 - Ease one persistent Recap camera instead of framing each frame
 
-- **Choice:** The interactive Team Recap camera keeps its framing (who it follows) across seek, pause, highlight gaps and unlocated events, and eases with a critically damped spring. Only Map overview and Reset camera return to the full map. Automatic framing stops at 22 m view height.
+- **Choice:** The interactive Team Recap camera keeps its framing (who it follows) across seek, pause, highlight gaps and unlocated events, and eases with a critically damped spring. Only Map overview and Reset camera return to the full map. Automatic framing stops at 22 m view height. **Superseded (2026-12-13):** the easing is now `camera-controls`; see [the camera-controls decision](#2026-12-13--drive-the-team-recap-camera-with-camera-controls).
 - **Rationale:** Stateless framing sent every eventless frame to the full map and every located event to an 11 m close-up, which users experienced as repeated zoom-out/zoom-in and over-zoom. Following decoded poses keeps the camera on the action without inventing positions.
 - **Would change if:** Reviewers prefer the camera to re-center on the whole team during round playback, or the minimum frame hides context on small maps.
 

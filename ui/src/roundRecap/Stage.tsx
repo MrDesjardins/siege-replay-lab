@@ -1,16 +1,19 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber';
+import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import { blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
 import type { Map3D } from '../aim/types';
-import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
-import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
+import { compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, MIN_ELEVATION_DEG, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
+import type { CameraNavActions } from '../components/CameraNavPad';
+import { applyOrbitState, orbitState, type OrbitState } from '../three/cameraOrbit';
+import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import { bodyHeading, STANCE_ANCHOR_HEIGHT } from '../lib/stance';
 import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
-import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, orbitPan, stepView, type CameraView, type OrbitPan, type Vec3 } from './camera';
+import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
@@ -25,28 +28,24 @@ export function hasRecapMap(map: Map3D | null): map is Map3D {
   return Boolean(map && map.schema === 'map3d/1' && ['fitted', 'approximate'].includes(map.registration.status) && mapBounds(map));
 }
 
-export interface StageFrame { time: number | null; event: RecapEvent | null; overview: boolean; zoom?: number; pan?: [number, number]; orbit?: number;
-  /** Hold automatic framing while a manual orbit drag is active. */
-  orbiting?: boolean;
-  /** Manual tilt offset in radians added to the default overview elevation. */
-  tilt?: number;
-  /** Snap the next camera step (reduced-motion nav actions). */
+CameraControlsImpl.install({ THREE });
+
+export interface StageFrame { time: number | null; event: RecapEvent | null; overview: boolean;
+  /** Snap the next framing step (reduced-motion Fit and Reset camera). */
   instant?: boolean;
   floorMode?: 'auto' | 'all' | { floor: string };
   /** Players to frame when no event anchor is selected, e.g. a review cue's players. */
   focusPlayers?: string[];
   /** Fallback points to frame when those players have no pose at this time. */
   focusPoints?: Position[];
-  /** Changes when the caller resets pan and zoom for a new framing request; the view continues from where it was. */
+  /** Changes on a new framing request: automatic framing takes the camera back from manual control. */
   viewKey?: number;
-  /** Changes on Reset camera: forget the held framing and ease back to the map view. */
+  /** Changes on Reset camera: forget the held framing and ease back to the default map view. */
   viewReset?: number;
   /** Changes when a reel export or preview starts: forget the facings held for unknown yaws. */
   facingKey?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
-  /** Set while a reel export borrows the camera, so the manual pivot shot survives it. */
-  holdPivot?: boolean;
   cinematic?: { progress: number; featured: string; opponent?: string; mode?: 'killer' | 'victim' | 'orbit';
     /** Recorded point to frame when the actor anchor is missing. */
     focus?: Position | null;
@@ -54,7 +53,14 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
     floors?: { subject: string | null; other: string | null; crossFloor: boolean };
     pov?: { point: Position; yaw: number; pitch: number; name: string; frozen?: boolean } } }
 interface StageViewport { width: number; height: number }
-export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
+export interface StageHandle {
+  canvas: HTMLCanvasElement;
+  paint: (viewport?: StageViewport) => void;
+  /** Nav pad commands on the interactive camera; Fit is the caller's Reset camera. */
+  nav: Omit<CameraNavActions, 'fitView'>;
+  /** Map north's screen angle in degrees clockwise from up. */
+  compassAngle: () => number;
+}
 
 class StageBoundary extends Component<{ children: ReactNode; onFailure: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -105,6 +111,16 @@ function measure(model: RecapRound, map: Map3D | null) {
 const cameraOffset = new THREE.Vector3(-0.56, -0.66, 0.93).normalize();
 export const overviewYaw = Math.atan2(cameraOffset.y, cameraOffset.x);
 export const overviewPitch = Math.asin(cameraOffset.z);
+
+function repivot(controls: CameraControlsImpl, camera: THREE.OrthographicCamera, point: Position) {
+  // stop() jumps to the transition's destination. Freeze at the displayed
+  // angles and zoom instead; setOrbitPoint replaces the target and distance.
+  const { azimuthAngle, polarAngle } = controls;
+  controls.azimuthAngle = azimuthAngle;
+  controls.polarAngle = polarAngle;
+  void controls.zoomTo(camera.zoom, false);
+  controls.setOrbitPoint(...point);
+}
 
 function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWalls: boolean, seeThroughSlab: boolean, original: WeakMap<THREE.Material, FloorMaterial>) {
   floor.traverse(node => {
@@ -158,31 +174,135 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
   }, [scene]);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
   const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
-  const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
-    camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
+  const points = useMemo(() => ({ to: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
+    camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), exportCamera: new THREE.OrthographicCamera(), buffer: new THREE.Vector2() }), []);
   const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), screen: new THREE.Vector3(),
     right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
   const floorMaterials = useMemo(() => new WeakMap<THREE.Material, FloorMaterial>(), []);
   const floorStates = useMemo(() => map?.floors.map(() => 'below' as const) ?? [], [map]);
   const tokens = useRef(new Map<string, TokenParts>());
-  // One persistent orthographic view eased toward the current target. The held
-  // framing (who to follow) survives seek, pause, highlight gaps and unlocated
-  // events; only Reset camera, a new round or a new selection replaces it.
-  const view = useRef<CameraView | null>(null);
-  const lastFinal = useRef<CameraView | null>(null);
-  const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number } | null>(null);
-  const panState = useRef<OrbitPan>({ pixels: [0, 0], zoom: 1, world: [0, 0, 0] });
+  // camera-controls owns the interactive orthographic camera, as in the Aim
+  // theater: left-drag orbits its target, right-, middle- or Shift-drag trucks
+  // it, and the wheel zooms toward the cursor. Automatic framing only commands
+  // the controls until the user moves the camera; a new selection, Reset
+  // camera or Map overview hands it back. The held framing (who to follow)
+  // survives seek, pause, highlight gaps and unlocated events.
+  const camera = useThree((s) => s.camera) as THREE.OrthographicCamera;
+  const controls = useRef<CameraControlsImpl | null>(null);
+  const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
+  const compassDirection = useMemo(() => new THREE.Vector3(), []);
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
-  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
+  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[],
+    // Manual control suspends automatic framing. `goal` is the last framing
+    // command; `snap` makes the initial placement immediate;
+    // `force` re-frames a selection even when it repeats the previous goal.
+    manual: false, goal: null as CameraView | null, snap: true, force: false, overview: null as boolean | null,
+    pivot: null as Position | null, explicitOrbit: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
     seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
   const pendingFrame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(pendingFrame.current), []);
+  // paint() drives frames with a manual advance(), which would consume an
+  // invalidate() queued from inside it; schedule the next step ourselves.
+  const kick = useCallback(() => {
+    if (pendingFrame.current) return;
+    pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = 0;
+      state().advance(performance.now() / 1000, false);
+    });
+  }, [state]);
+  useEffect(() => () => { cancelAnimationFrame(pendingFrame.current); pendingFrame.current = 0; }, []);
   useEffect(() => {
-    view.current = null; lastFinal.current = null; follow.current = null; manualPivot.current = null;
-    panState.current = { pixels: [0, 0], zoom: 1, world: [0, 0, 0] };
-    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [] });
+    follow.current = null;
+    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [], manual: false, goal: null, snap: true, force: false });
   }, [model]);
+  useEffect(() => {
+    const canvas = state().gl.domElement;
+    // The stage sets the frustum itself; keep R3F from resizing it to pixels.
+    (camera as THREE.OrthographicCamera & { manual?: boolean }).manual = true;
+    const c = new CameraControlsImpl(camera, canvas);
+    c.updateCameraUp();
+    c.minPolarAngle = (90 - MAX_ELEVATION_DEG) * DEG2RAD;
+    c.maxPolarAngle = (90 - MIN_ELEVATION_DEG) * DEG2RAD;
+    // Match the old manual zoom range (0.25x to 32x of the whole-map view);
+    // automatic framing's zoom target is always inside it.
+    c.minZoom = 0.25;
+    c.maxZoom = 32;
+    c.minDistance = 1;
+    c.maxDistance = 1400;
+    c.smoothTime = 0.24;
+    c.dollyToCursor = true;
+    // The default of 2 is a 1:1 grab for Aim's perspective camera but moves an
+    // orthographic view twice as far as the pointer.
+    c.truckSpeed = 1;
+    const { ACTION } = CameraControlsImpl;
+    c.mouseButtons = { left: ACTION.ROTATE, middle: ACTION.TRUCK, right: ACTION.TRUCK, wheel: ACTION.ZOOM };
+    c.touches = { one: ACTION.TOUCH_ROTATE, two: ACTION.TOUCH_ZOOM_TRUCK, three: ACTION.TOUCH_ZOOM_TRUCK };
+    controls.current = c;
+    // Shift+left-drag trucks. camera-controls has no modifier mapping, so
+    // rewrite the left action; it is read on every drag move.
+    let shift = false;
+    const applyShift = () => { c.mouseButtons.left = shift ? ACTION.TRUCK : ACTION.ROTATE; };
+    const down = (event: PointerEvent) => { shift = event.shiftKey; applyShift(); };
+    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = true; applyShift(); } };
+    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = false; applyShift(); } };
+    const blur = () => { shift = false; applyShift(); };
+    // Ctrl/Meta-wheel is the browser's own zoom (and a trackpad pinch). Stop it
+    // at the stage before camera-controls sees it, so that shortcut keeps its
+    // browser meaning as it did before the stage owned the camera.
+    const stageElement = canvas.parentElement;
+    const browserZoom = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) event.stopPropagation();
+    };
+    stageElement?.addEventListener('wheel', browserZoom, { capture: true, passive: true });
+    // `control` fires on drag moves and wheel steps, not on a plain click, so
+    // selecting or double-clicking does not end automatic framing by itself.
+    const isRotate = () => Boolean(c.currentAction & (ACTION.ROTATE | ACTION.TOUCH_ROTATE));
+    const takeOver = () => {
+      clock.current.manual = true;
+      if (isRotate()) clock.current.explicitOrbit = false;
+      kick();
+    };
+    // A rotate drag pivots on the visible map surface at the screen center,
+    // without moving the view. Otherwise the orbit target can float above or
+    // below the floor on screen (automatic framing aims at the players' middle
+    // height) and the floor swings around it.
+    const raycaster = new THREE.Raycaster();
+    const screenCenter = new THREE.Vector2();
+    const pivotOnSurface = () => {
+      // An explicit double-click pivot keeps priority for the next orbit; only
+      // the default center-of-view pivot is recomputed on each drag.
+      if (clock.current.explicitOrbit) return;
+      const map = geometry.current;
+      if (!map || !isRotate()) return;
+      camera.updateMatrixWorld();
+      raycaster.setFromCamera(screenCenter, camera);
+      const hit = visibleRecapHit(raycaster.intersectObject(map, true), map);
+      if (!hit) return;
+      repivot(c, camera, [hit.point.x, hit.point.y, hit.point.z]);
+      kick();
+    };
+    c.addEventListener('controlstart', pivotOnSurface);
+    c.addEventListener('control', takeOver);
+    c.addEventListener('wake', kick);
+    c.addEventListener('transitionstart', kick);
+    canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
+    window.addEventListener('keydown', keydown);
+    window.addEventListener('keyup', keyup);
+    window.addEventListener('blur', blur);
+    return () => {
+      c.removeEventListener('controlstart', pivotOnSurface);
+      c.removeEventListener('control', takeOver);
+      c.removeEventListener('wake', kick);
+      c.removeEventListener('transitionstart', kick);
+      canvas.removeEventListener('pointerdown', down, true);
+      stageElement?.removeEventListener('wheel', browserZoom, true);
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('keyup', keyup);
+      window.removeEventListener('blur', blur);
+      c.dispose();
+      controls.current = null;
+    };
+  }, [camera, state, kick]);
   const levels = useMemo(() => floors.filter(f => f.name !== 'Outside' && Number.isFinite(f.zMin)).map(f => f.zMin - 0.025), [floors]);
   const divisions = Math.round(THREE.MathUtils.clamp(mapInfo.span, 14, 100));
 
@@ -193,12 +313,42 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       fixedViewport.current = viewport;
       advance(performance.now() / 1000, false);
     };
+    // Nav pad commands edit the orbit around the current target, as in Aim.
+    const navigate = (change: (state: OrbitState) => Partial<OrbitState>) => {
+      const c = controls.current;
+      if (!c?.enabled) return;
+      clock.current.manual = true;
+      const current = orbitState(c);
+      void applyOrbitState(c, { ...current, ...change(current) }, !reducedMotion.matches, MIN_ELEVATION_DEG);
+      kick();
+    };
+    const zoom = (factor: number) => {
+      const c = controls.current;
+      if (!c?.enabled) return;
+      clock.current.manual = true;
+      void c.zoomTo(THREE.MathUtils.clamp(camera.zoom * factor, c.minZoom, c.maxZoom), !reducedMotion.matches);
+      kick();
+    };
+    const nav: StageHandle['nav'] = {
+      rotateLeft: () => navigate(s => ({ azimuth: s.azimuth - ROTATE_STEP_DEG * DEG2RAD })),
+      rotateRight: () => navigate(s => ({ azimuth: s.azimuth + ROTATE_STEP_DEG * DEG2RAD })),
+      tiltUp: () => navigate(s => ({ elevation: s.elevation + TILT_STEP_DEG })),
+      tiltDown: () => navigate(s => ({ elevation: s.elevation - TILT_STEP_DEG })),
+      zoomIn: () => zoom(ZOOM_STEP),
+      zoomOut: () => zoom(1 / ZOOM_STEP),
+      topView: () => navigate(() => ({ elevation: MAX_ELEVATION_DEG })),
+      northUp: () => navigate(() => ({ azimuth: -Math.PI / 2 })),
+    };
+    const compassAngle = () => {
+      const direction = camera.getWorldDirection(compassDirection);
+      return compassAngleDeg([direction.x, direction.y]);
+    };
     const onLost = (event: Event) => { event.preventDefault(); onFailure(); };
     canvas.addEventListener('webglcontextlost', onLost);
-    onReady({ canvas, paint });
+    onReady({ canvas, paint, nav, compassAngle });
     paint();
     return () => { canvas.removeEventListener('webglcontextlost', onLost); onReady(null); };
-  }, [state, onReady, onFailure]);
+  }, [state, onReady, onFailure, camera, kick, reducedMotion, compassDirection]);
 
   useEffect(() => { if (size.width && size.height) state().advance(performance.now() / 1000, false); }, [size.width, size.height, state, map, floors]);
 
@@ -212,41 +362,43 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       root.gl.setDrawingBufferSize(width, height, dpr);
     }
     const { time, event, overview, cinematic } = moment;
-    const zoom = moment.zoom ?? 1;
-    const pixels: OrbitPan['pixels'] = moment.pan ?? [0, 0];
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
     const camera = root.camera as THREE.OrthographicCamera;
     const now = performance.now() / 1000;
     const exportFrame = Boolean(fixedViewport.current);
+    const scripted = Boolean(cinematic) || exportFrame;
     const cam = clock.current;
     // After an idle (settled) stretch the first step is one frame, not the idle time.
-    const dt = exportFrame || !cam.at ? 0 : cam.moving ? now - cam.at : 1 / 60;
-    cam.at = now;
+    const dt = scripted || !cam.at ? 0 : cam.moving ? Math.min(0.05, now - cam.at) : 1 / 60;
+    if (!scripted) cam.at = now;
     const anchors = event?.result ? [event.actorPosition, event.targetPosition].filter((p): p is Position => p !== null) : [];
     // What asked for this framing: a located event or a cue. Recording and the
     // reel never change the interactive follow state.
-    const seedKey = cinematic || exportFrame ? null : anchors.length ? event : moment.focusPlayers?.length || moment.focusPoints?.length ? moment.focusPlayers ?? moment.focusPoints : null;
+    const seedKey = scripted ? null : anchors.length ? event : moment.focusPlayers?.length || moment.focusPoints?.length ? moment.focusPlayers ?? moment.focusPoints : null;
     let resetNow = false;
-    if ((moment.viewReset ?? 0) !== cam.viewReset) {
+    if (!scripted && (moment.viewReset ?? 0) !== cam.viewReset) {
       // Reset camera: forget the framing and do not re-adopt the same event or
       // cue until a different one is selected or played.
       cam.viewReset = moment.viewReset ?? 0;
       resetNow = true;
-      panState.current = { pixels, zoom, world: [0, 0, 0] };
-      follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey; cam.orbitEasing = true;
+      cam.manual = false;
+      cam.force = true;
+      follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey;
     }
-    if ((moment.viewKey ?? 0) !== cam.viewKey) {
-      // Pan and zoom were just reset by the caller: continue from the camera the
-      // user was looking at instead of jumping by the old offset.
+    if (!scripted && (moment.viewKey ?? 0) !== cam.viewKey) {
+      // A new framing request takes the camera back from manual control and
+      // eases from the view on screen, even when it repeats the previous goal.
       cam.viewKey = moment.viewKey ?? 0;
+      cam.manual = false;
+      cam.force = true;
       // A new selection (not the reset itself) may re-frame a dismissed event or cue.
       if (!resetNow) cam.suppress = null;
-      if (lastFinal.current) view.current = { center: [...lastFinal.current.center], height: lastFinal.current.height };
-      panState.current = { pixels, zoom, world: [0, 0, 0] };
     }
     const dismissed = seedKey !== null && seedKey === cam.suppress;
     if (seedKey !== null && !dismissed && seedKey !== cam.seed) {
+      // An automatic highlight or playback seed follows the action, but it does
+      // not take the camera back from the user once they have moved it.
       cam.seed = seedKey; cam.suppress = null;
       follow.current = anchors.length
         ? { players: [event!.actor, event!.target].filter((n): n is string => Boolean(n)), points: anchors, at: event!.time }
@@ -261,7 +413,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     // anchors while they are recent (a death anchor stays in frame at the
     // death), else the seeded points alone.
     const held = follow.current;
-    const framing = !cinematic && !overview;
+    const framing = !scripted && !overview;
     const useAnchors = framing && anchors.length > 0 && !dismissed;
     const live = framing && !useAnchors && held ? poses.filter(p => held.players.includes(p.player.name)).map(p => p.point) : [];
     const recent = held && held.at !== null && time !== null && Math.abs(time - held.at) <= 2;
@@ -295,17 +447,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
-    const pivot = !cinematic ? moment.pivot ?? null : null;
-    if (!pivot) { if (!moment.holdPivot) manualPivot.current = null; }
-    else if (manualPivot.current?.point !== pivot && lastFinal.current) {
-      // Store the current look-target offset in camera coordinates. Reapplying
-      // it at the new pivot preserves the shot until the next orbit input.
-      const offset = new THREE.Vector3().fromArray(lastFinal.current.center).sub(points.scratch.fromArray(pivot));
-      offset.applyQuaternion(camera.quaternion.clone().invert());
-      manualPivot.current = { point: pivot, offset, height: lastFinal.current.height * zoom };
-      panState.current = { pixels, zoom, world: [0, 0, 0] };
-    }
-    const target: CameraView = focused ?? { center: [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: wideHeight };
+    const target: CameraView = { center: focused ? [...focused.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: focused?.height ?? wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
       const sheet = map?.floors.find(f => f.name === selectedFloor);
@@ -313,30 +455,67 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     }
     target.center[2] += 0.8;
     let settled = true;
-    // Reduced-motion nav actions snap this step instead of easing.
+    // Reduced-motion Fit and Reset camera snap instead of easing.
     const instant = !cinematic && Boolean(moment.instant);
+    // A fixed-size render gets its own frustum, leaving the browser camera's
+    // projection untouched even when the export has a different aspect ratio.
+    const ortho = exportFrame && !cinematic ? points.exportCamera.copy(camera, false) : camera;
+    if (!cinematic) {
+      ortho.left = -wideHeight * aspect / 2;
+      ortho.right = -ortho.left;
+      ortho.top = wideHeight / 2;
+      ortho.bottom = -ortho.top;
+      ortho.updateProjectionMatrix();
+      renderCamera = ortho;
+    }
+    const c = controls.current;
+    const resuming = Boolean(c && !c.enabled && !scripted);
+    if (c && c.enabled === scripted) c.enabled = !scripted;
     if (cinematic) {
-      // The reel camera is scripted; the next manual frame starts from its target.
-      view.current = null;
-      lastFinal.current = null;
       to.copy(mapInfo.center);
       to.z += 0.8;
-    } else if (manualPivot.current) {
-      to.fromArray(manualPivot.current.point);
-      worldHeight = manualPivot.current.height;
-    } else {
-      const next = moment.orbiting && view.current ? { view: view.current, settled: true }
-        : exportFrame || instant ? { view: target, settled: true } : stepView(view.current, target, dt);
-      view.current = next.view;
-      settled = next.settled;
-      to.fromArray(next.view.center);
-      worldHeight = next.view.height;
+    } else if (!scripted && c) {
+      const overviewChanged = cam.overview !== overview;
+      cam.overview = overview;
+      if (overviewChanged) { cam.manual = false; cam.force = true; }
+      // Double-clicking the map re-pivots the orbit without moving the camera.
+      const pivot = moment.pivot ?? null;
+      if (pivot !== cam.pivot) {
+        cam.pivot = pivot;
+        cam.explicitOrbit = pivot !== null;
+        if (pivot) { repivot(c, camera, pivot); cam.manual = true; }
+      }
+      if (!cam.manual) {
+        const last = cam.goal;
+        const moved = framingMoved(last, target, cam.force);
+        if (moved) {
+          // Keep the user's orbit angle; the first frame, Reset camera and Map
+          // overview return to the default angle.
+          const defaultAngle = !last || resetNow || (overviewChanged && overview);
+          const current = orbitState(c);
+          const animate = !(cam.snap || instant);
+          cam.snap = false;
+          cam.force = false;
+          cam.goal = { center: [...target.center], height: target.height };
+          void applyOrbitState(c, {
+            target: new THREE.Vector3(...target.center), radius: wideDistance,
+            azimuth: defaultAngle ? overviewYaw : current.azimuth,
+            elevation: defaultAngle ? overviewPitch * RAD2DEG : current.elevation,
+          }, animate, MIN_ELEVATION_DEG);
+          void c.setFocalOffset(0, 0, 0, animate);
+          void c.zoomTo(THREE.MathUtils.clamp(wideHeight / target.height, c.minZoom, c.maxZoom), animate);
+        }
+      }
+      if (resuming || c.update(dt)) settled = false;
     }
+    if (!cinematic) worldHeight = wideHeight / ortho.zoom;
     const goal = focused ? focusAmount(worldHeight, wideHeight, focused.height) : focusAmount(worldHeight, wideHeight, MIN_FOCUS_HEIGHT);
     const ease = dt > 0 ? 1 - Math.exp(-Math.min(0.1, dt) / 0.22) : 1;
-    cam.amount = cinematic ? 0 : cam.amount + (goal - cam.amount) * ease;
-    if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
-    const amount = cam.amount;
+    if (!scripted) {
+      cam.amount += (goal - cam.amount) * ease;
+      if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
+    }
+    const amount = cinematic ? 0 : exportFrame ? goal : cam.amount;
     if (cinematic) {
       const shot = points.camera;
       const wideFov = 2 * Math.atan(worldHeight / (2 * wideDistance));
@@ -372,36 +551,6 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       }
       shot.updateProjectionMatrix();
       renderCamera = shot;
-    } else {
-      worldHeight /= zoom;
-      camera.left = -worldHeight * aspect / 2;
-      camera.right = -camera.left;
-      camera.top = worldHeight / 2;
-      camera.bottom = -camera.top;
-      // Drag-orbit is immediate; Reset camera eases the yaw back.
-      const goalOrbit = moment.orbit ?? 0;
-      // A drag after Reset takes over immediately.
-      if (cam.orbitEasing && !resetNow && goalOrbit !== cam.orbitGoal) cam.orbitEasing = false;
-      cam.orbitGoal = goalOrbit;
-      if (cam.orbitEasing && dt > 0 && !instant) {
-        cam.orbit += (goalOrbit - cam.orbit) * (1 - Math.exp(-Math.min(0.1, dt) / 0.25));
-        if (Math.abs(goalOrbit - cam.orbit) < 0.001) { cam.orbit = goalOrbit; cam.orbitEasing = false; } else settled = false;
-      } else { cam.orbit = goalOrbit; cam.orbitEasing = false; }
-      const angle = overviewYaw + cam.orbit;
-      // Manual tilt adjusts the elevation above the floor; the reel camera
-      // above is scripted and never reads this offset.
-      const pitch = clampElevation((overviewPitch + (moment.tilt ?? 0)) * RAD2DEG) * DEG2RAD;
-      panState.current = orbitPan(panState.current, pixels, zoom, worldHeight / Math.max(1, height), angle, pitch);
-      to.add(scratch.fromArray(panState.current.world));
-      camera.position.set(Math.cos(angle) * Math.cos(pitch), Math.sin(angle) * Math.cos(pitch), Math.sin(pitch)).multiplyScalar(wideDistance).add(to);
-      camera.lookAt(to);
-      if (manualPivot.current) {
-        scratch.copy(manualPivot.current.offset).applyQuaternion(camera.quaternion);
-        camera.position.add(scratch);
-        to.add(scratch);
-      }
-      camera.updateProjectionMatrix();
-      lastFinal.current = { center: [to.x, to.y, to.z], height: worldHeight };
     }
 
     if (map && geometry.current) {
@@ -425,7 +574,6 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
           const subjectFloor = isolation.subject === null || isolation.subject === name;
           const otherFloor = isolation.crossFloor && isolation.other === name;
           const goalFade = subjectFloor ? 1 : otherFloor ? 0.1 : 0;
-          cam.fades[i] = goalFade;
           floor.visible = goalFade > 0.001;
           styleFloor(floor, goalFade, subjectFloor, false, false, floorMaterials);
           return;
@@ -437,7 +585,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
         const previous = cam.fades[i] ?? goalFade;
         let fade = cinematic || exportFrame || instant ? goalFade : previous + (goalFade - previous) * ease;
         if (Math.abs(goalFade - fade) < 0.002) fade = goalFade; else settled = false;
-        cam.fades[i] = fade;
+        if (!scripted) cam.fades[i] = fade;
         floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : fade > 0.001;
         styleFloor(floor, fade, selectedFloor === level.name || activeName === level.name || (amount >= 0.98 && Boolean(relevant?.has(level.name))), !cinematic, seeThrough, floorMaterials);
       });
@@ -543,12 +691,12 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     if (labels.length) {
       // Pack labels in screen space, with event participants getting the spot
       // nearest their marker. Camera-relative offsets do not alter track poses.
-      const projection = cinematic ? renderCamera : camera;
+      const projection = renderCamera;
       projection.updateMatrixWorld();
       const { anchor, screen, right, up } = labelScratch;
       right.set(1, 0, 0).applyQuaternion(projection.quaternion);
       up.set(0, 1, 0).applyQuaternion(projection.quaternion);
-      const mx = cinematic ? 0 : (camera.right - camera.left) / width;
+      const mx = cinematic ? 0 : (ortho.right - ortho.left) / ortho.zoom / width;
       const my = cinematic ? 0 : worldHeight / height;
       const boxW = 122, boxH = 23;
       const occupied: { x: number; y: number; w: number }[] = [];
@@ -595,13 +743,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     if (cinematic || exportFrame) renderSingleScene(root.gl, root.scene, renderCamera);
     else renderOverlayScene(root.gl, root.scene, camera);
     // Keep drawing until the eased camera and fades come to rest.
-    cam.moving = !settled && !exportFrame;
-    // paint() drives frames with a manual advance(), which would consume an
-    // invalidate() queued from inside it; schedule the next step ourselves.
-    if (cam.moving && !pendingFrame.current) pendingFrame.current = requestAnimationFrame(() => {
-      pendingFrame.current = 0;
-      state().advance(performance.now() / 1000, false);
-    });
+    cam.moving = !settled && !scripted;
+    if (cam.moving) kick();
   }, 1);
 
   return <>

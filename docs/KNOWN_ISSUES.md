@@ -45,6 +45,13 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
 - **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
 
+## Review overlays can cover Team Recap controls
+
+- **Expected:** The download and camera reset buttons remain clickable when scrolled into view.
+- **Observed:** In Edge on saved Lair R4 (`5a6ff235289aeb6e`), the open review rail intercepted the reel download button at 390×844, and the missing-assets notice intercepted Reset camera at 1440×900.
+- **Impact:** The controls still work with keyboard focus and Enter; the overlapping UI can block pointer activation.
+- **Next check:** Repeat with the rail collapsed and with assets installed, then verify that both overlays leave a way to reach the controls at each size.
+
 ## A figure with unknown yaw keeps an earlier facing
 
 - **Expected:** A figure with no recorded yaw shows no facing.
