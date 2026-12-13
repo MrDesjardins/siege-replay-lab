@@ -376,6 +376,22 @@ class AimServerTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/aim/engagements/abc")[0], 400)
         self.assertEqual(self.request("GET", "/api/aim/engagements/999999")[0], 404)
 
+    def test_match_read_returns_and_checks_the_index_fingerprint(self):
+        self.import_all()
+        match_id = self.library.list_matches()[0]["id"]
+        status, body = self.request("GET", f"/api/aim/matches/{match_id}?player=A")
+        self.assertEqual(status, 200)
+        fingerprint = body["fingerprint"]
+        self.assertRegex(fingerprint, r"^[0-9a-f]{64}$")
+        status, again = self.request(
+            "GET", f"/api/aim/matches/{match_id}?player=A&fingerprint={fingerprint}")
+        self.assertEqual(status, 200)
+        self.assertEqual(again["fingerprint"], fingerprint)
+        status, stale = self.request(
+            "GET", f"/api/aim/matches/{match_id}?player=A&fingerprint={'0' * 64}")
+        self.assertEqual(status, 409)
+        self.assertEqual(stale["code"], "aim_stale_index")
+
     def test_aim_views_use_human_name_and_slug_for_nighthaven(self):
         self.map_name = "NighthavenLabsY10"
         self.import_all()

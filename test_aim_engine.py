@@ -1504,5 +1504,37 @@ class ReviewRound2Tests(unittest.TestCase):
         self.assertEqual(extract.feed_strangers({"players": nine, "matchFeedback": feed}), ["Ghost"])
 
 
+class WindowPlayableTest(unittest.TestCase):
+    """The server-side Live Review gate matches Replay3D's movingActors rule."""
+
+    @staticmethod
+    def blob(**overrides):
+        actor = {"role": "player", "deathT": None,
+                 "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        data = {"window": {"t0": 0.0, "t1": 2.0}, "actors": [actor]}
+        data.update(overrides)
+        return data
+
+    def test_requires_a_finite_window_and_consecutive_observed_positions(self):
+        self.assertTrue(ae._window_playable(self.blob()))
+        self.assertFalse(ae._window_playable(self.blob(window={"t0": 2.0, "t1": 1.0})))
+        self.assertFalse(ae._window_playable(self.blob(window=None)))
+        gap = {"role": "player", "deathT": None,
+               "track": [[0.0, 0, 0, 0], [0.7, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[gap])))
+        dead = {"role": "enemy", "deathT": 0.0,
+                "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[dead])),
+                         "positions at the death anchor are not a playback window")
+        mate = {"role": "teammate", "deathT": None,
+                "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[mate])))
+
+    def test_summary_exposes_the_stored_gate(self):
+        summary = ae.engagement_summary({"metrics": {"playable": True}})
+        self.assertIs(summary["playable"], True)
+        self.assertIsNone(ae.engagement_summary({"metrics": {}})["playable"])
+
+
 if __name__ == "__main__":
     unittest.main()

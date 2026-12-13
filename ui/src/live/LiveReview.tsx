@@ -74,17 +74,19 @@ function ReviewLink({ href, disabled, className, label, children }: {
 /**
  * Fetch the Aim index per victim once per index generation. Only a current
  * source whose Aim state is `indexed` is queried; failures are not cached.
+ * Facts are owned by the key (source revision + index fingerprint) that
+ * produced them and are only returned while it is still current — computed
+ * during render, so a generation change never briefly shows stale facts.
  */
 function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
   aim: LiveAimState | null, current: boolean) {
-  const [facts, setFacts] = useState<Record<number, AimDeathFacts>>({});
+  const [owned, setOwned] = useState<{ key: string; facts: Record<number, AimDeathFacts> }>({
+    key: '', facts: {},
+  });
   const cache = useRef(new Map<string, AimMatch>());
   const indexed = current && aim?.state === 'indexed';
   const indexKey = indexed ? aim?.fingerprint ?? 'indexed' : 'pending';
   const revisionKey = `${round.matchId}|${round.fileRevision}|${indexKey}`;
-  useEffect(() => {
-    setFacts({});
-  }, [revisionKey]);
   useEffect(() => {
     let active = true;
     if (!indexed) return () => { active = false; };
@@ -95,9 +97,14 @@ function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
       let match = cache.current.get(key);
       if (match === undefined) {
         try {
-          match = await getMatch(round.matchId, victim);
+          match = await getMatch(round.matchId, victim, indexKey === 'pending' ? null : indexKey);
         } catch {
           // Do not cache a failure: a later index generation may succeed.
+          return [victim, null] as const;
+        }
+        // Discard a response from a different index generation; refetch on a
+        // later poll rather than joining stale rows to this round.
+        if (match.fingerprint && match.fingerprint !== indexKey) {
           return [victim, null] as const;
         }
         cache.current.set(key, match);
@@ -111,11 +118,11 @@ function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
         const row = match ? aimDeathFacts(match, round.number, death) : null;
         if (row) found[death.index] = row;
       }
-      setFacts(found);
+      setOwned({ key: revisionKey, facts: found });
     });
     return () => { active = false; };
   }, [revisionKey, indexed, round.matchId, round.number, deaths]);
-  return facts;
+  return owned.key === revisionKey ? owned.facts : {};
 }
 
 /** Neutral Aim facts wording; never claims a shot, crosshair or reaction time. */

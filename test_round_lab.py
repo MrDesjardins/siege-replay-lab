@@ -100,6 +100,21 @@ class RoundLabTest(unittest.TestCase):
         self.assertEqual(death['headshot'], True)
         self.assertEqual([moment['index'] for moment in lab['moments']], [0])
 
+    def test_duplicate_death_does_not_rewrite_after_counts(self):
+        # Kill(X, A), Kill(Y, B), then a duplicate Death(A). A's row was created
+        # by the first event, so it keeps 2v2 -> 1v2 rather than adopting the
+        # later 1v1 counts.
+        raw = round_fixture([
+            event('X', 'A', 130),
+            event('Y', 'B', 120),
+            {'type': {'name': 'Death'}, 'username': 'A', 'time': '1:30', 'timeInSeconds': 90},
+        ])
+        lab = build_round_lab(raw)
+        death = next(row for row in lab['deaths'] if row['victim'] == 'A')
+        self.assertEqual((death['before'], death['after']), ([2, 2], [1, 2]))
+        other = next(row for row in lab['deaths'] if row['victim'] == 'B')
+        self.assertEqual((other['before'], other['after']), ([1, 2], [0, 2]))
+
     def test_untimed_death_keeps_a_null_elapsed_value(self):
         raw = round_fixture([{'type': {'name': 'Kill'}, 'username': 'A', 'target': 'X', 'time': '2:00'}])
         death = build_round_lab(raw)['deaths'][0]
