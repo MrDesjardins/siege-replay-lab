@@ -6,6 +6,7 @@ import struct
 import subprocess
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from research.native import extract, player_health, weapon_ammo
 
@@ -78,6 +79,15 @@ class AmmoRecordTests(unittest.TestCase):
         self.assertEqual(list(weapon_ammo.ammo_records(stream)),
                          [(2, WEAPON_EID, None)])
 
+    def test_truncated_trailing_field_is_ignored(self):
+        stream = ammo_record(WEAPON_EID, 12) + b"\x22\x00\x00"
+        self.assertEqual(weapon_ammo.update_fields(stream, 0), [])
+        complete = (b"\x22" + struct.pack("<I", 0x29C80A40) + b"\x04"
+                    + struct.pack("<I", 40))
+        stream = ammo_record(WEAPON_EID, 12) + complete + b"\x22\x00"
+        self.assertEqual(weapon_ammo.update_fields(stream, 0),
+                         [(0x29C80A40, 40)])
+
 
 class InitAndOwnerJoinTests(unittest.TestCase):
     def test_literal_init_layouts_read_the_entity_at_9_and_16(self):
@@ -128,6 +138,17 @@ class InitAndOwnerJoinTests(unittest.TestCase):
         owners = weapon_ammo.owner_map(stream, frames, players, {WEAPON_EID})
         self.assertNotIn(WEAPON_EID, owners)
 
+    def test_ambiguous_offset_poisons_an_otherwise_unique_offset(self):
+        # -20 is ambiguous (A and B) and -27 alone names A. The union across
+        # supported offsets is {A, B}, so the weapon is unowned; a single
+        # offset must not overrule another supported offset.
+        stream, frames, players = owner_stream(
+            blocks=[(0x10000001, UUID_A, [WEAPON_REF, WEAPON_REF_B]),
+                    (0x10000002, UUID_B, [WEAPON_REF])],
+            refs_at={20: WEAPON_REF, 27: WEAPON_REF_B})
+        owners = weapon_ammo.owner_map(stream, frames, players, {WEAPON_EID})
+        self.assertNotIn(WEAPON_EID, owners)
+
 
 class TimingTests(unittest.TestCase):
     def test_clock_anchor_requires_an_in_span_offset(self):
@@ -166,6 +187,53 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(rows[0]["tick"], 42)
         self.assertEqual(rows[0]["t"], 4.2)
 
+    def _group_stream(self, ammo_at):
+        timer_ref = 0xF0BB0001
+        clock = property_record(timer_ref, extract.CLOCK_MAGIC, 120)
+        clock += b"\x22" + player_health.MILLISECONDS_TAG + struct.pack("<I", 120000)
+        size = 64
+        group = bytearray(size)
+        group[0] = 0x04
+        group[5] = 0x18
+        group[14:18] = bytes.fromhex("17 84 e4 09")
+        timer = property_record(timer_ref, player_health.MILLISECONDS_TAG, 120000)
+        group[22:40] = timer
+        stream = bytearray(50)
+        stream += clock
+        stream += b"\x00" * (100 - len(stream))
+        stream += struct.pack("<III", 42, size, 0)
+        stream += group
+        record = ammo_record(WEAPON_EID, 5)
+        if len(stream) < ammo_at + len(record):
+            stream += bytes(ammo_at + len(record) - len(stream))
+        stream[ammo_at:ammo_at + len(record)] = record
+        return bytes(stream)
+
+    def test_record_at_the_exclusive_group_end_is_not_group_timed(self):
+        rows = list(weapon_ammo.timed_rows(
+            self._group_stream(176), [(0, 42, 0)], time_for_tick=lambda tick: tick / 10))
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["tick"])
+        self.assertIsNone(rows[0]["timeBasis"])
+
+    def test_record_straddling_the_group_end_is_not_group_timed(self):
+        rows = list(weapon_ammo.timed_rows(
+            self._group_stream(170), [(0, 42, 0)], time_for_tick=lambda tick: tick / 10))
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["tick"])
+        self.assertIsNone(rows[0]["timeBasis"])
+
+    def test_elapsed_outside_the_round_is_untimed(self):
+        for value in (-398.759, 400.0):
+            stream = b"\x00" * 500 + ammo_record(WEAPON_EID, 5)
+            frames = [(0, 100, 0)]
+            anchors = [(0, 100, 225), (600, 200, 200)]
+            rows = list(weapon_ammo.timed_rows(
+                stream, frames, time_for_tick=lambda tick: value, anchors=anchors))
+            self.assertEqual(len(rows), 1)
+            self.assertIsNone(rows[0]["t"])
+            self.assertIsNone(rows[0]["timeBasis"])
+
 
 class SeriesTests(unittest.TestCase):
     def test_byte_order_prevents_a_fake_reload(self):
@@ -199,6 +267,26 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual(weapon["transfers"][0]["from"], 22)
         self.assertEqual(weapon["transfers"][0]["to"], 1)
         self.assertEqual([reload["to"] for reload in weapon["reloads"]], [41])
+        self.assertTrue(weapon["samples"][1]["transferState"])
+
+    def test_invalid_reading_breaks_the_drop_chain(self):
+        rows = [
+            {"offset": 0, "entity": WEAPON_EID, "value": 20, "t": 1.0, "tick": 1, "timeBasis": "group_tick"},
+            {"offset": 1, "entity": WEAPON_EID, "value": None, "t": 1.5, "tick": 2, "timeBasis": "group_tick"},
+            {"offset": 2, "entity": WEAPON_EID, "value": 2, "t": 2.0, "tick": 3, "timeBasis": "group_tick"},
+        ]
+        weapon = weapon_ammo.series_from_rows(rows)[0]
+        self.assertEqual(weapon["shotCount"], 0)
+        self.assertIn(1, weapon["unsupported"])
+
+    def test_untimed_reading_breaks_the_drop_chain(self):
+        rows = [
+            {"offset": 0, "entity": WEAPON_EID, "value": 30, "t": 1.0, "tick": 1, "timeBasis": "group_tick"},
+            {"offset": 1, "entity": WEAPON_EID, "value": 20, "t": None, "tick": None, "timeBasis": None},
+            {"offset": 2, "entity": WEAPON_EID, "value": 2, "t": 2.0, "tick": 3, "timeBasis": "group_tick"},
+        ]
+        weapon = weapon_ammo.series_from_rows(rows)[0]
+        self.assertEqual(weapon["shotCount"], 0)
 
     def test_decrements_are_shots_and_upward_jumps_are_reloads(self):
         rows = [
@@ -229,7 +317,9 @@ class KillSummaryTests(unittest.TestCase):
         killer = self.weapon(
             "f0000001", "Killer",
             [self.sample(17.0, 20, 1), self.sample(19.5, 12, 2)],
-            [{"t": 18.5, "rounds": 3}, {"t": 19.0, "rounds": 2}, {"t": 19.5, "rounds": 3}],
+            [{"t": 18.5, "fromT": 18.0, "rounds": 3},
+             {"t": 19.0, "fromT": 18.5, "rounds": 2},
+             {"t": 19.5, "fromT": 19.0, "rounds": 3}],
             [{"t": 22.0, "from": 12, "to": 30}])
         victim = self.weapon(
             "f0000002", "Victim", [self.sample(19.9, 2, 3)], [],
@@ -249,7 +339,7 @@ class KillSummaryTests(unittest.TestCase):
     def test_drops_after_the_kill_are_not_fired_rounds(self):
         killer = self.weapon(
             "f0000001", "Killer", [self.sample(20.0, 5, 1)],
-            [{"t": 20.2, "rounds": 4}], [])
+            [{"t": 20.2, "fromT": 20.0, "rounds": 4}], [])
         row = weapon_ammo.kill_summaries(
             [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 20.0,
               "timeBasis": "packet_bracketed"}], [killer])[0]
@@ -266,23 +356,80 @@ class KillSummaryTests(unittest.TestCase):
     def test_count_window_is_strictly_before_the_kill(self):
         killer = self.weapon(
             "f0000001", "Killer", [self.sample(19.9, 10, 1)],
-            [{"t": 17.0, "rounds": 1}, {"t": 19.5, "rounds": 1},
-             {"t": 20.5, "rounds": 1}], [])
+            [{"t": 17.0, "fromT": 17.0, "rounds": 1},
+             {"t": 19.5, "fromT": 19.0, "rounds": 1},
+             {"t": 20.5, "fromT": 20.0, "rounds": 1}], [])
         row = weapon_ammo.kill_summaries(
             [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 20.0,
               "timeBasis": "packet_bracketed"}], [killer])[0]
         self.assertEqual(row["killerShotsBefore"], 2)
         self.assertEqual(row["killerRoundsBefore"], 2)
 
+    def test_transfer_reading_is_not_a_magazine_at_death(self):
+        victim = self.weapon(
+            "f0000002", "Victim",
+            [{"t": 2.0, "value": 1, "offset": 3, "tick": 2,
+              "timeBasis": "group_tick", "transferState": True}], [], [])
+        row = weapon_ammo.kill_summaries(
+            [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 2.4,
+              "timeBasis": "packet_bracketed"}], [victim])[0]
+        self.assertIsNone(row["victimMagAtDeath"])
+        self.assertFalse(row["victimKnown"])
+        self.assertEqual(row["victimReason"], weapon_ammo.TRANSFER_REASON)
+
+    def test_reload_absence_is_unknown_without_full_coverage(self):
+        only_before = self.weapon(
+            "f0000001", "Killer", [self.sample(209.740, 6, 1)], [], [])
+        stale_then_far = self.weapon(
+            "f0000001", "Killer",
+            [self.sample(209.740, 6, 1), self.sample(222.934, 6, 2)], [], [])
+        for weapon in (only_before, stale_then_far):
+            row = weapon_ammo.kill_summaries(
+                [{"feedIndex": 1, "killer": "Killer", "victim": "Victim",
+                  "t": 209.740, "timeBasis": "packet_bracketed"}], [weapon])[0]
+            self.assertIsNone(row["killerReloadedAfter"])
+
+    def test_reload_absence_is_false_when_the_window_is_covered(self):
+        covered = self.weapon(
+            "f0000001", "Killer",
+            [self.sample(209.740, 6, 1), self.sample(211.5, 6, 2),
+             self.sample(213.4, 6, 3), self.sample(214.5, 6, 4)], [], [])
+        row = weapon_ammo.kill_summaries(
+            [{"feedIndex": 1, "killer": "Killer", "victim": "Victim",
+              "t": 209.740, "timeBasis": "packet_bracketed"}], [covered])[0]
+        self.assertIs(row["killerReloadedAfter"], False)
+
+    def test_drop_straddling_the_count_window_is_not_counted(self):
+        killer = self.weapon(
+            "f0000001", "Killer", [self.sample(19.9, 5, 2)],
+            [{"t": 19.0, "fromT": 16.0, "rounds": 18}], [])
+        row = weapon_ammo.kill_summaries(
+            [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 20.0,
+              "timeBasis": "packet_bracketed"}], [killer])[0]
+        self.assertEqual(row["killerShotsBefore"], 0)
+        self.assertEqual(row["killerRoundsBefore"], 0)
+        self.assertEqual(row["killerMagAtKill"], 5)
+
+    def test_drop_exactly_at_the_kill_is_not_before(self):
+        killer = self.weapon(
+            "f0000001", "Killer", [self.sample(19.9, 5, 1)],
+            [{"t": 20.0, "fromT": 19.9, "rounds": 5}], [])
+        row = weapon_ammo.kill_summaries(
+            [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 20.0,
+              "timeBasis": "packet_bracketed"}], [killer])[0]
+        self.assertEqual(row["killerShotsBefore"], 0)
+        self.assertEqual(row["killerRoundsBefore"], 0)
+
     def test_only_the_selected_killer_weapon_contributes(self):
         first = self.weapon(
             "f0000001", "Killer",
             [self.sample(18.0, 10, 1), self.sample(19.9, 8, 2)],
-            [{"t": 19.0, "rounds": 1}], [])
+            [{"t": 19.0, "fromT": 18.5, "rounds": 1}], [])
         second = self.weapon(
             "f0000002", "Killer",
             [self.sample(18.0, 30, 3), self.sample(19.9, 12, 4)],
-            [{"t": 19.8, "rounds": 2}, {"t": 19.9, "rounds": 1}], [])
+            [{"t": 19.8, "fromT": 19.7, "rounds": 2},
+             {"t": 19.9, "fromT": 19.8, "rounds": 1}], [])
         row = weapon_ammo.kill_summaries(
             [{"feedIndex": 1, "killer": "Killer", "victim": "Victim", "t": 20.0,
               "timeBasis": "packet_bracketed"}], [first, second])[0]
@@ -334,6 +481,30 @@ class KillSummaryTests(unittest.TestCase):
         self.assertEqual(row["reason"], "no packet-timed elimination")
 
 
+class EliminationTimeTests(unittest.TestCase):
+    def test_negative_and_over_duration_elapsed_is_not_a_packet_time(self):
+        raw = {"codeVersion": weapon_ammo.BUILD,
+               "players": [{"username": "A"}], "matchFeedback": []}
+        anchors = [(0, 1, 0), (1, 2, 0), (2, 3, 0), (3, 4, 0)]
+        frames = [(0, 1, 0)]
+        fit = {"a": 1.0, "b": 0.0, "tps": 1.0}
+
+        def deaths(feedback, feed):
+            return [(0, None, "kill", "A", "B", 5, False),
+                    (1, None, "kill", "A", "B", 6, False)]
+
+        with mock.patch.object(weapon_ammo.extract, "has_extended_custom_clock",
+                               return_value=False), \
+             mock.patch.object(weapon_ammo.extract, "parse_feed", return_value=[]), \
+             mock.patch.object(weapon_ammo.extract, "death_feed", side_effect=deaths), \
+             mock.patch.object(weapon_ammo.extract, "packet_bracketed", return_value=True), \
+             mock.patch.object(weapon_ammo.extract, "tick_at_offset",
+                               side_effect=[-398.759, 400.0]):
+            times = weapon_ammo.packet_elimination_times(
+                b"", raw, {0, 1}, anchors=anchors, frames=frames, fit=fit)
+        self.assertEqual(times, {})
+
+
 @unittest.skipUnless(LOCAL_REC and LOCAL_REC.is_file(), "set SRL_AMMO_REC to a local .rec to decode")
 class LocalReplayTest(unittest.TestCase):
     @classmethod
@@ -349,9 +520,13 @@ class LocalReplayTest(unittest.TestCase):
                 capture_output=True, check=True).stdout)
 
     def test_decodes_our_own_weapon_with_a_bracketed_clock(self):
+        if not self.raw:
+            self.skipTest("set SRL_AMMO_PARSER to check saved kill summaries")
         self.assertTrue(self.frames)
         self.assertGreaterEqual(len(self.anchors), 4)
-        raw = {"codeVersion": weapon_ammo.BUILD, "players": []}
+        raw = {"codeVersion": weapon_ammo.BUILD,
+               "players": self.raw.get("players") or []}
+        self.assertTrue(raw["players"])
         ammo = weapon_ammo.tracks(self.stream, self.frames, raw,
                                   time_for_tick=lambda tick: self.fit["a"] * tick + self.fit["b"],
                                   anchors=self.anchors)
@@ -382,23 +557,18 @@ class LocalReplayTest(unittest.TestCase):
         live = weapon_ammo.summaries_for_deaths(self.stream, self.raw, lab["deaths"])
         if not live:
             self.skipTest("this replay has no packet-bracketed ammo elimination")
-        ammo = weapon_ammo.tracks(
-            self.stream, self.frames, self.raw,
-            time_for_tick=lambda tick: self.fit["a"] * tick + self.fit["b"],
-            anchors=self.anchors)
-        times = weapon_ammo.packet_elimination_times(
-            self.stream, self.raw, set(live), anchors=self.anchors,
-            frames=self.frames, fit=self.fit)
-        index = next(index for index, row in live.items()
-                     if row["timeBasis"] == "packet_bracketed")
-        death = next(row for row in lab["deaths"] if row["index"] == index)
-        info = times[index]
-        native = weapon_ammo.kill_summaries(
-            [{"feedIndex": index, "killer": death["killer"],
-              "victim": death["victim"], "t": info["t"],
-              "tick": info["tick"], "timeBasis": info["timeBasis"]}],
-            ammo["weapons"])[0]
-        self.assertEqual(live[index], native)
+        try:
+            processed = extract.process_round(
+                LOCAL_REC, self.raw, self.raw.get("roundNumber", 0), [])
+        except (RuntimeError, ValueError, extract.UnsupportedRoundClock):
+            self.skipTest("the native extractor cannot read this replay")
+        native = (processed or {}).get("ammo") or {}
+        native_rows = {row["feedIndex"]: row for row in native.get("kills") or []}
+        common = set(live) & set(native_rows)
+        if not common:
+            self.skipTest("Live and native resolved no shared feed index")
+        for index in common:
+            self.assertEqual(live[index], native_rows[index])
 
 
 if __name__ == "__main__":

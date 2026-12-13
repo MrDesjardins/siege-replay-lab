@@ -7,25 +7,33 @@ property record, the same shape as the confirmed player-HP property::
 
 One decrement is observed per shot; an upward jump is a reload or a pickup.
 A decrement that arrives in a multi-field update whose running total is
-unchanged is a magazine/reserve transfer, not fire. The counter is real and
-correlates with the killer's weapon at an elimination (see
-``docs/research/AMMO.md``). Its exact field name (magazine vs. loaded
-magazine + chamber) and the weapon's identity are not decoded on this build.
+unchanged is a magazine/reserve transfer, not fire. A reading produced by a
+transfer is not a magazine value until a later non-transfer reading; it is kept
+as an observation but cannot be coached as low ammo or reported as "N left at
+death". An invalid or untimed reading resets the delta baseline, so a drop is
+never chained across a gap. The counter is real and correlates with the
+killer's weapon at an elimination (see ``docs/research/AMMO.md``). Its exact
+field name (magazine vs. loaded magazine + chamber) and the weapon's identity
+are not decoded on this build.
 
 Owner join (inferred, build 10050079): each player's prefix block enumerates
 persistent entity refs, and the same refs recur exactly 20 or 27 bytes before
 that player's weapon-init blocks. A ref that occurs in exactly one player's
-prefix block names the weapon entity. Two refs at those offsets that name
-different players make the weapon unowned. This is inferred from the byte
-stream; it is not checked against independent footage.
+prefix block names the weapon entity. Any supported offset that implicates
+more than one roster player poisons the union, so the weapon stays unowned.
+This is inferred from the byte stream; it is not checked against independent
+footage.
 
 Timing reuses the player-HP join: an observation inside a snapshot-matched
-timer group takes that group's snapshot tick (``group_tick``); otherwise the
+timer group takes that group's snapshot tick (``group_tick``) only when the
+whole 18-byte record sits inside ``[group start, group end)``; otherwise the
 existing clock anchors interpolate a tick (``clock_anchor``) only when the
-observation is bracketed by anchors. Observations outside that span stay
-untimed and invalidate carry-forward freshness. Deltas are derived in source
-byte order; a transition whose projected time is non-monotonic keeps its
-value change but loses its time.
+observation is bracketed by anchors. Observations outside that span, or whose
+elapsed time is outside ``[0, ROUND_SECONDS]``, stay untimed and invalidate
+carry-forward freshness. Deltas are derived in source byte order; a transition
+whose projected time is non-monotonic keeps its value change but loses its
+time. A killer's "reloaded after" is ``False`` only when timed readings cover
+the whole 5 s window with no upward jump; otherwise it is unknown.
 
 This module only reports recorded values. It never invents a magazine, a shot
 or a reload, and a ``reload`` is labelled "reload or pickup".
@@ -54,6 +62,8 @@ LOW_AMMO = 3
 PROFILE_RE = re.compile(rb"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                         rb"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 AMMO_FIELD_SIZE = player_health.OBJECT_FIELD.size
+MAX_ELAPSED_S = extract.ROUND_SECONDS
+TRANSFER_REASON = "reload in progress (counter moved to reserve)"
 
 
 class DeadlineReached(Exception):
@@ -191,17 +201,21 @@ def owner_map(stream, frames, players, entities, *, deadline=None):
             value = struct.unpack_from("<I", stream, position)[0]
             if value in candidates:
                 block_players[value].add(name)
-    unique = {value: next(iter(names)) for value, names in block_players.items()
-              if len(names) == 1}
-
     result = {}
     for entity, observed in observed_refs.items():
-        matches = [(back, unique[value]) for back, value in observed.items()
-                   if value in unique]
-        names = {name for _back, name in matches}
-        if len(names) == 1:
-            result[entity] = {"player": next(iter(names)),
-                              "distance": min(back for back, _name in matches),
+        # Union every roster player implicated by a supported offset. If any
+        # one offset is ambiguous, the union has more than one player and the
+        # weapon is unowned even when another offset names a single player.
+        implicated = set()
+        distances = []
+        for back, value in observed.items():
+            names = block_players.get(value)
+            if names:
+                implicated |= names
+                distances.append(back)
+        if len(implicated) == 1:
+            result[entity] = {"player": next(iter(implicated)),
+                              "distance": min(distances),
                               "basis": "prefix-ref inferred"}
     return result
 
@@ -235,6 +249,13 @@ def timed_rows(stream, frames, *, time_for_tick, anchors=None, deadline=None):
     groups = player_health.timer_groups(stream, snapshot_end, timers, frame_ticks)
     group_starts = [group[0] for group in groups]
     anchor_at = _anchor_interpolator(anchors) if anchors else None
+    # Precompute the anchor span once. ``extract.packet_bracketed`` recomputes
+    # min/max on every call, which is O(anchors) for each of ~24k rows.
+    anchor_min = anchor_max = None
+    if anchors:
+        anchor_min = min(anchor[0] for anchor in anchors)
+        anchor_max = max(anchor[0] for anchor in anchors)
+    bracketable = anchor_min is not None and anchor_min < anchor_max
 
     for index, (offset, ref, value) in enumerate(ammo_records(stream)):
         if deadline is not None and index % 256 == 0 and time.monotonic() > deadline:
@@ -245,14 +266,19 @@ def timed_rows(stream, frames, *, time_for_tick, anchors=None, deadline=None):
             group_index = bisect_right(group_starts, offset) - 1
             if group_index >= 0:
                 start, end, timer_start, _tick, snapshot_tick, _ms = groups[group_index]
-                if timer_start + AMMO_FIELD_SIZE <= offset <= end:
+                # Like HP, the whole 18-byte record must sit inside
+                # [group start, group end); a record at the exclusive end or
+                # straddling the boundary is not part of this group.
+                if (timer_start + AMMO_FIELD_SIZE <= offset
+                        and offset + AMMO_FIELD_SIZE <= end):
                     tick, basis = snapshot_tick, "group_tick"
-        if tick is None and anchor_at is not None and extract.packet_bracketed(offset, anchors):
+        if (tick is None and anchor_at is not None and bracketable
+                and anchor_min <= offset <= anchor_max):
             candidate = anchor_at(offset)
             if candidate is not None:
                 tick, basis = candidate, "clock_anchor"
         at = time_for_tick(tick) if tick is not None else None
-        if at is not None and at < 0:
+        if at is not None and not 0 <= at <= MAX_ELAPSED_S:
             at = None
         yield {"offset": offset, "entity": ref, "value": value,
                "t": float(at) if at is not None else None,
@@ -277,11 +303,18 @@ def series_from_rows(rows):
         transfers = []
         last_timed_t = None
         last_value = None
+        last_time = None
         last_total = None
         for row in items:
             value = row["value"]
             if value is None:
+                # An implausible counter is an unknown reading. Drop the delta
+                # baseline so a later value is never chained across the gap
+                # (e.g. 20 -> invalid -> 2 is not an 18-round drop).
                 unsupported.append(row["offset"])
+                last_value = None
+                last_time = None
+                last_total = None
                 continue
             fields = row.get("fields") or []
             total = _running_total(fields, value)
@@ -301,20 +334,32 @@ def series_from_rows(rows):
                                 "value": value,
                                 "timeBasis": row.get("timeBasis"),
                                 "offset": row["offset"]})
-            # A globally untimed observation still moves the state forward, but
-            # its transition has no place on the playback axis. Keep only the
-            # non-monotonic source-order transitions the caller can flag.
-            if last_value is not None and projected_at is not None:
+            if projected_at is None:
+                # No place on the playback axis. The next value change cannot
+                # be timed, so do not carry a baseline across this reading.
+                last_value = None
+                last_time = None
+                last_total = None
+                continue
+            # A conflict reading still advances the source-order state, but its
+            # own time is unknown, so a later drop starts from an unknown time.
+            if last_value is not None:
                 event = {"t": round(at, 3) if at is not None else None,
                          "offset": row["offset"],
                          "timeBasis": row.get("timeBasis") if at is not None else None,
-                         "timeUnknown": conflict}
+                         "timeUnknown": conflict,
+                         "fromT": last_time}
                 if value < last_value:
                     event.update({"from": last_value, "to": value})
                     transfer = (len(fields) >= 2 and total is not None
                                 and last_total is not None and total == last_total)
                     if transfer:
                         transfers.append(event)
+                        # The reading itself is a reserve transfer, not a
+                        # magazine state: no fresh magazine can be read from it
+                        # until a later non-transfer reading.
+                        if not conflict and samples:
+                            samples[-1]["transferState"] = True
                     else:
                         event["rounds"] = last_value - value
                         shots.append(event)
@@ -322,6 +367,7 @@ def series_from_rows(rows):
                     event.update({"from": last_value, "to": value})
                     reloads.append(event)
             last_value = value
+            last_time = at
             if total is not None:
                 last_total = total
         weapons.append({"entity": f"{entity:08x}", "samples": samples,
@@ -390,6 +436,10 @@ def _fresh_sample(weapon, t):
     for offset in weapon.get("unsupported") or ():
         if offset > sample["offset"] and (bound is None or offset < bound):
             return None, None, "intervening untimed counter"
+    if sample.get("transferState"):
+        # The counter was moved to reserve, not fired down: this reading is
+        # not a magazine value and must not be coached as low ammo.
+        return None, None, TRANSFER_REASON
     return sample, age, None
 
 
@@ -429,6 +479,37 @@ def _mag_field(weapon, t):
     if sample is None:
         return None, None, reason
     return sample["value"], age, None
+
+
+def _reload_after(weapon, t):
+    """Reload/pickup state in ``(t, t + AFTER_S]``.
+
+    ``True`` when an upward jump is recorded in the window. ``False`` only when
+    timed readings cover the whole window with no upward jump: a reading
+    within 1 s of the window end and no gap over 2 s. Missing coverage stays
+    ``None`` (unknown), never "not reloading".
+    """
+    end = t + AFTER_S
+    if any(reload["t"] is not None and t < reload["t"] <= end + 1e-9
+           for reload in weapon.get("reloads") or []):
+        return True
+    times = sorted(sample["t"] for sample in weapon.get("samples") or []
+                   if sample.get("t") is not None)
+    before = [value for value in times if value <= t + 1e-9]
+    if not before:
+        return None
+    sequence = [before[-1]]
+    sequence += [value for value in times if t + 1e-9 < value <= end + 1e-9]
+    if sequence[-1] < end - 1.0 - 1e-9:
+        # The nearest reading is before ``end - 1 s``. A reading just after the
+        # window can still cover the end if the gap to it is short.
+        beyond = [value for value in times if value > end + 1e-9]
+        if not beyond or beyond[0] - sequence[-1] > 2.0 + 1e-9:
+            return None
+        sequence.append(beyond[0])
+    if any(b - a > 2.0 + 1e-9 for a, b in zip(sequence, sequence[1:])):
+        return None
+    return False
 
 
 def _mid_reload(weapon, t):
@@ -495,13 +576,13 @@ def kill_summaries(kills, weapons):
         if killer_weapon is not None:
             drops = [shot for shot in killer_weapon["shots"]
                      if shot["t"] is not None
-                     and t - BEFORE_S - 1e-9 <= shot["t"] < t - 1e-9]
+                     and t - BEFORE_S - 1e-9 <= shot["t"] < t - 1e-9
+                     # Only count a drop whose interval lies inside the window:
+                     # the previous reading must also be inside it, otherwise a
+                     # single reading before the window would be counted whole.
+                     and shot.get("fromT") is not None
+                     and shot["fromT"] >= t - BEFORE_S - 1e-9]
             mag, age, mag_reason = _mag_field(killer_weapon, t)
-            later = [sample for sample in killer_weapon["samples"]
-                     if sample["t"] > t + AFTER_S + 1e-9]
-            reloaded = any(reload["t"] is not None
-                           and t < reload["t"] <= t + AFTER_S + 1e-9
-                           for reload in killer_weapon["reloads"])
             summary.update({
                 "killerWeapon": killer_weapon["entity"],
                 "killerOwnerBasis": killer_weapon.get("ownerBasis"),
@@ -509,7 +590,7 @@ def kill_summaries(kills, weapons):
                 "killerRoundsBefore": sum(shot["rounds"] for shot in drops),
                 "killerMagAtKill": mag,
                 "killerMagAgeS": age,
-                "killerReloadedAfter": True if reloaded else (False if later else None),
+                "killerReloadedAfter": _reload_after(killer_weapon, t),
                 "killerKnown": bool(drops or mag is not None),
                 "killerReason": mag_reason if mag is None else None,
             })
@@ -554,24 +635,35 @@ def kill_summaries(kills, weapons):
 
 
 def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
-                             fit=None):
+                             fit=None, deadline=None):
     """Feed index -> packet-bracketed elimination time.
 
     Only an exact kill-feed packet inside the clock-anchor span defines an
     elimination time here. Both Live and native ammo summaries use this same
-    mapping so one feed index cannot resolve to two different times.
+    mapping so one feed index cannot resolve to two different times. A time
+    outside ``[0, ROUND_SECONDS]`` is not a usable elapsed time (a respawn
+    round produces negative values), so that death keeps its feed row with no
+    ammo time.
     """
     if str(raw.get("codeVersion")) != str(BUILD):
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     anchors = extract.parse_anchors(stream) if anchors is None else anchors
     if len(anchors) < 4 or extract.has_extended_custom_clock(stream, raw, anchors):
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     frames = extract.find_frames(stream) if frames is None else frames
     if not frames:
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     fit = extract.clock_fit(anchors) if fit is None else fit
     names = [player["username"] for player in raw.get("players") or []]
     feed = extract.parse_feed(stream, frames, names)
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     wanted = set(indices)
     times = {}
     for index, _event, _kind, _killer, _victim, offset, _planted in extract.death_feed(
@@ -583,7 +675,10 @@ def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
         tick = extract.tick_at_offset(anchors, offset)
         if tick is None:
             continue
-        times[index] = {"t": round(fit["a"] * tick + fit["b"], 3),
+        elapsed = fit["a"] * tick + fit["b"]
+        if not 0 <= elapsed <= MAX_ELAPSED_S:
+            continue
+        times[index] = {"t": round(elapsed, 3),
                         "tick": tick, "timeBasis": "packet_bracketed"}
     return times
 
@@ -600,19 +695,25 @@ def summaries_for_deaths(stream, raw, deaths, *, deadline=None):
     anchors = extract.parse_anchors(stream)
     if len(anchors) < 4 or extract.has_extended_custom_clock(stream, raw, anchors):
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     frames = extract.find_frames(stream)
     if not frames:
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     fit = extract.clock_fit(anchors)
     to_time = lambda tick: fit["a"] * tick + fit["b"]
     ammo = tracks(stream, frames, raw, time_for_tick=to_time, anchors=anchors,
                   deadline=deadline)
     if not ammo["weapons"]:
         return {}
+    if deadline is not None and time.monotonic() > deadline:
+        raise DeadlineReached
     indices = {death.get("index") for death in deaths
                if death.get("index") is not None}
     times = packet_elimination_times(stream, raw, indices, anchors=anchors,
-                                     frames=frames, fit=fit)
+                                     frames=frames, fit=fit, deadline=deadline)
     kills = []
     for death in deaths:
         info = times.get(death.get("index")) or {}
