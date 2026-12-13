@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Weapon identity and ammunition field semantics are not decoded
+
+- **Expected:** An ammo line names the weapon and the exact magazine value the HUD shows.
+- **Observed:** Build `10050079` records a per-weapon magazine-style counter (`0xDE96CA77` property records and the matching ammo packet). One decrement is one recorded shot and an upward jump is a reload or pickup, but the weapon identity is not decoded and the field's exact meaning (magazine vs. loaded magazine + chamber vs. reserve) is open. Reload-packet hash labels are inconsistent on this build. Weapon ownership is inferred from unique prefix refs; on the 2026-12-12 standard corpus 86.0% of kills had a resolved killer weapon and 83.3% of timed weapons had a resolved owner. The one non-standard respawn round's feed clocks do not map to a usable elapsed time and are excluded.
+- **Impact:** Aim markers and death lines are recorded counter changes, not a HUD reading or a per-bullet shot log; a decrement does not prove a hit or aim at the victim, and packets can aggregate a burst. A weapon without a unique prefix ref stays owner-unknown and its kill fields stay null. Coaching's `low_ammo_death` fires only when the victim's counter and owner are both present.
+- **Next check:** One annotated Custom capture with the HUD ammo count visible: fire N rounds into a wall, reload, repeat, then kill a bot/second account with a known weapon; annotate the fire, reload and kill times. That confirms the field name, magazine size, reload jump and the killer-weapon owner join. See [ammo research](research/AMMO.md) and [the capture checklist](CUSTOM_MATCH_CAPTURE.md).
+
 ## Revive and DBNO events are not decoded
 
 - **Expected:** A saved round names who downed, revived or finished a player, and the exact down/revive timing.

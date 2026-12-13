@@ -8,6 +8,7 @@ Use this to plan features around the evidence actually available. **Observed** m
 - **Round:** round number, mode/site, attack or defense, lineup and operators, team scores and winner when supported, preparation/action/post-plant phase, elapsed time and game clock, fitted replay tick rate, and track/roster validation results. Winner is inferred from score progression when appropriate.
 - **Feed:** event order/index, raw kind, displayed clock, actor and target, kill/death and headshot flag, plant/disable/locate or other events when present. Timing carries the available source: bracketed or extrapolated packet, feed clock, clock reset, or unknown. Elimination/last observed victim pose is distinct from the displayed feed time. Objective attribution is unreliable on some builds.
 - **Native actors:** position in metres (XY horizontal, Z up), floor band, body or tagged view yaw, build-gated view pitch, track coverage, yaw record type, and observed vs resampled XYZ on full-rate rows. For available elimination events: victim and killer positions, separation, heading error and death/track cutoffs. Candidate non-pawn tracks exist but exact kind, lifecycle and ownership are unverified.
+- **Native ammunition:** a build-gated per-weapon magazine-style counter (one decrement per shot; upward jump = reload or pickup) with inferred owner, elapsed time and timing basis, plus derived shots/reloads and a per-elimination summary (rounds fired in the 3 s before, magazine at the kill/death, reload within 5 s after, likely mid-reload at death). Weapon identity, the exact field (magazine vs. chamber), HUD agreement and ~14–17% of owner joins are unverified; packets can aggregate rounds. See [ammo research](research/AMMO.md).
 - **Map reference:** official per-floor images, registration fit and its validation metrics, XY transform, floor elevations and bands, extracted walls/breakable walls/windows/hatches, and footprint. Three Lair basement interior outlines are UI-only traces of marks on the official sheet. These are simplified static references, not replayed room state. The prep occupancy footprint is a separate data-derived overlay.
 - **Imported evidence:** user-provided actor tracks/floors, landmark calibration, explicit clock anchors and converted timestamps, notes/tags, bookmarks and local POV clips. These have separate provenance from native data.
 
@@ -39,6 +40,7 @@ Use this to plan features around the evidence actually available. **Observed** m
 - **View movement and coverage:** `timeToAlignMs`, `peakYawSpeedDegS`, `overshoot`, `facingKiller`, `facingKillerErrorDeg`, `yawCoverage`, `maxYawGapMs`, actor `yawSources`.
 - **Context:** `distanceM`, `distanceKind`, `distanceSource`, `distanceSampleOffsetMs`, `elevationRel`, `role`, `motion`, `eventClass`, `opening`, `contactSource`, `excluded`, `reasons`.
 - **Live series:** `yawError`, `verticalError`, `distance`, `speed`. **Trends:** `duel_win`, `headshot_rate`, `facing_at_death`, `abs_horizontal_error_deg`, `time_to_align_ms`, `opening_duel_win`.
+- **Ammunition:** native round `ammo.weapons[].{entity,owner,ownerBasis,samples,shots,reloads}` and `ammo.kills[]`; Aim actor `ammo.{entity,ownerBasis,samples,shots,reloads}`; Live death `ammo.{killerRoundsBefore,killerMagAtKill,killerReloadedAfter,victimMagAtDeath,victimMidReload}`. The counter is recorded; owner is inferred, not a HUD reading.
 
 ### Other feature leads already computed
 
@@ -48,7 +50,7 @@ Use this to plan features around the evidence actually available. **Observed** m
 
 ## Not established by the replay
 
-Actual view visibility, aim input, stance/lean or true eye height, exact POV and ADS, equipped weapon/ammo/reload, individual shots, hits/damage/health, bullet paths or recoil, current furniture/destruction, door/barricade/smoke state, exact gadget usage, reliable defuser carrier/handoff, audio, communications, and intent.
+Actual view visibility, aim input, stance/lean or true eye height, exact POV and ADS, weapon identity and the ammunition field's exact meaning (magazine vs. chamber vs. reserve), HUD agreement of the counter, individual hits/damage, bullet paths or recoil, current furniture/destruction, door/barricade/smoke state, exact gadget usage, reliable defuser carrier/handoff, audio, communications, and intent. The recorded counter does decrement per shot and jump on reload, but it is not a per-bullet shot log.
 
 Attacker pawn routes are also absent during preparation on the audited build; prep spacing cannot substitute for those missing tracks.
 
