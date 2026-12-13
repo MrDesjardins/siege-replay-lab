@@ -155,6 +155,8 @@ fitted artifacts were retained as published. An em dash means there was only one
 | Clubhouse | 0.9669 → 0.9669 | 0.0327 → 0.0327 | 0.9735 → 0.9735 | fitted | 28,677 |
 | Chalet | 0.9382 → 0.9382 | 0.0342 → 0.0342 | — | fitted | 21,173 |
 
+Stadium Alpha (2026-12-12) is **approximate**: one Quick Match on build `Y11S4_Alpha05` (map id `Map(447445273533)`, named by the recording player; Quick Match names no bomb site) gave inside 0.9255 and wall hits 0.0683 with floor bands 1F 30.21–35.30 m and 2F 35.30–62.51 m, and nothing to hold out. It misses the fitted thresholds, so treat its floor placement as a guide; a second Stadium Alpha match would allow a held-out check.
+
 Keeping the new transforms and floor bands but restoring the raw wall widths gave wall-hit ratios
 of 0.0732 (Bank), 0.0305 (Kanal), 0.0949 (Lair) and 0.0759 (Oregon). Thus Kanal's improvement is
 primarily registration; the other three also rely on rendering thinner wall strokes. This metric
