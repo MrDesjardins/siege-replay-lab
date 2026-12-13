@@ -83,6 +83,23 @@ class RoundLabTest(unittest.TestCase):
         ])
         self.assertEqual([death['headshot'] for death in build_round_lab(raw)['deaths']], [True, False, None])
 
+    def test_a_later_named_kill_replaces_a_standalone_death_row(self):
+        # The feed reports a standalone Death first, then the named Kill. Aim's
+        # rule prefers the named Kill whatever the order; the row must carry
+        # its feed index, killer and headshot, and moments stay unchanged.
+        raw = round_fixture([
+            {'type': {'name': 'Death'}, 'username': 'B', 'time': '1:30', 'timeInSeconds': 90},
+            {'type': {'name': 'Kill'}, 'username': 'A', 'target': 'B', 'time': '1:30',
+             'timeInSeconds': 90, 'headshot': True},
+        ])
+        lab = build_round_lab(raw)
+        self.assertEqual(len(lab['deaths']), 1)
+        death = lab['deaths'][0]
+        self.assertEqual((death['victim'], death['index']), ('B', 1))
+        self.assertEqual((death['killer'], death['killerOperator'], death['killerTeam']), ('A', 'A', 0))
+        self.assertEqual(death['headshot'], True)
+        self.assertEqual([moment['index'] for moment in lab['moments']], [0])
+
     def test_untimed_death_keeps_a_null_elapsed_value(self):
         raw = round_fixture([{'type': {'name': 'Kill'}, 'username': 'A', 'target': 'X', 'time': '2:00'}])
         death = build_round_lab(raw)['deaths'][0]

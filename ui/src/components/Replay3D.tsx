@@ -58,17 +58,19 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
             timer = window.setTimeout(() => void check(), 1500);
           } else if (pending && !autoImport.current.has(autoKey)) {
             // Index on arrival instead of waiting for the button. Repeats
-            // coalesce on the server, and a failure is not retried automatically.
+            // coalesce on the server, and a failed fingerprint is refused.
             autoImport.current.add(autoKey);
             setUpdating(true);
             setImportError(null);
             try {
-              await importMatches({ matches: [matchId] });
+              await importMatches({ matches: [matchId], auto: true });
               if (active) timer = window.setTimeout(() => void check(), 1500);
             } catch (reason) {
               if (reason instanceof ApiError && reason.status === 409) {
-                // Another import holds the slot; let the next check try again.
-                autoImport.current.delete(autoKey);
+                // Live Review may hold the slot, or this fingerprint already
+                // failed. Keep the one-attempt guard and re-read status; the
+                // next check polls while an import runs and otherwise shows
+                // the explicit Retry button.
                 if (active) timer = window.setTimeout(() => void check(), 1500);
               } else if (active) {
                 setImportError(errorText(reason));

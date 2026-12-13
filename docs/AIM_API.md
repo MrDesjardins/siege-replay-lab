@@ -67,8 +67,8 @@ All responses are JSON. Errors come back as `{"error": "..."}` with an HTTP stat
   "defaultPlayer": "noSleep_rb6" }
 ```
 
-### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }` or `{ "all": true }`
-Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`.
+### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }`, `{ "all": true }`, optional `"force": true` and `"auto": true`
+Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`. An automatic client sends `"auto": true`; the server then imports only files Live Review has verified as readable and refuses a fingerprint that already failed with `409` (an explicit retry without `auto` still runs).
 
 ### `GET /api/aim/overview?player=&since=&map=`
 ```jsonc

@@ -773,6 +773,20 @@ class ReplayLibrary:
         """Current inventory (fresh scan)."""
         return self._scan()
 
+    def live_verified_files(self, match: Match) -> tuple[ReplayFile, ...]:
+        """Inventory files Live Review has decoded as readable.
+
+        Used by automatic imports so a settling or retrying sibling is never
+        handed to the parser. Reads the live cache one key at a time; no scan
+        or lock is needed and a concurrent clear is harmless.
+        """
+        scope = []
+        for item in match.files:
+            entry = self._live_cache.get((match.id, item.name))
+            if entry is not None and entry.file == item and entry.review is not None:
+                scope.append(item)
+        return tuple(scope)
+
     # -- live review ------------------------------------------------------
 
     @staticmethod
@@ -1018,11 +1032,37 @@ class ReplayLibrary:
                 default=None,
             )
             self._live_order = latest_order
-            self._live_result = self._live_result_with_source(
-                pending[2] if pending else "ready", latest, matches)
-            return self._with_live_index(self._live_result, latest, matches)
+            self._live_result = self._with_live_index(
+                self._live_result_with_source(pending[2] if pending else "ready", latest, matches),
+                latest, matches)
+            return self._live_result
         finally:
             self._live_lock.release()
+
+    def _live_scope(self, match: Match, latest: dict) -> tuple[ReplayFile, ...]:
+        """The published round's file plus earlier settled files only.
+
+        A newer file that is still settling or retrying is excluded so an
+        automatic import cannot parse it and fail the whole match. The
+        readiness reported for the displayed round uses this same scope.
+        """
+        published = latest.get("number")
+        scope = []
+        for item in match.files:
+            entry = self._live_cache.get((match.id, item.name))
+            if entry is None or entry.file != item or entry.review is None:
+                continue
+            number = entry.review.get("number")
+            if published is not None and number is not None and number > published:
+                continue
+            scope.append(item)
+        published_file = latest.get("file")
+        if published_file and not any(item.name == published_file for item in scope):
+            item = next((candidate for candidate in match.files if candidate.name == published_file), None)
+            if item is not None:
+                scope.append(item)
+        scope.sort(key=lambda item: item.name.casefold())
+        return tuple(scope)
 
     def _with_live_index(self, result: dict, latest: dict | None, matches: Sequence[Match]) -> dict:
         """Attach the Aim index state for the published round, scheduling a
@@ -1036,8 +1076,11 @@ class ReplayLibrary:
         match = next((entry for entry in matches if entry.id == latest.get("matchId")), None)
         if match is None:
             return result
+        scope = self._live_scope(match, latest)
+        scoped = Match(id=match.id, name=match.name, directory=match.directory,
+                       files=scope or match.files)
         try:
-            aim = hook(match, latest)
+            aim = hook(scoped, latest)
         except Exception:  # noqa: BLE001 - status is optional, never break the poll
             traceback.print_exc()
             return result
@@ -1494,7 +1537,7 @@ class AimService:
             importing = self._importing
         stored = {m["match_id"]: m["fingerprint"] for m in self.store.list_matches()}
         pending = [{"matchId": m.id, "name": m.name, "reason": "changed" if m.id in stored else "new"}
-                   for m in inventory if stored.get(m.id) != self._fingerprint(m)]
+                   for m in inventory if stored.get(m.id) != self._target_fingerprint(m)]
         return {
             "matchesInRoot": in_root,
             "matchesStored": len(stored),
@@ -1506,6 +1549,23 @@ class AimService:
             "lastErrors": self.store.last_errors(),
         }
 
+    def _target_fingerprint(self, match: Match) -> str:
+        """Fingerprint of the files an automatic import would index.
+
+        When Live Review has verified a subset (a settling sibling is not
+        readable), readiness is judged against that same subset so the match
+        does not stay pending for a file that cannot be parsed yet.
+        """
+        scope_fn = getattr(self.library, "live_verified_files", None)
+        if scope_fn is not None:
+            try:
+                files = scope_fn(match)
+            except Exception:  # noqa: BLE001 - readiness is best effort
+                files = ()
+            if files and len(files) < len(match.files):
+                return self._fingerprint(match, files)
+        return self._fingerprint(match)
+
     # -- import -----------------------------------------------------------
 
     def start_import(self, body: dict) -> dict:
@@ -1514,6 +1574,9 @@ class AimService:
         force = body.get("force", False)
         if type(force) is not bool:
             raise ApiError(400, "force must be a boolean")
+        auto = body.get("auto", False)
+        if type(auto) is not bool:
+            raise ApiError(400, "auto must be a boolean")
         inventory = self.library.matches()
         if body.get("all") is True:
             targets = list(inventory)
@@ -1529,14 +1592,54 @@ class AimService:
             if unknown:
                 raise ApiError(404, f"unknown match(es): {', '.join(unknown)}")
             targets = list(dict.fromkeys(by_key[x] for x in wanted))
+        if auto:
+            # An automatic client may only index files Live Review verified;
+            # never hand a settling/retrying sibling to the parser.
+            targets = [self._automatic_target(match) for match in targets]
         with self._state:
             if self._importing:
                 raise ApiError(409, "an import is already running")
+            if auto:
+                for match in targets:
+                    failure = self._failed.get(match.id)
+                    if failure is not None and failure[0] == self._fingerprint(match):
+                        raise ApiError(
+                            409,
+                            f"automatic import refused; this revision already failed: {failure[1]}",
+                            {"code": "aim_auto_failed"},
+                        )
             self._begin_batch_locked(targets)
-            self._thread = threading.Thread(target=self._run, args=(targets, force),
-                                            name="aim-import", daemon=True)
-            self._thread.start()
+            try:
+                self._start_thread_locked(targets, force)
+            except BaseException as exc:
+                raise ApiError(500, f"could not start the Aim import: {exc}")
         return self.status()
+
+    def _automatic_target(self, match: Match) -> Match:
+        """Restrict an automatic import to Live Review's readable files."""
+        scope_fn = getattr(self.library, "live_verified_files", None)
+        if scope_fn is None:
+            return match
+        try:
+            files = scope_fn(match)
+        except Exception:  # noqa: BLE001 - fall back to the full inventory
+            return match
+        if not files or len(files) >= len(match.files):
+            return match
+        return Match(id=match.id, name=match.name, directory=match.directory, files=tuple(files))
+
+    def _start_thread_locked(self, targets: list[Match], force: bool) -> None:
+        """Start the worker; caller holds ``_state``. Rolls back on failure."""
+        try:
+            thread = threading.Thread(target=self._run, args=(targets, force),
+                                      name="aim-import", daemon=True)
+            thread.start()
+        except BaseException:
+            self._importing = False
+            self._running = {}
+            self._progress["current"] = None
+            raise
+        self._thread = thread
 
     def _begin_batch_locked(self, targets: list[Match]) -> None:
         """Start a batch; caller holds ``_state``."""
@@ -1562,21 +1665,26 @@ class AimService:
                     "reason": "The replay parser is not available, so the Aim index cannot be built."}
         fingerprint = self._fingerprint(match)
         if self._indexed.get(match.id) == fingerprint:
-            return {"state": "indexed"}
+            return {"state": "indexed", "fingerprint": fingerprint}
         with self._state:
             failure = self._failed.get(match.id)
             if failure is not None and failure[0] == fingerprint:
-                return {"state": "failed", "reason": failure[1]}
+                return {"state": "failed", "reason": failure[1], "fingerprint": fingerprint}
             if self._running.get(match.id) == fingerprint:
-                return {"state": "importing"}
+                return {"state": "importing", "fingerprint": fingerprint}
             if self._importing:
                 self._queued[match.id] = match
-                return {"state": "queued"}
+                return {"state": "queued", "fingerprint": fingerprint}
             self._begin_batch_locked([match])
-            self._thread = threading.Thread(target=self._run, args=([match], False),
-                                            name="aim-import", daemon=True)
-            self._thread.start()
-            return {"state": "importing"}
+            try:
+                self._start_thread_locked([match], False)
+            except BaseException as exc:
+                # Roll back is done; report a recoverable failure for this
+                # fingerprint instead of leaving the service permanently busy.
+                reason = f"could not start the Aim import: {exc}"
+                self._failed[match.id] = (fingerprint, reason)
+                return {"state": "failed", "reason": reason, "fingerprint": fingerprint}
+            return {"state": "importing", "fingerprint": fingerprint}
 
     def _run(self, targets: list[Match], force: bool) -> None:
         try:
@@ -1602,12 +1710,50 @@ class AimService:
                 self._progress["current"] = None
             raise
 
+    def _inventory(self) -> dict[str, Match] | None:
+        scan = getattr(self.library, "matches", None)
+        if scan is None:
+            return None
+        try:
+            return {match.id: match for match in scan()}
+        except OSError:
+            return None
+
+    def _revalidate(self, queued: Match) -> tuple[Match | None, bool]:
+        """Recheck a queued snapshot against the current inventory and store.
+
+        Returns ``(target, already_indexed)``. ``target`` is ``None`` when the
+        snapshot is stale (a queued file changed or disappeared), so the queued
+        item must be skipped rather than overwrite a newer index.
+        """
+        inventory = self._inventory()
+        if inventory is None:
+            return queued, self.store.fingerprint(queued.id) == self._fingerprint(queued)
+        current = inventory.get(queued.id)
+        if current is None:
+            return None, False
+        by_name = {item.name: item for item in current.files}
+        for item in queued.files:
+            live = by_name.get(item.name)
+            if live is None or live.fingerprint() != item.fingerprint():
+                return None, False
+        target = current if len(queued.files) == len(current.files) else queued
+        stored = self.store.fingerprint(queued.id)
+        return target, stored == self._fingerprint(queued) or stored == self._fingerprint(current)
+
     def _process(self, targets: list[Match], force: bool) -> None:
         for match in targets:
             with self._state:
                 self._progress["current"] = match.name
+            target, already = self._revalidate(match)
+            if target is None or (already and not force):
+                with self._state:
+                    self._progress["skipped"].append(match.name)
+                    self._progress["done"] += 1
+                    self._running.pop(match.id, None)
+                continue
             try:
-                imported = self.import_match(match, force)
+                imported = self.import_match(target, force)
                 bucket = "imported" if imported else "skipped"
                 stored = self.store.fingerprint(match.id)
                 with self._state:
@@ -1616,19 +1762,27 @@ class AimService:
                     self._failed.pop(match.id, None)
                     self._progress[bucket].append(match.name)
             except Exception as exc:  # never let one replay stop the import
-                if isinstance(exc, ApiError):
-                    error = exc.message
-                elif isinstance(exc, (native_tracks.NativeDependencyError, native_tracks.UnsupportedRoundClock)):
-                    error = str(exc)
+                # Revalidate before publishing an error: the queued snapshot
+                # may be stale, or the files may be back at the indexed revision.
+                retry, already = self._revalidate(match)
+                if retry is None or already or self._fingerprint(retry) != self._fingerprint(match):
+                    with self._state:
+                        self._progress["skipped"].append(match.name)
+                        self._running.pop(match.id, None)
                 else:
-                    traceback.print_exc()
-                    error = f"{type(exc).__name__}: {exc}"
-                self.store.record_import_error(match.id, match.name, error)
-                with self._state:
-                    fingerprint = self._running.get(match.id)
-                    if fingerprint is not None:
-                        self._failed[match.id] = (fingerprint, error)
-                    self._progress["errors"].append({"match": match.name, "error": error})
+                    if isinstance(exc, ApiError):
+                        error = exc.message
+                    elif isinstance(exc, (native_tracks.NativeDependencyError, native_tracks.UnsupportedRoundClock)):
+                        error = str(exc)
+                    else:
+                        traceback.print_exc()
+                        error = f"{type(exc).__name__}: {exc}"
+                    self.store.record_import_error(match.id, match.name, error)
+                    with self._state:
+                        fingerprint = self._running.get(match.id)
+                        if fingerprint is not None:
+                            self._failed[match.id] = (fingerprint, error)
+                        self._progress["errors"].append({"match": match.name, "error": error})
             with self._state:
                 self._progress["done"] += 1
 

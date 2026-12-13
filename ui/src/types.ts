@@ -221,6 +221,8 @@ export interface LiveAimState {
   state: 'indexed' | 'importing' | 'queued' | 'failed' | 'unavailable';
   /** Present for failed and unavailable states. */
   reason?: string;
+  /** Fingerprint of the files the state describes; changes on a reindex. */
+  fingerprint?: string;
 }
 
 export interface LiveReviewResponse {

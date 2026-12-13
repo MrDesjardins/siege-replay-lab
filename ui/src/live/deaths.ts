@@ -25,6 +25,28 @@ export interface AimDeathFacts {
   facingKillerErrorDeg: number | null;
   timeToAlignMs: number | null;
   traded: boolean;
+  /** `fallback` means no contact was detected and the window starts 2 s before the kill. */
+  contactSource: 'detected' | 'fallback' | null;
+  /** False when the matched row has no stored playback window. */
+  playable: boolean;
+}
+
+/** Neutral Aim facts wording; never claims a shot, crosshair or reaction time. */
+export function aimFactsText(facts: AimDeathFacts): string {
+  const parts: string[] = [];
+  if (facts.distanceM !== null) parts.push(`${facts.distanceM.toFixed(1)} m`);
+  if (facts.facingKiller === null) parts.push('heading relative to killer unknown');
+  else {
+    const error = facts.facingKillerErrorDeg;
+    parts.push(`${facts.facingKiller ? 'heading within 30° of killer' : 'heading over 30° from killer'} ½ s before death${error === null ? '' : ` (${error >= 0 ? '+' : ''}${error.toFixed(1)}°)`}`);
+  }
+  if (facts.timeToAlignMs !== null) {
+    const basis = facts.contactSource === 'fallback' ? 'from the 2 s fallback start'
+      : facts.contactSource === 'detected' ? 'from detected contact' : 'from contact';
+    parts.push(`${Math.round(facts.timeToAlignMs)} ms to align ${basis}`);
+  }
+  if (facts.traded) parts.push('Aim outcome: traded');
+  return `Aim index: ${parts.join(' · ')}`;
 }
 
 export interface TeamDeaths {
@@ -82,12 +104,15 @@ export function sortDeaths(deaths: readonly RoundDeath[]): RoundDeath[] {
 
 function replyInFeedOrder(death: RoundDeath, all: readonly RoundDeath[]): RoundDeath | undefined {
   if (!death.killer || death.victimTeam === null) return undefined;
-  return all.find((other) => other.index > death.index
-    && other.killer !== null
-    && other.killer === death.killer
-    && other.killerTeam === death.killerTeam
-    && other.victimTeam === death.victimTeam
-    && other.victim !== death.victim);
+  // A reply is the next feed entry (by index) whose victim is the original
+  // killer and whose killer is on the original victim's team. Search the full
+  // feed, not the team-filtered panel rows.
+  return [...all]
+    .sort((left, right) => left.index - right.index)
+    .find((other) => other.index > death.index
+      && other.victim === death.killer
+      && other.killer !== null
+      && other.killerTeam === death.victimTeam);
 }
 
 /**
@@ -109,7 +134,7 @@ export function deathHow(death: RoundDeath, all: readonly RoundDeath[] = []): st
   }
   const reply = replyInFeedOrder(death, all);
   if (reply) {
-    return `Feed-order reply: ${reply.victim} eliminated ${death.killer} next (feed order, not a timed trade).`;
+    return `Feed-order reply: ${reply.killer} eliminated ${reply.victim} next (feed order, not a timed trade).`;
   }
   if (beforeOwn !== null && beforeOther !== null && afterOwn !== null && afterOther !== null) {
     if (beforeOwn > beforeOther) {
@@ -120,9 +145,10 @@ export function deathHow(death: RoundDeath, all: readonly RoundDeath[] = []): st
   return 'Team counts unknown.';
 }
 
-/** Aim 3D link for the victim's view of this death; hidden without a killer. */
+/** Aim 3D link for the victim's view of this death; hidden without a killer or for a team kill. */
 export function deathAimHref(round: LiveReviewRound, death: RoundDeath): string | null {
   if (!death.killer) return null;
+  if (death.killerTeam !== null && death.victimTeam !== null && death.killerTeam === death.victimTeam) return null;
   return reviewHref({
     matchId: round.matchId,
     round: round.number,
@@ -136,7 +162,9 @@ export function deathAimHref(round: LiveReviewRound, death: RoundDeath): string 
 }
 
 function isDeathRow(row: EngagementSummary): boolean {
-  return row.playerDied ?? (row.outcome === 'lost' || row.outcome === 'traded');
+  const died = row.playerDied === true
+    || (row.playerDied == null && (row.outcome === 'lost' || row.outcome === 'traded'));
+  return row.excluded !== true && row.confidence === 'kill_anchored' && died;
 }
 
 function finite(value: number | null | undefined): number | null {
@@ -145,8 +173,8 @@ function finite(value: number | null | undefined): number | null {
 
 /**
  * Join one death to the Aim index when the match is already indexed. The feed
- * clock and participants must match exactly one kill-anchored death row; zero
- * or several matches stay unknown. Never triggers an import.
+ * clock and participants must match exactly one kill-anchored, non-excluded
+ * death row; zero or several matches stay unknown. Never triggers an import.
  */
 export function aimDeathFacts(
   match: AimMatch, roundNumber: number, death: RoundDeath,
@@ -163,11 +191,15 @@ export function aimDeathFacts(
     && isDeathRow(row));
   if (rows.length !== 1) return null;
   const row = rows[0];
+  const contactSource = row.contactSource === 'detected' || row.contactSource === 'fallback'
+    ? row.contactSource : null;
   return {
     distanceM: finite(row.distanceM),
     facingKiller: row.facingKiller ?? null,
     facingKillerErrorDeg: finite(row.facingKillerErrorDeg),
     timeToAlignMs: finite(row.timeToAlignMs),
     traded: row.outcome === 'traded',
+    contactSource,
+    playable: row.endT != null && contactSource !== null,
   };
 }

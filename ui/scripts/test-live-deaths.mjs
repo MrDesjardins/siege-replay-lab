@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aimDeathFacts, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths } from '../src/live/deaths.ts';
+import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths } from '../src/live/deaths.ts';
 
 function round(overrides = {}) {
   return {
@@ -64,10 +64,16 @@ test('deathHow uses facts only and labels feed-order replies as feed order', () 
   assert.equal(deathHow(death({ before: [4, 3], after: [3, 3] })), 'Died with the team up 4v3 → 3v3.');
   assert.equal(deathHow(death({ victimTeam: null })), 'Team counts unknown.');
 
-  const victim = death({ index: 0, killer: 'Cara', killerTeam: 1, victimTeam: 0 });
-  const reply = death({ index: 1, victim: 'Bob', victimTeam: 0, killer: 'Cara', killerTeam: 1 });
-  const line = deathHow(victim, [victim, reply]);
-  assert.match(line, /^Feed-order reply: Bob eliminated Cara next/);
+  const victim = death({ index: 0, victim: 'Alice', killer: 'Cara', killerTeam: 1, victimTeam: 0 });
+  // Cara also kills Bob next. That is not a reply: Bob did not eliminate Cara.
+  const sameKiller = death({ index: 1, victim: 'Bob', victimTeam: 0, killer: 'Cara', killerTeam: 1 });
+  assert.ok(!deathHow(victim, [victim, sameKiller]).includes('Feed-order reply'),
+    'a later kill by the same killer is not a reply');
+
+  // The real reply is Dan (on Alice's team) eliminating Cara after that noise.
+  const reply = death({ index: 2, victim: 'Cara', victimTeam: 1, killer: 'Dan', killerTeam: 0 });
+  const line = deathHow(victim, [victim, sameKiller, reply]);
+  assert.match(line, /^Feed-order reply: Dan eliminated Cara next/);
   assert.match(line, /feed order, not a timed trade/);
   assert.ok(!line.includes('Traded'));
 });
@@ -81,18 +87,22 @@ test('deathAimHref opens the victim in Aim 3D and omits an unverified time', () 
   assert.equal(params.get('event'), '0');
   assert.equal(params.get('t'), '105');
   assert.equal(params.get('file'), 'R03.rec');
+  assert.equal(params.get('revision'), 'a'.repeat(64));
 
   const untimed = deathAimHref(round(), death({ t: null }));
   const untimedParams = new URLSearchParams(untimed.slice(untimed.indexOf('?') + 1));
   assert.equal(untimedParams.has('t'), false);
   assert.equal(deathAimHref(round(), death({ killer: null })), null);
+  // A team kill is excluded from Aim duels, so there is no playable fight.
+  assert.equal(deathAimHref(round(), death({ killerTeam: 0, victimTeam: 0 })), null);
 });
 
-test('aimDeathFacts joins exactly one kill-anchored death row', () => {
+test('aimDeathFacts joins exactly one kill-anchored, non-excluded death row', () => {
   const row = {
     id: 1, matchId: 'm1', round: 3, clock: '2:00', t: 105, enemy: 'Cara', player: 'Alice',
-    outcome: 'lost', playerDied: true, distanceM: 12.34, facingKiller: true,
-    facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
+    outcome: 'lost', playerDied: true, confidence: 'kill_anchored', excluded: false,
+    distanceM: 12.34, facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
+    contactSource: 'detected', endT: 106,
   };
   const match = { rounds: [{ round: 3, engagements: [row] }] };
   assert.deepEqual(aimDeathFacts(match, 3, death()), {
@@ -101,15 +111,35 @@ test('aimDeathFacts joins exactly one kill-anchored death row', () => {
     facingKillerErrorDeg: -8.2,
     timeToAlignMs: 210,
     traded: false,
+    contactSource: 'detected',
+    playable: true,
   });
 
   assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [] }] }, 3, death()), null);
   assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [row, { ...row, id: 2 }] }] }, 3, death()), null);
   assert.equal(aimDeathFacts({ rounds: [{ round: 4, engagements: [row] }] }, 3, death()), null);
   assert.equal(aimDeathFacts(match, 3, death({ killer: null })), null);
+  assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, excluded: true }] }] }, 3, death()), null);
+  assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, confidence: 'proximity_only' }] }] }, 3, death()), null);
+  assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, playerDied: false, outcome: 'lost' }] }] }, 3, death()), null);
+
+  const fallback = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, contactSource: 'fallback', endT: null }] }] }, 3, death());
+  assert.equal(fallback?.contactSource, 'fallback');
+  assert.equal(fallback?.playable, false);
 
   const traded = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, outcome: 'traded' }] }] }, 3, death());
   assert.equal(traded?.traded, true);
+});
+
+test('aimFactsText names the metric basis without overstating it', () => {
+  const base = { distanceM: 12.3, facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
+    traded: false, contactSource: 'detected', playable: true };
+  assert.equal(aimFactsText(base),
+    'Aim index: 12.3 m · heading within 30° of killer ½ s before death (-8.2°) · 210 ms to align from detected contact');
+  assert.match(aimFactsText({ ...base, facingKiller: false }), /heading over 30° from killer ½ s before death/);
+  assert.match(aimFactsText({ ...base, contactSource: 'fallback' }), /210 ms to align from the 2 s fallback start/);
+  assert.match(aimFactsText({ ...base, timeToAlignMs: null, facingKiller: null, distanceM: null }),
+    /^Aim index: heading relative to killer unknown$/);
 });
 
 test('aimStatusText names the live index state and its failure reason', () => {

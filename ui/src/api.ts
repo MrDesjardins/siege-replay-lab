@@ -232,7 +232,7 @@ export function fetchAimStatus(): Promise<AimStatus> {
 }
 
 export function startAimImport(
-  body: { matches: string[]; force?: boolean } | { all: true; force?: boolean },
+  body: { matches: string[]; force?: boolean; auto?: boolean } | { all: true; force?: boolean; auto?: boolean },
 ): Promise<AimStatus> {
   return request<AimStatus>('/api/aim/import', { method: 'POST', body: JSON.stringify(body) });
 }

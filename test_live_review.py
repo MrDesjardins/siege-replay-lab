@@ -80,21 +80,36 @@ class LiveReviewTest(ServerTestBase):
 
     def test_live_summary_includes_every_elimination(self):
         self.srv, self.port = self._serve(self.match_a, None)
-        (self.match_a / "R02.json").write_text(json.dumps(round_payload(1, site="Deaths", score=(1, 0))))
+        payload = round_payload(1, site="Deaths", score=(1, 0))
+        payload["players"] += [
+            {"username": "Eve", "teamIndex": 0, "operator": {"name": "Eve"}, "profileID": "pE", "id": 5},
+            {"username": "Fay", "teamIndex": 1, "operator": {"name": "Fay"}, "profileID": "pF", "id": 6},
+        ]
+        # The second kill is 3v2 -> 3v1: no tag, so it is a death without a
+        # turning point. The summary must still list it in `deaths`.
+        payload["matchFeedback"] = [
+            {"type": {"name": "Kill", "id": 0}, "username": "Alice", "target": "Cara",
+             "time": "2:00", "timeInSeconds": 120, "headshot": True},
+            {"type": {"name": "Kill", "id": 0}, "username": "Bob", "target": "Dan",
+             "time": "1:30", "timeInSeconds": 90, "headshot": False},
+        ]
+        (self.match_a / "R02.json").write_text(json.dumps(payload))
         self._stamp(self.match_a / "R01.rec", age=120)
         self._stamp(self.match_a / "R02.rec", age=30)
         reviewed = self._check()["round"]
         self.assertEqual((reviewed["number"], reviewed["site"]), (1, "Deaths"))
-        self.assertEqual([death["victim"] for death in reviewed["deaths"]], ["Cara", "Alice", "Dan"])
+        self.assertEqual([death["victim"] for death in reviewed["deaths"]], ["Cara", "Dan"])
         first = reviewed["deaths"][0]
         self.assertEqual((first["killer"], first["killerOperator"], first["killerTeam"]), ("Alice", "Ash", 0))
         self.assertEqual((first["victimOperator"], first["victimTeam"]), ("Valkyrie", 1))
         self.assertEqual(first["headshot"], True)
         self.assertEqual(first["t"], 105.0)
         self.assertEqual(reviewed["deaths"][1]["headshot"], False)
-        # Moments keep their tag filter; deaths do not.
-        self.assertEqual([moment["index"] for moment in reviewed["moments"]], [0, 1, 2])
-        self.assertEqual([death["index"] for death in reviewed["deaths"]], [0, 1, 2])
+        # Moments keep their tag filter; deaths do not. Index 1 is a real
+        # elimination with no tagged turning point.
+        self.assertEqual([moment["index"] for moment in reviewed["moments"]], [0])
+        self.assertEqual([death["index"] for death in reviewed["deaths"]], [0, 1])
+        self.assertNotIn(1, [moment["index"] for moment in reviewed["moments"]])
 
     def test_settling_incomplete_and_locked_rounds_are_retried(self):
         self.srv, self.port = self._serve(self.match_a, None)

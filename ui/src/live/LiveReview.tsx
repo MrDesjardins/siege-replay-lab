@@ -9,7 +9,7 @@ import { candidateStance } from '../lib/stance';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { operatorLabel, resultTone, sideLabel } from '../lib/format';
 import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
-import { aimDeathFacts, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
+import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import './live.css';
@@ -72,13 +72,16 @@ function ReviewLink({ href, disabled, className, label, children }: {
 }
 
 /**
- * Fetch the Aim index per victim once per file revision and index availability.
- * Never blocks the panel; a pending live import is not queried.
+ * Fetch the Aim index per victim once per index generation. Only a current
+ * source whose Aim state is `indexed` is queried; failures are not cached.
  */
-function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[], indexed: boolean) {
+function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
+  aim: LiveAimState | null, current: boolean) {
   const [facts, setFacts] = useState<Record<number, AimDeathFacts>>({});
-  const cache = useRef(new Map<string, AimMatch | null>());
-  const revisionKey = `${round.matchId}|${round.fileRevision}|${indexed ? 'indexed' : 'pending'}`;
+  const cache = useRef(new Map<string, AimMatch>());
+  const indexed = current && aim?.state === 'indexed';
+  const indexKey = indexed ? aim?.fingerprint ?? 'indexed' : 'pending';
+  const revisionKey = `${round.matchId}|${round.fileRevision}|${indexKey}`;
   useEffect(() => {
     setFacts({});
   }, [revisionKey]);
@@ -94,7 +97,8 @@ function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
         try {
           match = await getMatch(round.matchId, victim);
         } catch {
-          match = null;
+          // Do not cache a failure: a later index generation may succeed.
+          return [victim, null] as const;
         }
         cache.current.set(key, match);
       }
@@ -114,19 +118,7 @@ function useAimDeathFacts(round: LiveReviewRound, deaths: readonly RoundDeath[],
   return facts;
 }
 
-function aimFactsText(facts: AimDeathFacts): string {
-  const parts: string[] = [];
-  if (facts.distanceM !== null) parts.push(`${facts.distanceM.toFixed(1)} m`);
-  if (facts.facingKiller === null) parts.push('facing unknown');
-  else {
-    const error = facts.facingKillerErrorDeg;
-    parts.push(`${facts.facingKiller ? 'facing killer' : 'not facing killer'}${error === null ? '' : ` (${error >= 0 ? '+' : ''}${error.toFixed(1)}°)`}`);
-  }
-  if (facts.timeToAlignMs !== null) parts.push(`${Math.round(facts.timeToAlignMs)} ms to align`);
-  if (facts.traded) parts.push('Aim outcome: traded');
-  return `Aim index: ${parts.join(' · ')}`;
-}
-
+/** Neutral Aim facts wording; never claims a shot, crosshair or reaction time. */
 function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
   round: LiveReviewRound;
   selectedPlayer: string | null;
@@ -135,10 +127,7 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
 }) {
   const { deaths, team } = useMemo(() => teamDeaths(round, selectedPlayer), [round, selectedPlayer]);
   const ordered = useMemo(() => sortDeaths(deaths), [deaths]);
-  // No Aim state means an older service: try the lookup as before. Once the
-  // live response reports a state, wait for `indexed` so a running import is
-  // not queried and the facts arrive without a reload when it finishes.
-  const facts = useAimDeathFacts(round, ordered, aim === null || aim.state === 'indexed');
+  const facts = useAimDeathFacts(round, ordered, aim, !linksDisabled);
   return (
     <section className="live-card live-deaths" aria-labelledby="live-deaths-title">
       <div className="live-card__head">
@@ -168,14 +157,17 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
                 <strong>{death.killer ?? 'unknown'}</strong>
                 {death.killer && <span>{death.killerOperator ?? 'operator unknown'}</span>}
               </p>
-              <p className="live-deaths__how">{deathHow(death, ordered)}</p>
+              <p className="live-deaths__how">{deathHow(death, round.deaths ?? [])}</p>
               {aim && <p className="live-deaths__aim">{aimFactsText(aim)}</p>}
             </div>
             <span className={`live-deaths__hs${death.headshot === true ? ' live-deaths__hs--yes' : ''}`}>
               {death.headshot === true ? 'HS' : death.headshot === false ? 'No HS' : 'HS unknown'}
             </span>
-            {href ? <ReviewLink className="link-btn live-deaths__action" disabled={linksDisabled}
-              label={`Open ${death.victim}'s death in 3D`} href={href}>Open in 3D</ReviewLink>
+            {href ? (aim && !aim.playable
+              ? <button type="button" className="link-btn live-deaths__action" disabled
+                  title="This death has no playable Aim window.">Open in 3D</button>
+              : <ReviewLink className="link-btn live-deaths__action" disabled={linksDisabled}
+                  label={`Open ${death.victim}'s death in 3D`} href={href}>Open in 3D</ReviewLink>)
               : <span className="live-deaths__action" aria-hidden="true" />}
           </li>
         );

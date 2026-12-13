@@ -80,7 +80,8 @@ export default function AimHub() {
   };
 
   // A match page that needs an index starts the same import automatically.
-  // One attempt per match; a failure leaves the explicit Index/Retry button.
+  // One attempt per match; a failed fingerprint is refused by the server and
+  // leaves the explicit Index/Retry button.
   const routeMatchId = route.view === 'match' ? route.matchId : null;
   const autoStarted = useRef<string | null>(null);
   useEffect(() => {
@@ -89,14 +90,19 @@ export default function AimHub() {
     if (!pending || autoStarted.current === routeMatchId) return;
     autoStarted.current = routeMatchId;
     setImportError(null);
-    void importMatches({ matches: [routeMatchId] }).then((next) => {
+    void importMatches({ matches: [routeMatchId], auto: true }).then((next) => {
       setStatus(next);
       if (!next.importing) setRefreshKey((k) => k + 1);
-    }).catch((error) => {
-      if (error instanceof ApiError && error.status === 409) autoStarted.current = null;
-      else setImportError(errorText(error));
+    }).catch(async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        // Live Review may hold the slot, or this fingerprint already failed.
+        // Refresh status so the poll effect resumes; keep the one-attempt guard.
+        await loadStatus();
+        return;
+      }
+      setImportError(errorText(error));
     });
-  }, [routeMatchId, status]);
+  }, [routeMatchId, status, loadStatus]);
 
   let body;
   const player = status?.defaultPlayer ?? status?.players[0]?.profileId ?? status?.players[0]?.name ?? null;

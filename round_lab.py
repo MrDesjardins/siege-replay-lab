@@ -36,7 +36,7 @@ def review_round(raw, name):
 def build_round_lab(raw):
     roster = {p['username']: p for p in raw['players']}
     alive = set(roster)
-    fallen = set()
+    death_rows = {}
     teams = raw['teams']
     opening_seen = False
     plant_elapsed = None
@@ -71,7 +71,6 @@ def build_round_lab(raw):
         victim = event.get('target') if kind == 'Kill' else actor if kind == 'Death' else None
         before = [sum(roster[name]['teamIndex'] == t for name in alive) for t in (0, 1)]
         tags = []
-        new_death = False
         if victim and kind in ('Kill', 'Death'):
             if victim in alive:
                 alive.remove(victim)
@@ -84,11 +83,30 @@ def build_round_lab(raw):
                         tags.append('Numbers evened')
                     if before[1 - own] == 1:
                         tags.append('Last opponent eliminated')
-            # Deduplicate by feed name so a guest outside the roster still gets
-            # one row and a Kill/Death pair for the same elimination stays one.
-            if victim not in fallen:
-                fallen.add(victim)
-                new_death = True
+            # One row per elimination. A named Kill beats a standalone Death of
+            # the same victim whatever their feed order, so a Death(B) followed
+            # by Kill(X, B, headshot) still names X and carries the headshot.
+            existing = death_rows.get(victim)
+            if existing is None:
+                row = {
+                    'index': index, 'clock': event.get('time'), 't': elapsed,
+                    'victim': victim, 'victimOperator': operator(victim), 'victimTeam': team_of(victim),
+                    'killer': actor if kind == 'Kill' else None,
+                    'killerOperator': operator(actor) if kind == 'Kill' else None,
+                    'killerTeam': team_of(actor) if kind == 'Kill' else None,
+                    'headshot': event.get('headshot') if isinstance(event.get('headshot'), bool) else None,
+                    'before': before, 'after': None, 'tags': tags,
+                    'insight': death_insight(victim, index),
+                }
+                deaths.append(row)
+                death_rows[victim] = row
+            elif existing['killer'] is None and kind == 'Kill':
+                existing.update({
+                    'index': index, 'clock': event.get('time'), 't': elapsed,
+                    'killer': actor, 'killerOperator': operator(actor), 'killerTeam': team_of(actor),
+                    'headshot': event.get('headshot') if isinstance(event.get('headshot'), bool) else None,
+                    'insight': death_insight(victim, index),
+                })
         elif kind in ('DefuserPlantComplete', 'DefuserDisableComplete'):
             tags.append('Plant recorded' if kind == 'DefuserPlantComplete' else 'Disable recorded')
             # Player attribution for objective events is unreliable on the sample build.
@@ -97,17 +115,8 @@ def build_round_lab(raw):
                 plant_elapsed = elapsed
                 planted = True
         after = [sum(roster[name]['teamIndex'] == t for name in alive) for t in (0, 1)]
-        if new_death:
-            deaths.append({
-                'index': index, 'clock': event.get('time'), 't': elapsed,
-                'victim': victim, 'victimOperator': operator(victim), 'victimTeam': team_of(victim),
-                'killer': actor if kind == 'Kill' else None,
-                'killerOperator': operator(actor) if kind == 'Kill' else None,
-                'killerTeam': team_of(actor) if kind == 'Kill' else None,
-                'headshot': event.get('headshot') if isinstance(event.get('headshot'), bool) else None,
-                'before': before, 'after': after, 'tags': tags,
-                'insight': death_insight(victim, index),
-            })
+        if victim in death_rows:
+            death_rows[victim]['after'] = after
         if tags or before != after:
             moments.append({'index': index, 'clock': event.get('time'), 't': elapsed, 'tags': tags,
                             'actor': actor if kind != 'Death' else None, 'victim': victim,
