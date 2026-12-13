@@ -103,11 +103,33 @@ export function phaseLabel(t: number, plantT: number | null): string {
   return 'action';
 }
 
-export function plantTime(round: NativeRound): number | null {
+export interface PlantReading {
+  t: number;
+  /**
+   * How the elapsed placement was derived. `clock_reset` is fitted from the
+   * round clock reset; `feed_clock` is the fallback countdown value. Null when
+   * this payload does not name a source.
+   */
+  source: 'clock_reset' | 'feed_clock' | null;
+}
+
+/**
+ * The plant completion observed in the feed and how its elapsed placement was
+ * derived. The completion itself is observed; its time on the replay clock is
+ * never a decoded stamp.
+ */
+export function plantReading(round: NativeRound): PlantReading | null {
   for (const event of round.events ?? []) {
-    if (event.type === 'plant' && Number.isFinite(event.t)) return event.t;
+    if (event.type !== 'plant' || !Number.isFinite(event.t)) continue;
+    const source = event.timestampSource === 'clock_reset' || event.timestampSource === 'feed_clock'
+      ? event.timestampSource : null;
+    return { t: event.t, source };
   }
   return null;
+}
+
+export function plantTime(round: NativeRound): number | null {
+  return plantReading(round)?.t ?? null;
 }
 
 function finite(value: unknown): value is number {

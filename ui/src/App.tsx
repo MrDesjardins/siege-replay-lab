@@ -73,7 +73,7 @@ import {
 } from './lib/reviewModel';
 import {
   eventPosition, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
-  nativeLifeState, plantTime, roundDuration, sampleAt,
+  nativeLifeState, plantReading, roundDuration, sampleAt,
 } from './lib/nativeTracks';
 import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
 import { stanceAt, timedStance } from './lib/stance';
@@ -1560,7 +1560,9 @@ export default function App() {
       ? scoreLabel(decodeRound?.score)
       : null;
 
-  const plantT = nativeRound ? plantTime(nativeRound) : null;
+  const plant = nativeRound ? plantReading(nativeRound) : null;
+  const plantT = plant?.t ?? null;
+  const plantSource = plant?.source ?? null;
   const siteChip = siteFloorChip(siteValue, floorBandNames);
   const playerFloorValue = playerFloorAt(nativeRound, player, nativeTime, floorBands);
   const matchMapLabel = knownMapName(decode?.map) ?? selectedMatch?.mapName ?? decode?.map ?? 'Map unknown';
@@ -1858,6 +1860,7 @@ export default function App() {
                 workspace={reviewMode}
                 onWorkspace={(mode) => handleWorkspace(mode as ReviewMode)}
                 plantT={plantT}
+                plantSource={plantSource}
                 onSeekPlant={handleSeekPlant}
                 carrier={carrier}
               />

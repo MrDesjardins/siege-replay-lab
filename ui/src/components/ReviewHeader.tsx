@@ -35,6 +35,8 @@ export interface ReviewHeaderProps {
   workspace: string;
   onWorkspace: (mode: string) => void;
   plantT: number | null;
+  /** How the plant's elapsed placement was derived; the completion is observed. */
+  plantSource?: 'clock_reset' | 'feed_clock' | null;
   onSeekPlant: () => void;
   carrier: { label: string; detail: string } | null;
 }
@@ -72,11 +74,15 @@ function RoundTabButton({ tab, selected, pending, onSelect }: {
 export function ReviewHeader({
   match, matches, mapLabel, matchTime, score, rounds, selectedNumber, pendingRound, onSelectRound,
   onMatchChange, playerOptions, player, onPlayer, floorChoices, floor, onFloor,
-  siteChip, playerFloor, playerName, workspaces, workspace, onWorkspace, plantT, onSeekPlant, carrier,
+  siteChip, playerFloor, playerName, workspaces, workspace, onWorkspace, plantT, plantSource, onSeekPlant, carrier,
 }: ReviewHeaderProps) {
   const plantLabel = plantT !== null && Number.isFinite(plantT) ? formatSeconds(plantT) : null;
+  const plantBasis = plantSource === 'clock_reset' ? 'estimated from the round clock reset'
+    : plantSource === 'feed_clock' ? 'estimated from the feed clock'
+      : 'estimated; this payload does not name its source';
   const plantTitle = [
-    plantLabel ? `Plant completed at ${plantLabel} (decoded). Click to seek.` : null,
+    plantLabel ? `Plant completion observed in the feed. Its ${plantLabel} elapsed placement is ${plantBasis}. Click to seek.` : null,
+    plantLabel ? 'The 7 s planting window before it is inferred from the game rule, not observed.' : null,
     carrier ? `${carrier.label}. ${carrier.detail}` : null,
   ].filter(Boolean).join(' ');
   return (
@@ -104,7 +110,7 @@ export function ReviewHeader({
             selected={tab.number === selectedNumber} pending={pendingRound === tab.number} onSelect={onSelectRound} />)}
         </div>
         {plantLabel ? <button type="button" className="review-header__plant" onClick={onSeekPlant} title={plantTitle}>
-          Plant <time>{plantLabel}</time>
+          Plant · <time>{plantLabel}</time> elapsed (est.)
         </button> : null}
       </div>
 

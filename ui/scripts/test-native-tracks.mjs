@@ -10,6 +10,7 @@ import {
   nativeEventForFeed,
   nativeEventHealth,
   nativeEventLocation,
+  plantReading,
   poseRendered,
   projectBounds,
   sampleAt,
@@ -359,4 +360,13 @@ test('timeline cluster ink meets 4.5:1 on the danger surface in both themes', ()
   }
   const markerCss = readFileSync(new URL('../src/components/TimelineMarkers.css', import.meta.url), 'utf8');
   assert.match(markerCss, /timeline-marker--cluster[\s\S]*?color:\s*var\(--danger-ink\)/);
+});
+
+test('a plant reading carries its elapsed-placement source and is never a decoded time', () => {
+  assert.deepEqual(plantReading({ events: [{ type: 'plant', t: 134.2, timestampSource: 'clock_reset' }] }),
+    { t: 134.2, source: 'clock_reset' });
+  assert.deepEqual(plantReading({ events: [{ type: 'plant', t: 42, timestampSource: 'feed_clock' }] }),
+    { t: 42, source: 'feed_clock' });
+  assert.deepEqual(plantReading({ events: [{ type: 'plant', t: 7 }] }), { t: 7, source: null });
+  assert.equal(plantReading({ events: [{ type: 'kill', t: 9 }] }), null);
 });
