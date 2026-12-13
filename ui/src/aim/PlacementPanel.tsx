@@ -94,7 +94,7 @@ function PlacementMoments({ clock, detail, reference, anchor, comparison }: {
             </span>}
           </div>
           <a href={aimHref({ view: 'engagement', id: reference.engagement.id, matchId: reference.engagement.matchId,
-            round: reference.engagement.round, player: reference.engagement.playerProfileId ?? reference.engagement.player ?? refModel.actors.player?.name, browse: 'all' })}>Open reference ↗</a>
+            round: reference.engagement.round, player: reference.engagement.playerProfileId ?? reference.engagement.player ?? refModel.actors.player?.name, browse: 'all' })}>Open reference</a>
         </header>
         {aligned.state === 'missing-anchor' ? <p className="aim-muted">No comparable {anchor} anchor in one or both engagements.</p>
           : <p className="aim-placement__clock">{offsetLabel(aligned.offset)} from {anchor === 'elimination' ? 'elimination anchor' : reference.engagement.contactSource === 'fallback' ? 'fallback contact' : 'contact'} · {currentTime(aligned.time)} elapsed

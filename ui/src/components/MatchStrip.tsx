@@ -3,6 +3,7 @@ import type { NativeEvent, NativePayload, NativeRound } from '../types';
 import {
   clockLabel, fmtSeconds, phaseLabel, plantTime, roundDuration, timelineMarkers,
 } from '../lib/nativeTracks';
+import { plantWindow } from '../lib/reviewModel';
 import { matchMap } from '../lib/matchMap';
 import { TimelineMarkers } from './TimelineMarkers';
 import type { RoundView } from './RoundRail';
@@ -111,7 +112,7 @@ export function ReplayTransport({ native, round, time, playing, speed, onTime, o
           <summary aria-label="Keyboard shortcuts">?</summary>
           <div>
             <p><kbd>Space</kbd> play/pause</p>
-            <p><kbd>←</kbd>/<kbd>→</kbd> scrub 1 s (<kbd>Shift</kbd> 5 s)</p>
+            <p><kbd>Left</kbd>/<kbd>Right</kbd> scrub 1 s (<kbd>Shift</kbd> 5 s)</p>
             <p><kbd>1</kbd>–<kbd>9</kbd> round</p>
             <p><kbd>F</kbd> cycle floor</p>
             <p><kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd> map zoom, fit</p>
@@ -135,6 +136,7 @@ export function ReplayTransport({ native, round, time, playing, speed, onTime, o
           markers={markers}
           duration={duration}
           plantT={plantT}
+          plantWindow={plantWindow(plantT)}
           onSeek={(_, event) => onEvent(event)}
         />
       </div>

@@ -55,7 +55,7 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
       aria-label="Player count by recorded event. Horizontal spacing is feed order, not time; untimed events are included in feed order." className="round-lab__counts">
       {[0, 1, 2, 3, 4, 5].filter(n => n <= Math.max(1, ...data.teams.map(team => team.players.length))).map(n => {
         const y = 65 - n * 52 / Math.max(1, ...data.teams.map(team => team.players.length));
-        return <g key={n}><text x={4} y={y + 3} fontSize={8} fill="currentColor">{n}</text>
+        return <g key={n}><text x={4} y={y + 3} fontSize={12} fill="currentColor">{n}</text>
           <line x1={16} x2={Math.max(2, data.moments.length + 1) * 36 - 5} y1={y} y2={y} stroke="currentColor" opacity={0.14} /></g>;
       })}
       {data.teams.map((team, index) => {

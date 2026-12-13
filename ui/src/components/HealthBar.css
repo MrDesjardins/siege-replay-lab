@@ -3,13 +3,13 @@
   align-items: center;
   gap: 0.4rem;
   min-width: 0;
-  color: #9deec4;
-  font-size: 0.75rem;
+  color: var(--success);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.replay-health.is-low { color: #ffac9d; }
+.replay-health.is-low { color: var(--danger); }
 .replay-health.is-unknown { color: var(--muted, #b7c1cd); }
 .replay-health.is-unknown .replay-health__track { display: none; }
 
@@ -20,7 +20,7 @@
   height: 0.34rem;
   overflow: hidden;
   border: 1px solid #667a8b;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: #1b2935;
 }
 

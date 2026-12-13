@@ -131,7 +131,7 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
       {error && <p role="alert">{error}</p>}
       <p>Use three measured landmarks and a fourth independent check. This registration applies only to annotated tracks in this reference viewer.</p>
     </details>}
-    <p className="blueprint__credit"><a href={source} target="_blank" rel="noreferrer">Official Ubisoft blueprint ↗</a>
+    <p className="blueprint__credit"><a href={source} target="_blank" rel="noreferrer">Official Ubisoft blueprint</a>
       {` · Sheet ${sheet}${floor ? ` · ${floor}` : ''} · local sheet image`}
       {entry.props ? ' · 3D props available in Team Recap for selected floors' : ''}
       {registration ? ` · User-registered floor ${registration.floor} · landmark error ${(registration.residual * 100).toFixed(2)}% · ${markers.length} players at this time. Dashed = interpolated.` :

@@ -39,6 +39,11 @@ export interface NativeCoachingProps {
   cueStore?: PracticeCuesStore;
   cueContext?: PracticeCueContext;
   onOpenCue?: (cue: PracticeCue) => void;
+  /** Shared Match Review floor; the heatmap follows it when the band exists. */
+  floor?: string | null;
+  onFloor?: (floor: string | null) => void;
+  initialTab?: CoachTab;
+  onTabChange?: (tab: CoachTab) => void;
 }
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, positive: 3, info: 4 };
@@ -448,12 +453,13 @@ function SpacingChart({ round, payload, time, onSeek }: { round: CoachingRound; 
   );
 }
 
-function Heatmap({ payload, round, player, registration }: {
+function Heatmap({ payload, round, player, registration, floor: sharedFloor, onFloor }: {
   payload: NativePayload; round: CoachingRound; player: string; registration?: string | null;
+  floor?: string | null; onFloor?: (floor: string | null) => void;
 }) {
   const [mode, setMode] = useState<'player' | 'team'>('player');
   const [phase, setPhase] = useState<'all' | 'prep' | 'action' | 'postplant'>('all');
-  const [floor, setFloor] = useState<string | null>(null);
+  const [floorChoice, setFloorChoice] = useState<string | null>(null);
   const team = round.playerStats[player]?.team ?? null;
   const sourceNames = useMemo(() => mode !== 'team' || team === null
     ? [player]
@@ -499,7 +505,8 @@ function Heatmap({ payload, round, player, registration }: {
     return floors.reduce<string | null>((best, name) =>
       best === null || (counts.get(name) ?? 0) > (counts.get(best) ?? 0) ? name : best, null);
   }, [cells, floors]);
-  const active = floor !== null && floors.includes(floor) ? floor : defaultFloor;
+  const active = sharedFloor && floors.includes(sharedFloor) ? sharedFloor
+    : floorChoice !== null && floors.includes(floorChoice) ? floorChoice : defaultFloor;
   const floorCells = cells.filter((cell) => cell.floor === active);
   const max = Math.max(1, ...floorCells.map((cell) => cell.count));
   const label = mode === 'team'
@@ -629,7 +636,7 @@ function Heatmap({ payload, round, player, registration }: {
           <option value="postplant">Post-plant</option>
         </select>
         {floors.length > 1 ? (
-          <select value={active ?? ''} onChange={(event) => setFloor(event.target.value)} aria-label="Heatmap floor">
+          <select value={active ?? ''} onChange={(event) => { setFloorChoice(event.target.value); onFloor?.(event.target.value); }} aria-label="Heatmap floor">
             {floors.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         ) : <span>{active ?? 'no floor samples'}</span>}
@@ -756,13 +763,20 @@ function Heatmap({ payload, round, player, registration }: {
 export function NativeCoaching({
   payload, coaching, round, player, time, onSelectRound, onJump, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
-  cueStore, cueContext,
+  cueStore, cueContext, floor, onFloor, initialTab, onTabChange,
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
   const focus = focusPlayer ?? player;
   const [showAll, setShowAll] = useState(false);
   const [scope, setScope] = useState<'you' | 'round'>('you');
-  const [tab, setTab] = useState<CoachTab>('findings');
+  const [tab, setTab] = useState<CoachTab>(initialTab ?? 'findings');
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
+  const changeTab = (next: CoachTab) => {
+    setTab(next);
+    onTabChange?.(next);
+  };
   const findings = useMemo(
     () => [...(round.findings ?? [])].sort(
       (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9) || b.impact - a.impact,
@@ -810,7 +824,7 @@ export function NativeCoaching({
           : ''}
       </p>
 
-      <CoachTabs tab={tab} onChange={setTab} />
+      <CoachTabs tab={tab} onChange={changeTab} />
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-findings"
         aria-labelledby="coach-tab-findings" hidden={tab !== 'findings'}>
@@ -935,7 +949,7 @@ export function NativeCoaching({
             </button>
           ))}
         </div>
-        <Heatmap payload={payload} round={round} player={focus} registration={coaching.heatmapRegistration} />
+        <Heatmap payload={payload} round={round} player={focus} registration={coaching.heatmapRegistration} floor={floor ?? null} onFloor={onFloor} />
         <p className="coach-note">
           2 m cells per floor. Floor names use the registered map bands when this map has an
           aligned plan; otherwise they are decoded elevation bands, not room labels. Dwell is

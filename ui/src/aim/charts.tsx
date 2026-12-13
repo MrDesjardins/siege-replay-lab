@@ -322,7 +322,7 @@ export function PhaseLegend({ eliminationCount }: { eliminationCount?: number | 
       <span><svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true" className="aim-mark aim-mark--contact aim-mark--won"><circle r="4.6" /></svg> hollow = looking at contact</span>
       <span><svg width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true" className="aim-mark aim-mark--elimination aim-mark--won"><circle r="4.6" /></svg> filled = heading at elimination{eliminationCount == null ? '' : ` (${eliminationCount})`}</span>
       <span><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true" className="aim-mark aim-mark--elimination aim-mark--won"><circle r="3.4" /><circle r="7" className="aim-mark__hs" /></svg> ring = kill feed says headshot</span>
-      <span>◆ won · ● lost · ▲ traded · dashed edge = fallback anchor</span>
+      <span>Diamond: won · circle: lost · triangle: traded · dashed edge = fallback anchor</span>
     </div>
   );
 }
@@ -431,9 +431,9 @@ export function Dartboard({
           </g>;
         })}
         {isFull ? <ellipse cx={c} cy={middle} rx={HEAD_RX * scale} ry={HEAD_RY * scale} className="aim-dart__head" /> : <line x1={36} x2={size - 36} y1={middle} y2={middle} className="aim-dart__axis" />}
-        {isFull && <text x={c} y={16} className="aim-axis" textAnchor="middle">↑ High / ↓ Low (estimated)</text>}
+        {isFull && <text x={c} y={16} className="aim-axis" textAnchor="middle">High / Low (estimated)</text>}
         <text x={36} y={height - 5} className="aim-axis">← Left</text>
-        <text x={size - 36} y={height - 5} className="aim-axis" textAnchor="end">Right →</text>
+        <text x={size - 36} y={height - 5} className="aim-axis" textAnchor="end">Right</text>
         <text x={c} y={height - 5} className="aim-axis" textAnchor="middle">Head-widths</text>
         {phase === 'both' && drawOrder.map((s) => {
           const cm = contactOf.get(s);
@@ -580,7 +580,7 @@ export function AimSilhouette({
         <text x={cx} y={20} textAnchor="middle" className="aim-axis">↑ High</text>
         <text x={cx} y={height - 18} textAnchor="middle" className="aim-axis">↓ Low</text>
         <text x={24} y={cy + 4} className="aim-axis">← Left</text>
-        <text x={size - 24} y={cy + 4} textAnchor="end" className="aim-axis">Right →</text>
+        <text x={size - 24} y={cy + 4} textAnchor="end" className="aim-axis">Right</text>
         <text x={cx + HEAD_RX * scale + 6} y={cy - 4} className="aim-axis">Head (target)</text>
         <text x={cx} y={height - 4} textAnchor="middle" className="aim-axis">Head-widths from head centre · ±{range}</text>
         {mode === 'both' && drawOrder.map((point) => {

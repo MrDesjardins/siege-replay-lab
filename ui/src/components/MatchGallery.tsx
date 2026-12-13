@@ -117,7 +117,7 @@ export function MatchGallery({ matches, loading, pending, error }: {
             <strong>{match.mapName ?? 'Map unknown'}</strong>
             <span>{time} · {match.files.length} {match.files.length === 1 ? 'round' : 'rounds'}</span>
             {people.length > 0 && <span className="review-match-card__people">With {people.join(', ')}</span>}
-            <span className="review-match-card__cta">Review match <span aria-hidden="true">→</span></span>
+            <span className="review-match-card__cta">Review match</span>
           </span>
         </a></li>;
       })}</ul>

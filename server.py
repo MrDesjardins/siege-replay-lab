@@ -2841,6 +2841,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         ui_dir = self.server.ui_dir
         if ui_dir is not None:
             candidates.append(ui_dir / kind)
+        if not app_paths.is_frozen():
+            candidates.append(app_paths.dev_public_assets_dir() / kind)
         for base in candidates:
             target = base / name
             if not target.is_file() or not _within(base, target):
@@ -3104,7 +3106,10 @@ def main(argv: list[str] | None = None) -> int:
     app = AppRuntime(library, config_path=app_paths.config_path(),
                      data_dir=app_paths.user_data_dir(), log_file=log_path,
                      replay_root_source=root_source)
-    assets = asset_installer.AssetInstaller(app.assets_dir)
+    dev_public = app_paths.dev_public_assets_dir()
+    dev_sources = [dev_public] if not app_paths.is_frozen() and (
+        (dev_public / 'blueprints').is_dir() or (dev_public / 'operators').is_dir()) else []
+    assets = asset_installer.AssetInstaller(app.assets_dir, extra_directories=dev_sources)
     server_ref: dict[str, ReplayHTTPServer] = {}
 
     def request_shutdown() -> None:

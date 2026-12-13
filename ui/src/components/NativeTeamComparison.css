@@ -7,13 +7,13 @@
 
 .native-team-comparison > summary {
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
 }
 
 .native-team-comparison > p {
   margin: 8px 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   line-height: 1.5;
 }
@@ -23,7 +23,7 @@
   flex-wrap: wrap;
   gap: 10px 18px;
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -55,12 +55,12 @@
 }
 
 .native-team-card h3 {
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 
 .native-team-card > header span {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -72,18 +72,18 @@
 }
 
 .native-team-card__metrics dt {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--faint);
 }
 
 .native-team-card__metrics dd {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text);
 }
 
 .native-team-card__lineup {
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--muted);
  margin: 0 0 8px;
@@ -102,10 +102,10 @@
 .native-team-card__rounds button {
   padding: 3px 7px;
   border: 1px solid var(--line);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
@@ -115,7 +115,7 @@
 }
 
 .native-team-card__empty {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -127,7 +127,7 @@
 
 .native-team-card__lineup-block {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 

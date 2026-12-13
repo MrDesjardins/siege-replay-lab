@@ -12,6 +12,7 @@ import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSourc
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
+import { liveToolbarLinks } from '../lib/reviewModel';
 import './live.css';
 
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' });
@@ -136,7 +137,7 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
   const ordered = useMemo(() => sortDeaths(deaths), [deaths]);
   const facts = useAimDeathFacts(round, ordered, aim, !linksDisabled);
   return (
-    <section className="live-card live-deaths" aria-labelledby="live-deaths-title">
+    <section className="live-card live-deaths" id="live-deaths" aria-labelledby="live-deaths-title">
       <div className="live-card__head">
         <h2 id="live-deaths-title">Deaths this round</h2>
         <span className="live-card__detail">{team === null
@@ -183,6 +184,26 @@ function DeathsPanel({ round, selectedPlayer, linksDisabled, aim }: {
         : 'No deaths were recorded for your team this round.'}</p>}
     </section>
   );
+}
+
+/** Per-round toolbar: one click to every review surface, with reasons when disabled. */
+function LiveToolbar({ round, player, linksDisabled, aim }: {
+  round: LiveReviewRound; player: string | null; linksDisabled: boolean; aim: LiveAimState | null;
+}) {
+  const targets = liveToolbarLinks({
+    matchId: round.matchId, round: round.number, player,
+    file: round.file, revision: round.fileRevision,
+    current: !linksDisabled, aimIndexed: aim?.state === 'indexed',
+  }, reviewHref);
+  const scrollToDeaths = () => document.getElementById('live-deaths')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  return <nav className="live-toolbar" aria-label="Open this round in Match Review">
+    <span className="live-toolbar__label">Open this round</span>
+    {targets.map(target => target.disabled
+      ? <button key={target.key} type="button" className="live-toolbar__btn" disabled title={target.reason ?? undefined}>{target.label}</button>
+      : target.scrollTo
+        ? <button key={target.key} type="button" className="live-toolbar__btn" onClick={scrollToDeaths}>{target.label}</button>
+        : <a key={target.key} className="live-toolbar__btn" href={target.href ?? undefined}>{target.label}</a>)}
+  </nav>;
 }
 
 function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled, aim }: {
@@ -234,6 +255,8 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled, aim }: {
           <span className="live-hero__caption">{day.format(new Date(round.savedAt))} · local file time</span>
         </div>
       </section>
+
+      <LiveToolbar round={round} player={player?.name ?? round.recordingPlayer} linksDisabled={linksDisabled} aim={aim} />
 
       <DeathsPanel round={round} selectedPlayer={selectedPlayer} linksDisabled={linksDisabled} aim={aim} />
 

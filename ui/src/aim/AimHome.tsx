@@ -831,7 +831,7 @@ function KpiCard({ kpi, minN, active, onSelect }: { kpi: Kpi; minN?: number; act
             </div>
             {deltaText ? (
                  <span className={`aim-delta aim-delta--${deltaTone}`} title={kpi.rolling ? 'Latest rolling window vs the preceding non-overlapping window' : 'Last 3 matches vs earlier matches'}>
-                   <span aria-hidden="true">{zero ? '—' : delta! > 0 ? '▲' : '▼'}</span> {deltaText}
+                   <span aria-hidden="true">{zero ? '0' : delta! > 0 ? 'up' : 'down'}</span> {deltaText}
                    <span className="aim-delta__sub">{kpi.rolling ? 'rolling' : 'last 3'}</span>
               </span>
             ) : (

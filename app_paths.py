@@ -134,6 +134,16 @@ def bundled_assets_dir() -> Path:
     return resource_dir() / "assets"
 
 
+def dev_public_assets_dir() -> Path:
+    """Source-checkout ``ui/public`` artwork, if a developer keeps it there.
+
+    Vite copies this directory into ``ui/dist`` at build time. The server also
+    serves it last in development so a source checkout with the gitignored
+    artwork present does not prompt for a download it already has.
+    """
+    return resource_dir() / "ui" / "public"
+
+
 def parser_path() -> Path:
     return resource_dir() / "r6d.exe"
 

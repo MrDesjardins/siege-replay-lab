@@ -1,4 +1,4 @@
-import { healthAt } from './health.ts';
+import { healthAt, healthLife } from './health.ts';
 import type {
   DecodeEvent,
   NativeEvent,
@@ -103,11 +103,33 @@ export function phaseLabel(t: number, plantT: number | null): string {
   return 'action';
 }
 
-export function plantTime(round: NativeRound): number | null {
+export interface PlantReading {
+  t: number;
+  /**
+   * How the elapsed placement was derived. `clock_reset` is fitted from the
+   * round clock reset; `feed_clock` is the fallback countdown value. Null when
+   * this payload does not name a source.
+   */
+  source: 'clock_reset' | 'feed_clock' | null;
+}
+
+/**
+ * The plant completion observed in the feed and how its elapsed placement was
+ * derived. The completion itself is observed; its time on the replay clock is
+ * never a decoded stamp.
+ */
+export function plantReading(round: NativeRound): PlantReading | null {
   for (const event of round.events ?? []) {
-    if (event.type === 'plant' && Number.isFinite(event.t)) return event.t;
+    if (event.type !== 'plant' || !Number.isFinite(event.t)) continue;
+    const source = event.timestampSource === 'clock_reset' || event.timestampSource === 'feed_clock'
+      ? event.timestampSource : null;
+    return { t: event.t, source };
   }
   return null;
+}
+
+export function plantTime(round: NativeRound): number | null {
+  return plantReading(round)?.t ?? null;
 }
 
 function finite(value: unknown): value is number {
@@ -608,7 +630,7 @@ export function isTrustedEliminationTime(event: NativeEvent): boolean {
   return Number.isFinite(event.t) && event.timestampSource === 'packet' && event.packetBracketed !== false;
 }
 
-export type NativeLifeState = 'live' | 'eliminated' | 'reported';
+export type NativeLifeState = 'live' | 'downed' | 'eliminated' | 'reported';
 
 export interface NativeLife {
   state: NativeLifeState;
@@ -616,6 +638,10 @@ export interface NativeLife {
   deathT: number | null;
   /** The feed or decoded events record an elimination for this player. */
   reported: boolean;
+  /** First HP-0 reading of the current downed run, when downed is inferred. */
+  downedSince?: number | null;
+  /** First above-0 reading after the last HP-0 run, when revived since. */
+  revivedAt?: number | null;
 }
 
 /**
@@ -626,13 +652,20 @@ export interface NativeLife {
 export function nativeLifeState(round: NativeRound, name: string, t: number): NativeLife {
   const reports = (round.events ?? []).filter((event) =>
     (event.type === 'kill' || event.type === 'death') && event.victim === name);
-  if (!reports.length) return { state: 'live', deathT: null, reported: false };
+  if (!reports.length) return { deathT: null, reported: false, ...downedLife(round, name, t) };
   const trusted = reports.filter(isTrustedEliminationTime).map((event) => event.t);
   const untrusted = reports.some((event) => !isTrustedEliminationTime(event));
   const deathT = trusted.length ? Math.min(...trusted) : null;
   if (deathT !== null && t >= deathT) return { state: 'eliminated', deathT, reported: true };
   if (untrusted) return { state: 'reported', deathT, reported: true };
-  return { state: 'live', deathT, reported: true };
+  return { deathT, reported: true, ...downedLife(round, name, t) };
+}
+
+/** A 0 HP reading with no trusted elimination at that time is inferred DBNO, not a death. */
+function downedLife(round: NativeRound, name: string, t: number): Pick<NativeLife, 'state' | 'downedSince' | 'revivedAt'> {
+  const health = healthLife(round.health?.[name], t);
+  if (health.downed) return { state: 'downed', downedSince: health.downedSince, revivedAt: null };
+  return { state: 'live', downedSince: null, revivedAt: health.revivedAt };
 }
 
 export function nativeEventHealth(round: NativeRound | null | undefined, event: NativeEvent | null | undefined, name: string | null | undefined) {

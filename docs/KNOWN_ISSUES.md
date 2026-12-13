@@ -2,6 +2,20 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Revive and DBNO events are not decoded
+
+- **Expected:** A saved round names who downed, revived or finished a player, and the exact down/revive timing.
+- **Observed:** The replay health track records HP snapshots but no down, revive or reviver identity. Team Recap and Coaching infer **Downed (inferred)** from a 0 HP reading with no trusted elimination and **Revived (inferred)** from a later above-0 reading. The health track only samples changes, so the revive time is the first recorded above-0 reading, not the exact revive tick. Saved Coastline R6 (match `9dd756bb7b9bef72`) is the current fixture: noSleep_rb6 reads 0 HP at 151.28, 20 HP at 163.186, then 0 at 191.094.
+- **Impact:** Downed and revived are inferred, never official. No reviver is named and DBNO never increments a kill or death count. A 0 HP reading held across a sparse gap can lag the real state change.
+- **Next check:** Find a replay or labelled footage that decodes a revive actor and the down/revive ticks, then replace the inference or label it beside the observed event. See [Team Recap](ROUND_RECAP.md) and [the decision](DECISIONS.md#2026-12-12--infer-dbno-and-revive-from-the-health-track).
+
+## Gadget ownership, gadget kind and the trigger actor are not decoded
+
+- **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
+- **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
+- **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md).
+
 ## Live Review does not attribute off-roster victims to a team
 
 - **Expected:** A guest teammate who dies appears in the recorder's **Deaths this round** list.
@@ -87,6 +101,13 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** [The camera follow-up](reviews/review-5.md#camera-and-label-follow-up) closed the camera-jump issue in the sampled Lair views. Three player labels were present without overlap. It did not cover a packed ten-player elimination or a visible floor directly behind a fully faded one.
 - **Impact and next check:** In crowded views some names may be hidden when no slot fits. Check a ten-player elimination and repeat pivot picking on overlapping floors and a sparse reference at desktop and phone widths.
 
+## Defuser plant start and carrier are undecoded
+
+- **Expected:** Show who carried and planted the defuser, and the planting duration.
+- **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The reported planter is always a defender, so it cannot be the attacker carrier. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
+- **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
+- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage.
+
 ## Objective attribution and elapsed-time accuracy need controls
 
 - **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](RECORDING_COVERAGE.md#what-the-app-has-and-uses).
@@ -125,9 +146,30 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
 - **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
 
+## Kafe windows are not detected
+
+- **Expected:** Window symbols on Kafe's 1F/2F/3F sheets become `windows[]` cutouts with a sill and lintel, as on Clubhouse.
+- **Observed:** Kafe publishes 0 / 1 / 0 windows. Its window strokes are dark gold/amber, and `windows.py` only recognises a neutral (chroma ≤ 28) dark stripe enclosed by bright ink. The wall geometry is unaffected; only the openings are missing.
+- **Impact:** The 3D plan shows solid wall runs where the game has windows. No track or registration metric depends on windows.
+- **Next check:** Crop a labelled Kafe window symbol, add a gold-stripe variant to `_has_window_ink` and `_embedded_runs`, and require the window span to remain inside a single solid wall before publishing. Do not loosen the neutral test globally without a Clubhouse regression.
+
+## Red LOS walls are not extracted
+
+- **Expected:** If the red dashed marks on some sheets are the legend's line-of-sight symbols, they would render as low red-tinted walls (`kind: "los"`) with a separate solid filter in `MapModel.tsx`.
+- **Observed:** Red ink (R − B large, G low) exists on several sheets, including Kafe, but this work could not confirm that the red dashes are the LOS legend style rather than spawn, camera or hazard annotations. No red mask or `los` kind was added; `map3d/1` still allows only `solid` and `breakable`.
+- **Impact:** LOS-only walls stay absent rather than guessed. Breakable and solid geometry is unaffected.
+- **Next check:** Compare a legend crop with labelled in-game footage, then add `kind: "los"`, schema/type/test updates and a ~1.0 m red render. Keep it out of the solid-wall registration metric.
+
 ## In-app update has not been exercised across two real releases
 
 - **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.
 - **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. The release workflow now builds and publishes in separate jobs, the installer waits for the app's mutex during a silent `/SRLRELAUNCH=1` upgrade, and the app holds that mutex until its process ends. The production GitHub check (a GET with a keyword timeout) is covered by a mocked-transport unit test; an earlier build sent the timeout as a request body, which turned the check into a failing POST. The updater binds asset URLs to the exact repository/tag/name, re-validates cached metadata, checks every redirect hop and re-hashes the signed-off file immediately before launch. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run on a clean Windows profile in this step.
 - **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release. The UI also cannot show a real release's notes/HTML URL until a published release exists.
 - **Next check:** Publish two real tagged releases, install the first, update to the second on a clean Windows user profile, confirm the installer runs silently, the app relaunches and `/api/app/update` reports the new version.
+
+## Inverted rappel orientation is not decoded
+
+- **Expected:** A rappelling body is drawn in the orientation the game used, including upside-down if that is what happened.
+- **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
+- **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
+- **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).

@@ -265,5 +265,20 @@ class TransformTests(unittest.TestCase):
         self.assertIsNone(map3d.floor_for_z(geometry, 20))
 
 
+class WindowSafetyTests(unittest.TestCase):
+    def test_build_helpers_hide_spawned_console_windows(self):
+        # ffmpeg/ffprobe/r6d are spawned by the map3d build; on Windows each
+        # create must carry CREATE_NO_WINDOW so a first-run build does not flash
+        # a shell window.
+        root = ROOT / "research" / "map3d"
+        imaging = (root / "imaging.py").read_text(encoding="utf-8")
+        collect = (root / "collect_tracks.py").read_text(encoding="utf-8")
+        self.assertIn("CREATE_NO_WINDOW = getattr(subprocess", imaging)
+        for call in ("probe = subprocess.run(", "raw = subprocess.run(", "subprocess.run(\n"):
+            self.assertIn(call, imaging)
+        self.assertGreaterEqual(imaging.count("creationflags=CREATE_NO_WINDOW"), 3)
+        self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', collect)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,9 +14,8 @@
   gap: 6px;
   padding: 6px;
   border: 1px solid rgba(122, 154, 184, 0.55);
-  border-radius: 10px;
-  background: rgba(9, 19, 33, 0.82);
-  backdrop-filter: blur(6px);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
   color: #dceafb;
   pointer-events: none;
   user-select: none;
@@ -46,7 +45,7 @@
   height: 30px;
   padding: 0;
   border: 1px solid rgba(122, 154, 184, 0.5);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: rgba(21, 38, 57, 0.92);
   color: #cfe2f4;
   cursor: pointer;
@@ -97,7 +96,7 @@
   left: 50%;
   top: 12px;
   transform: translateX(-50%);
-  font-size: 9px;
+  font-size: var(--text-xs);
   font-weight: 800;
   line-height: 1;
   letter-spacing: 0.04em;
