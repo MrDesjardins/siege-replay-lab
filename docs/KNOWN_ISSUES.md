@@ -146,6 +146,20 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
 - **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
 
+## Kafe windows are not detected
+
+- **Expected:** Window symbols on Kafe's 1F/2F/3F sheets become `windows[]` cutouts with a sill and lintel, as on Clubhouse.
+- **Observed:** Kafe publishes 0 / 1 / 0 windows. Its window strokes are dark gold/amber, and `windows.py` only recognises a neutral (chroma ≤ 28) dark stripe enclosed by bright ink. The wall geometry is unaffected; only the openings are missing.
+- **Impact:** The 3D plan shows solid wall runs where the game has windows. No track or registration metric depends on windows.
+- **Next check:** Crop a labelled Kafe window symbol, add a gold-stripe variant to `_has_window_ink` and `_embedded_runs`, and require the window span to remain inside a single solid wall before publishing. Do not loosen the neutral test globally without a Clubhouse regression.
+
+## Red LOS walls are not extracted
+
+- **Expected:** If the red dashed marks on some sheets are the legend's line-of-sight symbols, they would render as low red-tinted walls (`kind: "los"`) with a separate solid filter in `MapModel.tsx`.
+- **Observed:** Red ink (R − B large, G low) exists on several sheets, including Kafe, but this work could not confirm that the red dashes are the LOS legend style rather than spawn, camera or hazard annotations. No red mask or `los` kind was added; `map3d/1` still allows only `solid` and `breakable`.
+- **Impact:** LOS-only walls stay absent rather than guessed. Breakable and solid geometry is unaffected.
+- **Next check:** Compare a legend crop with labelled in-game footage, then add `kind: "los"`, schema/type/test updates and a ~1.0 m red render. Keep it out of the solid-wall registration metric.
+
 ## In-app update has not been exercised across two real releases
 
 - **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.

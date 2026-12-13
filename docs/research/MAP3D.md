@@ -12,8 +12,19 @@ dependency.
 python research/map3d/build_map3d.py              # every map
 python research/map3d/build_map3d.py coastline    # one map
 python research/map3d/build_map3d.py bank kanal lair oregon --replays out/map3d/no-replay-scan  # cached tracks only
-python -m unittest test_map3d -v
+python research/map3d/build_map3d.py --no-scan --keep-registration  # re-extract walls only, keep every registration
+python research/map3d/validate_softwalls.py        # coverage / length / crossing report + overlays
+python -m unittest test_map3d test_softwalls -v
 ```
+
+`--keep-registration` re-runs sheet extraction (walls, breakables, hatches, windows) and reuses the
+published `pixelToWorld`, `zLevels`, floor `zBase`/`height`/`zBand`, image corners and footprint. It
+asserts the registration object is byte-identical, so a soft-wall correction can be published for every
+map without a local replay cache and without moving any geometry. Without that flag the builder needs
+tracks; a map with no cached track becomes `unregistered`. Kafe was unregistered in the previous
+artifact and a cached five-round match now registers it; re-running `--keep-registration` from an
+unregistered Kafe artifact would preserve that unregistered status, so use the full build (or keep the
+fitted artifact) when its registration is wanted.
 
 Requirements: `ffmpeg`/`ffprobe` on PATH, and for matches that are not cached yet, `r6d.exe` plus the
 replay folder (`--replays`, read-only). `research/map3d/collect_tracks.py` caches decoded positions in
@@ -30,7 +41,8 @@ are ignored by Git because they contain individual replay samples.
 |---|---|
 | `../../map3d.py` | Runtime: `MAPS`, `load_map`, `pixel_to_world` / `world_to_pixel`, `floor_for_z`, `slug_for_native` |
 | `research/map3d/build_map3d.py` | Build: floor bands, registration, metrics, JSON + previews |
-| `research/map3d/extract.py` | Sheet → wall boxes, diagonal segments, hatches, footprint |
+| `research/map3d/extract.py` | Sheet → wall boxes, diagonal segments, breakable chains, hatches, footprint |
+| `research/map3d/validate_softwalls.py` | Coverage, length-sanity and player-crossing report; overlay PNGs |
 | `research/map3d/imaging.py` | Stdlib raster ops (ffmpeg decode, big-integer morphology, run-based components) |
 | `research/map3d/collect_tracks.py` | Decodes every local replay through `native_tracks.build_payload`, then caches the positions |
 
@@ -45,9 +57,16 @@ from `re` runs. That keeps a sheet at about 1 s with no numpy.
 - **Wall ink**: pixels with all three channels at 205 or above. White regions that contain a 13×13
   square are removed (snow, vehicles, signs), so only line-like ink stays. The legend box and a 4 px frame
   are excluded.
-- **Breakable walls**: hazard yellow (R ≥ 150, G ≥ 120, B ≤ 75) that lies within 3 px of near-black.
-  The dashes alternate sides of the line, so the mask is closed along x and along y separately.
-- **Hatches**: yellow blobs that survive a 15×15 opening. Each one is emitted as its bounding box.
+- **Breakable walls**: bright hazard yellow (R ≥ 150, G ≥ 120, B ≤ 75) that lies within 3 px of
+  near-black, plus a dark-gold/amber gate for pale sheets (R ≥ 60, G ≥ 30, B ≤ 90, R−B ≥ 45,
+  G−B ≥ 15, R−G ≥ 3, chroma ≥ 35, max ≤ 252). The dark-gold path deliberately omits the
+  dark-adjacency test: on Kafe almost every pixel borders near-black, so that test erased the real
+  dashes. Pure red LOS ink fails the green/blue terms. Small marks are linked into dot chains (see
+  below); continuous thin strokes go through the bar decomposer. One wall is never emitted twice:
+  pieces within 2 px of an already accepted breakable piece are dropped.
+- **Hatches**: dark-gold components that are compact two-dimensional blobs (area ≥ 100 px, both
+  bounding-box sides 12–60 px, fill 0.40–0.68) are floor traps, not walls. Bright-yellow checkers that
+  survive a 15×15 opening are kept as well. Each one is emitted as its bounding box.
 - **Footprint**: all substantial ink is closed with r = 16 px, which seals door and window gaps. Holes
   are then filled. Every filled blob of at least 12 % of the largest one's area is kept, which covers
   Kanal's two buildings. `footprint` is the largest part's outline (4 px lattice, Douglas–Peucker);
@@ -65,6 +84,90 @@ from `re` runs. That keeps a sheet at about 1 s with no numpy.
   only if they touch or overlap and discard fragments shorter than about 0.3 m. Footprints still come
   from the original ink. The Kanal basement/roof and Oregon 3F/roof traces use tighter bounds to keep
   repeated exterior artwork out of the geometry. The PNG overlays use the original uncropped sheets.
+
+#### Breakable dot-chain fitter (2026-12-13)
+
+Kafe 2F was the reported failure: the breakable ink is dark gold (median RGB around `(109,69,22)`
+and `(146,132,17)`; many dashes reach `(60,40,0)`), so the old bright-hazard gate kept only about
+17 % of it and the 3D floor showed amber dots with no wall. The new path:
+
+1. Threshold the gold gates above on the sheet (legend and frame excluded).
+2. Remove hatch blobs so checkered floor traps cannot become a wall grid.
+3. Take components with area 1–40 px and both sides ≤ 6 px as dots. Link them to an unused neighbour
+   within 12 px of the centre (perpendicular tolerance 2.5 px, so the alternating sides of a dashed
+   line merge). Try horizontal, vertical and nearby directions and keep the longest chain. A chain
+   needs at least 3 dots and 0.6 m (scale from the published `metersPerPixel`).
+4. Split on any gap over 12 px and never bridge more than 16 px, so a door is left open. Merge
+   collinear chains whose ends are within 14 px. Thickness is the median dot width, clamped to 2–4 px.
+5. Emit chains as boxes (axis-aligned) or PCA segments (diagonal). Self-check: every fit is kept only
+   if 60 % of its pixels lie inside the footprint dilated by 4 px.
+
+`research/map3d/validate_softwalls.py` reports, per map and floor:
+
+- **gold-ink coverage**: the share of line-like gold/amber ink inside the footprint (dashes and dots,
+  excluding hatch blobs; isolated specks need a neighbour within 12 px) that lies within 1.5 px of an
+  emitted breakable wall. This is a lower bound on missing walls, not an independent ground truth; the
+  mask still contains some floor decoration.
+- **length sanity**: emitted breakable metres versus `ink area / median stroke width`. The estimate
+  assumes a continuous stroke and undercounts long thin double dashes; see the caveat below.
+- **track crossings**: consecutive cached native samples (≤ 0.3 s, ≤ 1.5 m) that cross a breakable or
+  solid wall raster, compared with the solid baseline. Cached tracks and z bands are required, so
+  unregistered maps report none.
+
+**Before → after coverage** (published geometry, `--keep-registration`):
+
+| Map | Before | After | New breakable m | Length ratio |
+|---|---:|---:|---:|---:|
+| Coastline | 50.5 % | 61.4 % | 147.9 | 1.53 |
+| Bank | 18.7 % | 34.2 % | 208.9 | 0.52 |
+| Clubhouse | 5.2 % | 63.4 % | 184.3 | 1.38 |
+| Chalet | 26.2 % | 51.6 % | 207.4 | 1.08 |
+| Kanal | 0.4 % | 59.6 % | 151.5 | 1.25 |
+| Oregon | 19.1 % | 41.6 % | 195.8 | 0.87 |
+| Lair | 50.7 % | 69.8 % | 106.7 | 1.37 |
+| Consulate | 2.4 % | 52.1 % | 185.7 | 1.27 |
+| Nighthaven | 37.5 % | 54.0 % | 183.4 | 1.57 |
+| Calypso | 9.7 % | 54.0 % | 115.8 | 0.55 |
+| Border | 20.4 % | 61.2 % | 322.6 | 1.47 |
+| Close Quarter | 19.5 % | 32.7 % | 199.8 | 0.87 |
+| Emerald Plains | 13.6 % | 61.1 % | 166.9 | 1.48 |
+| Favela | 7.5 % | 21.9 % | 222.9 | 0.76 |
+| Fortress | 5.9 % | 48.5 % | 43.6 | 0.72 |
+| Hereford | 5.0 % | 56.7 % | 57.4 | 0.90 |
+| House | 14.2 % | 51.3 % | 268.1 | 1.06 |
+| **Kafe** | **2.7 %** | **59.0 %** | **163.7** | **1.00** |
+| Outback | 11.4 % | 58.1 % | 154.4 | 1.52 |
+| Plane | 30.8 % | 81.7 % | 24.1 | 3.13 |
+| Skyscraper | 24.4 % | 54.9 % | 315.6 | 1.41 |
+| Stadium Alpha | 0.0 % | 73.2 % | 101.4 | 1.18 |
+| Stadium Bravo | 24.8 % | 59.5 % | 73.0 | 0.85 |
+| Theme Park | 25.3 % | 63.9 % | 406.2 | 1.45 |
+| Tower | 32.6 % | 72.1 % | 237.3 | 2.09 |
+| Villa | 4.2 % | 56.6 % | 127.2 | 1.50 |
+| Yacht | 77.4 % | 93.4 % | 106.3 | 3.40 |
+
+Track crossings (breakable / solid): Chalet 1.5 % / 3.2 %, Kanal 2.4 % / 2.8 %, Oregon 1.4 % / 7.5 % —
+breakable crossings stay below the solid-wall baseline. Kafe, previously unregistered, now has z bands
+and reports 3.0 % / 2.0 %: a small excess consistent with walls opened during the round. The other
+unregistered maps have no z bands, so crossings are not applicable.
+
+Kafe is the one registration change in this pass. It had no published registration, and its cached
+2026-12-12 five-round match fits at insideRatio 0.9991 and wallHitRatio 0.0113 (0.1851 m/px, one match,
+no held-out). Its before/after coverage above uses that fitted transform with the old-style bright-only
+breakables as the baseline, so it is comparable to the other rows. The 163.7 m total is the same pixel
+geometry that reads 70.8 m on the old standalone 0.08 m/px drawing.
+
+Coverage improves on every map, but many remain below 90 %. The denominator includes line-like floor
+decoration and hatch edges that are deliberately not emitted, and the fitter is conservative (0.6 m
+minimum, footprint check). Kafe's remaining uncovered pieces are small 2–5 px × 9–20 px marks near
+hatch edges and room labels; they are not continuous wall runs. Yacht is the best case (93.4 %).
+
+The length ratio exceeds 1.5 on Coastline, Nighthaven, Plane, Tower and Yacht. Those sheets draw
+breakables as long, thin double dashes: the area/median-stroke estimate omits the inter-dash gaps and
+the second row, so it undercounts the centreline. The new totals are not an inflation of the old
+artifact on those maps (Yacht 106.2 → 106.3 m; Tower's new 237.3 m is the total recovered from gold
+ink that the old gate missed). Treat the ratio as a guard against metre-thick blobs, not as a
+calibrated length measurement.
 
 ### 2. Floor bands
 
@@ -169,8 +272,18 @@ measures alignment to the emitted stylized walls, not error against the game col
   half-walls are not modelled.
 - Breakable and solid walls come from blueprint colours. Players walking through opened breakable walls
   or hatches are expected and are not counted as wall hits; only solid walls count.
-- Roof sheets carry almost no wall ink, so any walls there are parapet fragments drawn at 1.2 m
-  height. Roof traffic can have a band even where no roof walls or footprint can be traced reliably.
+- Gold line ink also appears in floor decoration and roof markings. The dot-chain and hatch rules
+  remove most of it, and the 0.6 m/footprint checks bound the rest, but a roof sheet with repeated
+  gold motifs can now gain breakable walls the old bright-only gate missed (Clubhouse Roof is the
+  clearest example). Those pieces are visible in `out/softwalls/softwall_<slug>-<sheet>.png`.
+- Kafe has essentially no detected windows: the 1F/2F/3F sheets draw window symbols with dark
+  gold/amber stripes that the neutral-stripe window test does not recognise. The wall geometry is
+  still correct; window cutouts are missing there. See [known issues](../KNOWN_ISSUES.md#kafe-windows-are-not-detected).
+- Red dashed LOS symbols are present on some sheets but are not emitted. The schema has no `los`
+  kind, and this work did not confirm the red legend style against labelled footage, so it is
+  deferred rather than guessed. See [known issues](../KNOWN_ISSUES.md#red-los-walls-are-not-extracted).
+- The gold-ink coverage denominator is not ground truth: it counts line-like gold decoration and
+  hatch edges, so a map can legitimately score below 90 % while its breakable walls are complete.
 - Rotation is only weakly determined. On Coastline, the default 0° and the orientation audit's −1°
   score within about 0.01; each artifact reports the orientation actually used in `method`.
 - r6-dissect does not name some maps. Coastline (`Map(436375283234)`), Kanal (`Map(441408792952)`)
