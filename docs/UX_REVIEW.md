@@ -2,6 +2,28 @@
 
 Heuristic review of the existing app, using the decoded-round and encounter screens. These are product judgments, not user-study scores.
 
+## Visual system (2026-12-12)
+
+The review surfaces use one flat system. Tokens live in `ui/src/styles.css :root`; light mode overrides the palette and the accent contrast token. The aim was not a full rewrite: the token pass normalised the font-size, radius and shadow declarations across `ui/src/**/*.css`, and the visible review components were rebuilt around the tokens below.
+
+| Role | Tokens |
+| --- | --- |
+| Spacing | `--space-1..6` = 4 / 8 / 12 / 16 / 24 / 32 px |
+| Type | `--text-xs..2xl` = 12 / 13 / 14 / 16 / 20 / 24 px; UI font for labels, monospace (`--mono`) only for clocks, times, floors, scores and coordinates |
+| Radius | `--radius-sm` 6 px, `--radius-md` 10 px, circles 50% |
+| Surfaces | `--surface` flat page/panel, `--surface-raised` for controls, 1 px `--border`, no decorative shadow |
+| Colour | `--accent` for primary/selected, `--accent-contrast` for ink on accent, `--danger`, `--ok`, `--text`, `--text-muted` |
+
+Rules:
+
+- One app bar (45 px) carries brand, mode tabs and an overflow menu; the review header owns match identity and review controls. The app bar stays visible and the review header sticks below it.
+- Primary controls are 32–36 px tall. **Review as** and **Floor** always show the selected value; the floor's selected band is a filled accent segment, and the site chip/player floor are a muted caption.
+- One raised surface, one accent. Buttons are solid; no gradients, glass blur or heavy shadows on surfaces. Data marks (team trail dashes, gap/held hatches, map-scene backgrounds) keep their encoding and are the only remaining gradients.
+- Every workspace has one **Evidence & limits** disclosure in the rail. Repeated method text is a **Method note** disclosure or a short caption with the full wording in its tooltip; no caveat was deleted.
+- Rail section titles are one line; the roster's duplicate eyebrow is gone. The Native legend starts collapsed. Unicode glyph icons were replaced with `Icons.tsx` SVGs or plain words.
+
+Verification and numbers: `node ui/scripts/review-style-audit.cjs --base http://127.0.0.1:8822 --out out/phaseC/iter-2` uses headless Edge (1440×900 plus a 390×844 pass), screenshots every workspace and counts the visible DOM's computed styles. Before → after on Replay: 17 → 6 distinct font sizes, 4 → 2 families, 14 → 4 radii (0/6/10/50%), 6 → 0 shadows, 1 → 0 backdrop filters, 89 → 80 px review header, 137 px combined chrome and a 151 px Replay stage; the 3D & Aim stage top is 157 px. On the phone the document no longer overflows (1066 → 390 px) and the app bar is 45 px. See [current status](STATUS.md) for the test counts and [the decision](DECISIONS.md#2026-12-12--one-flat-visual-system-for-review-surfaces).
+
 | Criterion | Finding | Change or next check |
 | --- | --- | --- |
 | First useful action | Match analysis and team metrics pushed round playback below the fold. | Default to Replay with timeline and floor plan; move match-level work into Analysis. |

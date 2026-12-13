@@ -2,6 +2,16 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-12 — One flat visual system for review surfaces
+
+**Decision.** Review surfaces use one flat visual system: a single 45 px app bar with a settings menu, one sticky review header, one flat surface plus one raised control surface, one accent colour for primary and selected states, no decorative shadow or backdrop blur, and a 12/13/14/16/20/24 px type scale. Monospace is reserved for clocks, times, floors, scores and coordinates; labels and status chips use the UI font. The floor is a labelled segmented control and **Review as** uses the same 32 px control weight. Evidence status and caveats live in one **Evidence & limits** rail section per workspace; repeated method text is a disclosure or a short caption whose tooltip keeps the full wording. Data encodings (team trail dashes, gap/held hatches, the 3D map background) keep their gradients; they are not decorative surfaces.
+
+**Why.** The user said the UI looked like generic "AI slop" and asked for primary controls to be obvious and always visible with their selected value. The phase-A/B structure was sound but carried two stacked bars, frosted/gradient panels, many one-off radii, shadows and font sizes, a marketing-sized 3D Team Recap banner, and caveat paragraphs repeated under maps and charts.
+
+**Verified.** `ui/scripts/review-style-audit.cjs` counts computed styles and screenshots each workspace in headless Edge. Replay before → after: 17 → 6 font sizes, 4 → 2 families, 14 → 4 radii (0/6/10/50%), 6 → 0 shadows, 1 → 0 backdrop filters, 89 → 80 px review header, 137 px combined chrome and a 151 px Replay stage; 3D & Aim stage top 157 px. The phone document no longer overflows (1066 → 390 px) and its app bar is 45 px. Tests, build and `git diff --check` pass; see [status](STATUS.md) for counts and [the UX system](UX_REVIEW.md#visual-system-2026-12-12).
+
+**Would change it:** user testing shows the flat treatment makes selection or hierarchy hard to read, the 12 px floor makes dense evidence tables illegible, or a data view needs a distinct surface (add a named token, not a gradient).
+
 ## 2026-12-12 — One sticky review header, one 2D map, and a left rail
 
 **Decision.** Match Review uses one sticky `ReviewHeader` instead of stacked scroll-away match, player and workspace rows. Its round tabs are built from `match.files`, so every saved round is reachable even when the opened link named one file; an undecoded tab decodes that round on demand, and a pinned `file=` link switches to the match scope when another round is chosen. `player=` is the single Review-as value for every workspace, and the floor control (`Follow`, bands, site chip, selected player floor, `F` cycle) is header state. **Blueprint** and **Tracks** are removed as replay views; **Native** is the only 2D map, with a **Plan** control (Registered plan · Sheet · Off plus opacity). The Blueprint sheet catalogue/credit and manual calibration move to the rail's **Plan reference**, and imported encounters/annotations to **Data & annotations**. Match Review body is a collapsible 320 px rail plus main stage; 3D & Aim portals its selector, stage controls and all below-stage panels into that rail.
