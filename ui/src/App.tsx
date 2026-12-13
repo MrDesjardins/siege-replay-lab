@@ -603,12 +603,13 @@ export default function App() {
     if (!entry) return null;
     const number = roundNumberAt(entry, nextIndex);
     const nextWorkspace = partial?.workspace ?? reviewMode;
-    const nextFloor = partial?.floor !== undefined ? partial.floor : floor;
     const nextCoach = partial?.coach !== undefined ? partial.coach
       : parseReviewLink(window.location.hash)?.coach ?? null;
     const sameRound = nextIndex === roundIndex;
     const nextPlayer = partial?.player !== undefined ? partial.player : player;
     const samePerspective = sameRound && nextPlayer === player;
+    // A round or player change resets the floor to Follow, so the link must not keep the old floor.
+    const nextFloor = partial?.floor !== undefined ? partial.floor : samePerspective ? floor : null;
     const defaultEvent = defaultEventIndex(entry, nextPlayer);
     const moments = resumeMoments.current.get(entry);
     const eventIndex = partial?.eventIndex !== undefined ? partial.eventIndex
@@ -1209,7 +1210,7 @@ export default function App() {
         ...(files ? { files } : tab.file ? { file: tab.file } : {}),
         workspace: SLUG_BY_WORKSPACE[reviewMode],
         coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
-        floor,
+        floor: null, // handleDecode resets the floor to Follow
       });
       openedReviewLink.current = href;
       try { window.history.pushState(window.history.state, '', href); } catch { window.location.hash = href; }
@@ -1231,7 +1232,7 @@ export default function App() {
         matchId: selectedMatch.id, round: roundNumber, player, files: selectedMatch.files,
         workspace: SLUG_BY_WORKSPACE[reviewMode],
         coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
-        floor,
+        floor: null, // handleDecode resets the floor to Follow
       });
       openedReviewLink.current = href;
       try { window.history.pushState(window.history.state, '', href); } catch { window.location.hash = href; }
