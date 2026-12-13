@@ -214,3 +214,14 @@
   font-weight: 700;
   z-index: 5;
 }
+
+/* Inferred rappel label: a recorded-motion classification, never a decoded pose. */
+.recap-stage__notice--rappel {
+  top: auto;
+  bottom: 86px;
+  transform: translateX(-50%);
+  border-color: #b9871f;
+  color: #fff2c4;
+  background: #0b1626f5;
+  font-weight: 650;
+}

@@ -12,6 +12,7 @@ import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, stepView, type CameraView, t
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
+import type { RappelContext } from './rappel';
 
 export const recapColor = (team: Team) => team === 0 ? '#65ddfc' : team === 1 ? '#ffac65' : '#c4b5fd';
 const DOWN_CUE_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.65, -0.65, -0.02), new THREE.Vector3(0.65, 0.65, 0.14));
@@ -42,7 +43,12 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   pivot?: Position | null;
   /** Set while a reel export borrows the camera, so the manual pivot shot survives it. */
   holdPivot?: boolean;
-  cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
+  cinematic?: { progress: number; featured: string; opponent?: string; mode?: 'killer' | 'victim' | 'orbit';
+    /** Recorded point to frame when the actor anchor is missing. */
+    focus?: Position | null;
+    /** Floors to isolate in the scripted shot. */
+    floors?: { subject: string | null; other: string | null; crossFloor: boolean };
+    pov?: { point: Position; yaw: number; pitch: number; name: string; frozen?: boolean } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle { canvas: HTMLCanvasElement; paint: (viewport?: StageViewport) => void }
 
@@ -53,12 +59,14 @@ class StageBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function RecapStage({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: {
+export function RecapStage({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: {
   model: RecapRound;
   map: Map3D | null;
   floors: NativeFloor[];
   frame: RefObject<StageFrame>;
   showInterior: boolean;
+  /** Recorded-motion context for inferred rappel poses. */
+  rappel?: RappelContext;
   onReady: (stage: StageHandle | null) => void;
   onFailure: () => void;
   onPivot?: (point: Position) => void;
@@ -68,7 +76,7 @@ export function RecapStage({ model, map, floors, frame, showInterior, onReady, o
     <Canvas orthographic frameloop="demand" dpr={[1, 1.75]}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: false }}
       camera={{ up: [0, 0, 1], near: 0.1, far: 1500 }}>
-      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
+      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
     </Canvas>
   </StageBoundary>;
 }
@@ -119,9 +127,12 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
 
 type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrite'>;
 
-function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
+  const reelAmbient = useRef<THREE.AmbientLight>(null);
+  const reelFill = useRef<THREE.HemisphereLight>(null);
+  const background = useRef<THREE.Color>(null);
   const bearing = useMemo(() => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -229,7 +240,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         ? { players: [event!.actor, event!.target].filter((n): n is string => Boolean(n)), points: anchors, at: event!.time }
         : { players: moment.focusPlayers ?? [], points: moment.focusPoints ?? [], at: time };
     }
-    const allPoses = recapPoses(model, time, event);
+    const allPoses = recapPoses(model, time, event, rappel);
     // A scripted reel frames what the feed and tracks can prove; last-known
     // ghosts are an interactive aid, not evidence for a cinematic shot.
     const poses = cinematic ? allPoses.filter(pose => !pose.ghost) : allPoses;
@@ -248,8 +259,14 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     const emphasis = new Set(useAnchors || live.length ? held?.players ?? [] : []);
     const featuredPose = cinematic ? poses.find(p => p.player.name === cinematic.featured) : null;
     const opposingPose = cinematic?.opponent ? poses.find(p => p.player.name === cinematic.opponent) : null;
-    const subject = cinematic && !overview ? cinematicSubject(event, cinematic.featured, poses) : null;
-    const move = cinematicMove(subject && cinematic ? cinematic.progress : 0);
+    // A scripted shot frames the event actor, else the recorded victim/target,
+    // else the chapter's featured track pose. The focus point is always a
+    // recorded position; it never becomes a static whole-map view.
+    const focusPoint = cinematic?.focus ?? null;
+    const subject = cinematic && !overview
+      ? (focusPoint ? { name: cinematic.featured, point: focusPoint } : cinematicSubject(event, cinematic.featured, poses))
+      : null;
+    const move = cinematicMove(cinematic ? cinematic.progress : 0);
     const aspect = Math.max(0.5, width / Math.max(1, height));
     const { to, scratch } = points;
     const wideHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
@@ -385,12 +402,28 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     }
 
     if (map && geometry.current) {
-      const relevant = floorMode === 'auto' && focused ? new Set(floorPoints.map(p => recapFloor(p as Position, floors)).filter(Boolean)) : null;
+      // A scripted shot hides every floor except the subject's from frame 0.
+      // A cross-floor elimination also keeps the other floor at <= 0.1 alpha so
+      // both recorded positions stay locatable without upper walls occluding.
+      const isolation = cinematic?.floors ?? null;
+      const relevant = !isolation && floorMode === 'auto' && focused ? new Set(floorPoints.map(p => recapFloor(p as Position, floors)).filter(Boolean)) : null;
       const top = relevant?.size ? Math.max(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
       const activePoint = cinematic?.pov?.point ?? subject?.point;
-      const activeName = activePoint ? recapFloor(activePoint, floors) : null;
+      const activeName = isolation?.subject ?? (activePoint ? recapFloor(activePoint, floors) : null);
       const active = activeName ? map.floors.find(f => f.name === activeName) : null;
       geometry.current.children.forEach((floor, i) => {
+        if (isolation) {
+          // No easing in the reel: the floor set is fixed for the chapter, so
+          // preview and export show the same isolation on the first frame.
+          const name = map.floors[i].name;
+          const subjectFloor = isolation.subject === null || isolation.subject === name;
+          const otherFloor = isolation.crossFloor && isolation.other === name;
+          const goalFade = subjectFloor ? 1 : otherFloor ? 0.1 : 0;
+          cam.fades[i] = goalFade;
+          floor.visible = goalFade > 0.001;
+          styleFloor(floor, goalFade, subjectFloor, false, floorMaterials);
+          return;
+        }
         const upper = active && map.floors[i].zBase > active.zBase;
         const goalFade = (upper ? 1 - move.cutaway : 1) * (map.floors[i].zBase > top ? 1 - amount : 1);
         // Ease each floor so a player changing floors does not pop a level in or out.
@@ -406,6 +439,13 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       geometry.current.children.forEach(grid => { grid.visible = !selectedFloor || Boolean(band && Math.abs(grid.position.z - (band.zMin - 0.025)) < 1e-6); });
     }
     if (rim.current) rim.current.visible = Boolean(cinematic);
+    // The reel pass is brighter than the interactive stage so bodies and map
+    // read at 720p without washing out team colour. Interactive views keep the
+    // original lighting and background.
+    if (reelAmbient.current) reelAmbient.current.intensity = cinematic ? 2.2 : 0;
+    if (reelFill.current) reelFill.current.intensity = cinematic ? 2.5 : 0;
+    if (background.current) background.current.set(cinematic ? '#5c748b' : '#0a1322');
+    root.gl.toneMappingExposure = cinematic ? 1.3 : 1;
     bearing.visible = Boolean(featuredPose && opposingPose && move.close > 0.65);
     if (featuredPose && opposingPose && bearing.visible) {
       const points = bearing.geometry.getAttribute('position');
@@ -462,7 +502,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       // Cancel the cue's hover padding so the shared body's measured soles rest
       // on the recorded floor; a downed cinematic victim keeps its lifted pose.
       token.body.root.position.set(0, 0, downed ? 0.39 : -groupZ);
-      token.bounds = pose.result === 'victim' ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
+      token.bounds = pose.result === 'victim' && !cinematic ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
       token.highlight.visible = Boolean(cinematic && hero);
       token.victim.visible = !cinematic && pose.result === 'victim';
       const selfPov = Boolean(cinematic?.pov?.name === pose.player.name);
@@ -476,35 +516,36 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       });
       token.label.material.opacity = label.opacity;
       token.label.visible = label.visible;
-      if (cinematic) {
-        token.label.position.set(0, 0, pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32);
-        token.label.scale.set(3.4, 0.71, 1);
-      }
-      if (!cinematic) labels.push({ token, priority: pose.result ? 2 : emphasized ? 1 : 0 });
+      if (!cinematic || token.label.visible) labels.push({ token, priority: pose.result ? 2 : hero ? 3 : emphasized ? 1 : 0 });
       token.setEmphasis(ghost ? 0.24 : anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
-      token.setNote(cinematic ? null : ghost
+      const rappelling = Boolean(pose.rappel);
+      token.rappelRope.visible = rappelling;
+      token.setNote(rappelling ? 'Rappelling (inferred)' : cinematic ? null : ghost
         ? `${pose.life === 'downed' ? 'Downed (inferred) · ' : pose.life === 'revived' ? 'Revived (inferred) · ' : ''}last seen ${(pose.lastSeenAge ?? 0).toFixed(1)} s ago`
         : pose.life === 'downed' ? 'Downed (inferred)' : pose.life === 'revived' ? 'Revived (inferred)' : null);
       if (token.note.visible) {
-        token.note.position.set(0, 0, 2.3);
+        const base = pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32;
+        token.note.position.set(0, 0, cinematic ? base + 1.1 : 2.3);
         token.note.scale.set(4.4, 0.58, 1);
       }
     }
     if (labels.length) {
       // Pack labels in screen space, with event participants getting the spot
       // nearest their marker. Camera-relative offsets do not alter track poses.
-      camera.updateMatrixWorld();
+      const projection = cinematic ? renderCamera : camera;
+      projection.updateMatrixWorld();
       const { anchor, screen, right, up } = labelScratch;
-      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-      up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-      const mx = (camera.right - camera.left) / width, my = worldHeight / height;
+      right.set(1, 0, 0).applyQuaternion(projection.quaternion);
+      up.set(0, 1, 0).applyQuaternion(projection.quaternion);
+      const mx = cinematic ? 0 : (camera.right - camera.left) / width;
+      const my = cinematic ? 0 : worldHeight / height;
       const boxW = 122, boxH = 23;
       const occupied: { x: number; y: number; w: number }[] = [];
       labels.sort((a, b) => b.priority - a.priority);
       for (const { token } of labels) {
         token.group.updateMatrixWorld(true);
         anchor.setFromMatrixPosition(token.group.matrixWorld);
-        screen.copy(anchor).project(camera);
+        screen.copy(anchor).project(projection);
         const x = (screen.x + 1) * width / 2, y = (1 - screen.y) * height / 2;
         if (x < 0 || x > width || y < 0 || y > height || width < boxW || height < boxH) { token.label.visible = false; continue; }
         // In an oblique view the forward end of a prone figure can project
@@ -514,7 +555,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         let top = y;
         for (let i = 0; i < 8; i++) {
           screen.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
-          screen.applyMatrix4(matrix).project(camera);
+          screen.applyMatrix4(matrix).project(projection);
           top = Math.min(top, (1 - screen.y) * height / 2);
         }
         const w = token.labelWidth;
@@ -527,10 +568,14 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         if (py === undefined) { token.label.visible = false; continue; }
         occupied.push({ x: px, y: py, w });
         const scale = token.group.scale.x;
-        anchor.addScaledVector(right, (px - x) * mx).addScaledVector(up, (y - py) * my);
+        const distance = cinematic ? anchor.distanceTo(projection.position) : 0;
+        const wpp = cinematic
+          ? 2 * Math.tan(THREE.MathUtils.degToRad((projection as THREE.PerspectiveCamera).fov) / 2) * distance / height
+          : my;
+        anchor.addScaledVector(right, (px - x) * (cinematic ? wpp : mx)).addScaledVector(up, (y - py) * wpp);
         token.group.worldToLocal(anchor);
         token.label.position.copy(anchor);
-        token.label.scale.set(boxW * mx / scale, 25 * my / scale, 1);
+        token.label.scale.set(boxW * wpp / scale, 25 * wpp / scale, 1);
       }
     }
     // Cinematic frames and exports are one normal depth-tested pass. Interactive
@@ -550,7 +595,9 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
 
   return <>
     <primitive object={bearing} />
-    <color attach="background" args={['#0a1322']} />
+    <color ref={background} attach="background" args={['#0a1322']} />
+    <ambientLight ref={reelAmbient} intensity={0} />
+    <hemisphereLight ref={reelFill} args={['#eaf6ff', '#3d5f78', 0]} />
     <hemisphereLight args={['#cdeaff', '#29485c', 2.3]} />
     <directionalLight position={[-70, -35, 100]} intensity={2.6} color="#dae9ff" />
     <directionalLight ref={rim} visible={false} position={[28, 52, 36]} intensity={0.9} color="#fac9a2" />
@@ -579,6 +626,7 @@ interface TokenParts {
   victim: THREE.Group;
   ghostRing: THREE.LineLoop;
   downed: THREE.Group;
+  rappelRope: THREE.Object3D;
   note: THREE.Sprite;
   heading: THREE.Mesh;
   look: THREE.Group;
@@ -595,6 +643,7 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   const highlight = useRef<THREE.Group>(null);
   const victim = useRef<THREE.Group>(null);
   const downed = useRef<THREE.Group>(null);
+  const rappelRope = useRef<THREE.Mesh>(null);
   const heading = useRef<THREE.Mesh>(null);
   const look = useRef<THREE.Group>(null);
   const label = useRef<THREE.Sprite>(null);
@@ -685,10 +734,10 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   useEffect(() => () => texture.dispose(), [texture]);
   useEffect(() => {
     if (!group.current || !marker.current || !highlight.current || !victim.current || !downed.current
-      || !heading.current || !look.current || !label.current || !note.current) return;
+      || !rappelRope.current || !heading.current || !look.current || !label.current || !note.current) return;
     const map = tokens.current;
     map?.set(player.name, { group: group.current, marker: marker.current, highlight: highlight.current, body: humanoid,
-      victim: victim.current, ghostRing, downed: downed.current, note: note.current,
+      victim: victim.current, ghostRing, downed: downed.current, rappelRope: rappelRope.current, note: note.current,
       heading: heading.current, look: look.current, label: label.current, labelWidth,
       bounds: humanoidBounds(null), setEmphasis, setNote });
     return () => { map?.delete(player.name); };
@@ -743,6 +792,10 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
       </mesh>
     </group>
     <primitive object={ghostRing} visible={false} />
+    <mesh ref={rappelRope} visible={false} position={[0, 0, 3.2]} renderOrder={8}>
+      <boxGeometry args={[0.035, 0.035, 6]} />
+      <meshBasicMaterial color="#e7edf6" transparent opacity={0.5} depthWrite={false} toneMapped={false} />
+    </mesh>
     <sprite ref={note} visible={false} position={[0, 0, 2.3]} scale={[4.4, 0.58, 1]} renderOrder={14}>
       <spriteMaterial map={noteTexture} depthTest={false} depthWrite={false} toneMapped={false} />
     </sprite>

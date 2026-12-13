@@ -2,6 +2,7 @@ import { DEFUSE_SECONDS, fmtSeconds, MAX_GAP_SECONDS, PREP_SECONDS, ROUND_SECOND
 import type { DecodeEvent, DecodeRound, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
 import { healthAt, healthLife, type HealthTrack } from '../lib/health.ts';
 import { stanceAt, timedStance, type StanceReading, type StanceTransition } from '../lib/stance.ts';
+import { inferRappelAt, type RappelContext, type RappelReading } from './rappel.ts';
 
 export type Position = [number, number, number];
 export type Team = 0 | 1 | null;
@@ -272,7 +273,9 @@ export interface RecapPose { player: RecapPlayer; point: Position; result?: 'kil
   /** Seconds since the last observed sample for a ghost, else null. */
   lastSeenAge: number | null;
   /** Inferred life state at this time, from trusted deaths and the health track. */
-  life: RecapLifeState }
+  life: RecapLifeState;
+  /** Inferred rappel pose from recorded motion; never a decoded pose. */
+  rappel: RappelReading | null }
 
 function lastObserved(track: NativeSample[], time: number): NativeSample | null {
   let lo = 0, hi = track.length;
@@ -297,7 +300,9 @@ function inTrackGap(track: NativeSample[], time: number): boolean {
   return right[0] - left[0] > MAX_GAP_SECONDS && time > left[0] + 1e-9;
 }
 
-export function recapPoses(round: RecapRound, time: number | null, event: RecapEvent | null): RecapPose[] {
+export function recapPoses(
+  round: RecapRound, time: number | null, event: RecapEvent | null, rappel?: RappelContext,
+): RecapPose[] {
   if (time === null) return [];
   const atEvent = event?.time != null && Math.abs(event.time - time) < 0.001 && event.result;
   return round.players.flatMap((player): RecapPose[] => {
@@ -306,19 +311,20 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     const death = round.deaths.get(player.name);
     const life = recapLife(round, player.name, time);
     const stance = stanceAt(player.stance, time, death ?? null);
+    const reading = rappel ? inferRappelAt(player.track, time, rappel) : null;
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
     if (marker) {
       // The event verifies the position; the facing still comes from the track, under the same gap rule.
       return [{ player, point: marker, result: victim ? 'victim' : 'killer',
         heading: eventHeading(player.track, time, Boolean(victim)), stance,
-        ghost: false, lastSeenAge: null, life: life.state }];
+        ghost: false, lastSeenAge: null, life: life.state, rappel: reading }];
     }
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
     const pose = sampleAt(player.track, time, []);
     if (pose) {
       return [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), stance,
-        ghost: false, lastSeenAge: null, life: life.state }];
+        ghost: false, lastSeenAge: null, life: life.state, rappel: reading }];
     }
     // Never silently drop a living player whose 5 Hz track has a real gap: hold
     // the last observed pose as a ghost. The position is evidence of that
@@ -328,7 +334,7 @@ export function recapPoses(round: RecapRound, time: number | null, event: RecapE
     if (!last) return [];
     return [{ player, point: [last[1], last[2], last[3]], heading: null,
       stance: stanceAt(player.stance, last[0], death ?? null),
-      ghost: true, lastSeenAge: Math.max(0, time - last[0]), life: life.state }];
+      ghost: true, lastSeenAge: Math.max(0, time - last[0]), life: life.state, rappel: reading }];
   });
 }
 

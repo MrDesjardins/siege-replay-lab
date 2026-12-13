@@ -8,7 +8,7 @@ import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { teamName } from '../lib/teamLabels';
 import type { CoachingStoryItem, DecodeRound, NativePayload, NativeRound } from '../types';
 import { captureRecap, recapFormatLabel } from './clip';
-import { coachChapters, TEAMMATE_SECONDS, withAimCaption } from './coachReel';
+import { coachChapters, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragDelta, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, wrapRadians, ZOOM_STEP } from '../lib/cameraNav';
 import { buildRecapRound, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
@@ -18,11 +18,13 @@ import { healthFill, healthText } from '../lib/health';
 import { stanceAt } from '../lib/stance';
 import { planCoachChapters, summarizeRecapSelection } from './plan';
 import { buildReelFrame } from './reelFrame';
+import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
+import type { RappelContext } from './rappel';
 import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
-interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[]; /** Double-clicked orbit pivot; undefined keeps the current one. */ pivot?: Position | null }
+interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[]; /** Double-clicked orbit pivot; undefined keeps the current one. */ pivot?: Position | null; card?: 'title' | 'outro' | null; floorLabel?: string; rappel?: boolean }
 const firstMoment: Moment = { time: 0, event: null, chapter: null };
 type Playback = 'round' | 'highlights' | 'reel';
 type ExportStatus = { message: string; error?: boolean };
@@ -170,7 +172,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     return () => { active = false; };
   }, []);
   const [chapterSelection, setChapterSelection] = useState<Set<string> | null>(null);
-  const selectedChapters = useMemo(() => chapterSelection ?? new Set(plan.filter(item => item.usable).map(item => item.key)), [chapterSelection, plan]);
+  const defaultSelected = useMemo(() => {
+    const keys = defaultReelSelection(teamReel, model, floors);
+    return new Set(plan.filter(item => item.usable && keys.has(item.key)).map(item => item.key));
+  }, [teamReel, model, floors, plan]);
+  const selectedChapters = useMemo(() => chapterSelection ?? defaultSelected, [chapterSelection, defaultSelected]);
   const setSelectedChapters = (selection: Set<string> | ((previous: Set<string>) => Set<string>)) => {
     setChapterSelection(previous => typeof selection === 'function' ? selection(previous ?? selectedChapters) : selection);
   };
@@ -183,7 +189,27 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   [chosenPlan, teamReel]);
   const reelSequence = JSON.stringify(chosenPlan.map(item => item.key));
   const previousReelSequence = useRef(reelSequence);
-  const teamDuration = chosenReel.length * TEAMMATE_SECONDS;
+  // Rappel inference uses floor bands and, when a registration exists, its
+  // wall/footprint geometry. Without geometry it falls back to height/motion.
+  const rappelContext = useMemo<RappelContext>(() => ({
+    floors: map
+      ? map.floors.map(floor => ({ name: floor.name,
+        zMin: floor.zBand?.[0] ?? floor.zBase,
+        zMax: floor.zBand?.[1] ?? floor.zBase + 4,
+        base: floor.zBase }))
+      : floors.map(floor => ({ name: floor.name, zMin: floor.zMin, zMax: floor.zMax })),
+    walls: map ? map.floors.flatMap(floor => floor.walls.map(wall => ({ a: wall.a, b: wall.b }))) : undefined,
+  }), [map, floors]);
+  const reelConfig = useMemo(() => ({
+    map: meta.map,
+    round: meta.round,
+    score: meta.score,
+    result: round?.winner === 0 || round?.winner === 1 ? `${teamName(native, round.winner) ?? `Team ${round.winner + 1}`} won the round` : 'Round result unknown',
+  }), [meta.map, meta.round, meta.score, native, round]);
+  const reelPlan = useMemo<ReelPlan>(
+    () => buildReelPlan(chosenReel, model, reelConfig, { floors, rappel: rappelContext }),
+    [chosenReel, model, reelConfig, floors, rappelContext]);
+  const teamDuration = reelPlan.totalSeconds;
   const summary = summarizeRecapSelection(plan, selectedChapters, format);
   const events = onlyEliminations ? model.eliminations : model.events;
   const handleFailure = useCallback(() => { setStageFailed(true); recording.current?.abort(new Error('The 3D stage stopped while recording.')); }, []);
@@ -271,12 +297,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       if (refresh) lastUi = now;
       if (playing === 'round') update({ time: elapsed, event: null, chapter: null }, refresh, undefined, false, true);
       else if (playing === 'reel') {
-        const next = buildReelFrame(chosenReel, elapsed, model);
+        const next = buildReelFrame(reelPlan, elapsed, model);
         reelTime.current = elapsed;
         if (next) update({
           time: next.time, event: next.event, chapter: next.chapter,
           featured: next.featured, caption: next.caption, takeaway: next.takeaway,
           opponent: next.opponent, aim: next.aim, cameraLabel: next.cameraLabel,
+          card: next.card, floorLabel: next.floorLabel, rappel: Boolean(next.rappel),
         }, refresh || next.event !== current.current.event, next.cinematic, false, true);
       } else {
         const plan = highlightPlan.current;
@@ -290,8 +317,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, playKey, exporting, reelDuration, chapters, model, model.duration, update, chosenReel, teamDuration, releaseCinematic]);
-
+  }, [playing, playKey, exporting, reelDuration, chapters, model, model.duration, update, chosenReel, teamDuration, releaseCinematic, reelPlan]);
   const activeId = moment.event?.id;
   useEffect(() => {
     if (!activeId || (!playing && !exporting)) return;
@@ -433,11 +459,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (reelTime.current >= teamDuration) reelTime.current = 0;
     // From the top, the preview starts from the same facings as the export.
     if (reelTime.current === 0) facingKey.current += 1;
-    const next = buildReelFrame(chosenReel, reelTime.current, model);
+    const next = buildReelFrame(reelPlan, reelTime.current, model);
     if (next) update({
       time: next.time, event: next.event, chapter: next.chapter,
       featured: next.featured, caption: next.caption, takeaway: next.takeaway,
       opponent: next.opponent, aim: next.aim, cameraLabel: next.cameraLabel,
+      card: next.card, floorLabel: next.floorLabel, rappel: Boolean(next.rappel),
     }, true, next.cinematic, false, true);
     setPlaybackOrigin('reel');
     setPlaying('reel');
@@ -483,6 +510,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     exportHoldsPivot.current = true;
     facingKey.current += 1;
     let lastUi = -Infinity;
+    let lastTransition: number | null = null;
     setPlaying(null);
     setExporting(true);
     setProgress(0);
@@ -491,19 +519,22 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     try {
       const { blob, extension } = await captureRecap({ canvas: stage.canvas, durationMs: duration * 1000, signal: controller.signal,
         beforeFrame: elapsed => {
-          const next = buildReelFrame(chosenReel, elapsed / 1000, model);
+          const next = buildReelFrame(reelPlan, elapsed / 1000, model);
           if (!next) return;
+          lastTransition = next.transition?.progress ?? null;
           const refresh = elapsed - lastUi >= 100 || visibleFrame.chapter !== next.chapter;
           Object.assign(visibleFrame, {
             time: next.time, event: next.event, chapter: next.chapter, featured: next.featured,
             caption: next.caption, takeaway: next.takeaway, opponent: next.opponent,
-            aim: next.aim, cameraLabel: next.cameraLabel,
+            aim: next.aim, cameraLabel: next.cameraLabel, card: next.card,
+            floorLabel: next.floorLabel, rappel: Boolean(next.rappel),
           });
           stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current, pivot, holdPivot: true };
           stage.paint({ width: 1280, height: 720 });
           if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
         },
-        renderHud: (ctx, width, height) => drawHud(ctx, width, height, meta, visibleFrame, chosenReel.length, model),
+        renderHud: (ctx, width, height) => drawHud(ctx, width, height, meta, visibleFrame, chosenReel.length, model, reelPlan),
+        transition: () => lastTransition,
       });
       controller.signal.throwIfAborted();
       const name = `siege-${meta.map.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'replay'}-r${meta.round}-team-recap.${extension}`;
@@ -552,15 +583,18 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const detail = moment.event ? describe(moment.event) : null;
   const participantCount = moment.event ? Number(Boolean(moment.event.actorPosition)) + Number(Boolean(moment.event.targetPosition)) : null;
-  const stagePoses = recapPoses(model, moment.time, moment.event);
+  const stagePoses = recapPoses(model, moment.time, moment.event, rappelContext);
+  const rappelNames = stagePoses.filter(pose => pose.rappel).map(pose => pose.player.name);
   const noPoses = hasSpatial && stagePoses.length === 0;
   const poseOf = new Map(stagePoses.map(pose => [pose.player.name, pose]));
   const timedCount = model.eliminations.filter(e => e.time !== null).length;
   const stageClock = moment.time === null ? 'Time unknown' : clockLabel(moment.time, model.plantTime);
   const stageMode = exporting ? 'Recording reel'
-    : moment.chapter !== null
-      ? `${playbackOrigin === 'reel' ? 'Selected reel' : 'Highlight'} ${moment.chapter + 1} / ${playbackOrigin === 'reel' ? chosenReel.length : chapters.length}`
-      : moment.event ? 'Selected event' : 'Round overview';
+    : moment.card === 'title' ? 'Reel title card'
+      : moment.card === 'outro' ? 'Reel outro'
+        : moment.chapter !== null
+          ? `${playbackOrigin === 'reel' ? 'Selected reel' : 'Highlight'} ${moment.chapter + 1} / ${playbackOrigin === 'reel' ? chosenReel.length : chapters.length}`
+          : moment.event ? 'Selected event' : 'Round overview';
 
   return <section className="team-recap" aria-label={`Round ${meta.round} 3D Team Recap`} data-encounter-shortcuts onKeyDown={keyboard}>
     <header className="recap-header">
@@ -581,7 +615,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         {exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
           : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
             : <span>{teamDuration
-              ? `${teamDuration}s · ${summary.count}/${summary.total} chapters · ${summary.format} · ${summary.withPosition}/${summary.count} positioned · ${summary.withFloor}/${summary.count} on a floor`
+              ? `${teamDuration.toFixed(1)}s · ${summary.count} of ${summary.usable} moments · ${summary.format} · ${summary.withPosition}/${summary.count} positioned · ${summary.withFloor}/${summary.count} on a floor${teamDuration > REEL_MAX_SECONDS ? ` · over the ${REEL_MAX_SECONDS}s cap, shorten the selection` : ''}`
               : plan.some(item => item.usable) ? 'Choose at least one usable chapter' : 'No usable team chapters for export'}</span>}
       </div>
     </header>
@@ -629,7 +663,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId) && drag.current?.id === event.pointerId) drag.current = null; }}
           onPointerCancel={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
           onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
-          {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
+          {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
             <div className="recap-plant-banner" role="status">
               Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
@@ -642,6 +676,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           {stageFailed && <p className="recap-stage__notice">3D rendering unavailable. Use the event feed to review this round.</p>}
           {!stageFailed && !hasSpatial && <p className="recap-stage__notice">{loading ? 'Loading player positions…' : 'No player positions available for this round.'}</p>}
           {noPoses && !stageFailed && <p className="recap-stage__notice">{moment.time === null ? 'No verified time. No player positions shown.' : 'No player positions available at this time.'}</p>}
+          {!stageFailed && rappelNames.length > 0 && <p className="recap-stage__notice recap-stage__notice--rappel" role="status">
+            Rappelling (inferred) · {rappelNames.join(', ')} · from recorded motion, not a decoded pose
+          </p>}
           <div className="recap-stage__bottom">
             <div className="recap-stage__event">
               {moment.cameraLabel && <small>{moment.cameraLabel}{moment.cameraLabel.endsWith('HEADING ONLY') ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
@@ -762,7 +799,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             </div>
           </div>
           <p className="recap-chapters__summary" role="status">
-            {summary.count} of {summary.usable} usable chapters · {summary.totalSeconds}s · {summary.format}
+            {summary.count} of {summary.usable} moments · {teamDuration.toFixed(1)}s · {summary.format}
             {' · '}{summary.withVerifiedTime}/{summary.count} timed · {summary.withPosition}/{summary.count} located
             {summary.floors.length ? ` · floors ${summary.floors.join(', ')}` : ''}
           </p>
@@ -836,7 +873,31 @@ function DownloadIcon() {
   return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M3 11v3h10v-3" /></svg>;
 }
 
-function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, meta: Meta, moment: Moment, chapters: number, model: RecapRound) {
+function wrapCaption(ctx: CanvasRenderingContext2D, value: string, maxWidth: number, font: string, maxLines: number): string[] {
+  ctx.font = font;
+  const words = value.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const trial = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(trial).width > maxWidth) {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines) {
+        // No fourth line: mark the clipped tail instead of squashing the text.
+        let tail = `${lines[maxLines - 1]} …`;
+        while (tail.length > 1 && ctx.measureText(tail).width > maxWidth) tail = `${tail.slice(0, -2)} …`;
+        lines[maxLines - 1] = tail;
+        return lines;
+      }
+    } else line = trial;
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, maxLines);
+}
+
+function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, meta: Meta, moment: Moment, chapters: number,
+  model: RecapRound, plan: ReelPlan) {
   const { plantTime, duration, eliminations: events } = model;
   const margin = 27;
   const background = (x: number, y: number, w: number, h: number) => {
@@ -846,6 +907,19 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
   const text = (value: string, x: number, y: number, size: number, color: string, max: number, weight = 600) => {
     ctx.font = `${weight} ${size}px system-ui, sans-serif`; ctx.fillStyle = color; ctx.fillText(value, x, y, max);
   };
+  if (moment.card) {
+    // Title and outro cards sit over a frozen reel frame; both name the source
+    // as recorded positions, never footage.
+    ctx.fillStyle = 'rgba(5, 12, 24, 0.72)'; ctx.fillRect(0, 0, width, height);
+    ctx.textAlign = 'center';
+    text(moment.card === 'title' ? '3D TEAM RECAP' : 'ROUND RESULT', width / 2, height / 2 - 58, 16, '#77d8f4', width - 160, 800);
+    text(moment.card === 'title' ? `${meta.map} · Round ${meta.round}` : (moment.caption || 'Round result unknown'),
+      width / 2, height / 2, 44, '#f0f7ff', width - 160, 800);
+    text(moment.card === 'title' ? `${meta.score} · ${plan.shots.length} moments` : 'Recorded positions, not footage',
+      width / 2, height / 2 + 42, 20, '#c4d4e6', width - 160, 650);
+    ctx.textAlign = 'left';
+    return;
+  }
   background(margin, margin, 614, 99);
   text(`SIEGE MATCH REVIEW  /  ROUND ${meta.round}  /  HIGHLIGHT ${(moment.chapter ?? 0) + 1} OF ${chapters}`, 45, 53, 15, '#77d8f4', 571, 800);
   text(`${meta.map}${meta.site ? ` · ${meta.site}` : ''}`, 45, 82, 25, '#f0f7ff', 571, 750);
@@ -857,6 +931,17 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
   if (moment.cameraLabel) {
     background(margin, 134, 590, 34);
     text(moment.cameraLabel, 45, 157, 16, '#fff', 550, 800);
+  }
+  // Floor isolation label, from the recorded participant positions.
+  let chipY = moment.cameraLabel ? 176 : 134;
+  if (moment.floorLabel) {
+    background(margin, chipY, 250, 30);
+    text(`FLOOR ${moment.floorLabel}`, 45, chipY + 21, 15, '#f0f7ff', 220, 750);
+    chipY += 36;
+  }
+  if (moment.rappel) {
+    background(margin, chipY, 260, 30);
+    text('RAPPELLING (INFERRED)', 45, chipY + 21, 15, '#ffe16a', 230, 750);
   }
   if (model.players.some(player => player.health)) {
     const subjects = [...new Set([moment.featured ?? moment.event?.actor, moment.opponent ?? moment.event?.target])].filter((name): name is string => Boolean(name));
@@ -874,7 +959,7 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
       });
     }
   }
-  if (moment.cameraLabel?.endsWith('HEADING ONLY')) {
+  if (moment.cameraLabel?.includes('HEADING ONLY')) {
     const x = width / 2, y = height / 2;
     const reticle = new Path2D();
     reticle.moveTo(x - 14, y); reticle.lineTo(x - 5, y); reticle.moveTo(x + 5, y); reticle.lineTo(x + 14, y);
@@ -896,11 +981,11 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
   text(fmtSeconds(duration), width - 96, timelineY + 19, 13, '#cedbed', 50);
   const event = moment.event;
   if (moment.featured && moment.caption) {
-    const y = height - 192;
-    background(margin, y, width - margin * 2, 130);
-    text(`TEAMMATE ${String((moment.chapter ?? 0) + 1).padStart(2, '0')} / ${chapters}`, 45, y + 25, 15, '#77d8f4', width - 90, 800);
-    text('COLOR = HEADING  /  WHITE = PLAYER-TO-PLAYER BEARING', width - 545, y + 25, 14, '#b6c8dc', 495, 750);
-    text(`${moment.featured}${moment.opponent ? `  ·  vs ${moment.opponent}` : ''}`, 45, y + 59, 32, '#fff', width - 90, 800);
+    const y = height - 258;
+    background(margin, y, width - margin * 2, 196);
+    text(`TEAMMATE ${String((moment.chapter ?? 0) + 1).padStart(2, '0')} / ${chapters}`, 45, y + 26, 15, '#77d8f4', width - 90, 800);
+    text('COLOR = HEADING  /  WHITE = PLAYER-TO-PLAYER BEARING', width - 545, y + 26, 14, '#b6c8dc', 495, 750);
+    text(`${moment.featured}${moment.opponent ? `  ·  vs ${moment.opponent}` : ''}`, 45, y + 60, 30, '#fff', width - 90, 800);
     const stat = (v: number | null, axis: 'x' | 'y') => v == null ? '—' : `${Math.abs(v).toFixed(1)}° ${axis === 'x' ? v < 0 ? 'L' : 'R' : v < 0 ? 'low' : 'high'}`;
     if (moment.aim) {
       const { x, y: vertical, distance } = moment.aim;
@@ -908,8 +993,13 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
       text(`X ${stat(x, 'x')}   ·   Y ${stat(vertical, 'y')}`, width - 306, 167, 19, '#f8faff', 259, 750);
       text(`${distance == null ? 'Range —' : `Range ${distance.toFixed(1)} m`} · replay estimate`, width - 306, 191, 15, '#b6c8dc', 259);
     }
-    text(moment.caption, 45, y + 92, 21, '#dae9fb', width - 90, 650);
-    if (moment.takeaway) text(`TRY: ${moment.takeaway}`, 45, y + 119, 19, '#ffe16a', width - 90, 750);
+    const lines = wrapCaption(ctx, moment.caption, width - 90, '650 24px system-ui, sans-serif', 3);
+    let lineY = y + 94;
+    for (const line of lines) {
+      text(line, 45, lineY, 24, '#dae9fb', width - 90, 650);
+      lineY += 28;
+    }
+    if (moment.takeaway) text(`TRY: ${moment.takeaway}`, 45, y + 188, 17, '#ffe16a', width - 90, 750);
     return;
   }
   if (!event) return;

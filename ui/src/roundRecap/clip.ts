@@ -38,11 +38,19 @@ export async function recapFormatLabel(): Promise<'MP4' | 'WebM' | 'Unavailable'
   return 'Unavailable';
 }
 
-export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud, signal }: {
+/** Encoder bitrate: a 60 s reel stays at or above 1.5 Mbps. */
+export function recapBitrate(durationMs: number): number {
+  const seconds = Math.max(1, durationMs / 1000);
+  return Math.max(1_500_000, Math.min(3_000_000, Math.floor(75_000_000 / seconds)));
+}
+
+export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud, transition, signal }: {
   canvas: HTMLCanvasElement;
   durationMs: number;
   beforeFrame?: (elapsedMs: number) => void;
   renderHud: (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
+  /** Crossfade progress 0..1 at this frame, or null outside a transition. */
+  transition?: (elapsedMs: number) => number | null;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
   signal?.throwIfAborted();
@@ -53,6 +61,14 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
   stage.width = 1280;
   stage.height = 720;
   const { width, height } = stage;
+  // A crossfade needs the previous composite at full opacity on frame 0 and
+  // the new one at full opacity by the end of the window.
+  const current = document.createElement('canvas');
+  current.width = width; current.height = height;
+  const currentCtx = current.getContext('2d');
+  const previous = document.createElement('canvas');
+  previous.width = width; previous.height = height;
+  const previousCtx = previous.getContext('2d');
   const paint = (elapsedMs: number) => {
     beforeFrame?.(elapsedMs);
     if (!canvas.width || !canvas.height) throw new Error('The replay stage is not ready.');
@@ -63,9 +79,22 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
     ctx.drawImage(canvas, (width - w) / 2, (height - h) / 2, w, h);
     ctx.save();
     try { renderHud(ctx, width, height); } finally { ctx.restore(); }
+    if (currentCtx && previousCtx) {
+      currentCtx.clearRect(0, 0, width, height);
+      currentCtx.drawImage(stage, 0, 0);
+      const progress = transition?.(elapsedMs) ?? null;
+      if (progress !== null) {
+        const alpha = 1 - Math.max(0, Math.min(1, progress));
+        if (alpha > 0) {
+          ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(previous, 0, 0); ctx.restore();
+        }
+      }
+      previousCtx.clearRect(0, 0, width, height);
+      previousCtx.drawImage(current, 0, 0);
+    }
   };
   if (typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined') {
-    const bitrate = Math.min(3_000_000, Math.floor(75_000_000 / (durationMs / 1000)));
+    const bitrate = recapBitrate(durationMs);
     const config: VideoEncoderConfig = { codec: 'avc1.42001f', width, height, bitrate, framerate: 30, avc: { format: 'avc' } };
     const supported = await VideoEncoder.isConfigSupported(config).catch(() => null);
     if (supported?.supported) {
