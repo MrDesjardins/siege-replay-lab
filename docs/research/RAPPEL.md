@@ -12,7 +12,12 @@ Saved match `c25e0ad46ef73e60` (Kafe), round 2, player `noSleep_rb6`, eliminated
 | ~120.8 | 7.60 | ~7.18 | 11.43 |
 | 123.3 | 7.60 | ~7.18 | 11.56 |
 
-The Kafe 3F replay band is 5.9-11.9 m with a floor base near 8.9 m; the roof band is 11.9-14.1 m. The body sits about 2.5-3.5 m above the 3F base, moves under 0.3 m/s horizontally, and drops about 0.97 m. That is a descent, not a walk or a standing pose.
+The shipped Kafe registration (`research/map3d/kafe.json`, fitted from the saved five-round match
+`Match-2026-12-12_19-44-09-72232`) puts 3F at `zBase` 8.9 m with band 7.9-12.1 m and the roof at
+`zBase` 12.7 m with band 12.1-14.11 m. Those bands come from the native z histogram in
+`research/map3d/build_map3d.py`, not from this death. The body sits about 2.5-3.5 m above the 3F base,
+moves under 0.3 m/s horizontally, and drops about 0.97 m. That is a descent, not a walk or a standing
+pose.
 
 Source: saved replay plus the Team Recap 3D stage; no independently labeled footage.
 

@@ -17,6 +17,12 @@ python research/map3d/validate_softwalls.py        # coverage / length / crossin
 python -m unittest test_map3d test_softwalls -v
 ```
 
+`validate_softwalls.py` reports against a pre-change baseline at
+`out/softwalls/baseline_geometry/<slug>.json` (`--baseline` changes it). That directory is under the
+ignored `out/` tree and is empty in a fresh checkout, so copy the published artifacts you are replacing
+there (one JSON per map) before the rebuild, or point `--baseline` at another copy. Without a baseline
+file the script stops for that map.
+
 `--keep-registration` re-runs sheet extraction (walls, breakables, hatches, windows) and reuses the
 published `pixelToWorld`, `zLevels`, floor `zBase`/`height`/`zBand`, image corners and footprint. It
 asserts the registration object is byte-identical, so a soft-wall correction can be published for every

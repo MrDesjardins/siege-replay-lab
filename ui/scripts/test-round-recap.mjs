@@ -464,7 +464,7 @@ test('rappel inference accepts the Kafe descent and rejects walking, standing an
     const z = i < 13 ? 12.4 - (i / 12) * 0.97 : 11.43 + ((i - 13) / 12) * 0.13;
     return [t, 7.6, 7.18, z, 90];
   });
-  const kafe = { floors: [{ name: '3F', zMin: 5.9, zMax: 11.9, base: 8.9 }], walls: [{ a: [6.8, 6], b: [6.8, 9] }] };
+  const kafe = { floors: [{ name: '3F', zMin: 7.9, zMax: 12.1, base: 8.9 }], walls: [{ a: [6.8, 6], b: [6.8, 9] }] };
   const reading = inferRappelAt(descent, 121, kafe);
   assert.equal(reading?.label, RAPPEL_LABEL);
   assert.ok(reading.until - reading.since >= 1.5);
