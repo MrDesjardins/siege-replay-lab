@@ -164,6 +164,20 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 - **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
 - **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
 
+## Lair refit overlaps mined stairs
+
+- **Expected:** A trial registration should keep mined treads aligned with the published floor geometry before promotion.
+- **Observed:** On the audit worktree, the Lair 1F-to-2F flight near `(41.75, 14.75)` had 15 tread-center overlaps with solid walls under the published fit and 28 under the trial. Re-mining on that worktree produced the same flights. See the [audit](research/MAP3D.md#alignment-audit-2026-12-13).
+- **Impact:** The trial is unpromoted. The probe cannot establish which surfaces match the game.
+- **Next check:** Compare synchronized footage for that flight, then verify all 25 flights against the candidate plan.
+
+## Chalet balcony wall placement is unverified
+
+- **Expected:** On the Chalet 2F balcony nook, the schematic wall should separate the same walkable areas as the in-game wall.
+- **Observed:** In `Match-2026-12-12_20-09-36-72232` (first cached round, roughly 84 to 96 s elapsed), `noSleep_rb6` travels close to the emitted slanted wall. The [track audit](research/MAP3D.md#alignment-audit-2026-12-13) does not measure the offset from the real wall.
+- **Impact:** The rendered wall is insufficient evidence of contact, visibility or shot clearance.
+- **Next check:** Compare synchronized footage or trustworthy collision geometry for the nook.
+
 ## Kafe windows are not detected
 
 - **Expected:** Window symbols on Kafe's 1F/2F/3F sheets become `windows[]` cutouts with a sill and lintel, as on Clubhouse.

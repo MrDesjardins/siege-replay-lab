@@ -9,9 +9,8 @@ dependency.
 ## Rebuild
 
 ```
-python research/map3d/build_map3d.py              # every map
-python research/map3d/build_map3d.py coastline    # one map
-python research/map3d/build_map3d.py bank kanal lair oregon --replays out/map3d/no-replay-scan  # cached tracks only
+python research/map3d/build_map3d.py coastline --trial out/map3d/trials/coastline
+python research/map3d/build_map3d.py bank kanal lair oregon --no-scan --trial out/map3d/trials/cached
 python research/map3d/build_map3d.py --no-scan --keep-registration  # re-extract walls only, keep every registration
 python research/map3d/validate_softwalls.py        # coverage / length / crossing report + overlays
 python -m unittest test_map3d test_softwalls -v
@@ -161,7 +160,7 @@ and reports 3.0 % / 2.0 %: a small excess consistent with walls opened during th
 unregistered maps have no z bands, so crossings are not applicable.
 
 Kafe is the one registration change in this pass. It had no published registration, and its cached
-2026-12-12 five-round match fits at insideRatio 0.9991 and wallHitRatio 0.0113 (0.1851 m/px, one match,
+2026-12-12 five-round match initially fit at insideRatio 0.9991 and wallHitRatio 0.0113 (0.1851 m/px, one match,
 no held-out). The baseline is the previous unregistered artifact, drawn at its own 0.08 m/px scale while
 the new artifact uses the fit; projecting each with its own transform leaves the old-style bright-only
 breakables at 2.7 % coverage and the new ones at 59.0 %. The 163.7 m total is the same pixel geometry
@@ -335,6 +334,56 @@ geometry, or alignment accuracy elsewhere on the map.
 **Rendering.** Each cell is drawn as a column from the lower slab up to its tread, quantized to about 0.2 m steps between the two fitted slabs. The upper slab gets a hole above the high treads. A flight is drawn whenever either of its floors is shown. That way a player on a stair never floats beside a hidden floor. The feet rest on the tread when the recorded height is within 0.4 m above or 1.25 m below it. Recorded tracks, floor assignment and measurements are unchanged.
 
 **What this does not establish.** The cells show where saved players climbed. They are not a survey of the stair. Width is the painted corridor, so outlines are blocky, and the step count is schematic. Stairs nobody climbed in a saved replay are missing. A narrow, steep outdoor stair near a wall cannot be told apart from terrain near a wall. Nothing was checked against independent footage.
+
+Before promoting a registration refit, re-mine any stair sidecar against the candidate geometry and
+check the treads and openings. The cells are in world coordinates, and the runtime's floor-name
+check cannot detect a horizontal registration shift when the names stay the same.
+
+## Alignment audit (2026-12-13)
+
+`audit_alignment.py` tests a published artifact or trial against cached native tracks. It reports
+proper solid-wall centerline crossings per 1,000 same-floor player steps (gap at most 0.5 s,
+horizontal motion at least 2 cm), defender prep containment through 45 s, attacker spawn outside,
+and coverage of registered elevation bands. It flags any match above 25 crossings/1,000, an unseen
+match above both 15 and 1.5× the fitted-match mean, prep inside below 0.90, over 5% unbanded,
+or registration status other than `fitted`. A step counts once; polygon-only audits are provisional.
+These are schematic checks against stylized plans, not measurements of the game's collision geometry.
+
+```powershell
+python research/map3d/audit_alignment.py --decode --cache out/map3d/audit-tracks
+python research/map3d/build_map3d.py villa --no-scan --cache out/map3d/audit-tracks --seed-published --trial out/map3d/trials/villa
+python research/map3d/audit_alignment.py --decode --cache out/map3d/audit-tracks --slug villa --baseline-dir research/map3d --geometry-dir out/map3d/trials/villa --out out/map3d/audit-villa
+```
+
+Use the same `--replays` and `--parser` for both audit calls when the defaults do not match the
+corpus. `--decode` checks per-file replay SHA-256, parser SHA-256 and the native extractor version
+and records each round outcome; readable siblings of failed rounds still count. Cache-only history
+is not current coverage. The builder CLI requires `--trial` to refit a published registration.
+Trial comparisons need comparable inputs, sheet masks, measured coverage and no meaningful
+regressions; multi-match comparisons also need equivalent fit-input provenance and a named
+training-only holdout (`--hold-out NAME`, prep inside at least 0.85). Holdout fitting learns its
+transform and bands on training rows only, even when the all-data trial uses a published seed.
+The development import auto-builder is a separate path with its existing staging/status check.
+
+**Saved-match evidence.** On the audit worktree, `r6d-fixed.exe` and `native_tracks/17` yielded
+99 positioned rounds from 108 `.rec` files across 30 folders; the Dec 12 standard replays were
+build `10050079` (`Y11S4_Alpha05`). Seven Lair Custom rounds failed the extended countdown guard,
+one Lair round had no positions, and one match's sole replay hit a parser `PlayerStats` panic,
+leaving its map unknown. Seven historical caches lacked source replays. On the refreshed Chalet
+match, the published artifact yielded 12.42 crossings/1,000 and 0.9057 prep containment with sheets
+(0.8934 with provisional polygons). This does not resolve the balcony-nook discrepancy. Nighthaven
+Labs (28.95), unseen Oregon (33.87), and Stadium Alpha (38.52) exceeded the crossing gate.
+
+**Trial disposition.** The Lair candidate reproduced 1.0 training-only prep containment and lowered
+crossings on the two measured full matches (22.21 to 15.92 and 27.39 to 15.12), but its wall alignment
+regressed against an existing stair flight. A Villa follow-up worsened its baseline from 27.28 to
+27.32 crossings/1,000. The fresh Outback trial reduced crossings from 773 to 321 over the same
+18,273 eligible steps and raised overall band coverage from 68.95% to 100% on one match; it remained
+`approximate`. On `main`, the Outback comparison reproduced 18.38 crossings/1,000 for the trial,
+but rejected it because fit provenance and current replay coverage could not be verified from the
+available cache. The full audit against `main` timed out. All three published artifacts were retained.
+The separate `local/test-build` experimental fits remain in Git; they regress expected Kafe, Kanal
+and Oregon fit metrics, and changing Kanal or Oregon requires rechecking the stair sidecars.
 
 ## Known caveats
 

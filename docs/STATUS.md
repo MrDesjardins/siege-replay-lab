@@ -11,6 +11,10 @@
 
 ## Implemented
 
+- **Worktree integration (2026-12-13).** Local `main` preserves the upstream Team Recap camera and reel behavior, Aim cursor-pivot controls, the Kafe rappel fit, and registered floor bands in Match Review. The initial Kafe soft-wall fit below was superseded by the [rappel fit](research/MAP3D.md#2026-12-13--kafe-rappel-alignment): 0.1674 m/px, 0.9919 prep containment and 0.0199 wall hits.
+
+  The [alignment audit](research/MAP3D.md#alignment-audit-2026-12-13) and trial builder are integrated. Lair, Villa and Outback trial geometry remains unpromoted. Checked on the integrated tree: `python -m unittest discover` (710 run, 6 skipped), `npm.cmd --prefix ui test` (291 passed), and `npm.cmd --prefix ui run build` (existing chunk-size warning). The focused Outback comparison failed its provenance and coverage gates, and the full audit timed out. Independent in-game validation remains pending.
+
 - **Replay-derived 3D stairs and rappel guard (2026-12-13).** Stair flights ship for ten fitted maps with saved climbs. Aim, Team Recap and Custom 3D draw treads and openings and ground player models without changing recorded positions. Aim, Team Recap and reels share the rappel exclusions for known defenders and positions supported by a mined tread. The Chalet R6 stair pause and Kafe descent anchor the regression coverage. Maps without qualifying climbs have no inferred stairs; step geometry and rappel orientation still need independent footage. See [stair coverage](research/MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs) and [rappel evidence](research/RAPPEL.md#chalet-stair-control-2026-12-13).
 
   Checked: `python -m unittest discover`, `npm.cmd --prefix ui test`, and `npm.cmd --prefix ui run build`. Headless Edge rendered saved Chalet `301e7c0da5a7d3d1` R6 at 158.44434 s without a rappel label for joecho4a, and saved Kafe `c25e0ad46ef73e60` R2 at 122 s with an inferred rappel label for noSleep_rb6. Both canvases captured successfully with no page errors. The Windows installer was not built.

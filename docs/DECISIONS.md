@@ -22,6 +22,14 @@ Record consequential choices with a date, rationale, and what would change the d
 - **Why.** The user reported Recap navigation as awkward and the Aim tab as working well. Correcting the old pan math alone was not enough: automatic framing kept moving under the user, and orbit could swing around a point above or below the visible surface.
 - **Revisit when** users want follow to continue through manual navigation, the orthographic view should become perspective, or the touch gestures prove awkward. See [saved-replay verification](ROUND_RECAP.md#camera-controls-verification-2026-12-13).
 
+## 2026-12-13 - Review registration trials before promotion
+
+- **Decision.** Use the [alignment audit](research/MAP3D.md#alignment-audit-2026-12-13) to compare a research CLI trial with the published geometry. Require replay provenance and comparable evidence, and check any mined stairs against the trial before replacing the artifact.
+- **Why.** Changing floor bands can change which steps count, and a better track score can leave treads inside a wall. The Outback and Lair trials exposed both problems.
+- **Revisit when** labeled footage or collision geometry can validate the placement and calibrate the crossing threshold.
+
+Kafe's initial soft-wall registration metrics below are historical; the current artifact uses the [rappel fit](research/MAP3D.md#2026-12-13--kafe-rappel-alignment).
+
 ## 2026-12-10 — Ground figures on the fitted display surface
 
 - **Decision.** Raise rendered feet when a supported position is within the reference footprint and at most 1.25 m below the fitted slab or the schematic stair tread. Keep floor classification, recorded tracks, camera aim measurements and evidence on the recorded coordinates.

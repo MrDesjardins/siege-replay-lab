@@ -67,6 +67,7 @@ CLIMB_WEIGHT = 0.25
 FITTED_INSIDE = 0.90
 FITTED_WALLHIT = 0.05
 FITTED_HELD_OUT = 0.85
+HOLDOUT_METHOD = "training-only fit and floor bands"
 RNG_SEED = 1234
 # Orientation prior.  With the full search (8 orientations, free rotation) every
 # map that reached the fitted thresholds (coastline, clubhouse, chalet) landed on
@@ -98,23 +99,32 @@ TRACE_BOUNDS = {
 # Native samples
 # ---------------------------------------------------------------------------
 
-def load_samples(slug: str, replays: Path | None, parser: Path, only=None):
+def load_samples(slug: str, replays: Path | None, parser: Path, only=None, *, cache=None):
     """All cached native positions for ``slug``: list of per-match sample dicts.
 
     ``only`` (match names) selects those cached matches regardless of their map
     label instead, for fitting an unidentified match against a candidate map.
     """
     matches = []
+    cache = collect_tracks.CACHE if cache is None else cache
+    failed = set()
     if replays is not None and replays.is_dir() and not only:
-        for match_dir in sorted(p for p in replays.iterdir() if p.is_dir()):
-            cached = collect_tracks.CACHE / f"{match_dir.name}.json"
-            if not cached.is_file():
-                try:
-                    collect_tracks.collect(match_dir, parser)
-                except Exception as exc:  # noqa: BLE001 - report and continue
-                    print(f"  ! could not decode {match_dir.name}: {exc!r}", flush=True)
-    for path in sorted(collect_tracks.CACHE.glob("*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        for match_dir in collect_tracks.replay_folders(replays):
+            try:
+                collect_tracks.collect(match_dir, parser, cache=cache)
+            except Exception as exc:  # noqa: BLE001 - report and continue
+                failed.add(match_dir.name)
+                print(f"  ! could not refresh {match_dir.name}: {exc!r}", flush=True)
+    for path in sorted(cache.glob("*.json")):
+        if path.stem in failed:
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"  ! skipping unreadable cache {path.name}: {exc!r}", flush=True)
+            continue
+        if not isinstance(doc, dict) or not isinstance(doc.get("rounds"), list):
+            continue
         if only:
             if doc.get("match") not in only:
                 continue
@@ -135,7 +145,11 @@ def load_samples(slug: str, replays: Path | None, parser: Path, only=None):
                     if x == 0 and y == 0:
                         continue
                     pts.append((key, name, side, t, x, y, z, t - first))
-        matches.append({"match": doc["match"], "samples": pts})
+        if not pts:
+            # A cached replay with no usable native position is not a fit input;
+            # listing it as a fit match would overstate the evidence.
+            continue
+        matches.append({"match": doc["match"], "samples": pts, "source": doc.get("source")})
     return matches
 
 
@@ -781,7 +795,7 @@ def fit_map(scorer, sheets, matches, bands, ns, roof_sheets, rng, fixed=None, lo
                                use_climbs=scorer.use_climbs)
         for sc0, T in cands:
             Tr, sc = refine(scorer, fine_data, T, free_rotation=free_rotation)
-            log(f"    offset {off:+d} f={T.f:+d} rot={math.degrees(T.theta) % 360:5.1f} coarse {sc0:.3f} "
+            log(f"    offset {off:+d} f={T.f:+.3f} rot={math.degrees(T.theta) % 360:5.1f} coarse {sc0:.3f} "
                 f"-> refined {sc:.3f} (m/px {1 / Tr.s:.4f}, rot {math.degrees(Tr.theta) % 360:.2f})")
             if best is None or sc > best[2]:
                 best = (Tr, off, sc)
@@ -837,6 +851,50 @@ def fit_calibrated(scorer, sheets, matches, bands, mapping, roof_sheets, log=pri
     log(f"    multi-start fit: {len(candidates)} candidates, score {best_score:.4f}, "
         f"{1 / winner.s:.4f} m/px, rotation {math.degrees(winner.theta):.2f} deg")
     return winner, 0, best_score
+
+
+def similarity_from_published(doc: dict) -> Similarity:
+    """Rebuild the fitted ``Similarity`` from a published ``pixelToWorld``."""
+    matrix = map3d.invert(doc["registration"]["pixelToWorld"])
+    a, b, tu = matrix[0]
+    c, d, tv = matrix[1]
+    det = a * d - b * c
+    s = math.sqrt(abs(det))
+    return Similarity(s, math.atan2(c, a), det / (s * s), tu, tv)
+
+
+def bands_from_published(slug: str, doc: dict, zs: list[float]):
+    """The published z bands and band-to-sheet assignment, with fresh counts."""
+    spec = map3d.MAPS[slug]
+    levels = doc["registration"].get("zLevels") or []
+    if not levels:
+        raise SystemExit(f"{slug}: published registration has no zLevels to seed from")
+    bands = [{"z": lv["z"], "lo": lv["zBand"][0], "hi": lv["zBand"][1]} for lv in levels]
+    for band in bands:
+        band["count"] = sum(band["lo"] <= z < band["hi"] for z in zs)
+    positions = {num: i for i, (num, _name) in enumerate(spec["sheets"])}
+    band_sheet = {k: positions[lv["sheet"]] for k, lv in enumerate(levels)
+                  if lv.get("sheet") is not None}
+    return bands, band_sheet
+
+
+def fit_calibrated_seeded(scorer, sheets, matches, bands, mapping, roof_sheets, T: Similarity,
+                          log=print):
+    """One local refinement from a published transform on the audited bands."""
+    rng = random.Random(44)
+    fine = build_data(matches, bands, mapping, roof_sheets, rng, 2000, 300, 1000)
+    points = []
+    for m in matches:
+        for _, _, side, _, x, y, z, rel in m["samples"]:
+            sheet = mapping.get(band_of(z, bands))
+            if sheet is not None and sheet not in roof_sheets and (side != "Attack" or rel > SPAWN_SECONDS):
+                points.append((sheet, x, y))
+    fine["prep"] = [p for p in fine["prep"] if p[0] not in roof_sheets]
+    fine["wallpts"] = rng.sample(points, 3000) if len(points) > 3000 else points
+    fitted, score = refine(scorer, fine, T, 0.5, max_iter=180, free_rotation=True)
+    log(f"    seeded fit: score {score:.4f}, {1 / fitted.s:.4f} m/px, "
+        f"rotation {math.degrees(fitted.theta):.2f} deg")
+    return fitted, 0, score
 
 
 def rebuild_keep_registration(slug: str, log=print) -> dict:
@@ -899,10 +957,15 @@ def rebuild_keep_registration(slug: str, log=print) -> dict:
 
 
 def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=None,
-              keep_registration=False) -> dict:
+              keep_registration=False, seed_published=False, hold_out=None, *, cache=None) -> dict:
     spec = map3d.MAPS[slug]
     if keep_registration:
         return rebuild_keep_registration(slug, log=log)
+    target = OUT_DIR / f"{slug}.json"
+    if OUT_DIR.resolve() == HERE.resolve() and target.is_file():
+        status = json.loads(target.read_text(encoding="utf-8"))["registration"]["status"]
+        if status != "unregistered":
+            raise SystemExit(f"{slug}: refits require --trial and a separate acceptance comparison")
     t_start = time.time()
     calibrated = slug in CALIBRATED_STROKES
     # Keep the known validated rotation-capable search for Chalet. Fixing its
@@ -927,7 +990,12 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
         log(f"  sheet {num} {name}: {len(sh.walls) + len(sh.segments)} walls, {len(sh.hatches)} hatches")
     w, h = sheets[0].w, sheets[0].h
     scorer = CalibrationScorer(sheets, w, h) if calibrated else Scorer(sheets, w, h, use_climbs=slug in CLIMB_FIT_MAPS)
-    matches = load_samples(slug, replays, parser, only)
+    matches = load_samples(slug, replays, parser, only, cache=cache)
+    if seed_published and len([s for m in matches for s in m["samples"]]) < 500:
+        raise SystemExit(f"--seed-published needs cached native tracks for {slug}")
+    if hold_out and not (any(m["match"] == hold_out for m in matches)
+                         and any(m["match"] != hold_out for m in matches)):
+        raise SystemExit(f"--hold-out {hold_out} needs that match and separate training data")
     caveats = [
         "Walls are traced from Ubisoft's 2D blueprint sheets (white = wall, yellow/black dashed = breakable); "
         "they are a stylized plan, not the game's collision mesh. Detected windows have approximate sill and lintel heights.",
@@ -941,7 +1009,25 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
     bands, band_sheet = [], {}
     best = None
     if len(zs) >= 500:
-        if calibrated:
+        if seed_published:
+            source = HERE / f"{slug}.json"
+            if not source.is_file():
+                raise SystemExit(f"--seed-published needs a published artifact: {source}")
+            published = json.loads(source.read_text(encoding="utf-8"))
+            T_seed = similarity_from_published(published)
+            bands, band_sheet = bands_from_published(slug, published, zs)
+            if calibrated:
+                best = fit_calibrated_seeded(scorer, sheets, matches, bands, band_sheet,
+                                             roof_sheets, T_seed, log=log)
+            else:
+                offsets = {sheet - band for band, sheet in band_sheet.items()}
+                if len(offsets) != 1:
+                    raise SystemExit(f"{slug}: published bands do not share one sheet offset")
+                offset = offsets.pop()
+                best = fit_map(scorer, sheets, matches, bands, ns, roof_sheets, rng,
+                               fixed=(offset, T_seed), log=log, orientations=orientations,
+                               free_rotation=free_rotation)
+        elif calibrated:
             bands, band_sheet = calibrated_layout(slug, zs)
             best = fit_calibrated(scorer, sheets, matches, bands, band_sheet, roof_sheets, log=log)
         else:
@@ -969,35 +1055,38 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
         met = metrics(scorer, T, matches, bands, band_sheet, roof_sheets)
         held = None
         if len(matches) > 1:
-            train, test = matches[:-1], matches[-1:]
-            if calibrated:
-                train_bands, train_mapping = calibrated_layout(slug, [s[6] for m in train for s in m["samples"]])
+            if hold_out:
+                test = [m for m in matches if m["match"] == hold_out]
+                train = [m for m in matches if m["match"] != hold_out]
+                if not test or not train:
+                    raise SystemExit(f"--hold-out {hold_out} is not one of this map's matches")
+            else:
+                train, test = matches[:-1], matches[-1:]
+            train_zs = [s[6] for m in train for s in m["samples"]]
+            if calibrated and len(train_zs) >= 500:
+                train_bands, train_mapping = calibrated_layout(slug, train_zs)
                 hb = fit_calibrated(scorer, sheets, train, train_bands, train_mapping, roof_sheets, log=log)
                 if hb is not None:
                     held = metrics(scorer, hb[0], test, train_bands, train_mapping, roof_sheets)["insideRatio"]
-                if held is None:
-                    reasons["heldOutInsideRatio"] = "training fit or held-out preparation samples unavailable"
-            else:
-                hb = fit_map(scorer, sheets, train, bands, ns, roof_sheets, random.Random(RNG_SEED),
-                             fixed=(offset, T), log=lambda *_: None,
+            elif len(train_zs) >= 500:
+                train_bands = floor_bands(train_zs)
+                hb = fit_map(scorer, sheets, train, train_bands, ns, roof_sheets, random.Random(RNG_SEED),
+                             log=lambda *_: None,
                              orientations=orientations, free_rotation=free_rotation)
-                hm = metrics(scorer, hb[0], test, bands, band_sheet, roof_sheets)
-                held = hm["insideRatio"]
-                # Refit from the training matches' own coarse search too, to be honest about held-out.
-                hb2 = fit_map(scorer, sheets, train, bands, ns, roof_sheets, random.Random(RNG_SEED),
-                              log=lambda *_: None, orientations=orientations, free_rotation=free_rotation)
-                if hb2 is not None:
-                    hm2 = metrics(scorer, hb2[0], test, bands,
-                                  {k: k + hb2[1] for k in range(len(bands)) if 0 <= k + hb2[1] < ns}, roof_sheets)
-                    held = min(held, hm2["insideRatio"]) if hm2["insideRatio"] is not None else held
+                if hb is not None:
+                    train_mapping = {k: k + hb[1] for k in range(len(train_bands)) if 0 <= k + hb[1] < ns}
+                    held = metrics(scorer, hb[0], test, train_bands, train_mapping, roof_sheets)["insideRatio"]
+            if held is None:
+                reasons["heldOutInsideRatio"] = "training fit or held-out preparation samples unavailable"
             met["heldOutMatch"] = test[0]["match"]
+            met["heldOutMethod"] = HOLDOUT_METHOD
         else:
             reasons["heldOutInsideRatio"] = "only one local match of this map; nothing to hold out"
         met["heldOutInsideRatio"] = held
         m_per_px = 1 / T.s
         fitted = ((met["insideRatio"] or 0) >= FITTED_INSIDE
                   and (met["wallHitRatio"] if met["wallHitRatio"] is not None else 1) <= FITTED_WALLHIT
-                  and (held is None or held >= FITTED_HELD_OUT))
+                  and (held >= FITTED_HELD_OUT if held is not None else not hold_out))
         status = "fitted" if fitted else "approximate"
         flip = "mirrored (det<0)" if T.f * 1 < 0 else "not mirrored (det>0)"
         # det of world->pixel = s^2 * f ; pixel v grows downward so f=-1 means world y is "up" on the sheet.
@@ -1016,6 +1105,8 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
         method = (f"track-occupancy fit, {len(matches)} match{'es' if len(matches) != 1 else ''}: similarity transform "
                   f"({search}); "
                   f"{m_per_px:.4f} m/px, rotation {math.degrees(T.theta) % 360:.2f} deg, pixelToWorld {flip}")
+        if seed_published:
+            method = ("refined from the published transform on the published bands; " + method)
         if not fitted:
             caveats.append(f"Registration is approximate: insideRatio {met['insideRatio']} / wallHitRatio "
                            f"{met['wallHitRatio']} / heldOutInsideRatio {held} do not meet the fitted thresholds "
@@ -1098,6 +1189,7 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
             "status": status,
             "method": method,
             "matches": [m["match"] for m in matches] if status != "unregistered" else [],
+            "fitSources": {m["match"]: m.get("source") for m in matches} if status != "unregistered" else {},
             "metrics": {k: met.get(k) for k in ("insideRatio", "wallHitRatio", "heldOutInsideRatio")},
             "pixelToWorld": [[round(v, 6) for v in row] for row in M],
             "metersPerPixel": round(m_per_px, 5),
@@ -1146,17 +1238,28 @@ def main(argv=None) -> int:
     ap.add_argument("maps", nargs="*", default=list(map3d.MAPS))
     ap.add_argument("--replays", type=Path, default=collect_tracks.DEFAULT_REPLAYS)
     ap.add_argument("--parser", type=Path, default=ROOT / "r6d.exe")
+    ap.add_argument("--cache", type=Path, default=collect_tracks.CACHE)
     ap.add_argument("--search-orientations", action="store_true",
                     help="search all 8 axis orientations and free rotation instead of the fixed convention")
     ap.add_argument("--match", action="append", default=[], metavar="NAME",
                     help="use only this cached match (repeatable), whatever its map label")
+    ap.add_argument("--hold-out", metavar="NAME",
+                    help="score the held-out inside ratio on this cached match instead of the last one")
     ap.add_argument("--trial", type=Path, metavar="DIR",
                     help="write outputs to DIR instead of research/map3d and out/map3d")
     ap.add_argument("--no-scan", action="store_true", help="use the track cache only; decode nothing")
+    ap.add_argument("--seed-published", action="store_true",
+                    help="refine from the published transform and z bands (requires --trial)")
     ap.add_argument("--keep-registration", action="store_true",
                     help="re-extract walls/breakables/hatches/windows only; reuse the published "
                          "pixelToWorld, zLevels, floor heights/bands and footprint (no tracks needed)")
     args = ap.parse_args(argv)
+    if (args.seed_published or args.hold_out) and not args.trial:
+        ap.error("--seed-published and --hold-out require --trial for audit comparison")
+    if args.trial and args.trial.resolve() == HERE.resolve():
+        ap.error("--trial must be separate from the published artifact directory")
+    if args.keep_registration and (args.seed_published or args.hold_out):
+        ap.error("--keep-registration cannot be combined with audit fit options")
     global ORIENTATIONS, FREE_ROTATION, OUT_DIR, DEBUG_DIR
     if args.search_orientations:
         ORIENTATIONS, FREE_ROTATION = ALL_ORIENTATIONS, True
@@ -1170,7 +1273,8 @@ def main(argv=None) -> int:
             ap.error(f"unknown map {slug!r}")
         print(f"[{slug}]", flush=True)
         doc = build_map(slug, replays, args.parser, log=lambda *a: print(*a, flush=True),
-                        only=set(args.match) or None, keep_registration=args.keep_registration)
+                        only=set(args.match) or None, keep_registration=args.keep_registration,
+                        seed_published=args.seed_published, hold_out=args.hold_out, cache=args.cache)
         reg = doc["registration"]
         summary.append((slug, reg["status"], reg["metrics"], [len(f["walls"]) for f in doc["floors"]]))
     print("\nmap        status        inside  wallHit  heldOut  walls/floor")
