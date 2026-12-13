@@ -3480,3 +3480,24 @@
 .aim-theater-embedded .aim-eng-hero { display: none; }
 .aim-theater-embedded .aim-theater-layout { align-items: start; }
 .aim-theater-embedded .aim-theater-dock { align-self: start; }
+
+/* Follow-view fallback notice: names an above shot during a track gap or an
+   unknown heading instead of letting POV appear silently broken. */
+.aim-follow-notice {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 34px);
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: min(560px, calc(100% - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid #b9871f;
+  background: rgba(6, 12, 20, 0.94);
+  color: #f6eccd;
+  font-size: var(--text-sm, 13px);
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: none;
+}

@@ -6,7 +6,7 @@ import { aimHref, engagementMatchesRoute, parseAimHash } from '../src/aim/route.
 import { buildCompareModel, resolveCompare } from '../src/aim/compare.ts';
 import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
 import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
-import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
+import { actorAvailability, availabilityText, followCoverage, followViewStatus, firstFollowUsable, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
 import { deathTime, eliminationRecorded } from '../src/aim/theater/sample.ts';
 import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
 import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
@@ -375,4 +375,56 @@ test('heatmap bounds include the full drawn extent of visible occupied cells', (
   const panned = panHeatmapView({ zoom: HEATMAP_MAX_ZOOM, panX: -10000, panY: 0 }, 0, 0, content, viewport);
   const matrix = heatmapMatrix(panned, viewport);
   assert.ok(matrix.tx + matrix.scale * (content.x + content.width) >= viewport.width - 0.001);
+});
+
+test('a follow view names a track gap instead of silently showing an above shot', () => {
+  const rows = [];
+  for (let t = 160; t <= 165.6 + 1e-9; t += 0.2) rows.push([Number(t.toFixed(1)), 2, 2, 0, 74.6, null, true]);
+  // Chalet repro: osean.y has no recorded position from 165.63 to 171.43 s.
+  for (let t = 171.4; t <= 173 + 1e-9; t += 0.2) rows.push([Number(t.toFixed(1)), 3, 2, 0, -170.4, null, true]);
+  const enemy = { name: 'osean.y', role: 'enemy', team: 1, track: rows, deathT: 172.999 };
+  const stored = detail([], [
+    { name: 'noSleep_rb6', role: 'player', team: 0, track: [[160, 1, 1, 0, 0], [175, 1, 1, 0, 0]] },
+    enemy,
+  ]);
+  stored.window = { t0: 160, t1: 175, contactT: 171.0, killT: 172.999 };
+  const window = { t0: 160, t1: 175 };
+
+  const gap = followViewStatus(stored, 'enemy', 168, window);
+  assert.equal(gap.mode, 'above');
+  assert.equal(gap.reason, 'gap');
+  assert.match(gap.banner, /Enemy view paused — no recorded position for osean\.y \(track gap 165\.6–171\.4 s\); showing from above/);
+  assert.equal(gap.gap.from, 165.6);
+  assert.equal(gap.gap.to, 171.4);
+  // Samples resume: the same preset returns to first person automatically.
+  assert.equal(followViewStatus(stored, 'enemy', 171.6, window).mode, 'first-person');
+  // After death there is no first-person view and the banner says so.
+  const dead = followViewStatus(stored, 'enemy', 173, window);
+  assert.equal(dead.reason, 'eliminated');
+  assert.match(dead.banner, /was eliminated at 173\.0 s/);
+  // Opening the view can start at the first covered sample in the window.
+  assert.equal(firstFollowUsable(stored, 'enemy', window), 160);
+  assert.equal(gap.firstUsableT, 160);
+
+  const coverage = followCoverage(stored, 'enemy', window);
+  assert.equal(coverage.windowSeconds, 15);
+  assert.ok(coverage.recordedSeconds > 6 && coverage.recordedSeconds < 9, `${coverage.recordedSeconds}`);
+});
+
+test('a live pose without a recorded yaw is an above shot with a named reason', () => {
+  const track = [
+    [167.8, 2, 2, 0, null, null, true],
+    [168, 2, 2, 0, null, null, true],
+    [168.2, 2, 2, 0, null, null, true],
+  ];
+  const stored = detail([], [
+    { name: 'A', role: 'player', team: 0, track },
+    { name: 'B', role: 'enemy', team: 1, track: [[167, 3, 2, 0, 0], [169, 3, 2, 0, 0]] },
+  ]);
+  stored.window = { t0: 160, t1: 175, contactT: null, killT: null };
+  const status = followViewStatus(stored, 'player', 168, { t0: 160, t1: 175 });
+  assert.equal(status.mode, 'above');
+  assert.equal(status.reason, 'no-heading');
+  assert.match(status.banner, /no recorded heading for A at 168\.0 s; showing from above/);
+  assert.equal(status.firstUsableT, null);
 });

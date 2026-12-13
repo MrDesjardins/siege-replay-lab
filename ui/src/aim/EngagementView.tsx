@@ -18,8 +18,9 @@ import { PlaybackClock, useClock, useClockDriver } from './theater/clock';
 import { usableInWindow } from '../lib/sharedCursor';
 import { activeReplayEvent, eventContext, replayEvents, type EventContext } from './theater/events';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from './theater/interiorReference';
+import { inferRappelAt } from '../roundRecap/rappel';
 import { deathTime, encounterActorFloor, floorAt, floorIndexAt, gapThreshold, hasPosition, liveSeries, pitchTelemetryLabel, positionGaps, sampleLivePose, yawError, yawSpacing, yawSpans, type YawSpan } from './theater/sample';
-import { actorAvailability, availabilityText, fighterAvailability } from './theater/availability';
+import { actorAvailability, availabilityText, fighterAvailability, followCoverage, followViewStatus } from './theater/availability';
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { stanceAt, stanceText, STANCE_GLYPH } from '../lib/stance';
@@ -269,6 +270,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     return yawSpans(playerActor.track, t0, death !== null ? Math.min(t1, death) : t1);
   }, [detail, playerActor, t0, t1]);
   const sampleHz = useMemo(() => Math.round(1 / Math.max(0.01, playerActor ? yawSpacing(playerActor.track) : 0.037)), [playerActor]);
+  const playerCoverage = useMemo(() => followCoverage(detail, 'player', { t0, t1 }), [detail, t0, t1]);
+  const enemyCoverage = useMemo(() => followCoverage(detail, 'enemy', { t0, t1 }), [detail, t0, t1]);
   const sampleTimes = useMemo(() => [...new Set([playerActor, enemyActor]
     .flatMap((actor) => (actor?.track ?? []).filter(hasPosition).map((row) => row[0])))].sort((a, b) => a - b), [playerActor, enemyActor]);
   const contactEstimated = estimatedContact(e);
@@ -287,9 +290,20 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
 
   const choosePreset = useCallback((p: CameraPreset) => {
     if (p === 'pov' || p === 'enemy' || p === 'chase') setFloorMode('auto');
+    if (p === 'pov' || p === 'enemy' || p === 'chase') {
+      // Opening a follow view on a gap or an unknown heading jumps to the
+      // first moment in the window that has both a live pose and a recorded
+      // yaw; the on-stage notice explains if there is none.
+      const role = p === 'enemy' ? 'enemy' : 'player';
+      const status = followViewStatus(detail, role, clock.t, { t0, t1 });
+      if (status.mode !== 'first-person' && status.firstUsableT !== null && status.firstUsableT !== clock.t) {
+        clock.setPlaying(false);
+        clock.seek(status.firstUsableT);
+      }
+    }
     setPreset(p);
     setPresetNonce((n) => n + 1);
-  }, []);
+  }, [clock, detail, t0, t1]);
   const chooseEnemy = useCallback(() => {
     if (!webgl || !enemyActor) return;
     setTeammate(null);
@@ -499,12 +513,17 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       </SceneBoundary>
     );
   const cameras = stageView === '3d' ? <div className="aim-stage__cams" role="toolbar" aria-label="Camera">
-    {PRESETS.map((p, i) => (
-      <button key={p.key} type="button" className={preset === p.key ? 'is-active' : ''} aria-pressed={preset === p.key}
-        onClick={() => choosePreset(p.key)} title={`${p.hint}  (${i + 1})`}>
-        <kbd>{i + 1}</kbd>{p.label}
-      </button>
-    ))}
+    {PRESETS.map((p, i) => {
+      const coverage = p.key === 'enemy' ? enemyCoverage : p.key === 'pov' ? playerCoverage : null;
+      const recorded = coverage ? ` — ${coverage.recordedSeconds.toFixed(1)} of ${coverage.windowSeconds.toFixed(1)} s recorded with heading` : '';
+      return (
+        <button key={p.key} type="button" className={preset === p.key ? 'is-active' : ''} aria-pressed={preset === p.key}
+          onClick={() => choosePreset(p.key)} title={`${p.hint}${recorded}  (${i + 1})`}
+          aria-label={`${p.label}${coverage ? ` · ${coverage.recordedSeconds.toFixed(1)} of ${coverage.windowSeconds.toFixed(1)} s recorded` : ''}`}>
+          <kbd>{i + 1}</kbd>{p.label}
+        </button>
+      );
+    })}
   </div> : null;
 
   const playbackPanel = (
@@ -743,7 +762,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             <button type="button" className="aim-eng-hero__fighter aim-eng-hero__enemy-action" onClick={chooseEnemy}
               disabled={!webgl || !enemyActor} aria-label={`Open Enemy view for ${e.enemy || 'the opponent'} (4)`}>
               <span className="aim-eng-hero__op aim-eng-hero__op--enemy"><OperatorIcon operator={e.enemyOp} size={34} /></span>
-              <span>{e.enemy || 'Unknown opponent'} <small>{e.enemyOp ?? 'Unknown operator'}{webgl && enemyActor && ' · Enemy view (4)'}</small></span>
+              <span>{e.enemy || 'Unknown opponent'} <small>{e.enemyOp ?? 'Unknown operator'}{webgl && enemyActor && ` · Enemy view (4) · ${enemyCoverage.recordedSeconds.toFixed(1)} of ${enemyCoverage.windowSeconds.toFixed(1)} s recorded`}</small></span>
             </button>
           </h2>
           {source && <p className="aim-eng-hero__trade">{source.chosen ? 'You chose this teammate encounter · timing may differ' : 'Matched teammate encounter · same opponent, nearby replay time'}
@@ -802,9 +821,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               </span>}
               {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
             </div>
+            {stageView === '3d' && <FollowBanner clock={clock} detail={detail} preset={preset} />}
             {/* Positioned overlays on wide screens; a bottom column on phones, where the legend wraps. */}
             {stageView === '3d' && <div className="aim-stage__foot">
-              <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} />
+              <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} map={stageMap} />
               <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />
               <Legend enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
             </div>}
@@ -1074,8 +1094,8 @@ function ActorRow({ clock, detail, actor, selected, disabled, onSelect }: {
   );
 }
 
-function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
-  clock: PlaybackClock; detail: PlayableEngagement; playerActor?: Actor; enemyActor?: Actor; preset: CameraPreset;
+function StageReadout({ clock, detail, playerActor, enemyActor, preset, map }: {
+  clock: PlaybackClock; detail: PlayableEngagement; playerActor?: Actor; enemyActor?: Actor; preset: CameraPreset; map?: Map3D | null;
 }) {
   useClock(clock);
   const me = useActorPose(clock, detail, playerActor);
@@ -1088,6 +1108,13 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
   const err = shooter && target ? yawError(shooter, target) : null;
   const stanceActor = enemyPov ? enemyActor : playerActor;
   const stance = stanceAt(stanceActor?.stance, clock.t, stanceActor?.deathT ?? null);
+  const rappel = stanceActor && map ? inferRappelAt(stanceActor.track, clock.t, {
+    floors: map.floors.map(floor => ({ name: floor.name,
+      zMin: floor.zBand?.[0] ?? floor.zBase,
+      zMax: floor.zBand?.[1] ?? floor.zBase + 4,
+      base: floor.zBase })),
+    walls: map.floors.flatMap(floor => floor.walls.map(wall => ({ a: wall.a, b: wall.b }))),
+  }) : null;
   return (
     <div className="aim-stage__telemetry">
       {who?.dead ? <div className="aim-telemetry is-gap"><span>{enemyPov ? 'Enemy' : 'Player'} eliminated</span><strong>Track ended</strong></div> :
@@ -1095,10 +1122,22 @@ function StageReadout({ clock, detail, playerActor, enemyActor, preset }: {
         shooter.yaw == null ? <div className="aim-telemetry is-gap" title="No heading sample covers this moment"><span>{enemyPov ? 'Enemy' : 'Player'} recorded heading · unknown</span><strong>—</strong></div> :
         <div className={`aim-telemetry${enemyPov ? ' is-enemy' : ''}${shooter.yawGap ? ' is-gap' : ''}`}>
           <span>{enemyPov ? 'Enemy heading vs target' : 'Player heading vs target'}{shooter.yawEvidence === 'held' ? ' · held' : shooter.yawEvidence === 'interpolated' ? ' · interpolated' : ''}</span><strong>{err == null ? opponent?.dead ? 'Target eliminated' : 'No target position' : signedDeg(err)}</strong>
-           <span>{pitchTelemetryLabel(shooter)} · {stanceText(stance)}</span>
+           <span>{pitchTelemetryLabel(shooter)} · {stanceText(stance)}{rappel ? ' · Rappelling (inferred)' : ''}</span>
         </div>}
     </div>
   );
+}
+
+/** Names the above-shot fallback instead of letting a gap silently leave POV. */
+function FollowBanner({ clock, detail, preset }: { clock: PlaybackClock; detail: PlayableEngagement; preset: CameraPreset }) {
+  useClock(clock);
+  if (preset !== 'pov' && preset !== 'enemy' && preset !== 'chase') return null;
+  const role = preset === 'enemy' ? 'enemy' : 'player';
+  const status = followViewStatus(detail, role, clock.t, { t0: detail.window.t0, t1: detail.window.t1 });
+  if (!status.banner) return null;
+  return <p className="aim-follow-notice" role="status">
+    {status.banner}{status.firstUsableT !== null && status.mode !== 'first-person' ? ` First usable position with heading at ${status.firstUsableT.toFixed(2)} s.` : ''}
+  </p>;
 }
 
 function StageEvent({ clock, eventAt, detail, map, mode, isolate, followEnemy }: {
