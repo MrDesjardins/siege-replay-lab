@@ -88,6 +88,14 @@ The saved Aim window and eight observed Victordasun positions from the full-rate
 
 The local Aim page and engagement API put noSleep_rb6's elimination of MyaimisbipoIar at 187.197 s elapsed (feed `0:39`). The next engagement, 3411, records Victordasun eliminating noSleep_rb6 at 188.482 s (feed `0:38`), 1.285 s later. That event accounts for the **Traded** label.
 
+## Follow-view fallback notice, 2026-12-12
+
+**Your view**, **Enemy view** and **Chase** reconstruct a first-person camera from a live tracked pose and a recorded heading. When either is missing, `Theater3D` already fell back to an above shot, but the stage said nothing, so a track gap looked like broken POV. `followViewStatus` in `ui/src/aim/theater/availability.ts` now classifies the instant as `first-person`, `above` or `unavailable` and returns the banner text, the recorded gap, and the first usable time in the encounter window. `FollowBanner` shows it on the stage and the view returns to first person automatically when samples resume. Opening a follow view on a gap seeks to the first covered sample; the camera buttons report recorded seconds out of the window (e.g. **Enemy view · 2.0 of 3.5 s recorded**) and the Enemy view action carries the same coverage.
+
+The Chalet repro (`301e7c0da5a7d3d1`, R2, `noSleep_rb6`, event 2) has a gap from 165.6 to 171.4 s in the enemy track. Scrubbing into the gap in **Enemy view** shows **Enemy view paused — no recorded position for osean.y (track gap 165.6–171.4 s); showing from above. First usable position with heading at 171.53 s.** The kill moment itself is first-person. `ui/scripts/test-aim-review.mjs` covers the gap banner, the no-heading banner, the automatic return, elimination, first-usable time and coverage seconds. Local screenshots: `out/reel/aim-gap-168.png` and `out/reel/aim-kill-173.png`.
+
+
+
 ## How to test
 
 From the repo root, run `npm.cmd --prefix ui ci` once, then `npm.cmd --prefix ui run dev`. Open [the synthetic Coastline engagement](http://localhost:5173/?aimFixtures=1#aim/engagement/1?player=demo-comet&match=synthetic-01). It needs no API, replay directory, or local reference map assets. `?aimFixtures=1` is available only in the development server.
