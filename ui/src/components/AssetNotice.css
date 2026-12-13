@@ -13,9 +13,9 @@
   padding: 10px 14px;
   border: 1px solid var(--line-strong);
   border-left: 3px solid var(--accent);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--panel);
-  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, 0.8);
+  box-shadow: none;
 }
 
 .asset-notice--done {
@@ -30,12 +30,12 @@
 }
 
 .asset-notice__text strong {
-  font-size: 14px;
+  font-size: var(--text-md);
 }
 
 .asset-notice__text span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
@@ -58,7 +58,7 @@
 .asset-notice__progress {
   width: min(360px, 100%);
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: var(--panel-2, rgba(127, 127, 127, 0.2));
   overflow: hidden;
 }

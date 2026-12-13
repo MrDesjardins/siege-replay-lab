@@ -34,7 +34,7 @@
 }
 
 .team-briefing__controls > span,
-.team-briefing label { color: var(--muted); font-size: 13px; }
+.team-briefing label { color: var(--muted); font-size: var(--text-sm); }
 .team-briefing select { max-width: 100%; }
 
 .team-briefing__controls button[aria-pressed="true"] {
@@ -56,7 +56,7 @@
   gap: 4px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
 }
 
@@ -67,7 +67,22 @@
   color: var(--text);
 }
 
-.team-briefing__limit { font-size: 13px; }
+.team-briefing__limit { font-size: var(--text-sm); }
+
+.method-note {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.method-note > summary {
+  cursor: pointer;
+  color: var(--faint);
+}
+
+.method-note > p {
+  margin: 4px 0 0;
+  line-height: 1.5;
+}
 .team-briefing__cue {
   padding: 10px 12px;
   border-inline-start: 3px solid var(--accent);
