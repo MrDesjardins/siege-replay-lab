@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildRecapRound, recapChapters, recapFrame,
+  buildRecapRound, externalSeekPending, recapChapters, recapFrame,
   recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLabelPolicy, recapPoses, recapTeamScore,
 } from '../src/roundRecap/model.ts';
 import { coachChapters, coachFrame, TEAMMATE_SECONDS, withAimCaption } from '../src/roundRecap/coachReel.ts';
 import { planCoachChapters, summarizeRecapSelection } from '../src/roundRecap/plan.ts';
-import { buildReelFrame, exportReelFrame, previewReelFrame } from '../src/roundRecap/reelFrame.ts';
+import { buildReelFrame, exportReelFrame, headingOnlyCamera, previewReelFrame } from '../src/roundRecap/reelFrame.ts';
 import {
   REEL_CHAPTER_SECONDS, REEL_EVENT_VIDEO_SECONDS, REEL_MAX_CHAPTERS, REEL_MAX_SECONDS, REEL_OUTRO_SECONDS, REEL_SLOW_RATE,
-  REEL_TITLE_SECONDS, buildReelPlan, defaultReelSelection, rankReelChapters, rawPeakYaw, reelRateAt, reelReplayAt,
+  REEL_TITLE_SECONDS, buildReelPlan, defaultReelSelection, povCoversReplay, rankReelChapters, rawPeakYaw,
+  reelRateAt, reelReplayAt,
 } from '../src/roundRecap/reelPlan.ts';
+import { recapHeading } from '../src/lib/nativeTracks.ts';
 import { inferRappelAt, RAPPEL_LABEL } from '../src/roundRecap/rappel.ts';
 import { recapFloor } from '../src/roundRecap/model.ts';
 import { avcConfigFromSample, recapFormatLabel, withInBandAvcConfig } from '../src/roundRecap/clip.ts';
@@ -207,6 +209,15 @@ test('recap chapter plan labels floors, gates unknown timing and summarizes the 
   assert.equal(none.count, 0);
 });
 
+test('a mounted Team Recap applies an external seek once per revision', () => {
+  // The plant chip moves the shared cursor; the recap only reads the cursor at
+  // mount, so the seek revision must be what wakes the mounted component.
+  assert.equal(externalSeekPending(0, null), false);
+  assert.equal(externalSeekPending(0, { t: 120, revision: 1 }), true);
+  assert.equal(externalSeekPending(1, { t: 120, revision: 1 }), false, 'a repeated revision is not re-applied');
+  assert.equal(externalSeekPending(1, { t: 160, revision: 2 }), true);
+});
+
 test('a deep-linked event or playhead seeds the Team Recap selection', () => {
   const model = buildRecapRound(decoded([
     entry('Kill', 7, 'A', 'B', 105), entry('Kill', 8, 'C', 'A', 100),
@@ -398,6 +409,61 @@ test('a held yaw is not coverage for a first-person camera', () => {
   // Every other row drops its yaw. sampleAt would hold a neighbour's yaw, but
   // the renderer only turns between recorded yaw brackets, so no POV is safe.
   assert.equal(plan.shots[0].mode, 'orbit');
+});
+
+test('a POV window that ends inside a missing-yaw bracket is not covered', () => {
+  // 5 Hz rows: the last in-window instant (85.0275) sits 27.5 ms after the
+  // 85.0 row, so sampleAt called that neighbour yaw "observed" and the old
+  // gate accepted the shot; the renderer still had no 85.2 yaw to interpolate
+  // toward, so its final frames were a fallback heading.
+  const eventT = 81.93;
+  const end = reelReplayAt(eventT, REEL_CHAPTER_SECONDS);
+  assert.ok(Math.abs(end - 85.0275) < 1e-6, `window end ${end}`);
+  const killer = Array.from({ length: 101 }, (_, i) => {
+    const t = 70 + i * 0.2;
+    return [t, 2, 4, 4, Math.abs(t - 85.2) < 1e-9 ? null : 90];
+  });
+  assert.equal(povCoversReplay(killer, reelReplayAt(eventT, 0), end), false);
+  const event = packet('kill', 7, eventT, 'A', 'B', { victimPos: [8, 4, 4], killerPos: [2, 4, 4] });
+  const model = buildRecapRound(decoded(), native([event], { A: killer }));
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Missing yaw.', event: model.eliminations[0] }], model);
+  assert.equal(plan.shots[0].mode, 'orbit');
+  const last = buildReelFrame(plan, REEL_TITLE_SECONDS + REEL_CHAPTER_SECONDS - 1e-9, model);
+  assert.equal(last.cinematic.mode, 'orbit', 'the final frame never falls back to the borrowed yaw');
+});
+
+test('a missing yaw row hides a rendered 120 degree jump from the peak gate', () => {
+  // Rows 85.0 = 90, 85.2 = missing, 85.4 = -30. The renderer holds 90 through
+  // the missing bracket and snaps to -30 on the next 30 fps frame, but the old
+  // gate measured peak 0 because both intervals touching the missing row were
+  // skipped as unmeasurable.
+  const killer = Array.from({ length: 12 }, (_, i) => {
+    const t = 84 + i * 0.2;
+    const yaw = Math.abs(t - 85.2) < 1e-9 ? null : Math.abs(t - 85.4) < 1e-9 ? -30 : 90;
+    return [t, 2, 4, 4, yaw];
+  });
+  const held = recapHeading(killer, 85.3667);
+  const snapped = recapHeading(killer, 85.4);
+  assert.ok(Math.abs(snapped - held) >= 120, `rendered jump ${held} -> ${snapped}`);
+  assert.equal(rawPeakYaw(killer, 84.8, 85.0275), null);
+  assert.equal(povCoversReplay(killer, 84.8, 85.0275), false);
+});
+
+test('a frozen victim preview keeps the first-person camera caveats', () => {
+  // The label appends "FROZEN AT ELIMINATION", so a suffix-only check dropped
+  // the eye-height/level-pitch/visibility caveats while the export kept them.
+  assert.equal(headingOnlyCamera('VICTIM VIEW · B · HEADING ONLY · FROZEN AT ELIMINATION'), true);
+  assert.equal(headingOnlyCamera('KILLER VIEW · A · HEADING ONLY'), true);
+  assert.equal(headingOnlyCamera('ROOM CONTEXT'), false);
+  assert.equal(headingOnlyCamera(null), false);
+
+  const event = packet('kill', 7, 82, 'A', 'B', { victimPos: [8, 4, 4], killerPos: [2, 4, 4] });
+  const victim = Array.from({ length: 101 }, (_, i) => [70 + i * 0.2, 8, 4, 4, 90]);
+  const model = buildRecapRound(decoded(), native([event], { B: victim }));
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Freeze.', event: model.eliminations[0] }], model);
+  const frozen = buildReelFrame(plan, REEL_TITLE_SECONDS + REEL_EVENT_VIDEO_SECONDS + 0.7, model);
+  assert.match(frozen.cameraLabel, /FROZEN AT ELIMINATION/);
+  assert.equal(headingOnlyCamera(frozen.cameraLabel), true);
 });
 
 test('a victim camera never borrows a sample after the elimination', () => {

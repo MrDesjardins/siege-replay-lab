@@ -7,7 +7,7 @@
 import type { NativeFloor, NativeSample } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position, type RecapRound } from './model.ts';
-import { MAX_GAP_SECONDS, displayHeading, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
+import { MAX_GAP_SECONDS, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import { inferRappelAt, isRappelling, type RappelContext, type RappelReading } from './rappel.ts';
 
 /** Video-time phases inside one chapter: 1 + 3.2 + 1.6 + 0.6 = 6.4 s. */
@@ -31,7 +31,6 @@ export const REEL_SLOW_END = REEL_EVENT_VIDEO_SECONDS + 0.5;
 export const REEL_FAST_END = REEL_EVENT_VIDEO_SECONDS + 1.9;
 /** Raw (un-interpolated) yaw a first-person shot may sweep, per second. */
 export const REEL_MAX_RAW_YAW = 240;
-const POV_CHECKS = 24;
 
 export interface ReelConfig {
   map: string;
@@ -142,33 +141,36 @@ function wrapDelta(a: number, b: number): number {
   return ((b - a + 540) % 360) - 180;
 }
 
+/** A yaw row the renderer can interpolate from or to. */
+function finiteYaw(sample: NativeSample | undefined): boolean {
+  return sample !== undefined && typeof sample[4] === 'number' && Number.isFinite(sample[4]);
+}
+
 /**
- * Highest peak turn rate between consecutive raw yaw samples the renderer will
- * interpolate across inside the window. The interval that ends at the first
- * sample after the window counts too: the last in-window instant is
- * interpolated toward that sample, so skipping it hid a fast turn.
+ * Highest peak turn rate between the raw yaw rows the renderer interpolates
+ * across inside the shot window. An interval whose open span meets the window
+ * counts: any instant strictly between its rows is rendered by turning between
+ * them, including the interval that ends at the first sample after the window.
+ * A missing yaw end inside the window is a fallback heading, not a turn, so the
+ * gate cannot bound it and reports null instead of zero.
  */
 export function rawPeakYaw(track: NativeSample[] | undefined, from: number, to: number): number | null {
   if (!Array.isArray(track)) return null;
-  const measure = (previous: NativeSample | null, sample: NativeSample) => {
-    if (!previous) return 0;
-    const dt = sample[0] - previous[0];
-    const before = previous[4];
-    const yaw = sample[4];
-    if (!(dt > 0) || typeof before !== 'number' || !Number.isFinite(before)
-      || typeof yaw !== 'number' || !Number.isFinite(yaw)) return 0;
-    return Math.abs(wrapDelta(before, yaw)) / dt;
-  };
-  let previous: NativeSample | null = null;
+  const samples = sampleTrack(track);
   let peak = 0;
-  for (const sample of track) {
-    if (sample[0] < from - 1e-9) { previous = sample; continue; }
-    if (sample[0] > to + 1e-9) {
-      peak = Math.max(peak, measure(previous, sample));
-      break;
+  for (let i = 1; i < samples.length; i++) {
+    const left = samples[i - 1];
+    const right = samples[i];
+    if (right[0] < from - 1e-9 || left[0] > to + 1e-9) continue;
+    const start = Math.max(from, left[0]);
+    const stop = Math.min(to, right[0]);
+    const dt = right[0] - left[0];
+    if (!(dt > 0)) continue;
+    if (!finiteYaw(left) || !finiteYaw(right)) {
+      if (stop > start + 1e-9) return null;
+      continue;
     }
-    peak = Math.max(peak, measure(previous, sample));
-    previous = sample;
+    peak = Math.max(peak, Math.abs(wrapDelta(left[4] as number, right[4] as number)) / dt);
   }
   return peak;
 }
@@ -177,18 +179,38 @@ export function rawPeakYaw(track: NativeSample[] | undefined, from: number, to: 
  * Every replay instant in the window has a tracked pose and a recorded yaw
  * bracket. A held yaw from a neighbouring row is not coverage: the renderer
  * only turns between two recorded yaws, so a missing row's yaw must reject the
- * shot rather than pass on a borrowed heading. An instant exactly on a sample
- * may use that row's own recorded yaw.
+ * shot rather than pass on a borrowed heading. Every interval whose open span
+ * meets the window needs finite yaw on both ends; an interval that only touches
+ * the window at one exact sample time may use that row's own yaw.
  */
 export function povCoversReplay(track: NativeSample[] | undefined, from: number, to: number): boolean {
   const samples = sampleTrack(track);
-  if (!samples.length || to < from) return false;
-  for (let i = 0; i <= POV_CHECKS; i++) {
-    const t = from + (to - from) * (i / POV_CHECKS);
-    const point = sampleAt(samples, t, []);
-    if (!point) return false;
-    if (point.headingSource === 'observed') continue;
-    if (displayHeading(samples, t) === null) return false;
+  if (!samples.length || to < from - 1e-9) return false;
+  if (from < samples[0][0] - 1e-9 || to > samples[samples.length - 1][0] + 1e-9) return false;
+  if (to - from <= 1e-9) {
+    // A single instant: an exact row may use its own yaw, otherwise the
+    // renderer interpolates inside the bracket that contains it.
+    if (samples.some((sample) => Math.abs(sample[0] - from) <= 1e-9)) {
+      return finiteYaw(samples.find((sample) => Math.abs(sample[0] - from) <= 1e-9));
+    }
+    for (let i = 1; i < samples.length; i++) {
+      const left = samples[i - 1];
+      const right = samples[i];
+      if (left[0] < from - 1e-9 && from < right[0] - 1e-9) {
+        return right[0] - left[0] <= MAX_GAP_SECONDS && finiteYaw(left) && finiteYaw(right);
+      }
+    }
+    return false;
+  }
+  for (let i = 1; i < samples.length; i++) {
+    const left = samples[i - 1];
+    const right = samples[i];
+    const start = Math.max(from, left[0]);
+    const stop = Math.min(to, right[0]);
+    // Only an endpoint touch means the sole in-window instant is that row.
+    if (stop <= start + 1e-9) continue;
+    if (right[0] - left[0] > MAX_GAP_SECONDS) return false;
+    if (!finiteYaw(left) || !finiteYaw(right)) return false;
   }
   return true;
 }

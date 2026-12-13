@@ -496,3 +496,14 @@ export function recapInitialSelection(
   const opening = round.eliminations.find(entry => entry.actorPosition || entry.targetPosition) ?? null;
   return { event: opening, time: opening?.time ?? null };
 }
+
+/**
+ * A mounted recap owns its own moment; an external seek (the header plant chip,
+ * a shared cursor) must be applied once per revision rather than only at mount.
+ */
+export function externalSeekPending(
+  appliedRevision: number,
+  request: { revision: number } | null | undefined,
+): boolean {
+  return Boolean(request) && request!.revision !== appliedRevision;
+}

@@ -64,6 +64,11 @@ function povFor(shot: ReelShot, replayTime: number, model: RecapRound, frozen: b
   return { point: [pose.x, pose.y, pose.z] as Position, yaw: yaw * Math.PI / 180, pitch: 0, name: shot.povName, frozen };
 }
 
+/** Any first-person label keeps the heading-only caveats, even when frozen. */
+export function headingOnlyCamera(label: string | null | undefined): boolean {
+  return typeof label === 'string' && label.includes('HEADING ONLY');
+}
+
 /**
  * One frame for preview and export. Both paths must use the same reel plan,
  * replay time, camera, caption and floor rules or the downloaded reel will not
