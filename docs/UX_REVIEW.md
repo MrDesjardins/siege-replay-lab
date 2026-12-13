@@ -10,7 +10,7 @@ Heuristic review of the existing app, using the decoded-round and encounter scre
 | Recognition over recall | Bomb-site names had no visual context. | Display site, map identity and Ubisoft blueprint sheets together; keep source attribution visible. |
 | Progressive disclosure | Import details, citations, and notebook controls competed with replay navigation. | Separate Replay, Analysis, and Notes & evidence; keep selected round and cue across views. |
 | User control | Floor selector was unusable without decoded movement. | Add independent sheet selection, fit/zoom, and full-size opening for the reference plan. |
-| Trust | Grid paths could be mistaken for paths registered on a real map. | Separate Blueprint and Tracks views; do not overlay until map/build-specific registration is verified. |
+| Trust | Grid paths could be mistaken for paths registered on a real map. | Native is the single 2D map; the Plan control labels registered, sheet or off, and the rail keeps source credit and calibration separate. |
 | Error recovery | Missing assets and unknown map IDs could look like a dead end. | Show install and official download paths, and distinguish inferred map identity. |
 | Keyboard and screen readers | More panels required more tab stops; activating a source link did not move focus to the evidence. | Use native buttons and labelled controls and focus the evidence on cross-view jumps. Verify keyboard navigation and focus order in-browser. |
 | Responsive readability | Dense data appeared before round evidence; a zoomed plan needs a contained viewport. | Map and event panels stack on narrow screens; keep plan scrolling inside its viewer. |
@@ -24,6 +24,19 @@ Heuristic review of the existing app, using the decoded-round and encounter scre
 - **Keep the player's place.** Changing a filter should not scroll the page or move its controls. Selecting a replay event sets the playhead; playback starts there. Keep the camera steady through short tracking gaps rather than repeatedly reframing.
 - **Give browsing and analysis separate surfaces.** Put match discovery next to the active filters, keep its selection explicit, and organize analysis around the questions a player is trying to answer. Keep provenance available, with a short summary and meaningful details on demand.
 - **Name the action, not the evidence blob.** Use short, consistent actions for opening a moment or round. Keep finding text, evidence labels, and share controls distinct. Verify that long names and narrow viewports still leave a readable action and a clear focus order.
+
+## 2026-12-12 phase A — review information architecture
+
+The user reported that Replay > Blueprint/Tracks had no value over Native, everything under 3D & Aim scrolled too far, Team analysis showed nothing in the roster, Review-as and Floor were hard to see, and a saved match opened with only R6. The overhaul answers each directly:
+
+- **Sticky two-row header.** Match · map · time · score, all inventory round tabs, plant chip, Review-as, floor control and workspace tabs stay visible. Measured 89 px at 1440×900; it remains at `top: 0` after scrolling 2000 px. At 390 px it wraps to a 200 px multi-row form.
+- **Round tabs from files.** Six tabs render from `match.files` even when one file was linked; an undecoded tab decodes on demand and a pinned `file=` link switches to the match scope. The R6-only repro now shows R1–R6 and moves between them.
+- **Review-as** is a labelled, always-visible player switch with operator icons and team grouping; it is the single `player=` value for every workspace.
+- **Floor** shows Follow and every band, the round's `Site:` chip, and the player's current floor. `F` cycles from anywhere. The floor came from the rail into the header because it is a primary, often-changed control.
+- **Rail over scrolling.** Replay, Coaching, Team Recap and Team analysis put secondary panels in a 320 px collapsible rail (40 px strip, persisted; drawer at ≤900 px). 3D & Aim moves the encounter selector, stage controls and every below-stage panel into that rail; the stage starts 204 px from the top and its transport is visible without scrolling.
+- **One 2D map.** Blueprint and Tracks are removed as views. Plan mode, sheet catalogue, source credit, calibration, annotations and imported encounters remain in rail disclosures.
+
+Measured: header 89 px; 3D & Aim stage top 204 px at 1440×900; document heights Replay 3292, Team Recap 1122, Coaching 1400, Team analysis 906, 3D & Aim 1053 (Kanal R1). Page errors: none (one transient console 404 in an early run; a repeat produced none). The requested saved match `9dd756bb7b9bef72` had a stale Aim index after the data copy, so its 3D & Aim surface showed the honest **needs an Aim index update** reason; the active stage measurement used current match `f5c36e8056ba3265`.
 
 ## December 8 baseline — issues to verify after fixes
 

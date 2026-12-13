@@ -2,6 +2,26 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-12 — One sticky review header, one 2D map, and a left rail
+
+**Decision.** Match Review uses one sticky `ReviewHeader` instead of stacked scroll-away match, player and workspace rows. Its round tabs are built from `match.files`, so every saved round is reachable even when the opened link named one file; an undecoded tab decodes that round on demand, and a pinned `file=` link switches to the match scope when another round is chosen. `player=` is the single Review-as value for every workspace, and the floor control (`Follow`, bands, site chip, selected player floor, `F` cycle) is header state. **Blueprint** and **Tracks** are removed as replay views; **Native** is the only 2D map, with a **Plan** control (Registered plan · Sheet · Off plus opacity). The Blueprint sheet catalogue/credit and manual calibration move to the rail's **Plan reference**, and imported encounters/annotations to **Data & annotations**. Match Review body is a collapsible 320 px rail plus main stage; 3D & Aim portals its selector, stage controls and all below-stage panels into that rail.
+
+**Why.** The user said Native was better than Blueprint and Tracks, that they added no value, that information under 3D & Aim scrolled too far, that the roster was empty in Team analysis, that Review-as and Floor were hard to find, and that a saved match opened with only R6. Inventory tabs fix the missing rounds; the header keeps primary state visible; the rail removes the long column; and one 2D map removes duplicate surfaces.
+
+**Verified.** `ui/scripts/test-review-ux.mjs` covers inventory tabs, legacy `map=blueprint|tracks` links opening Native, floor/coach URL round-trips, band/site/`F` order, plant window and carrier gate, Live toolbar links and rail persistence. Browser pass at 1440×900: header 89 px (stays at `top: 0` after 2000 px), all six tabs, stage top 204 px, no page errors (one transient console 404 in an early run, not reproduced). At 390 px the header wraps and the rail is a closed drawer.
+
+**Would change it:** user testing shows the two-row header is still too tall, a 2D mode needs to return (add it as a Plan option, not a separate workspace), or the rail hides content that users need without expanding it. Then prefer a compact control strip over another stacked panel.
+
+## 2026-12-12 — Plant time is decoded; the planting band and carrier are inferred or unknown
+
+**Decision.** A decoded `DefuserPlantComplete` time is shown as **Plant m:ss (decoded)** and can be sought. The timeline also draws a `[T−7 s, T]` **Planting…** band from `PLANT_SECONDS = 7`, a named game-rule assumption that is never stored as observed evidence. No per-player carrier icon is drawn. The round info says **Defuser carrier: not decoded**; only a `DefuserPlantStart` whose actor is on Attack may render **reported carrier (unverified)**, and none exists in current replays. The defender `DefuserPlantComplete` actor is never used as the carrier. Nothing is positioned at `plant.killerPos`.
+
+**Why.** The decoded planter is always a defender (20/20 in the 110-round build `10050079` audit), and no carrier field or plant-start event is decoded, so using the reported planter would fabricate the carrier. A derived planting band communicates the inferred action without claiming an observed start.
+
+**Verified.** `test-review-ux.mjs` covers the 7 s band, unknown → nothing, defender rejection and attack acceptance. Live: Native and Team Recap banners use only a decoded time. In-game footage is still needed for the real plant duration and start.
+
+**Would change it:** a decoded plant-start time or carrier field, or labeled footage showing a different planting duration.
+
 ## 2026-12-12 — Infer DBNO and revive from the health track
 
 **Decision.** A 0 HP reading with no trusted elimination is treated as **Downed (inferred)**, and a later above-0 reading as **Revived (inferred) at <elapsed>**, in Team Recap, the Native 2D roster and the Coaching health evidence. The inference never changes kill or death counts, never names a reviver, and never turns DBNO into an elimination. When a living player's 5 Hz track has a real gap, Team Recap draws the last observed pose as a dimmed ghost with a dashed ring and a **last seen N.N s ago** label; it never interpolates or bridges the gap. A ghost is interactive aid only: the scripted reel, export and camera framing ignore it.

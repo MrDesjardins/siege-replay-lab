@@ -101,6 +101,13 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** [The camera follow-up](reviews/review-5.md#camera-and-label-follow-up) closed the camera-jump issue in the sampled Lair views. Three player labels were present without overlap. It did not cover a packed ten-player elimination or a visible floor directly behind a fully faded one.
 - **Impact and next check:** In crowded views some names may be hidden when no slot fits. Check a ten-player elimination and repeat pivot picking on overlapping floors and a sparse reference at desktop and phone widths.
 
+## Defuser plant start and carrier are undecoded
+
+- **Expected:** Show who carried and planted the defuser, and the planting duration.
+- **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The reported planter is always a defender, so it cannot be the attacker carrier. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
+- **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
+- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage.
+
 ## Objective attribution and elapsed-time accuracy need controls
 
 - **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](RECORDING_COVERAGE.md#what-the-app-has-and-uses).
