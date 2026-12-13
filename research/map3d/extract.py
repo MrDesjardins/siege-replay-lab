@@ -20,6 +20,38 @@ LINE_R = 6             # axis-aligned wall runs must be >= 2r+1 px long
 CLOSE_R = 16           # seals door/window gaps when deriving the footprint
 MIN_WALL_AREA = 40     # px; smaller white specks are door ticks / furniture glints
 
+# Breakable-wall ink.  Ubisoft draws it two ways: bright yellow with near-black
+# dashes on the older sheets, and dark gold/amber dots or dashes on pale floors
+# (Kafe 2F is the worst case: the ink is RGB ~(60,40,0)..(146,132,17)).  Both
+# are gold hue with a strong red-over-blue bias; pure red (LOS symbols) and
+# white wall ink are excluded by the green and blue terms.
+GOLD_MIN_R = 60
+GOLD_MIN_G = 30
+GOLD_MAX_B = 90
+GOLD_MIN_RB = 45      # red - blue
+GOLD_MIN_GB = 15      # green - blue
+GOLD_MIN_RG = 3       # red - green
+GOLD_MIN_CHROMA = 35
+GOLD_MAX_BRIGHT = 252  # keeps near-white off the gold mask
+
+# Dot -> chain fit.  Dots are the small marks of a dashed breakable wall.
+DOT_MAX_AREA = 40
+DOT_MAX_WIDTH = 6
+CHAIN_LINK_GAP = 12    # px between dot centres; never bridge a door wider than this
+CHAIN_PERP = 2.5       # px; absorbs the alternating sides of a dashed line
+CHAIN_MERGE_GAP = 14   # px; collinear chains closer than this are one wall
+CHAIN_MAX_GAP = 16     # px; hard ceiling on any bridged gap
+CHAIN_MIN_DOTS = 3
+CHAIN_MIN_M = 0.6      # metres; shorter chains are dash noise / furniture
+CHAIN_THICKNESS = (2, 4)
+
+# Checkered floor traps are compact two-dimensional gold blobs, unlike the
+# thin dashed lines.  Classify them before dot fitting and emit as hatches.
+HATCH_MIN_AREA = 100
+HATCH_FILL = (0.40, 0.68)
+HATCH_MIN_DIM = 12
+HATCH_MAX_DIM = 60
+
 
 @dataclass
 class Sheet:
@@ -31,6 +63,8 @@ class Sheet:
     windows: list = field(default_factory=list)   # (ax, ay, bx, by, thickness)
     footprint: bytes = b""                          # 0/1 mask
     solid: bytes = b""                              # 0/1 mask of emitted solid walls
+    breakable: bytes = b""                          # 0/1 mask of breakable-wall ink
+    gold: bytes = b""                               # 0/1 mask of gold/amber ink
     outline: list = field(default_factory=list)     # largest footprint polygon (pixel)
     outlines: list = field(default_factory=list)    # every footprint part
     white_ok: bool = True
@@ -41,16 +75,249 @@ def _thresholds(R, G, B, ras: Raster):
     ti = ras.to_int
     hi = table(lambda v: v >= WHITE_MIN)
     white = ti(R.translate(hi)) & ti(G.translate(hi)) & ti(B.translate(hi))
-    # Hazard yellow: strong red+green, weak blue.
-    yr = table(lambda v: v >= 150)
-    yg = table(lambda v: v >= 120)
-    yb = table(lambda v: v <= 75)
-    yellow = ti(R.translate(yr)) & ti(G.translate(yg)) & ti(B.translate(yb))
-    # The hazard pattern alternates yellow with near-black: require both.
+
+    # Bright hazard yellow (older sheets) plus dark gold/amber (Kafe and other
+    # pale sheets).  The old dark-adjacency requirement is dropped: on a dark
+    # blueprint almost every pixel borders near-black, so it only masked the
+    # real dashes.  Hue/chroma terms keep white and red ink out.
+    bright = ti(bytes(1 if (r >= 150 and g >= 120 and b <= 75) else 0
+                      for r, g, b in zip(R, G, B)))
+    # The bright hazard pattern alternates yellow with near-black.  Keep that
+    # check for the bright mask only: on a dark blue/grey sheet (Kafe) almost
+    # everything borders near-black, so the dark-gold path deliberately omits
+    # it.
     dk = table(lambda v: v <= 45)
     dark = ti(R.translate(dk)) & ti(G.translate(dk)) & ti(B.translate(dk))
-    yellow &= ras.dilate(dark, 3)
-    return white, yellow
+    bright &= ras.dilate(dark, 3)
+
+    def dark_gold(r, g, b):
+        mx, mn = max(r, g, b), min(r, g, b)
+        return (r >= GOLD_MIN_R and g >= GOLD_MIN_G and b <= GOLD_MAX_B
+                and r - b >= GOLD_MIN_RB and g - b >= GOLD_MIN_GB
+                and r - g >= GOLD_MIN_RG and mx - mn >= GOLD_MIN_CHROMA
+                and mx <= GOLD_MAX_BRIGHT)
+
+    def strong_gold(r, g, b):
+        mx, mn = max(r, g, b), min(r, g, b)
+        return (r >= 90 and g >= 50 and b <= 90 and r - b >= 50 and g - b >= 20
+                and r - g >= 4 and mx - mn >= 50 and mx <= GOLD_MAX_BRIGHT)
+
+    gold = ti(bytes(1 if dark_gold(r, g, b) else 0 for r, g, b in zip(R, G, B)))
+    strong = ti(bytes(1 if strong_gold(r, g, b) else 0 for r, g, b in zip(R, G, B)))
+    return white, bright, gold, strong
+
+
+def _hatch_blobs(ras: Raster, bright: int, gold: int):
+    """Checkered floor traps: compact 2-D blobs separated from dash lines.
+
+    Only dark-gold components are classified here.  Bright hazard ink covers
+    whole wall plans on some sheets, so it goes through the old thick-block
+    detector instead of a per-component shape test.
+    """
+    found = []
+    for comp in ras.components(ras.to_bytes(gold)):
+        area = comp_area(comp)
+        if area < HATCH_MIN_AREA:
+            continue
+        x0, y0, x1, y1 = comp_bbox(comp)
+        w, h = x1 - x0, y1 - y0
+        if not (HATCH_MIN_DIM <= w <= HATCH_MAX_DIM and HATCH_MIN_DIM <= h <= HATCH_MAX_DIM):
+            continue
+        fill = area / float(w * h)
+        if HATCH_FILL[0] <= fill <= HATCH_FILL[1]:
+            found.append(((x0 + x1) / 2, (y0 + y1) / 2, w, h))
+    # Bright-yellow sheets draw the checker as a thick alternating block that
+    # survives a square opening; keep that detector as well.
+    thick = ras.open_sq(ras.close_sq(bright, 3), 7)
+    for comp in ras.components(ras.to_bytes(thick)):
+        if comp_area(comp) < 150:
+            continue
+        x0, y0, x1, y1 = comp_bbox(comp)
+        found.append(((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0))
+    if not found:
+        return 0, found
+    mask = int.from_bytes(ras.paint(
+        [(int(cy - hh / 2), int(cx - ww / 2), int(cx + ww / 2))
+         for cx, cy, ww, hh in found]), "big")
+    return mask, found
+
+
+def _line_like_gold(ras: Raster, mask: int):
+    """Gold components that are dashes, dot marks or thin strokes."""
+    runs = []
+    for comp in ras.components(ras.to_bytes(mask)):
+        area = comp_area(comp)
+        if area < 4:
+            continue
+        x0, y0, x1, y1 = comp_bbox(comp)
+        w, h = x1 - x0, y1 - y0
+        small = area <= DOT_MAX_AREA and w <= DOT_MAX_WIDTH and h <= DOT_MAX_WIDTH
+        thin = min(w, h) <= 6 and max(w, h) >= 8 and max(w, h) >= 2 * min(w, h)
+        if small or thin:
+            runs += comp
+    return ras.to_int(ras.paint(runs))
+
+
+def _dot_centres(ras: Raster, mask: int, m_per_px: float):
+    """Small gold marks that can be linked into a dashed breakable wall."""
+    dots = []
+    for comp in ras.components(ras.to_bytes(mask)):
+        area = comp_area(comp)
+        if not (1 <= area <= DOT_MAX_AREA):
+            continue
+        x0, y0, x1, y1 = comp_bbox(comp)
+        if x1 - x0 > DOT_MAX_WIDTH or y1 - y0 > DOT_MAX_WIDTH:
+            continue
+        cx = sum((r[1] + r[2]) / 2 * (r[2] - r[1]) for r in comp) / area
+        cy = sum((r[0] + 0.5) * (r[2] - r[1]) for r in comp) / area
+        dots.append((cx, cy, min(x1 - x0, y1 - y0)))
+    return dots
+
+
+def _collect_chain(dots, used, i, ux, uy):
+    """Dots along one direction from i, split wherever a gap exceeds a door."""
+    cand = []
+    for k, (px, py, _) in enumerate(dots):
+        if used[k]:
+            continue
+        dx, dy = px - dots[i][0], py - dots[i][1]
+        proj = dx * ux + dy * uy
+        perp = abs(-dx * uy + dy * ux)
+        if perp <= CHAIN_PERP and -1.0 <= proj <= 600.0:
+            cand.append((proj, k))
+    cand.sort()
+    segs, seg = [], []
+    for proj, k in cand:
+        if seg and proj - seg[-1][0] > CHAIN_LINK_GAP:
+            if len(seg) >= CHAIN_MIN_DOTS:
+                segs.append(seg)
+            seg = []
+        seg.append((proj, k))
+    if len(seg) >= CHAIN_MIN_DOTS:
+        segs.append(seg)
+    segs.sort(key=lambda s: -(s[-1][0] - s[0][0]))
+    return segs[0] if segs else None
+
+
+def _merge_chains(chains):
+    """Join collinear chains whose end points are within a door-width gap."""
+    changed = True
+    while changed:
+        changed = False
+        for x in range(len(chains)):
+            for y in range(x + 1, len(chains)):
+                a, b = chains[x], chains[y]
+                pairs = ((a["a"], a["b"], b["a"], b["b"]),
+                         (a["a"], a["b"], b["b"], b["a"]),
+                         (a["b"], a["a"], b["a"], b["b"]),
+                         (a["b"], a["a"], b["b"], b["a"]))
+                for a0, a1, b0, b1 in pairs:
+                    gap = math.dist(a1, b0)
+                    if gap > CHAIN_MERGE_GAP:
+                        continue
+                    d1 = (a1[0] - a0[0], a1[1] - a0[1])
+                    d2 = (b1[0] - b0[0], b1[1] - b0[1])
+                    l1, l2 = math.hypot(*d1), math.hypot(*d2)
+                    if l1 < 1 or l2 < 1:
+                        continue
+                    cosang = (d1[0] * d2[0] + d1[1] * d2[1]) / (l1 * l2)
+                    if cosang < math.cos(math.radians(15)):
+                        continue
+                    ux, uy = d1[0] / l1, d1[1] / l1
+                    perp = abs(-(b0[0] - a0[0]) * uy + (b0[1] - a0[1]) * ux)
+                    if perp > CHAIN_PERP:
+                        continue
+                    chains[x] = {"a": a0, "b": b1, "dots": a["dots"] + b["dots"],
+                                 "thickness": min(a["thickness"], b["thickness"]),
+                                 "length": math.dist(a0, b1)}
+                    del chains[y]
+                    changed = True
+                    break
+                if changed:
+                    break
+            if changed:
+                break
+    return chains
+
+
+def _fit_chains(dots, m_per_px: float):
+    """Link gold dots into straight breakable-wall chains."""
+    n = len(dots)
+    if n < CHAIN_MIN_DOTS:
+        return []
+    used = [False] * n
+    chains = []
+    order = sorted(range(n), key=lambda k: (dots[k][1], dots[k][0]))
+    for i in order:
+        if used[i]:
+            continue
+        dirs = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
+        near = sorted((math.dist(dots[i][:2], dots[j][:2]), j)
+                      for j in range(n) if j != i and not used[j])
+        for gap, j in near:
+            if gap > 40:
+                break
+            dx, dy = dots[j][0] - dots[i][0], dots[j][1] - dots[i][1]
+            length = math.hypot(dx, dy) or 1.0
+            dirs.append((dx / length, dy / length))
+        best = None
+        for ux, uy in dirs:
+            seg = _collect_chain(dots, used, i, ux, uy)
+            if seg:
+                length = seg[-1][0] - seg[0][0]
+                if best is None or length > best[0]:
+                    best = (length, seg)
+        if best is None:
+            used[i] = True
+            continue
+        _, seg = best
+        idxs = [k for _, k in seg]
+        for k in idxs:
+            used[k] = True
+        a, b = dots[seg[0][1]], dots[seg[-1][1]]
+        thickness = sorted(dots[k][2] for k in idxs)[len(idxs) // 2]
+        chains.append({"a": (a[0], a[1]), "b": (b[0], b[1]), "dots": len(idxs),
+                       "thickness": max(CHAIN_THICKNESS[0],
+                                        min(int(thickness), CHAIN_THICKNESS[1])),
+                       "length": seg[-1][0] - seg[0][0]})
+    chains = _merge_chains(chains)
+    min_px = max(CHAIN_MIN_M / max(m_per_px, 1e-6), 6.0)
+    return [c for c in chains if c["length"] >= min_px]
+
+
+def _thin_segments(ras: Raster, mask: int, min_area: int = 8):
+    """PCA segments for thin residual strokes the axis bar pass cannot split."""
+    segs = []
+    for comp in ras.components(ras.to_bytes(mask)):
+        if comp_area(comp) < min_area:
+            continue
+        ax, ay, bx, by, thick, length = _pca_segment(comp)
+        if length < 8 or thick > 6 or length < 2 * thick:
+            continue
+        segs.append((ax, ay, bx, by, max(2.0, min(thick, 4.0)), "breakable"))
+    return segs
+
+
+def _chain_geometry(chains):
+    """Chain fits as pixel rects (axis-aligned) or segments (diagonal)."""
+    rects, segs = [], []
+    for c in chains:
+        (ax, ay), (bx, by) = c["a"], c["b"]
+        th = c["thickness"]
+        dx, dy = bx - ax, by - ay
+        if abs(dy) <= max(th, 3):
+            y = (ay + by) / 2
+            x0, x1 = int(round(min(ax, bx))), int(round(max(ax, bx)))
+            y0 = int(round(y - th / 2))
+            rects.append((x0, y0, x1, y0 + th, "breakable"))
+        elif abs(dx) <= max(th, 3):
+            x = (ax + bx) / 2
+            y0, y1 = int(round(min(ay, by))), int(round(max(ay, by)))
+            x0 = int(round(x - th / 2))
+            rects.append((x0, y0, x0 + th, y1, "breakable"))
+        else:
+            segs.append((ax, ay, bx, by, th, "breakable"))
+    return rects, segs
 
 
 def _columns_to_rects(ras: Raster, comp, horizontal: bool):
@@ -239,37 +506,55 @@ def _douglas(pts, eps):
     return _douglas(pts[:idx + 1], eps)[:-1] + _douglas(pts[idx:], eps)
 
 
-def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None) -> Sheet:
+def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
+                  m_per_px: float = 0.08) -> Sheet:
     w, h, R, G, B = decode_rgb(path)
     ras = Raster(w, h)
-    white, yellow = _thresholds(R, G, B, ras)
+    white, bright, gold, strong = _thresholds(R, G, B, ras)
     legend = ras.rect_mask(*LEGEND)
     frame = ras.ones ^ ras.rect_mask(4, 4, w - 4, h - 4)
     keep = ras.ones ^ (legend | frame)
     if trace_bounds is not None:
         keep &= ras.rect_mask(*trace_bounds)
     white &= keep
-    yellow &= keep
+    bright &= keep
+    gold &= keep
+    strong &= keep
+    yellow = bright | gold
 
-    # Breakable walls (dashed yellow/black) and hatches (checkered squares).
-    # Dashes alternate sides of the line, so close along each axis separately.
-    ycl = ras.close_h(yellow, 6) | ras.close_v(yellow, 6)
-    ycl = ras.close_sq(ycl, 1)
-    hatch = ras.open_sq(ras.close_sq(yellow, 3), 7)
-    hatch_comps = [c for c in ras.components(ras.to_bytes(hatch)) if comp_area(c) >= 150]
-    hatch = ras.to_int(ras.paint([r for c in hatch_comps for r in c]))
-    breakable = ycl & ~ras.dilate(hatch, 3)
-    # keep only line-like yellow (drop small specks)
-    bcomps = [c for c in ras.components(ras.to_bytes(breakable)) if comp_area(c) >= 60]
-    breakable = ras.to_int(ras.paint([r for c in bcomps for r in c]))
+    # Floor traps (checkered gold blobs) are carried as hatches, not walls.
+    hatch_mask, hatch_items = _hatch_blobs(ras, bright, strong)
+    color = yellow & ~ras.dilate(hatch_mask, 3)
+
+    # Breakable walls: link the small gold dots/dashes into straight chains.
+    dots = _dot_centres(ras, color, m_per_px)
+    chains = _fit_chains(dots, m_per_px)
+    chain_rects, chain_segs = _chain_geometry(chains)
+    chain_sheet = Sheet(w=w, h=h, white_ok=white_ok)
+    chain_sheet.walls = chain_rects
+    chain_sheet.segments = chain_segs
+    chain_mask = ras.to_int(rasterize_walls(w, h, chain_sheet))
+
+    # Elongated bright dashes on older sheets; skip anything already covered
+    # by a fitted chain so one wall is never emitted twice.  Dark-gold floor
+    # art is deliberately not passed through this morphological path: on pale
+    # sheets it fuses into metre-thick blobs.
+    dash = ras.close_h(bright, 6) | ras.close_v(bright, 6)
+    dash = ras.close_sq(dash, 1) & ~ras.dilate(chain_mask, 2)
+    dash_comps = [c for c in ras.components(ras.to_bytes(dash)) if comp_area(c) >= 20]
+    dash = ras.to_int(ras.paint([r for c in dash_comps for r in c]))
 
     # White line ink, minus large white blobs (snow, vehicles, signs).
     blobs = ras.open_sq(white, BLOB_R)
     lines = white & ~ras.dilate(blobs, 2)
     lines = ras.close_sq(lines, 1)
 
+    # Continuous dashes that are too large to be dots must still join the ink
+    # used for the footprint and the bar decomposer, or standalone breakable
+    # walls (not touching any white line) would be dropped.
+    gold_line = _line_like_gold(ras, color)
     sheet = Sheet(w=w, h=h, white_ok=white_ok)
-    ink = lines | breakable
+    ink = lines | gold_line | chain_mask | dash
     comps = ras.components(ras.to_bytes(ink))
     if not comps:
         sheet.footprint = bytes(ras.n)
@@ -299,22 +584,63 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None) -> Sh
         if inside >= 0.8 * comp_area(comp):
             keep_runs += comp
     wall_ink = ras.to_int(ras.paint(keep_runs))
-    solid_ink = wall_ink & ~ras.dilate(breakable, 1)
-    brk_ink = wall_ink & breakable
+
+    # Drop chain fits that sit outside the building (legend decor, floor art).
+    kept = Sheet(w=w, h=h, white_ok=white_ok)
+    kept_chains = []
+    for c in chains:
+        one = Sheet(w=w, h=h, white_ok=white_ok)
+        one.walls, one.segments = _chain_geometry([c])
+        mask = ras.to_int(rasterize_walls(w, h, one))
+        if bin(mask & near).count("1") >= 0.6 * max(1, bin(mask).count("1")):
+            kept_chains.append(c)
+            kept.walls += one.walls
+            kept.segments += one.segments
+    chain_rects, chain_segs = kept.walls, kept.segments
+    chain_mask = ras.to_int(rasterize_walls(w, h, kept))
+
+    # Continuous dark-gold line ink (dashes that touch) is bar-shaped; pass it
+    # through the bar decomposer, then keep only thin strokes so blobs and
+    # floor art cannot become metre-thick "walls".  Chains and bars may
+    # describe the same stroke; overlapping same-kind pieces are harmless and
+    # keep the two passes independent.
+    bar_ink = wall_ink & (color | dash)
+    brects, bsegs = _bars(ras, bar_ink, "breakable")
+    thin = []
+    for x0, y0, x1, y1, kind in brects:
+        if min(x1 - x0, y1 - y0) > 6:
+            continue
+        if min(x1 - x0, y1 - y0) < 3:
+            if x1 - x0 < y1 - y0:
+                cx = (x0 + x1) / 2
+                x0, x1 = int(round(cx - 1.5)), int(round(cx + 1.5))
+            else:
+                cy = (y0 + y1) / 2
+                y0, y1 = int(round(cy - 1.5)), int(round(cy + 1.5))
+        thin.append((x0, y0, x1, y1, kind))
+    brects = thin
+    bsegs = [s for s in bsegs if s[4] <= 6]
+    emitted = Sheet(w=w, h=h, white_ok=white_ok)
+    emitted.walls, emitted.segments = brects, bsegs
+    emitted_mask = ras.to_int(rasterize_walls(w, h, emitted, ("breakable",)))
+    bsegs += _thin_segments(ras, bar_ink & ~ras.dilate(emitted_mask, 1))
+    breakable_ink = (wall_ink & (color | dash)) | chain_mask
+    solid_ink = wall_ink & ~ras.dilate(breakable_ink, 1)
 
     rects, segs = _bars(ras, solid_ink, "solid")
-    brects, bsegs = _bars(ras, brk_ink, "breakable")
-    sheet.walls = rects + brects
-    sheet.segments = segs + bsegs
+    sheet.walls = rects + chain_rects + brects
+    sheet.segments = segs + chain_segs + bsegs
     sheet.windows = detect_windows((w, h, R, G, B), rects)
-    for comp in hatch_comps:
-        x0, y0, x1, y1 = comp_bbox(comp)
-        if near and ras.to_int(ras.paint(comp)) & near:
-            sheet.hatches.append(((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0))
+    for cx, cy, hw, hh in hatch_items:
+        if near & ras.rect_mask(int(cx - hw / 2), int(cy - hh / 2),
+                                int(cx + hw / 2) + 1, int(cy + hh / 2) + 1):
+            sheet.hatches.append((cx, cy, hw, hh))
     sheet.footprint = foot
     sheet.outlines = [o for o in (trace_outline(ras, ras.paint(c)) for c in parts) if len(o) >= 3]
     sheet.outline = sheet.outlines[0] if sheet.outlines else []
     sheet.solid = ras.to_bytes(solid_ink)
+    sheet.breakable = ras.to_bytes(breakable_ink)
+    sheet.gold = ras.to_bytes(color)
     return sheet
 
 
