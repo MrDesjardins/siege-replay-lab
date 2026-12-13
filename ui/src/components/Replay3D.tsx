@@ -177,12 +177,12 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
       </>}
     <div className="replay-3d__actions">
         {current && <a className="btn btn--primary" href={aimHref({ view: 'engagement', id: current.engagement.id,
-          matchId, round, player: current.engagement.playerProfileId ?? player, browse: 'all' })}>Open encounter in Aim ↗</a>}
-        <a className="btn btn--ghost" href={aimHref({ view: 'match', matchId, round, player })}>Round {round} in Aim ↗</a>
+          matchId, round, player: current.engagement.playerProfileId ?? player, browse: 'all' })}>Open encounter in Aim</a>}
+        <a className="btn btn--ghost" href={aimHref({ view: 'match', matchId, round, player })}>Round {round} in Aim</a>
         {(error || index?.needsUpdate || index?.missing) && <button type="button" className="btn btn--ghost" disabled={updating} onClick={refresh}>Check index again</button>}
       </div>
-      <p className="aim-footnote">
-        Eliminations come from the decoded feed. HP follows recorded updates in encounters with health coverage.
+      <p className="aim-footnote" title="Eliminations come from the decoded feed. HP follows recorded updates in encounters with health coverage.">
+        Eliminations and HP come from decoded feeds.
       </p>
       </div>
   );
@@ -246,7 +246,7 @@ function IndexedEncounter({ choice, player, players, match, onRefresh, sharedTim
       <button type="button" className="btn btn--ghost" onClick={() => setTeammates((stack) => stack.slice(0, -1))}>Back to source encounter</button>
       <a className="btn btn--ghost" href={aimHref({ view: 'engagement', id: target.detail.engagement.id,
         player: target.player, matchId: row.matchId, round: row.round, from: source, chosen: target.chosen,
-        at: target.detail.engagement.t })}>Open teammate encounter in Aim ↗</a>
+        at: target.detail.engagement.t })}>Open teammate encounter in Aim</a>
     </div>}
     <Theater key={`${teammates.length}:${target?.detail.engagement.id ?? row.id}`} detail={target?.detail ?? detail} match={target?.match ?? match}
       map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded

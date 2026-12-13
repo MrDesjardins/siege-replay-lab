@@ -1101,14 +1101,14 @@ export function NativeReplay({
           </div>
         )}
         {display && floorBar}
-        {display ? <p className="native-note native-map-source">{planStatus}.
-          {display === 'Native' && !planProjected && registeredBands.length === 0
-            && ' Shaded cells count observed defender positions during prep; they do not outline rooms.'}
-          {display === 'Blueprint' && !planProjected && ' Browse official sheets below as a separate reference.'}
-          {display === 'Tracks' && ' Showing up to 12 seconds of recorded movement on this floor.'}
-        </p> : <p className="native-note native-map-source">{planStatus}.
-          {!planProjected && registeredBands.length === 0
-            && ' Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.'}
+        {display ? <p className="native-note native-map-source" title={[
+          display === 'Native' && !planProjected && registeredBands.length === 0
+            ? 'Shaded cells count observed defender positions during prep; they do not outline rooms.' : null,
+          display === 'Blueprint' && !planProjected ? 'Browse official sheets below as a separate reference.' : null,
+          display === 'Tracks' ? 'Showing up to 12 seconds of recorded movement on this floor.' : null,
+        ].filter(Boolean).join(' ')}>{planStatus}.
+        </p> : <p className="native-note native-map-source" title={!planProjected && registeredBands.length === 0
+          ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}.
         </p>}
       </div>
 
@@ -1146,32 +1146,35 @@ export function NativeReplay({
         </aside>
       ) : null}
 
-      <div className="native-legend" aria-label="Replay legend">        <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
-        <span><i className="native-swatch native-swatch--defense" /> Defender</span>
-        {(display !== 'Blueprint' || !planProjected) && legendTeams.map((team) => {
-          const side = sideForTeam(team);
-          return (
-            <span key={team}>
-              <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
-              {teamRelation(payload, team)}
-              {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
-            </span>
-          );
-        })}
-        {(!display || display === 'Native') && <>
-          <span><i className="native-swatch native-swatch--death" /> Elimination</span>
-          <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
-        </>}
-        <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
-        <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance glyph · candidate</span>
-        <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
-        <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
-        <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
-      </div>
+      <details className="native-legend">
+        <summary>Legend</summary>
+        <div className="native-legend__items">
+          <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
+          <span><i className="native-swatch native-swatch--defense" /> Defender</span>
+          {(display !== 'Blueprint' || !planProjected) && legendTeams.map((team) => {
+            const side = sideForTeam(team);
+            return (
+              <span key={team}>
+                <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
+                {teamRelation(payload, team)}
+                {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
+              </span>
+            );
+          })}
+          {(!display || display === 'Native') && <>
+            <span><i className="native-swatch native-swatch--death" /> Elimination</span>
+            <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
+          </>}
+          <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
+          <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance · candidate</span>
+          <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
+          <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
+          <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
+        </div>
+      </details>
 
-      <p className="native-note">
-        Live / eliminated comes from decoded eliminations. An elimination whose packet time is
-        extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.
+      <p className="native-note" title="Live / eliminated comes from decoded eliminations. An elimination whose packet time is extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.">
+        Life state and HP come from decoded feeds; untimed eliminations stay feed reports.
       </p>
 
       <div className="native-players" aria-label="Players on the map">

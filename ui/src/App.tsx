@@ -84,6 +84,7 @@ import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceB
 import { ReplayTransport } from './components/MatchStrip';
 import { NativeTeamComparison } from './components/NativeTeamComparison';
 import { ErrorBanner } from './components/Feedback';
+import { ChevronRightIcon } from './components/Icons';
 
 const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
@@ -1547,7 +1548,7 @@ export default function App() {
   const plantT = nativeRound ? plantTime(nativeRound) : null;
   const siteChip = siteFloorChip(siteValue, floorBandNames);
   const playerFloorValue = playerFloorAt(nativeRound, player, nativeTime, floorBands);
-  const matchMapLabel = knownMapName(decode?.map) ?? decode?.map ?? selectedMatch?.mapName ?? 'Map unknown';
+  const matchMapLabel = knownMapName(decode?.map) ?? selectedMatch?.mapName ?? decode?.map ?? 'Map unknown';
   const matchTime = selectedMatch?.playedAt
     ? new Date(selectedMatch.playedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     : null;
@@ -1761,7 +1762,7 @@ export default function App() {
     <>
     <div className="app" data-shortcut-scope onClickCapture={saveBeforeFollowingLink}>
       <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
-        {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
+        {decode ? <a className="btn btn--ghost btn--compact" href={aimTrendsHref}>Aim trends</a> : undefined}
       </AppHeader>
       {updateNotice}
       <AssetNotice initial={appStatus?.assets ?? null} />
@@ -1851,7 +1852,7 @@ export default function App() {
                     <div className="review-rail__portal" ref={node => setAimRailHost(node)} />
                   ) : (
                     <>
-                      <RailSection title="Roster" kicker="Players" defaultOpen>
+                      <RailSection title="Roster" defaultOpen>
                         <ReviewRoster entries={rosterEntries} player={player} onPick={handlePickPlayer}
                           loading={reviewLoading || nativeLoading}
                           decodedRounds={decode?.rounds.length ?? 0}
@@ -1913,7 +1914,7 @@ export default function App() {
                         </RailSection>
 
                         <details className="rail-section" ref={blueprintReference}>
-                          <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><span className="rail-section__chevron" aria-hidden="true">▾</span></summary>
+                          <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
                             <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
                               site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
@@ -1922,7 +1923,7 @@ export default function App() {
                         </details>
 
                         <details className="rail-section">
-                          <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><span className="rail-section__chevron" aria-hidden="true">▾</span></summary>
+                          <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
                             {canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
                               time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
@@ -2024,6 +2025,11 @@ export default function App() {
                       ) : null}
                     </>
                   )}
+
+                  <RailSection title="Evidence & limits" defaultOpen={false}>
+                    <EvidenceBadges native={native} />
+                    <NativeEvidenceDisclosure native={native} build={decode.build} map={decode.map} coverage={decode.coverage} />
+                  </RailSection>
                 </ReviewRail>
 
                 <div className="review-main">
@@ -2211,7 +2217,6 @@ export default function App() {
                     </div>
                   )}
 
-                  <NativeEvidenceDisclosure native={native} build={decode.build} map={decode.map} coverage={decode.coverage} />
                 </div>
               </div>
             </>

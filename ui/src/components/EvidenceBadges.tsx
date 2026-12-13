@@ -27,14 +27,14 @@ export function EvidenceBadges({ native }: { native: NativePayload | null }) {
       >
         <span className="evidence-chip__dot" />
         {!native
-          ? 'No native tracks'
+          ? 'No tracks'
           : status === 'validated'
-            ? `Tracks validated · ${rounds} rounds`
-            : `Tracks not validated (${status ?? 'unknown'})`}
+            ? 'Tracks validated'
+            : 'Tracks not validated'}
       </span>
       <span className="evidence-chip evidence-chip--off" title="The native decode carries positions and heading, not a visibility channel.">
         <span className="evidence-chip__dot" />
-        No visibility data
+        No visibility
       </span>
     </div>
   );
@@ -76,8 +76,7 @@ export function NativeEvidenceDisclosure({
   return (
     <details className="evidence-disclosure">
       <summary>
-        How this replay was checked — {validated ? 'validated' : 'loaded but not validated'} native tracks,
-        {' '}{rounds} rounds. Open for source, build and check meanings.
+        Track checks and sources — {validated ? 'validated' : 'not validated'}, {rounds} rounds
       </summary>
       <div className="evidence-disclosure__body">
         <p className="evidence-disclosure__note">

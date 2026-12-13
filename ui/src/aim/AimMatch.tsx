@@ -289,7 +289,7 @@ export function AimMatchView({ matchId, round, player, filter: requestedFilter, 
               <ul className="aim-feedback">
                 {data.feedback.map((f, i) => (
                   <li key={i} className={`aim-feedback__item aim-feedback__item--${f.tone}`}>
-                    <span className="aim-feedback__glyph" aria-hidden="true">{f.tone === 'good' ? '✓' : f.tone === 'warn' ? '!' : 'i'}</span>
+                    <span className="aim-feedback__glyph" aria-hidden="true">{f.tone === 'good' ? 'OK' : f.tone === 'warn' ? '!' : 'i'}</span>
                     <div>
                       <p>{f.text}</p>
                       {f.engagementIds.length ? (

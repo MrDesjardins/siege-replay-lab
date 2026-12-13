@@ -39,6 +39,14 @@ export function CrosshairIcon(props: IconProps) {
   );
 }
 
+export function ArrowUpRightIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" {...base} {...props}>
+      <path d="M7 17 17 7M8.5 7H17v8.5" />
+    </svg>
+  );
+}
+
 export function ChevronLeftIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" {...base} {...props}>
@@ -105,6 +113,16 @@ export function RewindIcon(props: IconProps) {
     <svg viewBox="0 0 24 24" {...base} {...props}>
       <path d="M20 5.5v13L9 12Z" />
       <path d="M4.5 5.5v13" />
+    </svg>
+  );
+}
+
+export function SettingsIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" {...base} {...props}>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" />
+      <circle cx="12" cy="12" r="8.8" />
     </svg>
   );
 }

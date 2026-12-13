@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { NativeLifeState } from '../lib/nativeTracks';
 import { operatorLabel, sideLabel, sideTone } from '../lib/format';
+import { ChevronLeftIcon, ChevronRightIcon } from './Icons';
 import { OperatorIcon } from './OperatorIcon';
 import './ReviewRail.css';
 
@@ -14,7 +15,7 @@ export function ReviewRail({ collapsed, onToggle, label = 'Match review details'
     <aside className={`review-rail${collapsed ? ' is-collapsed' : ''}`} aria-label={label}>
       <button type="button" className="review-rail__toggle" aria-expanded={!collapsed}
         aria-label={collapsed ? 'Expand review rail' : 'Collapse review rail'} onClick={onToggle}>
-        <span aria-hidden="true">{collapsed ? '›' : '‹'}</span>
+        <span aria-hidden="true">{collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}</span>
         <span className="review-rail__toggle-label">{collapsed ? 'Details' : 'Collapse'}</span>
       </button>
       {!collapsed ? <div className="review-rail__body">{children}</div> : null}
@@ -34,7 +35,7 @@ export function RailSection({ title, kicker, defaultOpen = true, children }: {
         {kicker ? <span className="rail-section__kicker">{kicker}</span> : null}
         {title}
       </span>
-      <span className="rail-section__chevron" aria-hidden="true">▾</span>
+      <ChevronRightIcon className="rail-section__chevron" />
     </summary>
     <div className="rail-section__body">{children}</div>
   </details>;

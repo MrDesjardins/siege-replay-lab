@@ -564,9 +564,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   return <section className="team-recap" aria-label={`Round ${meta.round} 3D Team Recap`} data-encounter-shortcuts onKeyDown={keyboard}>
     <header className="recap-header">
-      <div><p className="recap-kicker">Match Review <span /> Round {meta.round}</p>
-        <h2>3D Team Recap</h2>
-        <p className="recap-subtitle">Left-drag orbits · right/middle/Shift-drag pans · wheel zooms toward the pointer</p>
+      <div className="recap-header__title">
+        <h2>3D Team Recap <span>R{meta.round}</span></h2>
+        <span className="recap-help" title="Left-drag orbits; right, middle or Shift-drag pans; the wheel zooms toward the pointer." aria-label="Stage controls: left-drag orbits; right, middle or Shift-drag pans; the wheel zooms toward the pointer.">?</span>
       </div>
       <div className="recap-export">
         {exporting ? <button className="recap-button" type="button" onClick={() => recording.current?.abort()}>Cancel recording</button>
@@ -821,7 +821,7 @@ function EventRow({ event, active, disabled, plantTime, onClick }: { event: Reca
       style={{ '--recap-team': recapColor(event.actorTeam ?? event.targetTeam) } as CSSProperties}>
       <span className="recap-row__time"><b>{event.clock ?? (event.time === null ? '—' : clockLabel(event.time, plantTime))}</b><small>{event.time === null ? 'Unverified' : `${fmtSeconds(event.time)} elapsed`}</small></span>
       <span className="recap-row__detail"><span className="recap-row__names">
-        {detail.lead && <><span style={{ color: recapColor(event.actorTeam) }}>{detail.lead}</span><em aria-label={detail.verb}>{event.result ? '→' : '·'}</em></>}
+        {detail.lead && <><span style={{ color: recapColor(event.actorTeam) }}>{detail.lead}</span><em aria-label={detail.verb}>{detail.verb || ' · '}</em></>}
         <span style={{ color: event.result ? recapColor(event.targetTeam) : undefined }}>{detail.subject}</span>
       </span><small>{event.result ? eventEvidence(event, Number(Boolean(event.actorPosition)) + Number(Boolean(event.targetPosition))) : 'Round event'}</small></span>
     </button>

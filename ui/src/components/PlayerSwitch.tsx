@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { ChevronRightIcon } from './Icons';
 import { OperatorIcon } from './OperatorIcon';
 import { sideLabel, sideTone } from '../lib/format';
 import './ReviewHeader.css';
@@ -48,7 +49,7 @@ export function PlayerSwitch({ options, value, onChange, label = 'Review as', di
           {current.side ? <span className={`side-dot side-dot--${sideTone(current.side)}`} aria-hidden="true" /> : null}
           <span className="player-switch__side">{sideLabel(current.side)}</span>
         </span> : <span className="player-switch__value player-switch__value--empty">Choose a player</span>}
-        <span className="player-switch__caret" aria-hidden="true">▾</span>
+        <ChevronRightIcon className="player-switch__caret" />
       </summary>
       <div className="player-switch__panel" role="listbox" aria-label="Choose review player">
         {options.length === 0 ? <p className="player-switch__empty">Decode a replay to load the roster.</p> : null}
