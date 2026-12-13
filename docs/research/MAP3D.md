@@ -133,6 +133,7 @@ particular scale or translation. The reporting populations below are unchanged.
 | `insideRatio` | Defender samples during preparation on non-roof bands. A sample on an unassigned band counts as outside. |
 | `wallHitRatio` | Every sample (all players, all times) on a non-roof band that lies inside the footprint, landing on a pixel of the solid wall traces used for registration, before the window cutouts are applied. |
 | `heldOutInsideRatio` | Maps with more than one match only. For the revised scorer, derive the bands and run a fresh fit from the training matches only, then score the last match. Legacy builds report the lower of two training refits (initializing from the published orientation/offset/transform, then from a fresh grid). The published transform uses all matches. |
+| `details.climbOutsideRatio` | Kafe only: share of candidate attacker rappel samples outside their assigned non-roof footprint, after trimming the lowest and highest 0.5 m of each run. A fit diagnostic, not a fitted-status gate. |
 
 A map is `fitted` when `insideRatio ≥ 0.90`, `wallHitRatio ≤ 0.05`, and `heldOutInsideRatio ≥ 0.85`
 when available. Otherwise it is `approximate`, with a caveat. A map with no local replay is
@@ -171,6 +172,32 @@ The Clubhouse east stair profile follows the 1F and 2F blueprint sheets, from ap
 In build `10050079`, the saved Coastline Round 2 engagement 1957 has 60 positioned WamaiAssSweat samples at 6.4 m. At the anchor the recorded XY is (20.125, 54.977), around pixel (473, 342) on the registered 1600 × 900 plans. The user's balcony identification agrees with the roof sheet, which shows the exterior deck there. The 1F and 2F sheets show the same underlying rooms at that location. The 2F extractor turned their outlines into full-height walls, window frames and breakable partitions around the fighter.
 
 In the shared 3D map, the west 2F patch uses the roof sheet for the deck surface. It removes the underlying room outlines in that patch and traces low exterior rails. The neighboring interior wall and the rest of the 2F reference use the original sheet. Both actors retain their recorded tracks and 2F assignment. The rails and deck boundaries are schematic, with the location checked against this saved engagement and the supplied balcony identification.
+
+## 2026-12-13 — Kafe rappel alignment
+
+In the saved five-round Kafe match `c25e0ad46ef73e60` (build `10050079`), the player reported
+`snoopy4853` rappelling outside during the R4 countdown from 2:38 to 2:09 (about 67–96 s
+elapsed). In that window, 63 cached samples hold native x within 0.05 m of `-25.10` in the 2F
+or 3F elevation bands. A point-in-polygon check against each emitted footprint places all 63
+inside on the previous fitted map and all 63 outside on the rebuild (20 on 2F, 43 on 3F). This
+checks the west-facade portions of the reported window; it does not establish a continuous rappel interval.
+
+`python research/map3d/build_map3d.py kafe --no-scan` refits 19,187 samples from the five rounds.
+It keeps cached rounds separate even when their round labels are null, and adds a secondary score
+for possible attacker rappels: one horizontal coordinate held to within 0.05 m, at least 1.5 s
+and 1.5 m of vertical range, no sample gap above 0.5 s, and at least as much vertical travel as
+along-wall travel. It trims the ledge ends before scoring. The scale changed from `0.1851` to
+`0.1674 m/px`; defender prep containment changed from `0.9991` to `0.9919`, and solid-wall hits
+from `0.0113` to `0.0199`. Both still pass the existing fit thresholds. The new transform places
+287 of 290 trimmed climb candidates outside; floor assignments and wall counts are unchanged
+relative to the previous fitted map.
+
+Early fits that pooled null-labelled rounds reported 19/19 (both axes held) and 72/72 (one held
+axis) outside, but mixed samples from different rounds. A probe of the loose heuristic against 11
+maps' previous transforms also found candidate samples entirely inside on Lair and Nighthaven.
+An indoor ladder can match the detector, so the fit signal stays Kafe-only. There is no held-out
+Kafe match or independently labelled footage. The replay does not establish rope pose, collision
+geometry, or alignment accuracy elsewhere on the map.
 
 ## Known caveats
 

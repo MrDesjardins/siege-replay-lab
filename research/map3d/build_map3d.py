@@ -55,6 +55,15 @@ FLOOR_SPACING = 3.5
 ROOF_WALL_HEIGHT = 1.2
 FOOT_STEP = 2            # footprint lookup grid (px)
 COVER_PX = 10            # coverage cell (px)
+# Only Kafe has a reported exterior interval supporting this fit term. The
+# same motion can occur indoors on other maps (e.g. on a ladder).
+CLIMB_FIT_MAPS = {"kafe"}
+CLIMB_XY_TOL = 0.05
+CLIMB_MIN_SECONDS = 1.5
+CLIMB_MIN_RISE = 1.5
+CLIMB_TRIM = 0.5          # drop samples within this of the climb's lowest/highest z (ledges)
+CLIMB_MAX_GAP = 0.5
+CLIMB_WEIGHT = 0.25
 FITTED_INSIDE = 0.90
 FITTED_WALLHIT = 0.05
 FITTED_HELD_OUT = 0.85
@@ -114,7 +123,10 @@ def load_samples(slug: str, replays: Path | None, parser: Path, only=None):
             # identified from bomb-site names rather than its native label.
             continue
         pts = []
-        for rnd in doc["rounds"]:
+        for round_index, rnd in enumerate(doc["rounds"]):
+            # Older caches can have null round labels; the list still separates
+            # rounds. Preserve the existing fit inputs for other maps.
+            key = round_index if slug in CLIMB_FIT_MAPS else rnd["round"]
             sides = rnd.get("players", {})
             for name, track in rnd.get("tracks", {}).items():
                 side = sides.get(name)
@@ -122,7 +134,7 @@ def load_samples(slug: str, replays: Path | None, parser: Path, only=None):
                 for t, x, y, z in track:
                     if x == 0 and y == 0:
                         continue
-                    pts.append((rnd["round"], name, side, t, x, y, z, t - first))
+                    pts.append((key, name, side, t, x, y, z, t - first))
         matches.append({"match": doc["match"], "samples": pts})
     return matches
 
@@ -258,7 +270,8 @@ class Similarity:
 # ---------------------------------------------------------------------------
 
 class Scorer:
-    def __init__(self, sheets, w, h):
+    def __init__(self, sheets, w, h, *, use_climbs=False):
+        self.use_climbs = use_climbs
         self.w, self.h = w, h
         self.gw, self.gh = w // FOOT_STEP, h // FOOT_STEP
         self.foot = []
@@ -305,6 +318,12 @@ class Scorer:
                 return True
         return False
 
+    def climb_outside(self, T: Similarity, climb) -> int:
+        """Rope samples outside the footprint of their own floor's sheet."""
+        a, b, c, d, tu, tv = T.a, T.b, T.c, T.d, T.tu, T.tv
+        return sum(not self.inside(self.foot[sheet], a * x + b * y + tu, c * x + d * y + tv)
+                   for sheet, x, y in climb)
+
     def score(self, T: Similarity, data, crossing_weight=0.0):
         a, b, c, d, tu, tv = T.a, T.b, T.c, T.d, T.tu, T.tv
         foot, gw, w, h = self.foot, self.gw, self.w, self.h
@@ -320,6 +339,8 @@ class Scorer:
             if not (0 <= u < w and 0 <= v < h) or not union[int(v) // FOOT_STEP * gw + int(u) // FOOT_STEP]:
                 out += 1
         s = ins / max(1, len(data["prep"])) + out / max(1, len(data["spawn"]))
+        if data.get("climb"):
+            s += CLIMB_WEIGHT * self.climb_outside(T, data["climb"]) / len(data["climb"])
         if data.get("cover"):
             # Fraction of each indoor footprint reached by some sample (within ~1 cell),
             # which stops the fit from shrinking the tracks into a corner.
@@ -377,7 +398,67 @@ class CalibrationScorer(Scorer):
                 - crossing_weight * crossings / max(1, len(data["segs"])))
 
 
-def build_data(matches, bands, band_sheet, roof_sheets, rng, limit_prep=None, limit_spawn=None, limit_segs=None):
+def climb_runs(samples):
+    """Possible attacker rappels: (t, x, y, z) runs with one native axis held.
+
+    A rappelling pawn is pinned to the facade plane: the coordinate normal to an
+    axis-aligned facade stays fixed while it slides along the wall and moves up
+    or down. A run starts at a sample and extends while every later sample keeps
+    x (or y) within ``CLIMB_XY_TOL`` of that anchor, with no gap over
+    ``CLIMB_MAX_GAP``. Runs shorter than ``CLIMB_MIN_SECONDS`` or spanning less
+    than ``CLIMB_MIN_RISE`` of z are dropped, which leaves out hatch drops
+    (under a second) and standing still. Runs with more movement along the wall
+    than vertically are dropped to reject typical stairs and ramps; a ladder
+    could still match. Only attacker samples in the action phase count.
+    """
+    tracks: dict = {}
+    for rnd, name, side, t, x, y, z, rel in samples:
+        if side == "Attack" and t > PREP_SECONDS:
+            tracks.setdefault((rnd, name), []).append((t, x, y, z))
+    runs = []
+    for track in tracks.values():
+        track.sort()
+        used: set = set()  # a run with both axes held is found twice; keep it once
+        for axis in (1, 2):
+            other = 3 - axis
+            i = 0
+            while i < len(track):
+                j = i
+                anchor = track[i][axis]
+                while (j + 1 < len(track) and track[j + 1][0] - track[j][0] <= CLIMB_MAX_GAP
+                       and abs(track[j + 1][axis] - anchor) <= CLIMB_XY_TOL):
+                    j += 1
+                run = track[i:j + 1]
+                zs = [p[3] for p in run]
+                if run[-1][0] - run[0][0] >= CLIMB_MIN_SECONDS and max(zs) - min(zs) >= CLIMB_MIN_RISE:
+                    vertical = sum(abs(q[3] - p[3]) for p, q in zip(run, run[1:]))
+                    along = sum(abs(q[other] - p[other]) for p, q in zip(run, run[1:]))
+                    fresh = [p for p in run if p[0] not in used]
+                    if vertical >= along and fresh:
+                        used.update(p[0] for p in fresh)
+                        runs.append(fresh)
+                i = j + 1
+    return runs
+
+
+def climb_points(matches, bands, band_sheet, roof_sheets):
+    """(sheet, x, y) for rope samples on an indoor sheet, ledge ends trimmed."""
+    pts = []
+    for m in matches:
+        for run in climb_runs(m["samples"]):
+            lo, hi = min(p[3] for p in run), max(p[3] for p in run)
+            for _, x, y, z in run:
+                if not (lo + CLIMB_TRIM < z < hi - CLIMB_TRIM):
+                    continue
+                k = band_of(z, bands)
+                sheet = band_sheet.get(k) if k is not None else None
+                if sheet is not None and sheet not in roof_sheets:
+                    pts.append((sheet, x, y))
+    return pts
+
+
+def build_data(matches, bands, band_sheet, roof_sheets, rng, limit_prep=None, limit_spawn=None, limit_segs=None,
+               *, use_climbs=False):
     prep, spawn, segs = [], [], []
     cover: dict[int, list] = {}
     for m in matches:
@@ -410,7 +491,8 @@ def build_data(matches, bands, band_sheet, roof_sheets, rng, limit_prep=None, li
 
     ncov = limit_prep or 4000
     return {"prep": cap(prep, limit_prep), "spawn": cap(spawn, limit_spawn), "segs": cap(segs, limit_segs),
-            "cover": {k: cap(v, ncov) for k, v in cover.items()}}
+            "cover": {k: cap(v, ncov) for k, v in cover.items()},
+            "climb": climb_points(matches, bands, band_sheet, roof_sheets) if use_climbs else []}
 
 
 def percentile(vals, q):
@@ -522,12 +604,17 @@ def metrics(scorer: Scorer, T: Similarity, matches, bands, band_sheet, roof_shee
             if inside:
                 idx_n += 1
                 hit += scorer.on_wall(sheet, u, v)
-    return {
+    result = {
         "insideRatio": round(prep_in / prep_n, 4) if prep_n else None,
         "wallHitRatio": round(hit / idx_n, 4) if idx_n else None,
         "insideSamples": prep_n,
         "indoorSamples": idx_n,
     }
+    if scorer.use_climbs:
+        climb = climb_points(matches, bands, band_sheet, roof_sheets)
+        result["climbOutsideRatio"] = round(scorer.climb_outside(T, climb) / len(climb), 4) if climb else None
+        result["climbSamples"] = len(climb)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -681,7 +768,8 @@ def fit_map(scorer, sheets, matches, bands, ns, roof_sheets, rng, fixed=None, lo
         indoor = [k for k, s in band_sheet.items() if s not in roof_sheets]
         if not indoor:
             continue
-        coarse_data = build_data(matches, bands, band_sheet, roof_sheets, rng, 700, 300, 0)
+        coarse_data = build_data(matches, bands, band_sheet, roof_sheets, rng, 700, 300, 0,
+                                 use_climbs=scorer.use_climbs)
         main_band = max(indoor, key=lambda k: sum(1 for s, _, _ in coarse_data["prep"] if s == band_sheet[k]))
         main_sheet = band_sheet[main_band]
         if fixed:
@@ -689,7 +777,8 @@ def fit_map(scorer, sheets, matches, bands, ns, roof_sheets, rng, fixed=None, lo
             cands = [(scorer.score(T0, coarse_data), T0)]
         else:
             cands = coarse_fit(scorer, sheets, coarse_data, main_sheet, orientations or ORIENTATIONS)[:3]
-        fine_data = build_data(matches, bands, band_sheet, roof_sheets, rng, 2500, 800, 2500)
+        fine_data = build_data(matches, bands, band_sheet, roof_sheets, rng, 2500, 800, 2500,
+                               use_climbs=scorer.use_climbs)
         for sc0, T in cands:
             Tr, sc = refine(scorer, fine_data, T, free_rotation=free_rotation)
             log(f"    offset {off:+d} f={T.f:+d} rot={math.degrees(T.theta) % 360:5.1f} coarse {sc0:.3f} "
@@ -769,7 +858,7 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
         sheets.append(sh)
         log(f"  sheet {num} {name}: {len(sh.walls) + len(sh.segments)} walls, {len(sh.hatches)} hatches")
     w, h = sheets[0].w, sheets[0].h
-    scorer = CalibrationScorer(sheets, w, h) if calibrated else Scorer(sheets, w, h)
+    scorer = CalibrationScorer(sheets, w, h) if calibrated else Scorer(sheets, w, h, use_climbs=slug in CLIMB_FIT_MAPS)
     matches = load_samples(slug, replays, parser, only)
     caveats = [
         "Walls are traced from Ubisoft's 2D blueprint sheets (white = wall, yellow/black dashed = breakable); "
@@ -854,6 +943,8 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
                            "the displayed thickness is stylized, not a measured collision width.")
         else:
             search += "; scale x translation grid, then pattern search with wall-crossing penalty"
+            if met.get("climbSamples"):
+                search += "; exterior climb term"
         method = (f"track-occupancy fit, {len(matches)} match{'es' if len(matches) != 1 else ''}: similarity transform "
                   f"({search}); "
                   f"{m_per_px:.4f} m/px, rotation {math.degrees(T.theta) % 360:.2f} deg, pixelToWorld {flip}")

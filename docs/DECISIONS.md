@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-13 — Anchor Aim Theater mouse gestures to the visible map
+
+- **Decision.** Resolve a map point under the pointer for free-view mouse orbit and wheel zoom. Double-click explicitly centers a map point by translating the camera and target together; in Aim this replaces the earlier position-preserving double-click pivot.
+- **Why.** This keeps the inspected point stationary during mouse gestures in the Z-up Aim camera and avoids the focal offset left by `setOrbitPoint` when the user wants to center a point. See the [Aim browser check](AIM_REVIEW.md#how-to-test).
+- **Revisit when** touch or cross-floor checks expose inconsistent surface picks, or camera controls can provide the same pointer anchoring and centering without a custom mouse path.
+
 ## 2026-12-10 — Ground figures on the fitted display surface
 
 - **Decision.** Raise rendered feet when a supported position is within the reference footprint and at most 1.25 m below the fitted slab or the schematic stair tread. Keep floor classification, recorded tracks, camera aim measurements and evidence on the recorded coordinates.
@@ -202,3 +208,9 @@ Record consequential choices with a date, rationale, and what would change the d
 - **Choice:** Custom 3D and interactive Team Recap keep the map on camera layer 0, draw the player bodies and their cues on layer 1, render the base pass, clear only the depth buffer, then render the overlay pass. Lights are enabled on both layers; the Color scene background is detached for the second pass and renderer/camera state is restored. Cinematic Team Recap and its recorded export stay one normal depth-tested pass, and the Aim Theater selection proxy follows the posed bounds.
 - **Rationale:** The previous map-through figures used `depthTest: false`, which preserved over-map visibility but let the shared body's own limbs draw through the chest and each other. A depth-only clear keeps the earlier visibility while giving the articulated mesh correct internal occlusion. Keeping the map on layer 0 leaves pointer and pivot raycasts unchanged, and a single cinematic pass preserves exported occlusion against walls.
 - **Would change if:** A platform cannot clear depth between passes reliably, the two-pass render doubles cost on dense rounds, or reviewers prefer players occluded by map geometry in interactive views.
+
+## 2026-12-13 - Use possible rappels as a secondary fit signal for Kafe
+
+- **Choice.** Add a Kafe-only bonus for candidate attacker climbs outside the assigned blueprint footprint, keeping the existing fitted-status thresholds.
+- **Rationale.** The [reported Kafe R4 rappel](research/MAP3D.md#2026-12-13--kafe-rappel-alignment) exposes an exterior error the prep containment score missed. Similar movement on indoor ladders makes the signal unsuitable as a general rule.
+- **Would change if.** Held-out Kafe matches or synchronized footage disagree with the new placement, or a decoded movement flag distinguishes rappels from indoor climbs reliably enough to use on more maps.

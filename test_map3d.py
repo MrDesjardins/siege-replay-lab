@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 import map3d
+from research.map3d import build_map3d
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "ui" / "public"
@@ -24,6 +25,7 @@ RECORDED = {
     "clubhouse": (0.9669, 0.0327, 0.9735),
     "coastline": (0.9977, 0.0251, 0.9962),
     "kanal": (0.9414, 0.0302, None),
+    "kafe": (0.9919, 0.0199, None),
     "lair": (1.0, 0.0454, 1.0),
     "oregon": (0.9897, 0.0427, None),
     "calypso": (1.0, 0.0014, None),
@@ -175,6 +177,19 @@ class WindowRegressionTests(unittest.TestCase):
 
 
 class RegistrationRegressionTests(unittest.TestCase):
+    def test_kafe_west_facade_track_is_outside_both_upper_floors(self):
+        doc = map3d.load_map("kafe")
+        for x, y, z, expected in ((-25.1, -5.15, 6.45, "2F"), (-25.1, -4.48, 8.64, "3F")):
+            with self.subTest(floor=expected):
+                floor = map3d.floor_for_z(doc, z)
+                self.assertEqual(floor["name"], expected)
+                for part in floor["footprintParts"]:
+                    crossings = sum(
+                        (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay)
+                        for (ax, ay), (bx, by) in zip(part, part[1:] + part[:1])
+                    )
+                    self.assertEqual(crossings % 2, 0)
+
     def test_local_replay_metrics(self):
         for slug, expected in RECORDED.items():
             with self.subTest(map=slug):
@@ -213,6 +228,36 @@ class RegistrationRegressionTests(unittest.TestCase):
             with self.subTest(map=slug, z=z):
                 floor = map3d.floor_for_z(map3d.load_map(slug), z)
                 self.assertEqual(floor["name"] if floor else None, expected)
+
+
+class ClimbRegressionTests(unittest.TestCase):
+    def _sample(self, t, x, y, z, side="Attack"):
+        return (1, "attacker", side, t, x, y, z, t)
+
+    def test_vertical_facade_motion_is_a_climb(self):
+        samples = [self._sample(45.0 + i * 0.25, -25.1, -10.0 + i * 0.1, 6.0 + i * 0.4)
+                   for i in range(12)]
+        runs = build_map3d.climb_runs(samples)
+        self.assertEqual(len(runs), 1)
+        self.assertGreaterEqual(len(runs[0]), 10)
+
+    def test_short_drop_flat_walk_and_slope_are_rejected(self):
+        short_drop = [self._sample(45.0 + i * 0.25, -25.1, -10.0, 6.0 + i * 0.3)
+                      for i in range(5)]
+        flat_walk = [self._sample(45.0 + i * 0.25, -25.1, -10.0 + i * 0.5, 6.0 + i * 0.05)
+                     for i in range(12)]
+        open_slope = [self._sample(45.0 + i * 0.25, -25.1 + i * 0.3, -10.0 + i * 0.1, 6.0 + i * 0.3)
+                      for i in range(12)]
+        self.assertEqual(build_map3d.climb_runs(short_drop), [])
+        self.assertEqual(build_map3d.climb_runs(flat_walk), [])
+        self.assertEqual(build_map3d.climb_runs(open_slope), [])
+
+    def test_only_attacker_action_phase_counts(self):
+        for start, side in ((35., "Attack"), (60., "Defense")):
+            with self.subTest(start=start, side=side):
+                samples = [self._sample(start + i * 0.25, -25.1, -10.0, 6.0 + i * 0.4, side=side)
+                           for i in range(12)]
+                self.assertEqual(build_map3d.climb_runs(samples), [])
 
 
 class LoaderTests(unittest.TestCase):
