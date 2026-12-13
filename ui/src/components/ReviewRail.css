@@ -97,7 +97,13 @@
   color: var(--faint);
   font-weight: 600;
 }
-.rail-section__chevron { color: var(--faint); transition: transform .15s ease; }
+.rail-section__chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--faint);
+  transition: transform .15s ease;
+}
 .rail-section[open] .rail-section__chevron { transform: rotate(90deg); }
 
 .review-rail .evidence-badges { gap: 4px; }

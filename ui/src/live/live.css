@@ -75,7 +75,7 @@
   border: 1px solid var(--line-strong);
   border-inline-start: 3px solid var(--accent);
   border-radius: var(--radius);
-  background: radial-gradient(ellipse at 0% 0%, var(--accent-soft), transparent 60%), var(--panel-bg);
+  background: var(--surface-raised);
 }
 
 .live-hero h2 {

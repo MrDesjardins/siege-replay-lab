@@ -1,11 +1,31 @@
 .team-recap {
-  --recap-bg: var(--surface);
-  --recap-panel: var(--surface-raised);
-  --recap-hover: var(--panel-3);
-  --recap-border: var(--border);
-  --recap-ink: var(--text);
-  --recap-muted: var(--text-muted);
-  --recap-accent: var(--accent);
+  /* The recap is a dark stage even in the light theme, so it owns its palette
+     instead of inheriting the page's light-mode text and surface tokens. */
+  --surface: #0d1722;
+  --surface-raised: #111d2b;
+  --panel: #0d1722;
+  --panel-2: #111d2b;
+  --panel-3: #1b2a3b;
+  --line: #2b3d52;
+  --line-strong: #3a5168;
+  --border: #2b3d52;
+  --text: #e6eef8;
+  --text-muted: #9fb2c8;
+  --muted: #9fb2c8;
+  --faint: #8197ad;
+  --accent: #f5a524;
+  --accent-soft: rgba(245, 165, 36, 0.16);
+  --accent-line: rgba(245, 165, 36, 0.5);
+  --success: #5cd68a;
+  --danger: #ff6b6b;
+  --warning: #fbbf24;
+  --recap-bg: #0d1722;
+  --recap-panel: #111d2b;
+  --recap-hover: #1b2a3b;
+  --recap-border: #2b3d52;
+  --recap-ink: #e6eef8;
+  --recap-muted: #9fb2c8;
+  --recap-accent: #f5a524;
   color: var(--recap-ink);
   background: var(--recap-bg);
   border: 1px solid var(--recap-border);
@@ -93,7 +113,14 @@
 .recap-legend b { padding: 1px 5px; border-radius: var(--radius-sm); color: var(--recap-team); background: #263750; }
 .recap-legend > strong { margin-left: auto; color: var(--recap-ink); }
 .recap-feed { position: relative; min-width: 0; min-height: 0; border-left: 1px solid var(--recap-border); background: var(--recap-panel); }
-.recap-feed__inner { position: absolute; inset: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 0; }
+.recap-feed__inner {
+  position: absolute;
+  inset: 0;
+  display: block;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .recap-feed__header { padding: 15px 12px 0; }
 .recap-feed h3 { font-size: var(--text-xl); line-height: 1.13; letter-spacing: -.025em; padding-block: 4px; }
 .recap-feed__header > p:not(.recap-kicker), .recap-feed__empty, .recap-feed__foot { font-size: var(--text-xs); color: var(--recap-muted); }
@@ -102,7 +129,7 @@
 .recap-filters > button { border: 1px solid var(--recap-border); border-radius: var(--radius-sm); color: var(--recap-muted); background: transparent; padding: 5px 8px; font: inherit; font-size: var(--text-xs); cursor: pointer; }
 .recap-filters > button b { margin-left: 4px; }
 .recap-filters > button[aria-pressed=true], .recap-filters > button:hover { color: var(--recap-accent); background: #22394c; border-color: #496984; }
-.recap-feed__list { overflow-y: auto; list-style: none; padding: 4px 9px; margin: 0; scrollbar-color: #4b6580 #111e2d; border-top: 1px solid var(--recap-border); }
+.recap-feed__list { overflow-y: auto; max-height: min(45vh, 460px); list-style: none; padding: 4px 9px; margin: 0; scrollbar-color: #4b6580 #111e2d; border-top: 1px solid var(--recap-border); }
 .recap-feed__list li + li { margin-top: 3px; }
 .recap-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 7px; text-align: left; align-items: center; width: 100%; padding: 7px 5px 7px 9px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--recap-ink); font: inherit; cursor: pointer; }
 .recap-row:hover:not(:disabled), .recap-row[aria-current=true] { background: var(--recap-hover); border-color: #39546f; }
@@ -120,7 +147,7 @@
 .recap-cues li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 10px; }
 .recap-cues li > span { font-size: var(--text-sm); line-height: 1.4; color: var(--recap-ink); overflow-wrap: anywhere; }
 .recap-cues li > .recap-button { align-self: start; white-space: nowrap; }
-.recap-chapters { border-block: 1px solid var(--recap-border); padding: 10px 12px 8px; min-height: 0; }
+.recap-chapters { border-block: 1px solid var(--recap-border); padding: 10px 12px 8px; }
 .recap-chapters__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .recap-chapters__head h3 { margin: 0; font-size: var(--text-sm); }
 .recap-chapters__head > div { display: flex; gap: 4px; }
