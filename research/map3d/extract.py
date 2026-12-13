@@ -298,6 +298,36 @@ def _thin_segments(ras: Raster, mask: int, min_area: int = 8):
     return segs
 
 
+def _dedupe_breakable(ras: Raster, walls, segments, overlap: float = 0.6):
+    """Drop breakable pieces already covered by an earlier same-kind piece."""
+    accepted_walls, accepted_segs = [], []
+    covered = 0
+
+    def one(wall=None, segment=None):
+        sh = Sheet(w=ras.w, h=ras.h)
+        if wall is not None:
+            sh.walls = [wall]
+        if segment is not None:
+            sh.segments = [segment]
+        return ras.to_int(rasterize_walls(ras.w, ras.h, sh, ("breakable",)))
+
+    for wall in walls:
+        mask = one(wall=wall)
+        total = bin(mask).count("1")
+        if total and bin(mask & ras.dilate(covered, 2)).count("1") >= overlap * total:
+            continue
+        accepted_walls.append(wall)
+        covered |= mask
+    for segment in segments:
+        mask = one(segment=segment)
+        total = bin(mask).count("1")
+        if total and bin(mask & ras.dilate(covered, 2)).count("1") >= overlap * total:
+            continue
+        accepted_segs.append(segment)
+        covered |= mask
+    return accepted_walls, accepted_segs
+
+
 def _chain_geometry(chains):
     """Chain fits as pixel rects (axis-aligned) or segments (diagonal)."""
     rects, segs = [], []
@@ -628,8 +658,10 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
     solid_ink = wall_ink & ~ras.dilate(breakable_ink, 1)
 
     rects, segs = _bars(ras, solid_ink, "solid")
-    sheet.walls = rects + chain_rects + brects
-    sheet.segments = segs + chain_segs + bsegs
+    soft_walls, soft_segs = _dedupe_breakable(
+        ras, chain_rects + brects, chain_segs + bsegs)
+    sheet.walls = rects + soft_walls
+    sheet.segments = segs + soft_segs
     sheet.windows = detect_windows((w, h, R, G, B), rects)
     for cx, cy, hw, hh in hatch_items:
         if near & ras.rect_mask(int(cx - hw / 2), int(cy - hh / 2),
