@@ -133,7 +133,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "outback": {
         "title": "Outback",
-        "native": ["Outback", "OutbackY10"],
+        # Build Y11S4_Alpha05 reports ``Map(441825219764)``; the recording player
+        # named it Outback and its bomb-site names agree.
+        "native": ["Outback", "OutbackY10", "Map(441825219764)"],
         "sheets": [(1, "1F"), (2, "2F"), (3, "Roof")],
     },
     "plane": {
@@ -176,7 +178,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "villa": {
         "title": "Villa",
-        "native": ["Villa", "VillaY10"],
+        # Build Y11S4_Alpha05 reports ``Map(409325881472)``; its bomb sites
+        # (2F Aviator Room) identify Villa.
+        "native": ["Villa", "VillaY10", "Map(409325881472)"],
         # Sheet 2 of the archive is blank (the building is masked out).
         "sheets": [(1, "B"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },

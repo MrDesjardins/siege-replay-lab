@@ -951,6 +951,8 @@ class DisplayMapNameTest(unittest.TestCase):
     def test_numeric_map_ids_use_the_identified_title(self):
         self.assertEqual(server._display_map_name("Map(419965653950)"), "Calypso Casino")
         self.assertEqual(server._display_map_name("Map(447445273533)"), "Stadium Alpha")
+        self.assertEqual(server._display_map_name("Map(441825219764)"), "Outback")
+        self.assertEqual(server._display_map_name("Map(409325881472)"), "Villa")
         self.assertEqual(server._display_map_name("ClubHouseY10"), "Clubhouse")
         self.assertEqual(server._display_map_name("Map(1)"), "Map(1)")
         # An unlisted build suffix is named like the UI does, without selecting geometry.

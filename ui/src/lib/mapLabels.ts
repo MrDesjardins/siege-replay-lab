@@ -38,10 +38,14 @@ export const MAP_ID_SLUGS: Record<string, string> = {
   '419965653950': 'calypso',
   // Named by the recording player (a Quick Match on build Y11S4 with no bomb site).
   '447445273533': 'stadiumalpha',
+  // Outback on build Y11S4, named by the recording player (its sites agree).
+  '441825219764': 'outback',
+  // Villa on build Y11S4, from its bomb sites (Aviator Room).
+  '409325881472': 'villa',
 };
 
 /** Ids identified by the player rather than from bomb sites. */
-export const MAP_ID_PLAYER_LABELLED = new Set(['447445273533']);
+export const MAP_ID_PLAYER_LABELLED = new Set(['447445273533', '441825219764']);
 
 const SLUG_ALIASES: Record<string, string> = {
   calypsocasino: 'calypso', herefordbase: 'hereford', kafedostoyevsky: 'kafe',
