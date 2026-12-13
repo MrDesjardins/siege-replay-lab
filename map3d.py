@@ -133,7 +133,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "outback": {
         "title": "Outback",
-        "native": ["Outback", "OutbackY10"],
+        # Build Y11S4_Alpha05 reports ``Map(441825219764)``; the recording player
+        # named it Outback and its bomb-site names agree.
+        "native": ["Outback", "OutbackY10", "Map(441825219764)"],
         "sheets": [(1, "1F"), (2, "2F"), (3, "Roof")],
     },
     "plane": {

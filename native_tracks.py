@@ -139,6 +139,9 @@ _MAP_ID_GUESSES = {
     "434715462383": ("Oregon", "oregon", "bomb sites"),
     # Quick Match names no bomb site; the recording player named this map.
     "447445273533": ("Stadium Alpha", "stadiumalpha", "player label"),
+    # Build Y11S4: the recording player named this Outback; its sites (Laundry,
+    # Piano Room, Party Room, Office, Green/Red Bedroom) agree.
+    "441825219764": ("Outback", "outback", "player label"),
 }
 _MAP_SITE_HINTS = (
     (re.compile(r"hookah lounge|billiards room|penthouse.*theater|service entrance", re.I),
