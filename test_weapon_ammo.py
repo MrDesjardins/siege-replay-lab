@@ -223,6 +223,13 @@ class TimingTests(unittest.TestCase):
         self.assertIsNone(rows[0]["tick"])
         self.assertIsNone(rows[0]["timeBasis"])
 
+    def test_post_plant_elapsed_stays_timed(self):
+        stream = b"\x00" * 500 + ammo_record(WEAPON_EID, 5)
+        rows = list(weapon_ammo.timed_rows(
+            stream, [(0, 100, 0)], time_for_tick=lambda tick: 240.0,
+            anchors=[(0, 100, 225), (600, 200, 200)]))
+        self.assertEqual(rows[0]["t"], 240.0)
+
     def test_elapsed_outside_the_round_is_untimed(self):
         for value in (-398.759, 400.0):
             stream = b"\x00" * 500 + ammo_record(WEAPON_EID, 5)

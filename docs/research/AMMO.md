@@ -97,10 +97,11 @@ An ammo observation uses the same timer-group / snapshot-tick join as HP
 clock anchors (`clock_anchor`) only when the byte offset is bracketed by two
 anchors. Out-of-span observations stay untimed; they are not extrapolated and
 they break carry-forward freshness, so a later summary cannot claim a magazine
-across them. Elapsed times outside `[0, 225]` are also unknown: the respawn
+across them. Elapsed times outside `[0, 285]` (225 s prep + action, plus the 45 s defuse phase and 15 s margin) are also unknown: the respawn
 round produced 45 negative packet times (for example -398.759 s), and a
 `packet_bracketed` label must not certify them. On the 2026-12-12 corpus 1,241
-standard-round observations were untimed (2,706 more in the respawn round).
+standard-round observations were untimed (2,706 more in the respawn round). The corpus counts on this page were measured with the earlier `[0, 225]` bound;
+widening it to 285 s can only add timed post-plant observations, so they are lower bounds until re-run.
 
 Samples and transitions are derived in source byte order. When a projected
 time runs backwards relative to the last accepted time, the value change is

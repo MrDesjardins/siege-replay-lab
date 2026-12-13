@@ -29,7 +29,7 @@ timer group takes that group's snapshot tick (``group_tick``) only when the
 whole 18-byte record sits inside ``[group start, group end)``; otherwise the
 existing clock anchors interpolate a tick (``clock_anchor``) only when the
 observation is bracketed by anchors. Observations outside that span, or whose
-elapsed time is outside ``[0, ROUND_SECONDS]``, stay untimed and invalidate
+elapsed time is outside ``[0, MAX_ELAPSED_S]`` (prep + action + defuse phase + margin), stay untimed and invalidate
 carry-forward freshness. Deltas are derived in source byte order; a transition
 whose projected time is non-monotonic keeps its value change but loses its
 time. A killer's "reloaded after" is ``False`` only when timed readings cover
@@ -62,7 +62,11 @@ LOW_AMMO = 3
 PROFILE_RE = re.compile(rb"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
                         rb"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 AMMO_FIELD_SIZE = player_health.OBJECT_FIELD.size
-MAX_ELAPSED_S = extract.ROUND_SECONDS
+# Prep + action is 225 s, but a late plant adds the defuse phase (up to 45 s), so
+# post-plant kills legitimately run past ROUND_SECONDS. Allow that plus margin;
+# the bound exists to reject unusable clocks such as respawn-mode negatives.
+POST_PLANT_SECONDS = 45
+MAX_ELAPSED_S = extract.ROUND_SECONDS + POST_PLANT_SECONDS + 15
 TRANSFER_REASON = "reload in progress (counter moved to reserve)"
 
 
@@ -641,7 +645,7 @@ def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
     Only an exact kill-feed packet inside the clock-anchor span defines an
     elimination time here. Both Live and native ammo summaries use this same
     mapping so one feed index cannot resolve to two different times. A time
-    outside ``[0, ROUND_SECONDS]`` is not a usable elapsed time (a respawn
+    outside ``[0, MAX_ELAPSED_S]`` (prep + action + defuse phase + margin) is not a usable elapsed time (a respawn
     round produces negative values), so that death keeps its feed row with no
     ammo time.
     """
