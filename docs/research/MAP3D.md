@@ -155,7 +155,7 @@ fitted artifacts were retained as published. An em dash means there was only one
 | Clubhouse | 0.9669 → 0.9669 | 0.0327 → 0.0327 | 0.9735 → 0.9735 | fitted | 28,677 |
 | Chalet | 0.9382 → 0.9382 | 0.0342 → 0.0342 | — | fitted | 21,173 |
 
-Villa (2026-12-12) is **approximate**: round 1 of one match on build `Y11S4_Alpha05` (map id `Map(409325881472)`, identified from the Villa-only site "Aviator Room") gave inside 0.9695 and wall hits 0.0639 with bands 1F 5.08–11.3 m, 2F 11.3–16.5 m and Roof 16.5–19.01 m (no basement samples), and nothing to hold out. A re-fit runs automatically on the second Villa match.
+Villa (2026-12-12) is **fitted** after a re-fit on all four rounds of the same match: inside 0.9991, wall hits 0.0426, bands B 2.18–8.3 m, 1F 8.3–12.1 m, 2F 12.1–25.57 m (roof samples too few for their own band), one match and no hold-out. The first fit used only round 1 of one match on build `Y11S4_Alpha05` (map id `Map(409325881472)`, identified from the Villa-only site "Aviator Room") gave inside 0.9695 and wall hits 0.0639 with bands 1F 5.08–11.3 m, 2F 11.3–16.5 m and Roof 16.5–19.01 m (no basement samples), and nothing to hold out. A re-fit runs automatically on the second Villa match.
 
 Outback (2026-12-12) is **approximate**: two rounds of one match on build `Y11S4_Alpha05` (map id `Map(441825219764)`, named by the recording player; its bomb-site names agree) gave inside 0.9534 and wall hits 0.1177, with a single 1F band 31.9–38.09 m and no 2F or roof band, and nothing to hold out. Floor assignment above 1F is therefore unreliable until a later match supplies a split; a re-fit runs automatically on the second Outback match.
 
