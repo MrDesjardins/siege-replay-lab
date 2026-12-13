@@ -17,6 +17,8 @@ datas = [
 ]
 for map_file in sorted((ROOT / "research" / "map3d").glob("*.json")):
     datas.append((str(map_file), "research/map3d"))
+for stair_file in sorted((ROOT / "research" / "map3d" / "stairs").glob("*.json")):
+    datas.append((str(stair_file), "research/map3d/stairs"))
 
 parser = Path(os.environ.get("SRL_R6D_PATH", str(ROOT / "r6d.exe")))
 if not parser.is_file():

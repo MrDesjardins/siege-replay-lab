@@ -5,6 +5,9 @@
 // recorded run as "Rappelling (inferred)" from motion and height; it never
 // claims the player was upside down. Keep every threshold here named and
 // documented so the heuristic can be checked against footage later.
+import { blueprintStairs, stairTread, type BlueprintStair } from '../aim/theater/mapSurfaces.ts';
+import type { Map3D } from '../aim/types';
+
 /** Any replay row with at least t/x/y/z: native tuples and typed Aim tracks. */
 export type RappelSample = readonly (number | boolean | null | undefined)[];
 
@@ -21,6 +24,8 @@ export const RAPPEL = {
   maxWallDistance: 1.0,
   /** Never classify a run across a real decoding gap. */
   maxSampleSpanSeconds: 1.5,
+  /** Recorded height must agree with the schematic tread to veto a run. */
+  maxTreadHeightDelta: 0.4,
 } as const;
 
 export const RAPPEL_LABEL = 'Rappelling (inferred)' as const;
@@ -41,6 +46,16 @@ export interface RappelWall {
 export interface RappelContext {
   floors?: RappelFloorBand[];
   walls?: RappelWall[];
+  stairs?: readonly BlueprintStair[];
+}
+
+export function mapRappelContext(map: Map3D): RappelContext {
+  return {
+    floors: map.floors.map(floor => ({ name: floor.name, zMin: floor.zBand?.[0] ?? floor.zBase,
+      zMax: floor.zBand?.[1] ?? floor.zBase + 4, base: floor.zBase })),
+    walls: map.floors.flatMap(floor => floor.walls),
+    stairs: blueprintStairs(map),
+  };
 }
 
 export interface RappelReading {
@@ -144,8 +159,9 @@ export function inferRappelAt(
   track: RappelSample[] | undefined,
   time: number,
   context: RappelContext = {},
+  side?: string | null,
 ): RappelReading | null {
-  if (!Array.isArray(track) || !Number.isFinite(time)) return null;
+  if (side === 'Defense' || !Array.isArray(track) || !Number.isFinite(time)) return null;
   for (const run of runs(track)) {
     // The label may follow the run by up to one decoding gap; the last
     // recorded samples still place the body on the wall at the elimination.
@@ -154,6 +170,11 @@ export function inferRappelAt(
     const high = run.maxZ >= base + RAPPEL.minAboveBase;
     const vertical = run.maxZ - run.minZ >= RAPPEL.minVerticalMetres;
     if (!high && !vertical) continue;
+    const [x, y, z] = run.mid;
+    if (context.stairs?.some(stair => {
+      const tread = stairTread(stair, x, y);
+      return tread !== null && Math.abs(z - tread) <= RAPPEL.maxTreadHeightDelta;
+    })) continue;
     const wallDistance = nearestWallDistance(run.mid[0], run.mid[1], context.walls);
     if (context.walls?.length && wallDistance !== null && wallDistance > RAPPEL.maxWallDistance) continue;
     return {
@@ -166,9 +187,4 @@ export function inferRappelAt(
     };
   }
   return null;
-}
-
-/** True for any time inside the run, used by the stage to hold the label. */
-export function isRappelling(track: RappelSample[] | undefined, time: number, context: RappelContext = {}): boolean {
-  return Boolean(inferRappelAt(track, time, context));
 }

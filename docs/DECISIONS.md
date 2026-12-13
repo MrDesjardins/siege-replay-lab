@@ -2,6 +2,26 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-13 — Mine display stairs from saved climbs instead of tracing them
+
+- **Decision.** Stair flights for every fitted map come from `research/map3d/stairs.py`. It finds stair-like slopes in the cached 5 Hz tracks, paints them into 0.25 m cells and stores them in a `research/map3d/stairs/<slug>.json` sidecar, which `map3d.load_map` merges. The hand-traced Clubhouse flight was removed because the miner rediscovers it. A mined tread takes precedence over the slab lift when the recorded height is near it. Flights are drawn when either floor is shown.
+- **Why.** Chalet R6 showed a defender on the basement stair hanging in mid-air, which looked like rappelling. Hand tracing does not scale across maps. The sidecar keeps the fitted registration files untouched.
+- **Revisit when** independent footage or surveys show the corridors misplace treads, or when a stair that matters has no saved climb. See [the research](research/MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs).
+
+- **Rappel inference.** Exclude known defenders and motion runs whose midpoint agrees with a mined tread within 0.4 m. A stair pause can satisfy the height-and-speed heuristic; absent side metadata does not establish Defense. Revisit when a supported rappel state is decoded or labeled footage shows a missed rappel near a stair. See [the Chalet and Kafe controls](research/RAPPEL.md).
+
+## 2026-12-13 — Drive the Team Recap camera with camera-controls
+
+- **Decision.** Replace the Recap's hand-written orbit (spring easing toward an auto-framing target plus pixel pan, zoom and orbit offsets) with `camera-controls`, configured like the Aim theater. Automatic framing is now issued as commands and stops at the first manual drag or wheel step. A rotate drag pivots on the visible surface at screen center. Keep the orthographic camera and set `truckSpeed` to 1 so a pan follows the cursor 1:1.
+- **Why.** The user reported Recap navigation as awkward and the Aim tab as working well. Correcting the old pan math alone was not enough. The auto-framing target kept moving under the user, and the orbit pivoted on that target rather than on what was at screen center. Keeping the orthographic view leaves labels, floor fades and README captures unchanged.
+- **Revisit when** users want follow to continue through a manual orbit, the orthographic view should become perspective to match Aim visually, or touch gestures prove awkward.
+
+## 2026-12-10 — Ground figures on the fitted display surface
+
+- **Decision.** Raise rendered feet when a supported position is within the reference footprint and at most 1.25 m below the fitted slab or the schematic stair tread. Keep floor classification, recorded tracks, camera aim measurements and evidence on the recorded coordinates.
+- **Why.** Clubhouse 2356 and Coastline 2058 showed clipping where fitted slabs stood above otherwise plausible tracked elevations. Coastline 1957 had both tracks in 2F, so the Aim action-floor view now shows that floor without drawing unrelated floors underneath.
+- **Revisit when** independent floor surveys or labeled game footage can resolve local height variations. See the [saved examples](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
+
 ## 2026-12-13 — Re-extract soft walls with the published registration
 
 **Decision.** Breakable walls are re-extracted from the blueprint sheets with a dark-gold/amber gate, a dot-chain fitter, checker-to-hatch classification and thin residual segments, while every map reuses its published registration. `build_map3d.py --keep-registration` copies the existing `pixelToWorld`, `zLevels`, floor `zBase`/`height`/`zBand`, image corners and footprint, re-runs only sheet extraction, and asserts the registration object is byte-identical. Bright-yellow sheets keep the old dark-pair test; the dark-gold path omits it because on Kafe almost everything borders near-black. Kafe itself had no published registration, so it was fitted once from its cached five-round match; the other 26 maps kept theirs.

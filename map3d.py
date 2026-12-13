@@ -230,7 +230,55 @@ def load_map(slug: str) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return None
+    stairs = load_stairs(slug, data.get("floors"))
+    if stairs is not None:
+        data["stairs"] = stairs
     return data
+
+
+STAIRS_SCHEMA = "map3d-stairs/1"
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+    """Stair flights mined from saved climbs (``research/map3d/stairs.py``).
+
+    The sidecar lives next to the fitted geometry so a refit never drops it.
+    Display only: malformed flights are skipped, never repaired. With ``floors``,
+    a flight whose recorded floor names no longer match those indices is dropped.
+    """
+    if map_path(slug) is None:
+        return None
+    path = DATA_DIR / "stairs" / f"{slug}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != STAIRS_SCHEMA or not _number(data.get("cell")):
+        return None
+    flights = []
+    for flight in data.get("flights") or []:
+        if not isinstance(flight, dict):
+            continue
+        cells = flight.get("cells")
+        if (not isinstance(flight.get("from"), int) or not isinstance(flight.get("to"), int)
+                or not isinstance(cells, list) or not cells
+                or not all(isinstance(c, list) and len(c) == 3 and all(_number(v) for v in c) for c in cells)):
+            continue
+        if floors is not None:
+            names = flight.get("floors")
+            if not (isinstance(names, list) and len(names) == 2 and 0 <= flight["from"] < flight["to"] < len(floors)
+                    and [floors[flight["from"]].get("name"), floors[flight["to"]].get("name")] == names):
+                continue
+        flights.append({key: flight[key] for key in ("from", "to", "floors", "zRange", "cells", "evidence", "confidence")
+                        if key in flight})
+    if not flights:
+        return None
+    return {"schema": STAIRS_SCHEMA, "cell": float(data["cell"]), "method": data.get("method"),
+            "sources": data.get("sources") or [], "caveats": data.get("caveats") or [], "flights": flights}
 
 
 Matrix = Sequence[Sequence[float]]

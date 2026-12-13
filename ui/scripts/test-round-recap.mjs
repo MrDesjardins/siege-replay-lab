@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   buildRecapRound, externalSeekPending, recapChapters, recapFrame,
@@ -13,7 +14,7 @@ import {
   reelRateAt, reelReplayAt,
 } from '../src/roundRecap/reelPlan.ts';
 import { recapHeading } from '../src/lib/nativeTracks.ts';
-import { inferRappelAt, RAPPEL_LABEL } from '../src/roundRecap/rappel.ts';
+import { inferRappelAt, mapRappelContext, RAPPEL_LABEL } from '../src/roundRecap/rappel.ts';
 import { recapFloor } from '../src/roundRecap/model.ts';
 import { avcConfigFromSample, recapFormatLabel, withInBandAvcConfig } from '../src/roundRecap/clip.ts';
 
@@ -531,7 +532,7 @@ test('rappel inference accepts the Kafe descent and rejects walking, standing an
     return [t, 7.6, 7.18, z, 90];
   });
   const kafe = { floors: [{ name: '3F', zMin: 7.9, zMax: 12.1, base: 8.9 }], walls: [{ a: [6.8, 6], b: [6.8, 9] }] };
-  const reading = inferRappelAt(descent, 121, kafe);
+  const reading = inferRappelAt(descent, 121, kafe, 'Attack');
   assert.equal(reading?.label, RAPPEL_LABEL);
   assert.ok(reading.until - reading.since >= 1.5);
   // Far from any wall when geometry exists: not a rappel.
@@ -550,6 +551,35 @@ test('rappel inference accepts the Kafe descent and rejects walking, standing an
   const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Died on rappel.', event: model.eliminations[0] }],
     model, { rappel: kafe });
   assert.equal(plan.shots[0].rappel?.label, RAPPEL_LABEL);
+});
+
+test('Chalet stair pause does not produce a rappel cue in Recap or the reel', () => {
+  const asset = path => JSON.parse(readFileSync(new URL(`../../research/map3d/${path}`, import.meta.url), 'utf8'));
+  const context = mapRappelContext({ ...asset('chalet.json'), stairs: asset('stairs/chalet.json') });
+  // Rounded 5 Hz samples from Chalet R6, joecho4a, build 10050079.
+  const pause = [[156.11, -0.44, -26.02, -1.07], [156.71, -0.44, -26.02, -1.04],
+    [156.94, -0.44, -26.02, -1.03], [157.11, -0.44, -26.02, -1.02],
+    [157.35, -0.44, -26.02, -1.02], [157.51, -0.45, -26, -1.02],
+    [157.74, -0.49, -25.91, -1.05], [157.93, -0.52, -25.82, -1.07],
+    [158.12, -0.55, -25.73, -1.09], [158.31, -0.60, -25.67, -1.13], [158.51, -0.69, -25.65, -1.19]];
+  const time = 158.44434;
+  assert.equal(inferRappelAt(pause, time, context), null);
+  // The rounded pause lasts 1.4 s. Extend it by one cache interval and omit
+  // wall evidence to exercise both exclusions independently.
+  const extendedPause = [[155.91, ...pause[0].slice(1)], ...pause];
+  const withoutStairs = { floors: context.floors };
+  assert.equal(inferRappelAt(extendedPause, time, withoutStairs)?.label, RAPPEL_LABEL);
+  assert.equal(inferRappelAt(extendedPause, time, withoutStairs, 'Defense'), null);
+  assert.equal(inferRappelAt(extendedPause, time, { ...context, walls: [] }, 'Attack'), null);
+  const model = buildRecapRound(decoded(), native([
+    packet('kill', 0, time, 'A', 'B', { killerPos: [-0.66, -25.66, -1.17], victimPos: [-2, -25.7, -1] }),
+  ], { A: extendedPause }));
+  const actor = model.players.find(player => player.name === 'A');
+  actor.side = 'Defense';
+  assert.equal(recapPoses(model, time, model.eliminations[0], withoutStairs).find(p => p.player === actor)?.rappel, null);
+  const plan = planOf([{ featured: 'A', opponent: 'B', caption: 'Review.', event: model.eliminations[0] }],
+    model, { rappel: withoutStairs });
+  assert.equal(plan.shots[0].rappel, null);
 });
 
 test('preview and export caption both actors at the frame time before elimination', () => {

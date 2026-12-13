@@ -8,7 +8,7 @@ import type { NativeFloor, NativeSample } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position, type RecapRound } from './model.ts';
 import { MAX_GAP_SECONDS, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
-import { inferRappelAt, isRappelling, type RappelContext, type RappelReading } from './rappel.ts';
+import { inferRappelAt, type RappelContext, type RappelReading } from './rappel.ts';
 
 /** Video-time phases inside one chapter: 1 + 3.2 + 1.6 + 0.6 = 6.4 s. */
 export const REEL_PHASES = { settle: 1.0, action: 3.2, hold: 1.6, fade: 0.6 } as const;
@@ -312,9 +312,9 @@ export function buildReelPlan(
     const focus = focusPoint(chapter, eventT, model, floors);
     const featured = chapter.featured;
     const opponent = chapter.opponent ?? (chapter.event?.actor === featured ? chapter.event?.target ?? undefined : chapter.event?.actor ?? undefined);
-    const track = model.players.find((player) => player.name === featured)?.track;
-    const rappel = eventT !== null && options.rappel && isRappelling(track, eventT, options.rappel)
-      ? inferRappelAt(track, eventT, options.rappel) : null;
+    const player = model.players.find((player) => player.name === featured);
+    const rappel = eventT !== null && options.rappel
+      ? inferRappelAt(player?.track, eventT, options.rappel, player?.side) : null;
     return {
       index, chapter, featured, opponent, ...choice, eventT, focus,
       floor: floorPlan(chapter, floors), rappel,

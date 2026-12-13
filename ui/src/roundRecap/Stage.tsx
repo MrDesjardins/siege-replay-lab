@@ -2,13 +2,15 @@ import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, ty
 import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
+import { blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
 import type { Map3D } from '../aim/types';
+import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { clampElevation, DEG2RAD, RAD2DEG } from '../lib/cameraNav';
-import { STANCE_ANCHOR_HEIGHT } from '../lib/stance';
+import { bodyHeading, STANCE_ANCHOR_HEIGHT } from '../lib/stance';
 import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
-import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, stepView, type CameraView, type Vec3 } from './camera';
+import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, orbitPan, stepView, type CameraView, type OrbitPan, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
@@ -24,6 +26,8 @@ export function hasRecapMap(map: Map3D | null): map is Map3D {
 }
 
 export interface StageFrame { time: number | null; event: RecapEvent | null; overview: boolean; zoom?: number; pan?: [number, number]; orbit?: number;
+  /** Hold automatic framing while a manual orbit drag is active. */
+  orbiting?: boolean;
   /** Manual tilt offset in radians added to the default overview elevation. */
   tilt?: number;
   /** Snap the next camera step (reduced-motion nav actions). */
@@ -102,7 +106,7 @@ const cameraOffset = new THREE.Vector3(-0.56, -0.66, 0.93).normalize();
 export const overviewYaw = Math.atan2(cameraOffset.y, cameraOffset.x);
 export const overviewPitch = Math.asin(cameraOffset.z);
 
-function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWalls: boolean, original: WeakMap<THREE.Material, FloorMaterial>) {
+function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWalls: boolean, seeThroughSlab: boolean, original: WeakMap<THREE.Material, FloorMaterial>) {
   floor.traverse(node => {
     const mesh = node as THREE.Mesh;
     if (!mesh.material) return;
@@ -115,10 +119,11 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
       // MapModel creates contextual floors here; restore the room's solid walls
       // and floor slab around the action, leaving utility markings translucent.
       const roomSurface = mesh.userData.recapRoomSurface === true;
-      const solid = roomSurface && (active || (keepWalls && mesh.userData.recapWall === true)) && fade >= 0.999;
+      const slabGhost = seeThroughSlab && roomSurface && mesh.userData.recapWall !== true;
+      const solid = !slabGhost && roomSurface && (active || (keepWalls && mesh.userData.recapWall === true)) && fade >= 0.999;
       const minimum = keepWalls && mesh.userData.recapWall === true ? 0.65 : 0;
-      material.opacity = (solid ? 1 : Math.max(minimum, base.opacity)) * fade;
-      const transparent = !solid && (fade < 1 || base.transparent);
+      material.opacity = (slabGhost ? 0.28 : solid ? 1 : Math.max(minimum, base.opacity)) * fade;
+      const transparent = !solid && (slabGhost || fade < 1 || base.transparent);
       if (material.transparent !== transparent) { material.transparent = transparent; material.needsUpdate = true; }
       material.depthWrite = solid || (!transparent && base.depthWrite);
     }
@@ -152,6 +157,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     });
   }, [scene]);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
+  const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
   const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
     camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
   const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), screen: new THREE.Vector3(),
@@ -164,7 +170,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
   // events; only Reset camera, a new round or a new selection replaces it.
   const view = useRef<CameraView | null>(null);
   const lastFinal = useRef<CameraView | null>(null);
-  const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number; pan: [number, number]; zoom: number } | null>(null);
+  const manualPivot = useRef<{ point: Position; offset: THREE.Vector3; height: number } | null>(null);
+  const panState = useRef<OrbitPan>({ pixels: [0, 0], zoom: 1, world: [0, 0, 0] });
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
   const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[], orbit: 0, orbitGoal: 0, orbitEasing: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
@@ -173,6 +180,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
   useEffect(() => () => cancelAnimationFrame(pendingFrame.current), []);
   useEffect(() => {
     view.current = null; lastFinal.current = null; follow.current = null; manualPivot.current = null;
+    panState.current = { pixels: [0, 0], zoom: 1, world: [0, 0, 0] };
     Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [] });
   }, [model]);
   const levels = useMemo(() => floors.filter(f => f.name !== 'Outside' && Number.isFinite(f.zMin)).map(f => f.zMin - 0.025), [floors]);
@@ -204,6 +212,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       root.gl.setDrawingBufferSize(width, height, dpr);
     }
     const { time, event, overview, cinematic } = moment;
+    const zoom = moment.zoom ?? 1;
+    const pixels: OrbitPan['pixels'] = moment.pan ?? [0, 0];
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
     const camera = root.camera as THREE.OrthographicCamera;
@@ -223,6 +233,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       // cue until a different one is selected or played.
       cam.viewReset = moment.viewReset ?? 0;
       resetNow = true;
+      panState.current = { pixels, zoom, world: [0, 0, 0] };
       follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey; cam.orbitEasing = true;
     }
     if ((moment.viewKey ?? 0) !== cam.viewKey) {
@@ -232,6 +243,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       // A new selection (not the reset itself) may re-frame a dismissed event or cue.
       if (!resetNow) cam.suppress = null;
       if (lastFinal.current) view.current = { center: [...lastFinal.current.center], height: lastFinal.current.height };
+      panState.current = { pixels, zoom, world: [0, 0, 0] };
     }
     const dismissed = seedKey !== null && seedKey === cam.suppress;
     if (seedKey !== null && !dismissed && seedKey !== cam.seed) {
@@ -283,7 +295,6 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
-    const zoom = moment.zoom ?? 1;
     const pivot = !cinematic ? moment.pivot ?? null : null;
     if (!pivot) { if (!moment.holdPivot) manualPivot.current = null; }
     else if (manualPivot.current?.point !== pivot && lastFinal.current) {
@@ -291,7 +302,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       // it at the new pivot preserves the shot until the next orbit input.
       const offset = new THREE.Vector3().fromArray(lastFinal.current.center).sub(points.scratch.fromArray(pivot));
       offset.applyQuaternion(camera.quaternion.clone().invert());
-      manualPivot.current = { point: pivot, offset, height: lastFinal.current.height * zoom, pan: moment.pan ?? [0, 0], zoom };
+      manualPivot.current = { point: pivot, offset, height: lastFinal.current.height * zoom };
+      panState.current = { pixels, zoom, world: [0, 0, 0] };
     }
     const target: CameraView = focused ?? { center: [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: wideHeight };
     if (selectedFloor) {
@@ -313,7 +325,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       to.fromArray(manualPivot.current.point);
       worldHeight = manualPivot.current.height;
     } else {
-      const next = exportFrame || instant ? { view: target, settled: true } : stepView(view.current, target, dt);
+      const next = moment.orbiting && view.current ? { view: view.current, settled: true }
+        : exportFrame || instant ? { view: target, settled: true } : stepView(view.current, target, dt);
       view.current = next.view;
       settled = next.settled;
       to.fromArray(next.view.center);
@@ -378,18 +391,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       // Manual tilt adjusts the elevation above the floor; the reel camera
       // above is scripted and never reads this offset.
       const pitch = clampElevation((overviewPitch + (moment.tilt ?? 0)) * RAD2DEG) * DEG2RAD;
-      const rightX = -Math.sin(angle), rightY = Math.cos(angle);
-      const [panX, panY] = moment.pan ?? [0, 0];
-      const [basePanX, basePanY] = manualPivot.current?.pan ?? [0, 0];
-      const zoomRatio = manualPivot.current ? zoom / manualPivot.current.zoom : 1;
-      const panDeltaX = panX - basePanX * zoomRatio, panDeltaY = panY - basePanY * zoomRatio;
-      const m = worldHeight / Math.max(1, height);
-      // Translate along the camera's screen axes instead of the floor plane,
-      // so drag and cursor-anchored zoom remain exact at an oblique angle.
-      const upZ = Math.cos(pitch), upXY = -Math.sin(pitch);
-      to.x += (-rightX * panDeltaX + Math.cos(angle) * upXY * panDeltaY) * m;
-      to.y += (-rightY * panDeltaX + Math.sin(angle) * upXY * panDeltaY) * m;
-      to.z += upZ * panDeltaY * m;
+      panState.current = orbitPan(panState.current, pixels, zoom, worldHeight / Math.max(1, height), angle, pitch);
+      to.add(scratch.fromArray(panState.current.world));
       camera.position.set(Math.cos(angle) * Math.cos(pitch), Math.sin(angle) * Math.cos(pitch), Math.sin(pitch)).multiplyScalar(wideDistance).add(to);
       camera.lookAt(to);
       if (manualPivot.current) {
@@ -411,7 +414,10 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       const activePoint = cinematic?.pov?.point ?? subject?.point;
       const activeName = isolation?.subject ?? (activePoint ? recapFloor(activePoint, floors) : null);
       const active = activeName ? map.floors.find(f => f.name === activeName) : null;
+      const lowestVisible = floorMode === 'all' ? Math.min(...map.floors.map(f => f.zBase))
+        : relevant?.size ? Math.min(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
       geometry.current.children.forEach((floor, i) => {
+        const level = map.floors[i];
         if (isolation) {
           // No easing in the reel: the floor set is fixed for the chapter, so
           // preview and export show the same isolation on the first frame.
@@ -421,10 +427,11 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
           const goalFade = subjectFloor ? 1 : otherFloor ? 0.1 : 0;
           cam.fades[i] = goalFade;
           floor.visible = goalFade > 0.001;
-          styleFloor(floor, goalFade, subjectFloor, false, floorMaterials);
+          styleFloor(floor, goalFade, subjectFloor, false, false, floorMaterials);
           return;
         }
-        const upper = active && map.floors[i].zBase > active.zBase;
+        const upper = active && level.zBase > active.zBase && (cinematic || !relevant?.has(level.name));
+        const seeThrough = !cinematic && level.zBase > lowestVisible && (floorMode === 'all' || Boolean(relevant?.has(level.name)));
         const goalFade = (upper ? 1 - move.cutaway : 1) * (map.floors[i].zBase > top ? 1 - amount : 1);
         // Ease each floor so a player changing floors does not pop a level in or out.
         const previous = cam.fades[i] ?? goalFade;
@@ -432,7 +439,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
         if (Math.abs(goalFade - fade) < 0.002) fade = goalFade; else settled = false;
         cam.fades[i] = fade;
         floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : fade > 0.001;
-        styleFloor(floor, fade, selectedFloor === map.floors[i].name || activeName === map.floors[i].name || (amount >= 0.98 && Boolean(relevant?.has(map.floors[i].name))), !cinematic, floorMaterials);
+        styleFloor(floor, fade, selectedFloor === level.name || activeName === level.name || (amount >= 0.98 && Boolean(relevant?.has(level.name))), !cinematic, seeThrough, floorMaterials);
       });
     } else if (geometry.current) {
       const band = floors.find(f => f.name === selectedFloor);
@@ -472,14 +479,18 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       const hero = subject?.name === pose.player.name;
       const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
+      const orientation = bodyHeading(heading, pose.stance, time ?? Number.NaN, pose.player.track, 4, MAX_GAP_SECONDS);
       const ghost = pose.ghost;
       const groupZ = cinematic ? 0.025 : padding;
+      const [x, y, z] = pose.point;
+      const visualFloor = map?.floors.findIndex(floor => floor.zBand && z >= floor.zBand[0] && z < floor.zBand[1]) ?? -1;
       token.group.visible = true;
-      token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + groupZ);
+      token.group.position.set(x, y, visualFootZ(map, visualFloor < 0 ? null : visualFloor, x, y, z, stairs) + groupZ);
       token.group.scale.setScalar(1);
       // An unknown yaw never turns the body to a made-up facing: it keeps the
-      // last rotation, and the arrow and look cues are hidden.
-      if (heading !== null) token.group.rotation.z = heading * Math.PI / 180;
+      // last rotation, and the arrow and look cues are hidden. A prone body can
+      // still hold the last observed facing from its track (bodyHeading).
+      if (orientation !== null) token.group.rotation.z = orientation * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
       token.ghostRing.visible = ghost && !cinematic;
@@ -487,7 +498,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       token.victim.scale.setScalar(cinematic ? 1 : radius);
       // A prone pose needs a recorded heading; otherwise keep the neutral body
       // and let the candidate stance label carry the evidence.
-      const displayStance = pose.result === 'victim' ? null : renderStance(stance, heading !== null);
+      const displayStance = pose.result === 'victim' ? null : renderStance(stance, orientation !== null);
       // One shared humanoid on every map and mode. Only the stance pose changes;
       // recorded position, heading, floor and the victim cue stay authoritative.
       token.body.setPose(displayStance);

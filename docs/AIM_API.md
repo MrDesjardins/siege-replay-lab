@@ -49,7 +49,14 @@ General rules:
     }
   ],
   "outside": { "zBase": -0.3 },   // ground plane level
-  "caveats": ["string"]
+  "caveats": ["string"],
+  // Optional, display only: stair flights mined from saved climbs (research/map3d/stairs.py sidecar).
+  "stairs": { "schema": "map3d-stairs/1", "cell": 0.25, "method": "string", "sources": ["match"],
+              "caveats": ["string"],
+              "flights": [{ "from": 0, "to": 1, "floors": ["B", "1F"], "zRange": [-3.7, 0.0],
+                            "cells": [[x, y, treadZ]],
+                            "evidence": { "climbs": 13, "players": 9, "rounds": 8, "matches": 2 },
+                            "confidence": "observed" }] }  // or "single-climb"
 }
 ```
 

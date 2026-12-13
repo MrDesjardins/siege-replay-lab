@@ -3,6 +3,7 @@ import { healthAt } from '../lib/health';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { fetchMap3D } from '../api';
 import type { Map3D } from '../aim/types';
+import type { FloorMode } from '../aim/theater/view';
 import CustomScene, { registeredMap, type Landmark } from './CustomScene';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { stanceAt } from '../lib/stance';
@@ -91,7 +92,8 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
   const [follow, setFollow] = useState(Boolean(primary));
   const [map, setMap] = useState<Map3D | null>(null);
   const [mapLoading, setMapLoading] = useState(Boolean(data.floorMap));
-  const [floorIndex, setFloorIndex] = useState<number | null>(null);
+  const [floorMode, setFloorMode] = useState<FloorMode>('all');
+  const floorIndex = typeof floorMode === 'number' ? floorMode : null;
   const [visible, setVisible] = useState({ operator: true, gadget: true });
   const [sceneStatus, setSceneStatus] = useState<'pending' | 'ready' | 'failed'>('pending');
   const [reset, setReset] = useState(0);
@@ -221,8 +223,13 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
       <div className="custom-inspect__actions" role="group" aria-label="Map controls">
         {primary && <label><input type="checkbox" checked={follow} disabled={!visible.operator || sceneStatus === 'failed'}
           onChange={event => setFollow(event.currentTarget.checked)} /> Follow {primary.name ?? 'operator'}</label>}
-        {map && <label>Reference floor <select value={floorIndex ?? 'all'} disabled={sceneStatus === 'failed'}
-           onChange={event => { setPick(false); setFloorIndex(event.currentTarget.value === 'all' ? null : Number(event.currentTarget.value)); }}>
+        {map && <label>Reference floor <select value={floorMode} disabled={sceneStatus === 'failed'}
+           onChange={event => {
+             const value = event.currentTarget.value;
+             setPick(false);
+             setFloorMode(value === 'auto' || value === 'all' ? value : Number(value));
+           }}>
+          <option value="auto">Action floors</option>
           <option value="all">All floors</option>
           {map.floors.map((floor, index) => <option key={floor.name} value={index}>{floor.name}</option>)}
         </select></label>}
@@ -231,7 +238,7 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
     </div>
     <div className="custom-inspect__view" data-picking={pick && allowPick}>
       {sceneStatus === 'failed' ? <p className="custom-inspect__fallback" role="status">WebGL unavailable. Scrub raw samples, inspect pitch, or type landmark coordinates below.</p>
-        : <CustomScene map={map} actors={data.actors} visible={visible} positions={positions} floorIndex={floorIndex} tick={tick}
+        : <CustomScene map={map} actors={data.actors} visible={visible} positions={positions} floorMode={floorMode} tick={tick}
            following={follow} onManualOrbit={onManualOrbit} followPoint={followed && !pick ? samplePoint(followed) : null}
            notes={notes} reset={reset} onPick={pick && allowPick ? onPick : null} onFailure={onFailure} onReady={onReady} />}
     </div>

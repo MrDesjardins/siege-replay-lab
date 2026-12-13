@@ -9,10 +9,11 @@ import { CameraNavPad, type CameraNavActions } from '../../components/CameraNavP
 import { OperatorIcon } from '../../components/OperatorIcon';
 import { HealthBar } from '../../components/HealthBar';
 import { healthAt, type HealthTrack } from '../../lib/health';
-import { STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../../lib/stance';
+import { bodyHeading, STANCE_ANCHOR_HEIGHT, stanceAt, stanceText } from '../../lib/stance';
 import { createHumanoidFigure, humanoidHitBounds, renderStance } from '../../three/humanoid';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG, TILT_STEP_DEG, ROTATE_STEP_DEG, ZOOM_STEP } from '../../lib/cameraNav';
 import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
+import { actionFloorStates, blueprintStairs, visualFootZ } from './mapSurfaces';
 import { useClock, type PlaybackClock } from './clock';
 import type { EventContext } from './events';
 import { FloorGrids, MapModel, mapBounds, type FloorState } from './MapModel';
@@ -27,9 +28,9 @@ import {
   hasPosition,
   headingRayStyle,
   sampleLivePose,
+  encounterActorFloor,
 } from './sample';
 import { activeFloor, type FloorMode } from './view';
-import { encounterActorFloor } from './sample';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -127,43 +128,31 @@ export default function Theater3D(props: TheaterProps) {
     return xs.length ? [Math.min(...xs) - 10, Math.min(...ys) - 10, Math.max(...xs) + 10, Math.max(...ys) + 10] as const : [-10, -10, 10, 10] as const;
   }, [map, detail]);
 
-  // Auto follows the live fighters as they cross floor bands. POV cameras follow only the viewed actor.
-  const followed = props.preset === 'enemy' ? 'enemy' : props.preset === 'pov' || props.preset === 'chase' ? 'player' : null;
+  // Auto keeps both fighters' floors available independently of the camera preset.
   const [autoFloors, setAutoFloors] = useState<{ indices: number[]; preferred: number | null }>({ indices: [], preferred: null });
   useEffect(() => {
     if (!usableMap(map)) return undefined;
-    const sources = [player, enemy].filter((a): a is EngagementActor => Boolean(a))
-      .map((a) => ({ a, death: deathTime(detail, a), gap: gapThreshold(a.track) }));
+    const fighters = (props.preset === 'enemy' ? [enemy, player] : [player, enemy])
+      .filter((a): a is EngagementActor => Boolean(a));
     const update = () => {
-      const floors = new Map(sources.map(({ a, death, gap }) => [a.role, floorAt(map, a.track, props.clock.t, death, gap)]));
-      const followedActor = followed ? sources.find(({ a }) => a.role === followed)?.a : undefined;
-      const own = followedActor ? encounterActorFloor(detail, followedActor, map, props.clock.t).floor : null;
+      const floors = fighters.map(actor => encounterActorFloor(detail, actor, map, props.clock.t).floor);
       const eventFloors = props.eventAt(props.clock.t)?.ghosts.map((ghost) => ghost.floor) ?? [];
-      const next = (own !== null ? [own] : [...floors.values(), ...eventFloors]).filter((i): i is number => i !== null);
+      const next = [...floors, ...eventFloors].filter((i): i is number => i !== null);
       const indices = [...new Set(next)].sort((x, y) => x - y);
-      const preferred = followed ? own : activeFloor('auto', floors.get('player') ?? null,
-        floors.get(followed === 'enemy' ? 'player' : 'enemy') ?? null, eventFloors);
-      setAutoFloors((prev) => prev.preferred === preferred && prev.indices.join() === indices.join() ? prev : { indices, preferred });
+      const preferred = next[0] ?? null;
+      setAutoFloors((prev) => prev.preferred === preferred && prev.indices.join() === indices.join()
+        ? prev : { indices, preferred });
     };
     update();
     return props.clock.subscribe(update);
-  }, [map, detail, player, enemy, props.clock, props.eventAt, followed]);
+  }, [map, detail, player, enemy, props.preset, props.clock, props.eventAt]);
 
-  const isolated = usableMap(map) && props.isolateFloor ? activeFloor(props.floorMode, autoFloors.preferred, null, []) : null;
-  const floorStates = useMemo<FloorState[]>(() => {
-    if (!usableMap(map)) return [];
-    if (isolated !== null) return map.floors.map((_, i) => i === isolated ? 'active' : 'hidden');
-    const indices = autoFloors.indices;
-    const mode = props.floorMode;
-    if (mode === 'auto' && followed && autoFloors.preferred !== null) return map.floors.map((_, i) => i === autoFloors.preferred ? 'active' : 'hidden');
-    if (mode === 'all') return map.floors.map(() => 'active');
-    if (mode === 'auto' && indices.length === 0) return map.floors.map(() => 'ghost');
-    const hi = typeof mode === 'number' ? mode : Math.max(...indices);
-    const lo = typeof mode === 'number' ? mode : Math.min(...indices);
-    // First-person cameras sit inside the building: upper floors would float overhead, so hide them.
-    const above: FloorState = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase' ? 'hidden' : 'ghost';
-    return map.floors.map((floor, i) => (mode === 'auto' && !floor.zBand ? above : i > hi ? above : i < lo ? 'below' : 'active'));
-  }, [map, props.floorMode, props.preset, autoFloors, isolated, followed]);
+  const isolated = usableMap(map)
+    ? typeof props.floorMode === 'number' ? props.floorMode
+      : props.isolateFloor ? activeFloor(props.floorMode, autoFloors.preferred, null, []) : null
+    : null;
+  const floorStates = useMemo(() => actionFloorStates(usableMap(map) ? map.floors.length : 0,
+    isolated ?? props.floorMode, autoFloors.indices), [map, isolated, props.floorMode, autoFloors]);
 
   const levels = useMemo(() => {
     const bins = new Map<number, number>();
@@ -214,7 +203,9 @@ export default function Theater3D(props: TheaterProps) {
 
         {usableMap(map) ? (
           <group onDoubleClick={doubleClickPoint}>
-            <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior} />
+            <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
+              seeThroughFloors={isolated !== null ? undefined : props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
+                : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : undefined} />
           </group>
         ) : (
           <group onDoubleClick={doubleClickPoint}>
@@ -416,6 +407,7 @@ function Figure({
   const hit = useRef<THREE.Mesh>(null);
   const trail = useRef<Line2>(null);
   const gap = useMemo(() => gapThreshold(actor.track), [actor.track]);
+  const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
   const deathT = useMemo(() => deathTime(detail, actor), [detail, actor]);
   const [label, setLabel] = useState<{ yaw: number | null; stance: string | null } | null>(null);
   const showLabel = hovered || selected;
@@ -458,10 +450,12 @@ function Figure({
     const stance = isDead ? null : stanceAt(actor.stance, t);
     // A prone pose needs a recorded heading; with neither, keep the neutral body
     // and still label the candidate stance.
-    const displayStance = renderStance(stance?.stance, pose !== null && pose.yaw !== null);
+    const orientation = bodyHeading(pose?.yaw, stance, t, actor.track, 4, gap);
+    const displayStance = renderStance(stance?.stance, orientation !== null);
     const anchorHeight = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : IDENTITY_HEIGHT;
     if (!root.current || !body.current || !dead.current) return;
     const floor = pose && map ? floorAt(map, actor.track, t, deathT, gap) : null;
+    const visualZ = pose ? visualFootZ(map, floor, pose.x, pose.y, pose.z, stairs) : 0;
     const shown = Boolean(pose && (isolated === null || floor === isolated));
     if (identity.current) {
       let visible = shown && (!map || (floor === null ? typeof floorMode !== 'number' : floorStates[floor] === 'active'));
@@ -469,7 +463,7 @@ function Figure({
       // ghosts, aim guides and other actor overlays must not hide identity.
       if (visible && !tactical && pose && occluders.current?.length) {
         camera.getWorldPosition(badgeOrigin);
-        badgeDirection.set(pose.x, pose.y, pose.z + anchorHeight).sub(badgeOrigin);
+        badgeDirection.set(pose.x, pose.y, visualZ + anchorHeight).sub(badgeOrigin);
         badgeRay.far = badgeDirection.length();
         badgeRay.set(badgeOrigin, badgeDirection.normalize());
         visible = !badgeRay.intersectObjects(occluders.current, false).length;
@@ -485,13 +479,13 @@ function Figure({
     }
     const fall = deathT === null ? 0 : THREE.MathUtils.smoothstep(t - deathT, 0, 0.26);
     root.current.visible = isDead || !(firstPerson && pose.yaw !== null);
-    root.current.position.set(pose.x, pose.y, pose.z);
+    root.current.position.set(pose.x, pose.y, visualZ);
     body.current.visible = fall < 1;
     // pose.yaw is the recorded heading: a body record (b803 etc.) for most rows, a view record (b801/38xx) otherwise.
     // Whether the body quaternion equals the camera yaw is unverified, so the figure is not a gaze claim.
-    // An unknown yaw keeps the last drawn facing rather than turning the body east.
+    // An unknown yaw (outside a held prone run) keeps the last drawn facing rather than turning the body east.
     body.current.rotation.set(0, -fall * Math.PI / 2,
-      pose.yaw === null ? body.current.rotation.z : THREE.MathUtils.degToRad(pose.yaw), 'ZYX');
+      orientation === null ? body.current.rotation.z : THREE.MathUtils.degToRad(orientation), 'ZYX');
     body.current.position.z = fall * 0.12;
     // Candidate stance changes only the rendered figure: recorded XYZ, heading,
     // floor and death precedence stay authoritative. POV/aim eye height is unchanged.
@@ -772,13 +766,15 @@ function AimRig({ detail, shooter, target, clock, map, isolated, primary, pov, t
 function EventOverlay({ clock, eventAt, map, floorMode, floorStates, isolated, occluders, badgeNames }: Pick<TheaterProps, 'clock' | 'eventAt' | 'map' | 'floorMode'> & {
   floorStates: FloorState[]; isolated: number | null; occluders: RefObject<THREE.Mesh[]>; badgeNames: Set<string>;
 }) {
+  const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
   const context = useSyncExternalStore(clock.subscribe, () => eventAt(clock.t));
   if (!context?.ghosts.length) return null;
   const ghosts = isolated === null ? context.ghosts : context.ghosts.filter((ghost) => ghost.floor === isolated);
   return <group key={context.event.id}>
     {ghosts.length === 2 && <Line points={ghosts.map(({ position: [x, y, z] }): [number, number, number] => [x, y, z + 0.07])}
       color="#ffd174" dashed dashSize={0.25} gapSize={0.22} lineWidth={2} transparent opacity={0.85} depthWrite={false} />}
-    {ghosts.map(({ position, name, role, floor }) => {
+    {ghosts.map(({ position: [x, y, z], name, role, floor }) => {
+      const position: [number, number, number] = [x, y, visualFootZ(map, floor, x, y, z, stairs)];
       const offFloor = Boolean(map && (floor === null || floorStates[floor] !== 'active'));
       // Figure hides its badge on inactive floors, so the event label keeps the name there.
       const badgeShown = !map || (floor === null ? typeof floorMode !== 'number' : floorStates[floor] === 'active');

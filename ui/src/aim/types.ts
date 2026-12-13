@@ -474,6 +474,27 @@ export interface Map3DFloor {
   referenceObjects?: MapReferenceObject[];
 }
 
+/** One stair flight mined from saved climbs: `[x, y, treadZ]` cells in replay metres. */
+export interface Map3DStairFlight {
+  from: number;
+  to: number;
+  /** Floor names at mining time; the loader drops flights whose indices no longer match. */
+  floors?: [string, string];
+  zRange?: Vec2;
+  cells: [number, number, number][];
+  evidence?: { climbs: number; players: number; rounds: number; matches: number };
+  confidence?: 'observed' | 'single-climb' | (string & {});
+}
+
+export interface Map3DStairs {
+  schema: 'map3d-stairs/1' | (string & {});
+  cell: number;
+  method?: string | null;
+  sources?: string[];
+  caveats?: string[];
+  flights: Map3DStairFlight[];
+}
+
 export interface Map3D {
   schema: 'map3d/1' | (string & {});
   map: string;
@@ -487,6 +508,8 @@ export interface Map3D {
   floors: Map3DFloor[];
   outside?: { zBase: number } | null;
   caveats?: string[];
+  /** Display-only stair flights mined from saved climbs; absent where none were observed. */
+  stairs?: Map3DStairs | null;
 }
 
 export interface OverviewFilters {

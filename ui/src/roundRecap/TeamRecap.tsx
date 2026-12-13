@@ -19,7 +19,7 @@ import { stanceAt } from '../lib/stance';
 import { planCoachChapters, summarizeRecapSelection } from './plan';
 import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFrame';
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
-import type { RappelContext } from './rappel';
+import { mapRappelContext, type RappelContext } from './rappel';
 import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
 import './TeamRecap.css';
 
@@ -193,17 +193,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   [chosenPlan, teamReel]);
   const reelSequence = JSON.stringify(chosenPlan.map(item => item.key));
   const previousReelSequence = useRef(reelSequence);
-  // Rappel inference uses floor bands and, when a registration exists, its
-  // wall/footprint geometry. Without geometry it falls back to height/motion.
-  const rappelContext = useMemo<RappelContext>(() => ({
-    floors: map
-      ? map.floors.map(floor => ({ name: floor.name,
-        zMin: floor.zBand?.[0] ?? floor.zBase,
-        zMax: floor.zBand?.[1] ?? floor.zBase + 4,
-        base: floor.zBase }))
-      : floors.map(floor => ({ name: floor.name, zMin: floor.zMin, zMax: floor.zMax })),
-    walls: map ? map.floors.flatMap(floor => floor.walls.map(wall => ({ a: wall.a, b: wall.b }))) : undefined,
-  }), [map, floors]);
+  const rappelContext = useMemo<RappelContext>(() => map ? mapRappelContext(map) : { floors }, [map, floors]);
   const reelConfig = useMemo(() => ({
     map: meta.map,
     round: meta.round,
@@ -224,6 +214,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       ...next, overview, instant,
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
       zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current,
+      orbiting: stageFrame.current.orbiting,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
       holdPivot: exportHoldsPivot.current,
       // Preserve the current camera by default. Pause, seek and selection clear
@@ -350,6 +341,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     stageFrame.current = {
       ...stageFrame.current, zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, instant,
     };
+    stage?.paint();
+  };
+  const endDrag = (id: number) => {
+    if (drag.current?.id !== id) return;
+    drag.current = null;
+    if (!stageFrame.current.orbiting) return;
+    stageFrame.current = { ...stageFrame.current, orbiting: false };
     stage?.paint();
   };
   // Double-clicking the map re-pivots the orbit without moving the camera.
@@ -666,12 +664,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
               orbit.current += azimuth;
               setElevation((overviewPitch + tilt.current + elevation) * RAD2DEG);
             }
-            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current };
+            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, orbiting: !previous.pan };
             stage.paint();
-          }} onPointerUp={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
-          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId) && drag.current?.id === event.pointerId) drag.current = null; }}
-          onPointerCancel={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}
-          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) drag.current = null; }}>
+          }} onPointerUp={event => endDrag(event.pointerId)}
+          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) endDrag(event.pointerId); }}
+          onPointerCancel={event => endDrag(event.pointerId)}
+          onLostPointerCapture={event => endDrag(event.pointerId)}>
           {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
             <div className="recap-plant-banner" role="status">

@@ -45,6 +45,8 @@ The shareable reel was rebuilt around one camera per chapter, a single speed ram
 
 The cuts now are chapter boundaries plus the title/outro cards, not three replays of the same 2.4 s. Exports and 2 fps frame dumps are local and ignored: `out/reel/coastline-r6.mp4`, `out/reel/e80c-r1.mp4`, `out/reel/frames-r6/`, `out/reel/frames-e80c/`, `out/reel/contact-r6.png`, `out/reel/contact-e80c.png`.
 
+In interactive Auto floor mode, both levels of a focused cross-floor event remain visible. Upper slabs are translucent so the lower action remains easier to see.
+
 ## Verification checklist
 
 1. Open a saved round with kills on both sides. Play the recap and check that the feed and active event change in chronological order. Choose a cross-floor event and an event with insufficient pose coverage.

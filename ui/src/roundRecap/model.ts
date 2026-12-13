@@ -311,7 +311,7 @@ export function recapPoses(
     const death = round.deaths.get(player.name);
     const life = recapLife(round, player.name, time);
     const stance = stanceAt(player.stance, time, death ?? null);
-    const reading = rappel ? inferRappelAt(player.track, time, rappel) : null;
+    const reading = rappel ? inferRappelAt(player.track, time, rappel, player.side) : null;
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
     if (marker) {
       // The event verifies the position; the facing still comes from the track, under the same gap rule.

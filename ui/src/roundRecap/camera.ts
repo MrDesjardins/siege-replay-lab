@@ -8,6 +8,30 @@
 export type Vec3 = readonly [number, number, number];
 export interface CameraView { center: [number, number, number]; height: number; /** Spring velocity: center x, y, z and log height per second. */ velocity?: [number, number, number, number] }
 
+export interface OrbitPan {
+  pixels: readonly [number, number];
+  zoom: number;
+  world: Vec3;
+}
+
+export function orbitPan(
+  previous: OrbitPan, pixels: OrbitPan['pixels'], zoom: number, metresPerPixel: number,
+  azimuth: number, elevation: number,
+): OrbitPan {
+  // Wheel zoom scales the accumulated pixel offset along with the view. Apply
+  // only the new displacement, so a change of camera angle cannot swivel the
+  // existing offset away from its world-space orbit center.
+  const ratio = zoom / previous.zoom;
+  const x = -(pixels[0] - previous.pixels[0] * ratio) * metresPerPixel;
+  const y = (pixels[1] - previous.pixels[1] * ratio) * metresPerPixel;
+  if (x === 0 && y === 0) return { pixels, zoom, world: previous.world };
+  const sin = Math.sin(azimuth), cos = Math.cos(azimuth);
+  const upXY = -Math.sin(elevation);
+  const [wx, wy, wz] = previous.world;
+  return { pixels, zoom, world: [wx - sin * x + cos * upXY * y,
+    wy + cos * x + sin * upXY * y, wz + Math.cos(elevation) * y] };
+}
+
 /** Smallest framed view height in meters. Tighter frames lose the surrounding room. */
 export const MIN_FOCUS_HEIGHT = 22;
 /** Meters of context added around the framed players. */

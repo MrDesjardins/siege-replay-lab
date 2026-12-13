@@ -29,8 +29,13 @@ Source: saved replay plus the Team Recap 3D stage; no independently labeled foot
 - horizontal speed stays at or below 0.3 m/s;
 - and either z is at least 1.8 m above the floor base, or the run changes z by at least 0.5 m;
 - when wall/footprint geometry is supplied, the run's midpoint is within 1.0 m of a wall edge.
+- the round roster does not identify the player as Defense, and the midpoint is not within 0.4 m vertically of a mined tread at its x/y position.
 
 The floor base comes from the registered map floor (`zBase`) when available, else the replay band's `zMin`. The label may follow the run by up to one decoding gap (1.5 s), which covers this death at 124.182 s after the last sample at 123.3 s. The synthetic unit fixture mirrors these numbers and includes negative cases: walking up stairs (horizontal speed), standing still on a floor (neither height nor vertical travel), and a descent far from any wall when geometry exists.
+
+### Chalet stair control (2026-12-13)
+
+On build `10050079`, saved match `301e7c0da5a7d3d1` R6 places defender `joecho4a` at about z = -1.16 m at 158.44 s on the [mined basement stair](MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs). The 11 rounded 5 Hz samples used in the regression show a pause followed by movement down the stairs. The rounded pause is too short to trigger the old rule by itself. Extending it by one cache interval and withholding wall evidence shows that the old motion rule would accept a pause there, and that known Defense and a matching tread each independently suppress the cue. Unknown side alone does not suppress it. The Kafe attacker descent remains a positive automated control. Neither case establishes the in-game rope state from independent footage.
 
 ## What it does and does not establish
 
