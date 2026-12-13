@@ -1,3 +1,4 @@
+import { fightRange } from '../aim/format.ts';
 import type { AimMatch, EngagementSummary } from '../aim/types';
 import type { LiveAimState, LiveReviewRound, RoundDeath } from '../types';
 import { reviewHref } from './reviewLink.ts';
@@ -21,24 +22,32 @@ export function aimStatusText(aim: LiveAimState): AimStatusLine {
 /** Aim index facts for one death, only when exactly one row matches. */
 export interface AimDeathFacts {
   distanceM: number | null;
+  /** `nearby_shared`/`nearby_killer_pose` distances are estimates. */
+  distanceSource: string | null;
+  distanceKind: '3d' | 'planar' | null;
   facingKiller: boolean | null;
   facingKillerErrorDeg: number | null;
   timeToAlignMs: number | null;
   traded: boolean;
   /** `fallback` means no contact was detected and the window starts 2 s before the kill. */
   contactSource: 'detected' | 'fallback' | null;
-  /** False when the matched row has no stored playback window. */
+  /** Server-computed: an actual playback window and usable position tracks. */
   playable: boolean;
 }
 
 /** Neutral Aim facts wording; never claims a shot, crosshair or reaction time. */
 export function aimFactsText(facts: AimDeathFacts): string {
   const parts: string[] = [];
-  if (facts.distanceM !== null) parts.push(`${facts.distanceM.toFixed(1)} m`);
+  if (facts.distanceM !== null) {
+    parts.push(fightRange({ distanceM: facts.distanceM, distanceSource: facts.distanceSource,
+      distanceKind: facts.distanceKind }));
+  }
   if (facts.facingKiller === null) parts.push('heading relative to killer unknown');
   else {
     const error = facts.facingKillerErrorDeg;
-    parts.push(`${facts.facingKiller ? 'heading within 30° of killer' : 'heading over 30° from killer'} ½ s before death${error === null ? '' : ` (${error >= 0 ? '+' : ''}${error.toFixed(1)}°)`}`);
+    // The heading is sampled within 100 ms of the 0.5 s-before-death reference,
+    // so the moment itself is approximate.
+    parts.push(`${facts.facingKiller ? 'heading within 30° of killer' : 'heading over 30° from killer'} about ½ s before death${error === null ? '' : ` (${error >= 0 ? '+' : ''}${error.toFixed(1)}°)`}`);
   }
   if (facts.timeToAlignMs !== null) {
     const basis = facts.contactSource === 'fallback' ? 'from the 2 s fallback start'
@@ -195,11 +204,14 @@ export function aimDeathFacts(
     ? row.contactSource : null;
   return {
     distanceM: finite(row.distanceM),
+    distanceSource: row.distanceSource ?? null,
+    distanceKind: row.distanceKind ?? null,
     facingKiller: row.facingKiller ?? null,
     facingKillerErrorDeg: finite(row.facingKillerErrorDeg),
     timeToAlignMs: finite(row.timeToAlignMs),
     traded: row.outcome === 'traded',
     contactSource,
-    playable: row.endT != null && contactSource !== null,
+    // Use the engine's gate (window + position tracks), not endT/contact alone.
+    playable: row.playable === true,
   };
 }

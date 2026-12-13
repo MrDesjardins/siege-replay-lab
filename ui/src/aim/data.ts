@@ -56,13 +56,14 @@ export async function getOverview(filters: OverviewFilters): Promise<AimOverview
   return fetchAimOverview(filters);
 }
 
-export async function getMatch(matchId: string, player?: string | null): Promise<AimMatch> {
+export async function getMatch(matchId: string, player?: string | null,
+  fingerprint?: string | null): Promise<AimMatch> {
   if (import.meta.env.DEV && FIXTURE_MODE) {
     const match = (await import('./fixtures')).fixtureMatch(matchId, player);
     if (!match) throw new ApiError('Demo match not found.', 404);
     return match;
   }
-  return fetchAimMatch(matchId, player);
+  return fetchAimMatch(matchId, player, fingerprint);
 }
 
 export async function getEngagement(id: number): Promise<EngagementDetail> {

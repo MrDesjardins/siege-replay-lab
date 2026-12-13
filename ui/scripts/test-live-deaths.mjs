@@ -101,12 +101,15 @@ test('aimDeathFacts joins exactly one kill-anchored, non-excluded death row', ()
   const row = {
     id: 1, matchId: 'm1', round: 3, clock: '2:00', t: 105, enemy: 'Cara', player: 'Alice',
     outcome: 'lost', playerDied: true, confidence: 'kill_anchored', excluded: false,
-    distanceM: 12.34, facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
-    contactSource: 'detected', endT: 106,
+    distanceM: 12.34, distanceSource: 'anchor', distanceKind: '3d',
+    facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
+    contactSource: 'detected', endT: 106, playable: true,
   };
   const match = { rounds: [{ round: 3, engagements: [row] }] };
   assert.deepEqual(aimDeathFacts(match, 3, death()), {
     distanceM: 12.34,
+    distanceSource: 'anchor',
+    distanceKind: '3d',
     facingKiller: true,
     facingKillerErrorDeg: -8.2,
     timeToAlignMs: 210,
@@ -123,23 +126,29 @@ test('aimDeathFacts joins exactly one kill-anchored, non-excluded death row', ()
   assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, confidence: 'proximity_only' }] }] }, 3, death()), null);
   assert.equal(aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, playerDied: false, outcome: 'lost' }] }] }, 3, death()), null);
 
-  const fallback = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, contactSource: 'fallback', endT: null }] }] }, 3, death());
+  // Playability is the server's window + position-track gate, not endT/contact.
+  const fallback = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, contactSource: 'fallback', endT: null, playable: false }] }] }, 3, death());
   assert.equal(fallback?.contactSource, 'fallback');
   assert.equal(fallback?.playable, false);
+  const contactOnly = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, contactSource: 'detected', endT: 106, playable: false }] }] }, 3, death());
+  assert.equal(contactOnly?.playable, false);
 
   const traded = aimDeathFacts({ rounds: [{ round: 3, engagements: [{ ...row, outcome: 'traded' }] }] }, 3, death());
   assert.equal(traded?.traded, true);
 });
 
 test('aimFactsText names the metric basis without overstating it', () => {
-  const base = { distanceM: 12.3, facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
+  const base = { distanceM: 12.3, distanceSource: 'anchor', distanceKind: '3d',
+    facingKiller: true, facingKillerErrorDeg: -8.2, timeToAlignMs: 210,
     traded: false, contactSource: 'detected', playable: true };
   assert.equal(aimFactsText(base),
-    'Aim index: 12.3 m · heading within 30° of killer ½ s before death (-8.2°) · 210 ms to align from detected contact');
-  assert.match(aimFactsText({ ...base, facingKiller: false }), /heading over 30° from killer ½ s before death/);
+    'Aim index: 12.3 m · heading within 30° of killer about ½ s before death (-8.2°) · 210 ms to align from detected contact');
+  assert.match(aimFactsText({ ...base, facingKiller: false }), /heading over 30° from killer about ½ s before death/);
   assert.match(aimFactsText({ ...base, contactSource: 'fallback' }), /210 ms to align from the 2 s fallback start/);
   assert.match(aimFactsText({ ...base, timeToAlignMs: null, facingKiller: null, distanceM: null }),
     /^Aim index: heading relative to killer unknown$/);
+  // A nearby-pose estimate keeps the approximate marker from the Aim formatter.
+  assert.match(aimFactsText({ ...base, distanceSource: 'nearby_shared' }), /≈12.3 m/);
 });
 
 test('aimStatusText names the live index state and its failure reason', () => {

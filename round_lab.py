@@ -71,6 +71,7 @@ def build_round_lab(raw):
         victim = event.get('target') if kind == 'Kill' else actor if kind == 'Death' else None
         before = [sum(roster[name]['teamIndex'] == t for name in alive) for t in (0, 1)]
         tags = []
+        created_row = None
         if victim and kind in ('Kill', 'Death'):
             if victim in alive:
                 alive.remove(victim)
@@ -100,6 +101,7 @@ def build_round_lab(raw):
                 }
                 deaths.append(row)
                 death_rows[victim] = row
+                created_row = row
             elif existing['killer'] is None and kind == 'Kill':
                 existing.update({
                     'index': index, 'clock': event.get('time'), 't': elapsed,
@@ -115,8 +117,11 @@ def build_round_lab(raw):
                 plant_elapsed = elapsed
                 planted = True
         after = [sum(roster[name]['teamIndex'] == t for name in alive) for t in (0, 1)]
-        if victim in death_rows:
-            death_rows[victim]['after'] = after
+        # Only the event that created the row may set its after-counts. A later
+        # duplicate Kill/Death may upgrade killer/headshot/feed identity but
+        # must not rewrite counts computed after other deaths.
+        if created_row is not None:
+            created_row['after'] = after
         if tags or before != after:
             moments.append({'index': index, 'clock': event.get('time'), 't': elapsed, 'tags': tags,
                             'actor': actor if kind != 'Death' else None, 'victim': victim,
