@@ -181,8 +181,14 @@ try {
     Set-Content -LiteralPath (Join-Path $BuildDir "stamped-version.txt") -Value $stamped -Encoding ASCII
     Write-Host "version: stamped $stamped"
 
+    # --- Ubisoft artwork (bundled since 2026-12-12) ----------------------
+    $assetsDir = Join-Path $BuildDir "assets"
+    & $venvPython (Join-Path $Root "asset_installer.py") --fetch $assetsDir
+    Assert-Exit "fetch map sheets and operator icons"
+
     $env:SRL_R6D_PATH = $parserExe
     $env:SRL_APP_ICON = $iconPath
+    $env:SRL_ASSETS_DIR = $assetsDir
     try {
         & $venvPython -m PyInstaller --noconfirm --clean `
             --distpath (Join-Path $PyInstallerDir "dist") `
@@ -193,6 +199,7 @@ try {
     finally {
         Remove-Item Env:\SRL_R6D_PATH -ErrorAction SilentlyContinue
         Remove-Item Env:\SRL_APP_ICON -ErrorAction SilentlyContinue
+        Remove-Item Env:\SRL_ASSETS_DIR -ErrorAction SilentlyContinue
     }
 
     $appDir = Join-Path $PyInstallerDir "dist\SiegeReplayLab"

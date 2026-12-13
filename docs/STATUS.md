@@ -4,6 +4,8 @@
 
 ## Implemented
 
+- **Map sheets and operator icons in the installer (2026-12-12).** The release build fetches the 103 Ubisoft map sheets and 78 operator icons and bundles them, so an installed app no longer needs the slow first-run download; this reverses the earlier licensing choice at the owner's request ([decision](DECISIONS.md#2026-12-12--bundle-ubisoft-map-sheets-and-operator-icons-in-the-installer)). The server and the asset status read the bundled copy after any downloaded one. Checked: `python -m unittest test_assets test_packaging test_app_paths` (bundled copy counts as installed and is not downloaded again, `fetch_all` fills a directory, the server serves bundled after downloaded).
+
 - **Pre-release hardening pass (2026-12-12).** Fixes to confirmed bugs, no new features:
   - Aim no longer shows a tie or an unrecorded score as a loss. Equal scores give `won: null`; 0-0 or a missing score also gives `score: null`. This applies at read time, so existing indexes need no rebuild.
   - Team Recap bodies at an event moment use the recorded yaw instead of facing east, the reel's first-person camera turns between 5 Hz yaws, and coach captions use the same yaw rule, stating a heading as measured only when a yaw was sampled within 50 ms of that moment (otherwise "about", with the basis), and never using a yaw recorded after the elimination for a victim's marker or caption. A held yaw is not flagged on screen. See [Round Recap](ROUND_RECAP.md) and [the decision](DECISIONS.md#2026-12-12--unknown-yaw-keeps-the-last-facing-and-0-0-is-not-a-result).

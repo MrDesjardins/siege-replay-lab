@@ -23,13 +23,25 @@ if not parser.is_file():
     raise SystemExit(f"SRL_R6D_PATH does not exist: {parser}")
 datas.append((str(parser), "."))
 
-# Ubisoft artwork must never be bundled; the installed app downloads it.
+# Ubisoft map sheets and operator icons are bundled (decision 2026-12-12) from
+# the directory the release build filled with ``asset_installer.py --fetch``.
+# They ship once under assets/, never as a second copy inside ui/dist.
 for artwork in (ROOT / "ui" / "dist" / "blueprints", ROOT / "ui" / "dist" / "operators"):
     if artwork.exists():
         raise SystemExit(
-            f"refusing to bundle Ubisoft artwork in {artwork}; "
+            f"refusing a second copy of Ubisoft artwork in {artwork}; "
             "re-run the UI build and delete ui/dist/blueprints and ui/dist/operators"
         )
+assets = os.environ.get("SRL_ASSETS_DIR")
+if not assets:
+    raise SystemExit("SRL_ASSETS_DIR is not set; run asset_installer.py --fetch <dir> first")
+for kind in ("blueprints", "operators"):
+    folder = Path(assets) / kind
+    files = sorted(folder.glob("*.jpg" if kind == "blueprints" else "*.png"))
+    if not files:
+        raise SystemExit(f"no bundled {kind} in {folder}")
+    for item in files:
+        datas.append((str(item), f"assets/{kind}"))
 
 icon = Path(os.environ.get("SRL_APP_ICON", str(ROOT / "build" / "siege-replay-lab.ico")))
 

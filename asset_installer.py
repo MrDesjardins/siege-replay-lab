@@ -1,16 +1,20 @@
-"""Background first-run download of Ubisoft map sheets and operator icons.
+"""Ubisoft map sheets and operator icons: bundled copy plus an optional download.
 
-The public GitHub release cannot redistribute Ubisoft's artwork, so an
-installed app starts without it. Nothing is downloaded until the UI asks for
-it with an explicit POST; the server then runs one background thread that
-fetches into a staging directory inside the assets directory and atomically
-moves each completed file into place.
+Since 2026-12-12 the release build fetches the artwork with :func:`fetch_all`
+and ships it inside the installed app (``app_paths.bundled_assets_dir``), so an
+installed app starts complete. A file missing from the bundle (for example a
+map added after the release) can still be downloaded: the UI asks with an
+explicit POST, and one background thread fetches into a staging directory
+inside the writable assets directory and atomically moves each completed file
+into place. A downloaded copy wins over the bundled one when both exist.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
+import sys
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -60,8 +64,12 @@ class AssetInstaller:
                  operator_slugs: Sequence[str] | None = None,
                  downloader: Callable[..., bytes] | None = None,
                  blueprints_dirname: str = 'blueprints',
-                 operators_dirname: str = 'operators'):
+                 operators_dirname: str = 'operators',
+                 bundled_directory: Path | None = None):
         self.directory = Path(directory) if directory is not None else app_paths.assets_dir()
+        # Read-only copy shipped with the app; counts as installed.
+        self.bundled_directory = (Path(bundled_directory) if bundled_directory is not None
+                                  else app_paths.bundled_assets_dir())
         self.blueprints_dirname = blueprints_dirname
         self.operators_dirname = operators_dirname
         self.blueprint_files = tuple(blueprint_files) if blueprint_files is not None else blueprint_filenames()
@@ -78,10 +86,13 @@ class AssetInstaller:
 
     # -- read-only state ---------------------------------------------------
 
+    def _have(self, dirname: str, name: str) -> bool:
+        return any((base / dirname / name).is_file()
+                   for base in (self.directory, self.bundled_directory))
+
     def _counts(self) -> tuple[int, int]:
-        blueprints = _count(self.directory / self.blueprints_dirname, self.blueprint_files)
-        operators = _count(self.directory / self.operators_dirname,
-                           (f'{slug}.png' for slug in self.operator_slugs))
+        blueprints = sum(1 for name in self.blueprint_files if self._have(self.blueprints_dirname, name))
+        operators = sum(1 for slug in self.operator_slugs if self._have(self.operators_dirname, f'{slug}.png'))
         return blueprints, operators
 
     def _downloading(self) -> bool:
@@ -170,7 +181,7 @@ class AssetInstaller:
         staging_bp = staging / self.blueprints_dirname
         final_bp = self.directory / self.blueprints_dirname
         for slug, names in by_slug.items():
-            missing = [name for name in names if not (final_bp / name).is_file()]
+            missing = [name for name in names if not self._have(self.blueprints_dirname, name)]
             if not missing:
                 with self._lock:
                     self._done += len(names)
@@ -195,7 +206,7 @@ class AssetInstaller:
         final_op = self.directory / self.operators_dirname
         for slug in self.operator_slugs:
             name = f'{slug}.png'
-            if (final_op / name).is_file():
+            if self._have(self.operators_dirname, name):
                 with self._lock:
                     self._done += 1
                 continue
@@ -212,3 +223,32 @@ class AssetInstaller:
             except Exception as exc:  # noqa: BLE001 - record and continue with the next operator
                 with self._lock:
                     self._errors.append(f'{slug}: {exc}')
+
+
+def fetch_all(directory: Path) -> AssetInstaller:
+    """Download every map sheet and operator icon into ``directory`` (blocking).
+
+    Used by the release build to bundle the artwork. Ignores any bundled copy so
+    the result is complete on its own.
+    """
+    installer = AssetInstaller(directory, bundled_directory=Path(directory))
+    installer._run()  # noqa: SLF001 - synchronous use of the same worker
+    return installer
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--fetch', type=Path, required=True,
+                        help='directory to fill with blueprints/ and operators/')
+    args = parser.parse_args(argv)
+    status = fetch_all(args.fetch).status()
+    print(f"blueprints {status['blueprints']['have']}/{status['blueprints']['expected']}, "
+          f"operators {status['operators']['have']}/{status['operators']['expected']}")
+    if status['state'] != 'ready':
+        print(f"incomplete: {status['error'] or status['state']}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
