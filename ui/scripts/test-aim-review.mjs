@@ -12,7 +12,7 @@ import { deathTime, eliminationRecorded, floorIndexAt } from '../src/aim/theater
 import { actionFloorStates, blueprintStairs, coastlineBalcony, stairTread, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
 import { existsSync } from 'node:fs';
 import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
-import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
+import { buildHeatmapLayer, heatCellAt, heatCellRect, heatColor, heatValue, mergeHeatCells } from '../src/lib/heatmapCells.ts';
 
 const point = (engagementId, band, head, vertical, extra = {}) => ({
   engagementId, matchId: 'm1', round: 1, clock: '1:00', t: 10,
@@ -336,42 +336,74 @@ test('the 3D action picks a valid focus or the first visible result, and names i
   assert.equal(resultCtaLabel({ round: 2, outcome: 'won', enemy: null }), 'Round 2 · won vs unknown opponent');
 });
 
-test('heatmap zoom and pan stay bounded and share one group transform', () => {
-  const viewport = { width: 400, height: 300 };
-  const content = { x: 20, y: 15, width: 360, height: 270 };
-  const fit = fitHeatmapView();
-  assert.deepEqual(heatmapMatrix(fit, viewport), { tx: 0, ty: 0, scale: 1 });
+test('heatmap layer merges team cells per floor and keeps phases separate', () => {
+  const cell = (floor, cx, cy, count) => ({ floor, cx, cy, x: cx * 2 + 1, y: cy * 2 + 1, count, dwellS: count * 0.2 });
+  const round = {
+    playerStats: { A: { team: 0 }, B: { team: 0 }, C: { team: 1 } },
+    teamStats: [{ team: 0, players: ['A', 'B'] }, { team: 1, players: ['C'] }],
+    heatmaps: {
+      A: [cell('1F', 0, 0, 10), cell('2F', 1, 1, 5)],
+      B: [cell('1F', 0, 0, 30), cell('1F', 2, 0, 4)],
+      C: [cell('1F', 0, 0, 99)],
+    },
+    positions: { A: { heatmapsByPhase: { prep: [cell('2F', 1, 1, 5)] } }, B: {} },
+  };
+  const merged = mergeHeatCells(round, ['A', 'B'], 'all');
+  assert.equal(merged.find(item => item.floor === '1F' && item.cx === 0).count, 40, 'same bin sums across players');
+  assert.equal(round.heatmaps.A[0].count, 10, 'merging does not mutate the source cells');
 
-  const zoomed = zoomHeatmapView(fit, 2, content, viewport);
-  assert.equal(zoomed.zoom, 2);
-  const centre = heatmapMatrix(zoomed, viewport);
-  // The viewport centre stays fixed while zooming.
-  assert.ok(Math.abs(centre.tx + centre.scale * viewport.width / 2 - viewport.width / 2) < 1e-9);
-  assert.ok(Math.abs(centre.ty + centre.scale * viewport.height / 2 - viewport.height / 2) < 1e-9);
+  const player = buildHeatmapLayer(round, 'A', { scope: 'player', phase: 'all' });
+  assert.equal(player.label, 'A');
+  assert.deepEqual(player.floors.map(entry => [entry.floor, entry.maxDwellS]), [['1F', 2], ['2F', 1]]);
 
-  // Wheel zoom keeps the content under the pointer in place.
-  const anchor = { x: 120, y: 90 };
-  const at = zoomHeatmapViewAt(fit, 1.5, anchor, content, viewport);
-  const m = heatmapMatrix(at, viewport);
-  assert.equal(at.zoom, 1.5);
-  assert.ok(Math.abs(m.tx + m.scale * anchor.x - anchor.x) < 1e-9);
-  assert.ok(Math.abs(m.ty + m.scale * anchor.y - anchor.y) < 1e-9);
-  assert.deepEqual(zoomHeatmapViewAt(fit, 0.5, anchor, content, viewport), fit, 'zooming out past fit stays at fit');
-  const capped = zoomHeatmapView(zoomed, 100, content, viewport);
-  assert.equal(capped.zoom, HEATMAP_MAX_ZOOM);
-  const floored = zoomHeatmapView(zoomed, 0.01, content, viewport);
-  assert.equal(floored.zoom, 1);
+  const team = buildHeatmapLayer(round, 'A', { scope: 'team', phase: 'all' });
+  assert.match(team.label, /2 tracked/);
+  assert.equal(team.floors[0].floor, '1F');
+  assert.equal(team.floors[0].maxDwellS, 8);
+  assert.ok(Math.abs(team.floors[0].dwellS - 8.8) < 1e-9);
+  assert.ok(!team.cells.some(item => item.count === 99), 'the other team is never summed in');
 
-  const panned = panHeatmapView(zoomed, 10000, -10000, content, viewport);
-  const matrix = heatmapMatrix(panned, viewport);
-  const left = matrix.tx + matrix.scale * content.x;
-  const right = matrix.tx + matrix.scale * (content.x + content.width);
-  const top = matrix.ty + matrix.scale * content.y;
-  const bottom = matrix.ty + matrix.scale * (content.y + content.height);
-  assert.ok(left <= 0.001 && right >= viewport.width - 0.001, 'content still covers the viewport horizontally');
-  assert.ok(top <= 0.001 && bottom >= viewport.height - 0.001, 'content still covers the viewport vertically');
-  const bounded = clampHeatmapView(panned, content, viewport);
-  assert.deepEqual(bounded, panned, 'clamping is idempotent');
+  const prep = buildHeatmapLayer(round, 'A', { scope: 'player', phase: 'prep' });
+  assert.equal(prep.available, true);
+  assert.deepEqual(prep.floors.map(entry => entry.floor), ['2F']);
+  assert.match(buildHeatmapLayer(round, 'A', { scope: 'team', phase: 'prep' }).label, /1 tracked/);
+  const missing = buildHeatmapLayer(round, 'B', { scope: 'player', phase: 'action' });
+  assert.equal(missing.available, false, 'a decode without phase cells says so instead of showing an empty floor');
+});
+
+test('heatmap colour rises with dwell even when sample counts are identical', () => {
+  const heatmaps = { A: [0, 0.2].map((dwellS, cx) => ({ floor: '2F', cx, cy: 0, count: 1, dwellS })) };
+  const layer = buildHeatmapLayer({ heatmaps }, 'A', { scope: 'player', phase: 'all' });
+  assert.deepEqual(layer.cells.map(cell => heatValue(cell.dwellS, layer.floors[0].maxDwellS)), [0, 1]);
+  assert.equal(heatValue(0, 10), 0);
+  assert.equal(heatValue(10, 10), 1);
+  assert.equal(heatValue(5, 0), 0);
+  const values = [1, 2, 5, 9, 10].map(seconds => heatValue(seconds, 10));
+  values.slice(1).forEach((value, index) => assert.ok(value > values[index]));
+  const alpha = (value) => Number(heatColor(value).match(/([\d.]+)\)$/)[1]);
+  assert.ok(alpha(0) < alpha(0.5) && alpha(0.5) < alpha(1));
+  assert.match(heatColor(Number.NaN), /^rgba\(/);
+});
+
+test('heatmap cells paint and hit-test through the replay map projection', () => {
+  const projection = { scale: 10, px: (x) => 50 + x * 10, py: (y) => 200 - y * 10 };
+  const cells = [
+    { x: 1, y: 2, count: 4, dwellS: 2 },
+    { x: 3, y: 2, count: 9, dwellS: 4 },
+  ];
+  assert.deepEqual(heatCellRect(cells[0], projection), { x: 50.5, y: 170.5, w: 19, h: 19 });
+  // The map's own projection of a cell centre lands inside the square it paints.
+  assert.equal(heatCellAt(cells, projection.px(1), projection.py(2), projection), cells[0]);
+  assert.equal(heatCellAt(cells, 75, 175, projection), cells[1], 'the next 2 m bin is a different cell');
+  assert.equal(heatCellAt(cells, 49, 175, projection), null);
+  assert.equal(heatCellAt(cells, 70, 175, projection), null, 'the painted gap does not report dwell');
+  assert.equal(heatCellAt(cells, 60, 160, projection), null);
+
+  // Pan and zoom move paint and hit test together; no second static transform.
+  const panned = { scale: 20, px: (x) => 35 + x * 20, py: (y) => 260 - y * 20 };
+  const rect = heatCellRect(cells[1], panned);
+  assert.deepEqual(rect, { x: 75.5, y: 200.5, w: 39, h: 39 });
+  assert.equal(heatCellAt(cells, panned.px(3), panned.py(2), panned), cells[1]);
 });
 
 test('match and theater return context is validated before it is kept', () => {
@@ -469,18 +501,6 @@ test('native roster life state names an untimed or extrapolated elimination inst
   const trusted = { events: [{ t: 3, type: 'kill', victim: 'A', timestampSource: 'packet', packetBracketed: true }] };
   assert.equal(nativeLifeState(trusted, 'A', 2).state, 'live');
   assert.equal(nativeLifeState(trusted, 'A', 3).state, 'eliminated');
-});
-
-test('heatmap bounds include the full drawn extent of visible occupied cells', () => {
-  const bounds = { x: [0, 10], y: [0, 10] };
-  const world = heatmapWorldBounds(bounds, [[-1, 11]], [{ x: 12, y: -2 }], 1);
-  assert.deepEqual(world, { x: [-1, 13], y: [-3, 11] });
-  // The extended right edge is reachable after a maximum zoom and pan limit.
-  const viewport = { width: 400, height: 300 };
-  const content = { x: 0, y: 0, width: 520, height: 300 };
-  const panned = panHeatmapView({ zoom: HEATMAP_MAX_ZOOM, panX: -10000, panY: 0 }, 0, 0, content, viewport);
-  const matrix = heatmapMatrix(panned, viewport);
-  assert.ok(matrix.tx + matrix.scale * (content.x + content.width) >= viewport.width - 0.001);
 });
 
 test('a follow view names a track gap instead of silently showing an above shot', () => {

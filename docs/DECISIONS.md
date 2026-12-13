@@ -22,6 +22,16 @@ Record consequential choices with a date, rationale, and what would change the d
 - **Why.** Clubhouse 2356 and Coastline 2058 showed clipping where fitted slabs stood above otherwise plausible tracked elevations. Coastline 1957 had both tracks in 2F, so the Aim action-floor view now shows that floor without drawing unrelated floors underneath.
 - **Revisit when** independent floor surveys or labeled game footage can resolve local height variations. See the [saved examples](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
 
+## 2026-12-13 — Draw the Coaching heatmap on the replay map
+
+**Decision.** The Coaching heatmap is a canvas layer in `NativeReplay`, not a separate SVG chart. It merges per-player 2 m cells by scope and phase (`lib/heatmapCells.ts`) and paints them below the trails and player markers with the replay canvas's world→screen projection, so it pans, zooms and Fits with the registered sheet. The map's **Heatmap** button and an on-map legend own the toggle, Player/Team scope, phase and floor choice, and the same `heatCellRect`/`heatCellAt` mapping answers hover. The rail's Heatmap tab keeps the roster, scope picker and reading notes, and the old `heatmapView.ts` SVG zoom/pan code is removed.
+
+**Why.** The separate SVG kept its own zoom and pan, so its transform did not match the replay map and the plan sheet and cells were maintained as a second coordinate system. The whole-phase occupancy read is most useful against the same map, registered plan and playhead as the rest of Coaching. One projection keeps the cells aligned with the registered sheet (including the upstream Sheet mode that draws through the map's registered corners) and makes paint and hit testing share one mapping.
+
+**Floor and colour rules.** Hide the heat with an explanation when its registration disagrees with the replay map or the visible sheet is for a different floor. Shared floor names alone do not establish alignment. Colour represents estimated dwell relative to the current floor's longest-dwell cell, matching the seconds shown on hover.
+
+**Would change it:** the map canvas cannot show cells at the needed density (for example a per-room table view is requested), or a plan mode renders the sheet through a transform the replay projection cannot express. In that case add an explicit shared transform rather than restoring a second chart.
+
 ## 2026-12-13 — Re-extract soft walls with the published registration
 
 **Decision.** Breakable walls are re-extracted from the blueprint sheets with a dark-gold/amber gate, a dot-chain fitter, checker-to-hatch classification and thin residual segments, while every map reuses its published registration. `build_map3d.py --keep-registration` copies the existing `pixelToWorld`, `zLevels`, floor `zBase`/`height`/`zBand`, image corners and footprint, re-runs only sheet extraction, and asserts the registration object is byte-identical. Bright-yellow sheets keep the old dark-pair test; the dark-gold path omits it because on Kafe almost everything borders near-black. Kafe itself had no published registration, so it was fitted once from its cached five-round match; the other 26 maps kept theirs.

@@ -3,7 +3,7 @@ import { healthAt, healthText } from '../lib/health';
 import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
 import { StanceGlyph } from './StanceGlyph';
 import {
-  useCallback, useEffect, useMemo, useRef, useState, type MouseEvent,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 } from 'react';
 import type {
   BlueprintCalibration, CoachingFinding, NativeEvent, NativePayload, NativePlayer, NativeRound,
@@ -41,6 +41,7 @@ import { registeredReplayBands, registeredReplayFloor, registeredSheetFloor, she
 import { plantWindow } from '../lib/reviewModel';
 import { recorderTeam, teamRelation } from '../lib/teamLabels';
 import { TimelineMarkers } from './TimelineMarkers';
+import { HEAT_GRADIENT, heatCellAt, heatCellRect, heatColor, heatValue, type HeatmapLayer } from '../lib/heatmapCells';
 import './NativeReplay.css';
 
 const FALLBACK_W = 920;
@@ -255,6 +256,14 @@ export interface NativeReplayProps {
   display?: 'Native' | 'Blueprint' | 'Tracks';
   transport?: React.ReactNode;
   onFitFloor?: () => void;
+  /** Coaching occupancy layer drawn under the players; null hides it. */
+  heatmap?: HeatmapLayer | null;
+  heatmapRegistration?: string | null;
+  /** Shows the map's Heatmap toggle when provided. */
+  heatmapOn?: boolean;
+  onHeatmapToggle?: (on: boolean) => void;
+  /** Scope and phase pickers shown inside the on-map heatmap legend. */
+  heatmapControls?: React.ReactNode;
 }
 
 /** A two-point calibration fits a scale per axis, so both pixel deltas must be non-zero. */
@@ -266,12 +275,14 @@ function worldFromPixelValid(calibration: BlueprintCalibration): boolean {
 export function NativeReplay({
   round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
   speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
+  heatmap = null, heatmapRegistration = null, heatmapOn = false, onHeatmapToggle, heatmapControls,
 }: NativeReplayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverCluster, setHoverCluster] = useState<string[]>([]);
+  const [heatHover, setHeatHover] = useState<{ x: number; y: number; dwellS: number } | null>(null);
   const [planMode, setPlanMode] = useState<'registered' | 'sheet' | 'off'>('registered');
   const [planOpacity, setPlanOpacity] = useState(0.66);
   // Null follows the registered sheet for the floor in view; a pick in the calibration panel overrides it.
@@ -373,6 +384,18 @@ export function NativeReplay({
   const sheetLabel = `sheet ${sheet}${sheetFloorName ? ` (${sheetFloorName})` : ''}`;
   const manualShown = planMode === 'sheet' && Boolean(image && calibration && worldFromPixelValid(calibration));
   const registeredSheetShown = planMode === 'sheet' && !calibration && Boolean(image && registeredSheet);
+  const shownSheetFloor = manualShown ? sheetFloorName : registeredSheetShown ? registeredSheet?.name : null;
+  const heatBlock = !heatmap || !heatmap.available ? null
+    : geometrySlug && geometry === undefined ? 'Checking map floor alignment…'
+    : heatmapRegistration !== (registeredBands.length ? geometrySlug : null) ? 'Heatmap floor bands do not match the replay map.'
+    : (manualShown || registeredSheetShown) && shownSheetFloor !== effectiveFloor
+      ? 'Heatmap hidden: the selected sheet does not match the replay floor.' : null;
+  const visibleHeatmap = heatBlock ? null : heatmap;
+  const heatCells = useMemo(
+    () => visibleHeatmap ? visibleHeatmap.cells.filter(cell => cell.floor === effectiveFloor) : [],
+    [visibleHeatmap, effectiveFloor],
+  );
+  const heatFloor = visibleHeatmap?.floors.find(entry => entry.floor === effectiveFloor) ?? null;
   const planStatus = planMode === 'off' ? 'Plan off · track grid'
     : planMode === 'sheet' ? (
       !slug ? 'Track grid · no blueprint sheet is known for this map'
@@ -421,6 +444,10 @@ export function NativeReplay({
       py: (y: number) => cy + (baseProjection.py(y) - cy) * k + view.dy,
     };
   }, [baseProjection, size.w, size.h, view]);
+
+  useLayoutEffect(() => {
+    setHeatHover(null);
+  }, [projection, visibleHeatmap, effectiveFloor]);
 
   useEffect(() => {
     setHovered(null);
@@ -577,6 +604,17 @@ export function NativeReplay({
       }
       for (let y = PAD; y <= height - PAD; y += 46) {
         ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(width - PAD, y); ctx.stroke();
+      }
+    }
+
+    // Occupancy heat sits on the plan and under every trail and marker, so the
+    // playhead state stays readable on top of the whole-phase summary.
+    if (heatCells.length) {
+      const maxDwellS = heatFloor?.maxDwellS ?? 0;
+      for (const item of heatCells) {
+        const rect = heatCellRect(item, projection);
+        ctx.fillStyle = heatColor(heatValue(item.dwellS, maxDwellS));
+        ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
       }
     }
 
@@ -844,10 +882,11 @@ export function NativeReplay({
       }).filter(Boolean),
       scale: projection.scale,
       plan: registeredShown ? plan?.name : null,
+      heatCells: heatCells.length,
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet]);
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, heatCells, heatFloor]);
 
   useEffect(() => {
     draw();
@@ -874,6 +913,13 @@ export function NativeReplay({
     const hits = hitCandidates(clientX, clientY);
     setHoverCluster(hits);
     setHovered(hits[0] ?? null);
+    const canvas = canvasRef.current;
+    if (!heatCells.length || !canvas || hits.length) { setHeatHover(null); return; }
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((clientX - rect.left) / rect.width) * size.w;
+    const sy = ((clientY - rect.top) / rect.height) * size.h;
+    const cell = heatCellAt(heatCells, sx, sy, projection);
+    setHeatHover(cell ? { x: sx, y: sy, dwellS: cell.dwellS } : null);
   };
 
   const handleCanvasClick = (clientX: number, clientY: number) => {
@@ -1082,9 +1128,9 @@ export function NativeReplay({
             height={Math.round(size.h)}
             tabIndex={0}
             role="img"
-            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the player list for keyboard access.`}
+            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''}${visibleHeatmap?.available ? ` Heatmap of where ${visibleHeatmap.label} spent time (${visibleHeatmap.phaseLabel.toLowerCase()}) is shaded under the players${heatFloor ? `: about ${Math.round(heatFloor.dwellS)} s on this floor` : ', with no time on this floor'}.` : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the player list for keyboard access.`}
             onMouseMove={(event) => handleCanvasMove(event.clientX, event.clientY)}
-            onMouseLeave={() => { setHovered(null); setHoverCluster([]); }}
+            onMouseLeave={() => { setHovered(null); setHoverCluster([]); setHeatHover(null); }}
             onClick={(event) => { if (!dragged.current) handleCanvasClick(event.clientX, event.clientY); }}
             onPointerDown={(event) => {
               if (event.button !== 0 || !event.isPrimary) return;
@@ -1107,6 +1153,12 @@ export function NativeReplay({
             }}
           />
           <div className="native-map-actions" role="group" aria-label="Map zoom and fit">
+            {onHeatmapToggle ? <button type="button" className="map-btn map-btn--heat" aria-pressed={heatmapOn}
+              onClick={() => onHeatmapToggle(!heatmapOn)}
+              title="Colour the floor by where the selected player or team spent time this round">
+              <span className="map-btn__swatch" style={{ background: HEAT_GRADIENT }} aria-hidden="true" />
+              Heatmap
+            </button> : null}
             <button type="button" className="map-btn" onClick={() => changeZoom(1.2)} aria-label="Zoom in">+</button>
             <button type="button" className="map-btn" onClick={() => changeZoom(1 / 1.2)} aria-label="Zoom out">−</button>
             <button type="button" className="map-btn" onClick={() => setView({ k: 1, dx: 0, dy: 0 })}>Fit</button>
@@ -1115,6 +1167,45 @@ export function NativeReplay({
               {fitMode === 'all' ? 'Fit floor' : 'Fit all'}
             </button>
           </div>
+          {heatmap ? (
+            <section className="native-heat-legend" aria-label="Heatmap legend">
+              <div className="native-heat-legend__head">
+                <strong>Where {heatmap.label} spent time</strong>
+                {onHeatmapToggle ? <button type="button" className="native-heat-legend__close"
+                  onClick={() => onHeatmapToggle(false)} aria-label="Hide heatmap">×</button> : null}
+              </div>
+              {heatmapControls ? <div className="native-heat-legend__controls">{heatmapControls}</div> : null}
+               {heatBlock ? <p className="native-heat-legend__note">{heatBlock}</p>
+                 : !heatmap.available ? <p className="native-heat-legend__note">This decode has no per-phase cells for {heatmap.phaseLabel.toLowerCase()}.</p> : <>
+                <div className="native-heat-legend__scale">
+                  <span>Less</span>
+                  <i style={{ background: HEAT_GRADIENT }} aria-hidden="true" />
+                  <span>More time</span>
+                </div>
+                <p className="native-heat-legend__note">
+                  {heatFloor
+                    ? <>≈ <b>{Math.round(heatFloor.dwellS)} s</b> on {effectiveFloor} · {heatmap.phaseLabel.toLowerCase()}. Hover a square for its time.</>
+                    : <>No tracked time on {effectiveFloor ?? 'this floor'} in {heatmap.phaseLabel.toLowerCase()}.</>}
+                </p>
+                {heatmap.floors.length > 1 || (heatmap.floors.length === 1 && !heatFloor) ? (
+                  <div className="native-heat-legend__floors" role="group" aria-label="Show the heatmap on another floor">
+                    {heatmap.floors.map(entry => (
+                      <button key={entry.floor} type="button" className="map-btn"
+                        aria-pressed={entry.floor === effectiveFloor}
+                        onClick={() => onFloor(entry.floor)}>
+                        {entry.floor} <small>{Math.round(entry.dwellS)} s</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </>}
+            </section>
+          ) : null}
+          {heatHover ? (
+            <div className="native-heat-tip" style={{ left: Math.min(size.w - 150, heatHover.x + 14), top: Math.max(4, heatHover.y - 34) }} aria-hidden="true">
+              ≈ {heatHover.dwellS < 10 ? heatHover.dwellS.toFixed(1) : Math.round(heatHover.dwellS)} s in this 2 m square
+            </div>
+          ) : null}
           <div className="native-plan-control" role="group" aria-label="Plan overlay">
             <span className="native-plan-control__label">Plan</span>
             {([['registered', 'Registered plan'], ['sheet', 'Sheet'], ['off', 'Off']] as const).map(([mode, label]) => (
