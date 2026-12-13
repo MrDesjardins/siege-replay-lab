@@ -768,7 +768,8 @@ def _round_context(rnd: Mapping[str, Any]) -> dict[str, Any]:
             excluded.append(record)
         else:
             kills.append(record)
-    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {}, "stances": stances,
+    return {"players": players, "tracks": tracks, "health": rnd.get("health") or {},
+            "ammo": rnd.get("ammo") or {}, "stances": stances,
             "kills": kills, "excluded": excluded, "deaths": deaths, "events": events,
             "death_records": death_records, "results": results}
 
@@ -1232,6 +1233,36 @@ def _error_series(player: Track, enemy: Track, t0: float, t1: float) -> dict[str
     return {"yawError": yaw_error, "verticalError": vertical, "distance": distance, "speed": speed}
 
 
+def _ammo_markers(ctx, name: str, t0: float, t1: float) -> dict[str, Any] | None:
+    """Recorded magazine markers for one owner inside the playback window.
+
+    The owner join is inferred from prefix refs, so the blob records the basis
+    and never presents the counter as a HUD reading. Missing owner or no
+    samples in the window yields ``None`` rather than an empty claim.
+    """
+    weapons = [weapon for weapon in (ctx.get("ammo") or {}).get("weapons") or []
+               if weapon.get("owner") == name and weapon.get("samples")]
+    if not weapons:
+        return None
+    def in_window(weapon):
+        return [sample for sample in weapon["samples"]
+                if t0 - 1e-9 <= sample["t"] <= t1 + 1e-9]
+    weapon = max(weapons, key=lambda item: (len(in_window(item)),
+                                            -abs(in_window(item)[0]["t"] - t0) if in_window(item) else -math.inf))
+    samples = in_window(weapon)
+    if not samples:
+        return None
+    return {
+        "entity": weapon["entity"],
+        "ownerBasis": weapon.get("ownerBasis"),
+        "samples": [[sample["t"], sample["value"]] for sample in samples],
+        "shots": [shot["t"] for shot in weapon.get("shots") or []
+                  if shot.get("t") is not None and t0 - 1e-9 <= shot["t"] <= t1 + 1e-9],
+        "reloads": [reload["t"] for reload in weapon.get("reloads") or []
+                    if reload.get("t") is not None and t0 - 1e-9 <= reload["t"] <= t1 + 1e-9],
+    }
+
+
 def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, aim_series=True) -> dict[str, Any]:
     actors = []
     for name, info in ctx["players"].items():
@@ -1269,6 +1300,9 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
             last = bisect.bisect_right(history, t1, key=lambda row: row[0])
             if first < last:
                 actors[-1]["health"] = {**health, "samples": history[first:last]}
+        if role in ("player", "enemy"):
+            if ammo := _ammo_markers(ctx, name, t0, t1):
+                actors[-1]["ammo"] = ammo
     order = {"player": 0, "enemy": 1, "teammate": 2, "opponent": 3}
     actors.sort(key=lambda a: (order[a["role"]], a["name"]))
     events = []
@@ -1297,6 +1331,36 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
                        "killT": None if kill_t is None else round(kill_t, 3)},
              "actors": actors, "events": events, "series": series,
              **({"defensiveSetup": ctx["defensiveSetup"]} if "defensiveSetup" in ctx else {})}
+
+
+def _window_playable(samples: Mapping[str, Any]) -> bool:
+    """The Replay3D playability gate, computed from the stored sample blob.
+
+    Mirrors ``movingActors`` in ``ui/src/lib/replay3d.ts``: a finite playback
+    window plus at least one player or enemy track with two consecutive
+    observed positions inside it at most 0.5 s apart.
+    """
+    window = samples.get("window") or {}
+    t0, t1 = window.get("t0"), window.get("t1")
+    if (not isinstance(t0, (int, float)) or not isinstance(t1, (int, float))
+            or isinstance(t0, bool) or isinstance(t1, bool)
+            or not (math.isfinite(t0) and math.isfinite(t1)) or t0 >= t1):
+        return False
+    for actor in samples.get("actors") or []:
+        if actor.get("role") not in ("player", "enemy"):
+            continue
+        death = actor.get("deathT")
+        death = math.inf if death is None else float(death)
+        track = actor.get("track") or []
+        for row, nxt in zip(track, track[1:]):
+            if len(row) < 4 or len(nxt) < 4:
+                continue
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (*row[:4], *nxt[:4])):
+                continue
+            if (nxt[0] - row[0] <= 0.5 + 1e-9
+                    and min(nxt[0], t1, death) > max(row[0], t0)):
+                return True
+    return False
 
 
 def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_t, *,
@@ -1396,6 +1460,11 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
                     health_at_anchor[role] = {"hp": hp, "scale": track["scale"], "countdownMs": countdown}
     if health_at_anchor:
         m["health_at_anchor"] = health_at_anchor
+    samples = _samples_blob(ctx, player_name, enemy_name, t0, t1, sample_contact,
+                            kill["anchor"] if kill else None,
+                            aim_series=timed_mutual or not non_duel_reason)
+    # Same gate the embedded Replay3D view applies before it will play a fight.
+    m["playable"] = _window_playable(samples)
     return {
         "round_no": rnd.get("number"),
         "player": player_name,
@@ -1426,8 +1495,7 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
              ctx["players"].get(kill["victim"], {}).get("profileId") or kill["victim"]]
             if kill else ["contact", einfo.get("profileId") or enemy_name, round(contact_t, 3)],
         ], separators=(",", ":")),
-        "samples": _samples_blob(ctx, player_name, enemy_name, t0, t1, sample_contact,
-                                  kill["anchor"] if kill else None, aim_series=timed_mutual or not non_duel_reason),
+        "samples": samples,
     }
 
 
@@ -1607,6 +1675,22 @@ def _validation(payload):
     return {k: report[k] for k in ("status", "excludedRounds", "reasons")}
 
 
+def _team_score(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _recorded_scores(scores: Any) -> list[int] | None:
+    """Both teams' recorded scores, or None when the replays carry no result.
+
+    Siege awards every finished round to one team, so 0-0 is not a result:
+    single custom or practice rounds report zero for both sides.
+    """
+    if not isinstance(scores, (list, tuple)) or len(scores) != 2:
+        return None
+    values = [_team_score(value) for value in scores]
+    return None if None in values or values == [0, 0] else values
+
+
 def match_record(full_payload: Mapping[str, Any], rounds_json: Sequence[Mapping[str, Any]] | None,
                  *, match_id: str, name: str, fingerprint: str | None = None) -> dict[str, Any]:
     """The ``matches`` row (with ``meta``) for the store."""
@@ -1619,9 +1703,10 @@ def match_record(full_payload: Mapping[str, Any], rounds_json: Sequence[Mapping[
     sites = [r.get("site") for r in full_payload.get("rounds", [])]
     slug = map_slug(raw_map, sites)
     teams = (rounds_json[-1].get("teams") if rounds_json else None) or []
-    team_scores = [int((t or {}).get("score") or 0) for t in teams][:2]
+    # A score the parser did not report stays null, never a made-up zero.
+    team_scores = [_team_score((t or {}).get("score")) for t in teams][:2]
     while len(team_scores) < 2:
-        team_scores.append(0)
+        team_scores.append(None)
     recorder = match.get("recordingPlayer")
     recorder_team = None
     for rnd in full_payload.get("rounds", []):
@@ -1668,19 +1753,17 @@ def _match_map_name(match: Mapping[str, Any]) -> str:
 
 def match_summary(store, match: Mapping[str, Any], player: str, profile_id=None) -> dict[str, Any]:
     meta = match.get("meta") or {}
-    scores = meta.get("teamScores") or [0, 0]
+    scores = _recorded_scores(meta.get("teamScores"))
     team = _player_team(store, match["match_id"], player, profile_id)
-    if team in (0, 1):
-        us, them = scores[team], scores[1 - team]
-    else:
-        us = them = None
+    score = {"us": scores[team], "them": scores[1 - team]} if scores and team in (0, 1) else None
     validation = meta.get("validation")
     if not isinstance(validation, dict):
         validation = {"status": "unvalidated", "excludedRounds": [], "reasons": {}}
     return {"matchId": match["match_id"], "name": match.get("name"), "playedAt": match.get("played_at"),
             "map": match.get("map"), "mapName": _match_map_name(match),
-            "score": {"us": us, "them": them},
-            "won": None if us is None else us > them,
+            "score": score,
+            # Equal scores are not a loss: the result stays unknown.
+            "won": None if score is None or score["us"] == score["them"] else score["us"] > score["them"],
             "version": match.get("game_version"), "validation": validation}
 
 
@@ -1780,6 +1863,9 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "contactT": row.get("t_start") if m.get("contact_source") else None,
         "contactSource": _contact_source(row),
         "endT": row.get("t_end"),
+        # Additive: the same playback window + position-track gate Replay3D
+        # applies, computed at import time. Absent on older indexes.
+        "playable": m.get("playable"),
         "horizontalErrorKillDeg": m.get("horizontal_error_kill_deg"),
         "peakYawSpeedDegS": m.get("peak_yaw_speed_deg_s"),
         "overshoot": m.get("overshoot"),
@@ -2009,6 +2095,9 @@ def match_detail(store, match_id: str, player: str, *, profile_id=None) -> dict[
             unique[("profile", profile) if profile else ("name", name)] = {"name": name, "profileId": profile}
     return {
         "match": match_summary(store, match, player, profile_id),
+        # The index generation these rows belong to; Live Review sends it back
+        # to reject a response from a different reindex.
+        "fingerprint": match.get("fingerprint"),
         "player": player,
         "roster": sorted(unique.values(), key=lambda rp: (rp["name"].casefold(), rp["profileId"] or "")),
         "rounds": rounds,

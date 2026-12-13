@@ -2,6 +2,31 @@
 
 Heuristic review of the existing app, using the decoded-round and encounter screens. These are product judgments, not user-study scores.
 
+## Visual system (2026-12-12)
+
+The review surfaces use one flat system. Tokens live in `ui/src/styles.css :root`; light mode overrides the palette and the accent contrast token. The aim was not a full rewrite: the token pass normalised the font-size, radius and shadow declarations across `ui/src/**/*.css`, and the visible review components were rebuilt around the tokens below.
+
+| Role | Tokens |
+| --- | --- |
+| Spacing | `--space-1..6` = 4 / 8 / 12 / 16 / 24 / 32 px |
+| Type | `--text-xs..2xl` = 12 / 13 / 14 / 16 / 20 / 24 px; UI font for labels, monospace (`--mono`) only for clocks, times, floors, scores and coordinates |
+| Radius | `--radius-sm` 6 px, `--radius-md` 10 px, circles 50% |
+| Surfaces | `--surface` flat page/panel, `--surface-raised` for controls, 1 px `--border`, no decorative shadow |
+| Colour | `--accent` for primary/selected, `--accent-contrast` for ink on accent, `--danger`, `--ok`, `--text`, `--text-muted` |
+
+Rules:
+
+- One app bar (45 px) carries brand, mode tabs and an overflow menu; the review header owns match identity and review controls. The app bar stays visible and the review header sticks below it.
+- Primary controls are 32–36 px tall. **Review as** and **Floor** always show the selected value; the floor's selected band is a filled accent segment, and the site chip/player floor are a muted caption.
+- One raised surface, one accent. Buttons are solid; no gradients, glass blur or heavy shadows on surfaces. Data marks (team trail dashes, gap/held hatches, map-scene backgrounds) keep their encoding and are the only remaining gradients.
+- Every workspace has one **Evidence & limits** disclosure in the rail. Repeated method text is a **Method note** disclosure or a short caption with the full wording in its tooltip; no caveat was deleted.
+- Rail section titles are one line; the roster's duplicate eyebrow is gone. The Native legend starts collapsed. Unicode glyph icons were replaced with `Icons.tsx` SVGs or plain words.
+- **A dark surface owns its palette.** `.team-recap` stays dark in both themes, so it scopes `--surface`, `--surface-raised`, `--panel-3`, `--border`, `--text`, `--text-muted`, `--faint`, `--accent`, `--success`, `--danger` and `--warning` to a dark set instead of inheriting the light page tokens. Any hardcoded dark stage must do the same; never let page-level light-mode text tokens reach text on a dark card.
+- **Icons are sized at the source.** Every `Icons.tsx` SVG defaults to `width=16 height=16`; CSS sizes the deliberate exceptions (17 px brand mark, 18–20 px empty-state and gate tiles). Rail section chevrons are explicitly 16 px, so no SVG falls back to its 300×150 default and pushes the roster down.
+- **Contrast is measured, not eyeballed.** `node ui/scripts/review-visual-check.cjs` walks visible text nodes, resolves the effective background through translucent layers, and fails below WCAG AA (4.5:1, or 3:1 for large bold text). It also asserts control icons stay at or below 24×24 px and checks Recap sibling overlap/overflow at 1440×900 and 1280×800.
+
+Verification and numbers (iter-3, 2026-12-12): `node ui/scripts/review-style-audit.cjs --base http://127.0.0.1:8822 --out out/phaseC/iter-3/audit` uses headless Edge (1440×900 plus a 390×844 pass), screenshots every workspace and counts the visible DOM's computed styles. Replay still measures 6 distinct font sizes, 2 families, 4 radii, 0 shadows, 0 backdrop filters, an 80 px review header, 45 px app bar, 137 px combined chrome, a 151 px Replay stage and a 157 px 3D & Aim stage; the phone app bar is 45 px. `review-visual-check.cjs` found **0 contrast failures** on Replay, Team Recap (306 text nodes, minimum 4.94:1), 3D & Aim (420, 4.73:1), Live Review (152, 4.99:1), Team analysis (130, 4.94:1), the Aim hub (115, 4.99:1) and the gallery (201, 5.49:1); the largest control icon is 17 px on every page and no Recap sibling control, chapter block or footer intersects at either desktop width. Screenshots and `visual-check.json` are in `out/phaseC/iter-3/` (local and ignored). See [current status](STATUS.md) for the test counts and [the decision](DECISIONS.md#2026-12-12--one-flat-visual-system-for-review-surfaces).
+
 | Criterion | Finding | Change or next check |
 | --- | --- | --- |
 | First useful action | Match analysis and team metrics pushed round playback below the fold. | Default to Replay with timeline and floor plan; move match-level work into Analysis. |
@@ -10,7 +35,7 @@ Heuristic review of the existing app, using the decoded-round and encounter scre
 | Recognition over recall | Bomb-site names had no visual context. | Display site, map identity and Ubisoft blueprint sheets together; keep source attribution visible. |
 | Progressive disclosure | Import details, citations, and notebook controls competed with replay navigation. | Separate Replay, Analysis, and Notes & evidence; keep selected round and cue across views. |
 | User control | Floor selector was unusable without decoded movement. | Add independent sheet selection, fit/zoom, and full-size opening for the reference plan. |
-| Trust | Grid paths could be mistaken for paths registered on a real map. | Separate Blueprint and Tracks views; do not overlay until map/build-specific registration is verified. |
+| Trust | Grid paths could be mistaken for paths registered on a real map. | Native is the single 2D map; the Plan control labels registered, sheet or off, and the rail keeps source credit and calibration separate. |
 | Error recovery | Missing assets and unknown map IDs could look like a dead end. | Show install and official download paths, and distinguish inferred map identity. |
 | Keyboard and screen readers | More panels required more tab stops; activating a source link did not move focus to the evidence. | Use native buttons and labelled controls and focus the evidence on cross-view jumps. Verify keyboard navigation and focus order in-browser. |
 | Responsive readability | Dense data appeared before round evidence; a zoomed plan needs a contained viewport. | Map and event panels stack on narrow screens; keep plan scrolling inside its viewer. |
@@ -24,6 +49,19 @@ Heuristic review of the existing app, using the decoded-round and encounter scre
 - **Keep the player's place.** Changing a filter should not scroll the page or move its controls. Selecting a replay event sets the playhead; playback starts there. Keep the camera steady through short tracking gaps rather than repeatedly reframing.
 - **Give browsing and analysis separate surfaces.** Put match discovery next to the active filters, keep its selection explicit, and organize analysis around the questions a player is trying to answer. Keep provenance available, with a short summary and meaningful details on demand.
 - **Name the action, not the evidence blob.** Use short, consistent actions for opening a moment or round. Keep finding text, evidence labels, and share controls distinct. Verify that long names and narrow viewports still leave a readable action and a clear focus order.
+
+## 2026-12-12 phase A — review information architecture
+
+The user reported that Replay > Blueprint/Tracks had no value over Native, everything under 3D & Aim scrolled too far, Team analysis showed nothing in the roster, Review-as and Floor were hard to see, and a saved match opened with only R6. The overhaul answers each directly:
+
+- **Sticky two-row header.** Match · map · time · score, all inventory round tabs, plant chip, Review-as, floor control and workspace tabs stay visible. Measured 89 px at 1440×900; it remains at `top: 0` after scrolling 2000 px. At 390 px it wraps to a 200 px multi-row form.
+- **Round tabs from files.** Six tabs render from `match.files` even when one file was linked; an undecoded tab decodes on demand and a pinned `file=` link switches to the match scope. The R6-only repro now shows R1–R6 and moves between them.
+- **Review-as** is a labelled, always-visible player switch with operator icons and team grouping; it is the single `player=` value for every workspace.
+- **Floor** shows Follow and every band, the round's `Site:` chip, and the player's current floor. `F` cycles from anywhere. The floor came from the rail into the header because it is a primary, often-changed control.
+- **Rail over scrolling.** Replay, Coaching, Team Recap and Team analysis put secondary panels in a 320 px collapsible rail (40 px strip, persisted; drawer at ≤900 px). 3D & Aim moves the encounter selector, stage controls and every below-stage panel into that rail; the stage starts 204 px from the top and its transport is visible without scrolling.
+- **One 2D map.** Blueprint and Tracks are removed as views. Plan mode, sheet catalogue, source credit, calibration, annotations and imported encounters remain in rail disclosures.
+
+Measured: header 89 px; 3D & Aim stage top 204 px at 1440×900; document heights Replay 3292, Team Recap 1122, Coaching 1400, Team analysis 906, 3D & Aim 1053 (Kanal R1). Page errors: none (one transient console 404 in an early run; a repeat produced none). The requested saved match `9dd756bb7b9bef72` had a stale Aim index after the data copy, so its 3D & Aim surface showed the honest **needs an Aim index update** reason; the active stage measurement used current match `f5c36e8056ba3265`.
 
 ## December 8 baseline — issues to verify after fixes
 
@@ -83,6 +121,7 @@ _Pre-merge observations: these checks predate merging the two coaching workspace
 - **Reported:** The Deterministic Coaching heatmap could not be zoomed with the mouse wheel. It was never wired; only the Zoom buttons, `+`/`-` and drag pan existed.
 - **Fix:** A non-passive wheel listener zooms around the pointer (`zoomHeatmapViewAt` in `ui/src/lib/heatmapView.ts`, unit-tested in `ui/scripts/test-aim-review.mjs`) within the existing 1–4× bounds. At a zoom limit the wheel is left to the page, so scrolling past the chart still works. Trackpad pinch (Ctrl+wheel) zooms faster.
 - **Verified on saved Lair R4 at 1280 px in Edge:** `node out/heatmap-wheel-smoke.cjs` zoomed to 2.23× with four wheel steps without scrolling the page; a single step at the chart center gave the transform expected for a center anchor; wheeling back returned to Fit, after which the page scrolled. No physical trackpad was used.
+- **Superseded 2026-12-13:** the rail SVG heatmap and `ui/src/lib/heatmapView.ts` were replaced by the on-map heatmap layer in `NativeReplay`; the wheel now zooms the whole replay map, so this entry records the old behavior only. See [the decision](DECISIONS.md#2026-12-13--draw-the-coaching-heatmap-on-the-replay-map).
 
 ## December 8 follow-up — One full-width Coaching workspace (2026-12-08)
 

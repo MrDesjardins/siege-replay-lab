@@ -5,18 +5,19 @@ import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import { blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
 import type { Map3D } from '../aim/types';
-import { MAX_GAP_SECONDS, sampleAt } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, MIN_ELEVATION_DEG, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
 import type { CameraNavActions } from '../components/CameraNavPad';
 import { applyOrbitState, orbitState, type OrbitState } from '../three/cameraOrbit';
+import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import { bodyHeading, STANCE_ANCHOR_HEIGHT } from '../lib/stance';
 import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
-import { focusAmount, focusFrame, MIN_FOCUS_HEIGHT, type CameraView, type Vec3 } from './camera';
+import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
+import type { RappelContext } from './rappel';
 
 export const recapColor = (team: Team) => team === 0 ? '#65ddfc' : team === 1 ? '#ffac65' : '#c4b5fd';
 const DOWN_CUE_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.65, -0.65, -0.02), new THREE.Vector3(0.65, 0.65, 0.14));
@@ -41,9 +42,16 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   viewKey?: number;
   /** Changes on Reset camera: forget the held framing and ease back to the default map view. */
   viewReset?: number;
+  /** Changes when a reel export or preview starts: forget the facings held for unknown yaws. */
+  facingKey?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
-  cinematic?: { progress: number; featured: string; opponent?: string; pov?: { point: Position; yaw: number; pitch: number; name: string } } }
+  cinematic?: { progress: number; featured: string; opponent?: string; mode?: 'killer' | 'victim' | 'orbit';
+    /** Recorded point to frame when the actor anchor is missing. */
+    focus?: Position | null;
+    /** Floors to isolate in the scripted shot. */
+    floors?: { subject: string | null; other: string | null; crossFloor: boolean };
+    pov?: { point: Position; yaw: number; pitch: number; name: string; frozen?: boolean } } }
 interface StageViewport { width: number; height: number }
 export interface StageHandle {
   canvas: HTMLCanvasElement;
@@ -61,12 +69,14 @@ class StageBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function RecapStage({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: {
+export function RecapStage({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: {
   model: RecapRound;
   map: Map3D | null;
   floors: NativeFloor[];
   frame: RefObject<StageFrame>;
   showInterior: boolean;
+  /** Recorded-motion context for inferred rappel poses. */
+  rappel?: RappelContext;
   onReady: (stage: StageHandle | null) => void;
   onFailure: () => void;
   onPivot?: (point: Position) => void;
@@ -76,7 +86,7 @@ export function RecapStage({ model, map, floors, frame, showInterior, onReady, o
     <Canvas orthographic frameloop="demand" dpr={[1, 1.75]}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: false }}
       camera={{ up: [0, 0, 1], near: 0.1, far: 1500 }}>
-      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
+      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
     </Canvas>
   </StageBoundary>;
 }
@@ -101,6 +111,16 @@ function measure(model: RecapRound, map: Map3D | null) {
 const cameraOffset = new THREE.Vector3(-0.56, -0.66, 0.93).normalize();
 export const overviewYaw = Math.atan2(cameraOffset.y, cameraOffset.x);
 export const overviewPitch = Math.asin(cameraOffset.z);
+
+function repivot(controls: CameraControlsImpl, camera: THREE.OrthographicCamera, point: Position) {
+  // stop() jumps to the transition's destination. Freeze at the displayed
+  // angles and zoom instead; setOrbitPoint replaces the target and distance.
+  const { azimuthAngle, polarAngle } = controls;
+  controls.azimuthAngle = azimuthAngle;
+  controls.polarAngle = polarAngle;
+  void controls.zoomTo(camera.zoom, false);
+  controls.setOrbitPoint(...point);
+}
 
 function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWalls: boolean, seeThroughSlab: boolean, original: WeakMap<THREE.Material, FloorMaterial>) {
   floor.traverse(node => {
@@ -128,9 +148,12 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
 
 type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrite'>;
 
-function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
+  const reelAmbient = useRef<THREE.AmbientLight>(null);
+  const reelFill = useRef<THREE.HemisphereLight>(null);
+  const background = useRef<THREE.Color>(null);
   const bearing = useMemo(() => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -151,8 +174,8 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
   }, [scene]);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
   const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
-  const points = useMemo(() => ({ to: new THREE.Vector3(), focus: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
-    camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), buffer: new THREE.Vector2() }), []);
+  const points = useMemo(() => ({ to: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
+    camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), exportCamera: new THREE.OrthographicCamera(), buffer: new THREE.Vector2() }), []);
   const labelScratch = useMemo(() => ({ anchor: new THREE.Vector3(), screen: new THREE.Vector3(),
     right: new THREE.Vector3(), up: new THREE.Vector3() }), []);
   const floorMaterials = useMemo(() => new WeakMap<THREE.Material, FloorMaterial>(), []);
@@ -169,10 +192,12 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
   const compassDirection = useMemo(() => new THREE.Vector3(), []);
   const follow = useRef<{ players: string[]; points: Vec3[]; at: number | null } | null>(null);
-  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, amount: 0, fades: [] as number[],
+  const clock = useRef({ at: 0, moving: false, viewKey: 0, viewReset: 0, facingKey: 0, amount: 0, fades: [] as number[],
     // Manual control suspends automatic framing. `goal` is the last framing
-    // command; `snap` makes the next one immediate (first frame, after the reel).
-    manual: false, goal: null as CameraView | null, snap: true, overview: null as boolean | null, pivot: null as Position | null,
+    // command; `snap` makes the initial placement immediate;
+    // `force` re-frames a selection even when it repeats the previous goal.
+    manual: false, goal: null as CameraView | null, snap: true, force: false, overview: null as boolean | null,
+    pivot: null as Position | null, explicitOrbit: false,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
     seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
   const pendingFrame = useRef(0);
@@ -185,10 +210,10 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       state().advance(performance.now() / 1000, false);
     });
   }, [state]);
-  useEffect(() => () => cancelAnimationFrame(pendingFrame.current), []);
+  useEffect(() => () => { cancelAnimationFrame(pendingFrame.current); pendingFrame.current = 0; }, []);
   useEffect(() => {
     follow.current = null;
-    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [], manual: false, goal: null, snap: true });
+    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [], manual: false, goal: null, snap: true, force: false });
   }, [model]);
   useEffect(() => {
     const canvas = state().gl.domElement;
@@ -198,8 +223,10 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     c.updateCameraUp();
     c.minPolarAngle = (90 - MAX_ELEVATION_DEG) * DEG2RAD;
     c.maxPolarAngle = (90 - MIN_ELEVATION_DEG) * DEG2RAD;
+    // Match the old manual zoom range (0.25x to 32x of the whole-map view);
+    // automatic framing's zoom target is always inside it.
     c.minZoom = 0.25;
-    c.maxZoom = 120;
+    c.maxZoom = 32;
     c.minDistance = 1;
     c.maxDistance = 1400;
     c.smoothTime = 0.24;
@@ -219,10 +246,22 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = true; applyShift(); } };
     const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = false; applyShift(); } };
     const blur = () => { shift = false; applyShift(); };
-    const wheel = (event: WheelEvent) => { if (!event.ctrlKey && !event.metaKey && event.deltaY) event.preventDefault(); };
+    // Ctrl/Meta-wheel is the browser's own zoom (and a trackpad pinch). Stop it
+    // at the stage before camera-controls sees it, so that shortcut keeps its
+    // browser meaning as it did before the stage owned the camera.
+    const stageElement = canvas.parentElement;
+    const browserZoom = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) event.stopPropagation();
+    };
+    stageElement?.addEventListener('wheel', browserZoom, { capture: true, passive: true });
     // `control` fires on drag moves and wheel steps, not on a plain click, so
     // selecting or double-clicking does not end automatic framing by itself.
-    const takeOver = () => { clock.current.manual = true; kick(); };
+    const isRotate = () => Boolean(c.currentAction & (ACTION.ROTATE | ACTION.TOUCH_ROTATE));
+    const takeOver = () => {
+      clock.current.manual = true;
+      if (isRotate()) clock.current.explicitOrbit = false;
+      kick();
+    };
     // A rotate drag pivots on the visible map surface at the screen center,
     // without moving the view. Otherwise the orbit target can float above or
     // below the floor on screen (automatic framing aims at the players' middle
@@ -230,21 +269,23 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     const raycaster = new THREE.Raycaster();
     const screenCenter = new THREE.Vector2();
     const pivotOnSurface = () => {
+      // An explicit double-click pivot keeps priority for the next orbit; only
+      // the default center-of-view pivot is recomputed on each drag.
+      if (clock.current.explicitOrbit) return;
       const map = geometry.current;
-      if (!map || !(c.currentAction & (ACTION.ROTATE | ACTION.TOUCH_ROTATE))) return;
+      if (!map || !isRotate()) return;
       camera.updateMatrixWorld();
       raycaster.setFromCamera(screenCenter, camera);
       const hit = visibleRecapHit(raycaster.intersectObject(map, true), map);
       if (!hit) return;
-      c.stop();
-      c.setOrbitPoint(hit.point.x, hit.point.y, hit.point.z);
+      repivot(c, camera, [hit.point.x, hit.point.y, hit.point.z]);
+      kick();
     };
     c.addEventListener('controlstart', pivotOnSurface);
     c.addEventListener('control', takeOver);
     c.addEventListener('wake', kick);
     c.addEventListener('transitionstart', kick);
     canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
-    canvas.addEventListener('wheel', wheel, { passive: false });
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', blur);
@@ -254,7 +295,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       c.removeEventListener('wake', kick);
       c.removeEventListener('transitionstart', kick);
       canvas.removeEventListener('pointerdown', down, true);
-      canvas.removeEventListener('wheel', wheel);
+      stageElement?.removeEventListener('wheel', browserZoom, true);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', blur);
@@ -323,47 +364,56 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     const { time, event, overview, cinematic } = moment;
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
+    const camera = root.camera as THREE.OrthographicCamera;
     const now = performance.now() / 1000;
     const exportFrame = Boolean(fixedViewport.current);
+    const scripted = Boolean(cinematic) || exportFrame;
     const cam = clock.current;
     // After an idle (settled) stretch the first step is one frame, not the idle time.
-    const dt = exportFrame || !cam.at ? 0 : cam.moving ? now - cam.at : 1 / 60;
-    cam.at = now;
+    const dt = scripted || !cam.at ? 0 : cam.moving ? Math.min(0.05, now - cam.at) : 1 / 60;
+    if (!scripted) cam.at = now;
     const anchors = event?.result ? [event.actorPosition, event.targetPosition].filter((p): p is Position => p !== null) : [];
     // What asked for this framing: a located event or a cue. Recording and the
     // reel never change the interactive follow state.
-    const seedKey = cinematic || exportFrame ? null : anchors.length ? event : moment.focusPlayers?.length || moment.focusPoints?.length ? moment.focusPlayers ?? moment.focusPoints : null;
+    const seedKey = scripted ? null : anchors.length ? event : moment.focusPlayers?.length || moment.focusPoints?.length ? moment.focusPlayers ?? moment.focusPoints : null;
     let resetNow = false;
-    if ((moment.viewReset ?? 0) !== cam.viewReset) {
+    if (!scripted && (moment.viewReset ?? 0) !== cam.viewReset) {
       // Reset camera: forget the framing and do not re-adopt the same event or
       // cue until a different one is selected or played.
       cam.viewReset = moment.viewReset ?? 0;
       resetNow = true;
       cam.manual = false;
+      cam.force = true;
       follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey;
     }
-    if ((moment.viewKey ?? 0) !== cam.viewKey) {
+    if (!scripted && (moment.viewKey ?? 0) !== cam.viewKey) {
       // A new framing request takes the camera back from manual control and
-      // eases from the view on screen.
+      // eases from the view on screen, even when it repeats the previous goal.
       cam.viewKey = moment.viewKey ?? 0;
       cam.manual = false;
+      cam.force = true;
       // A new selection (not the reset itself) may re-frame a dismissed event or cue.
       if (!resetNow) cam.suppress = null;
     }
     const dismissed = seedKey !== null && seedKey === cam.suppress;
     if (seedKey !== null && !dismissed && seedKey !== cam.seed) {
-      cam.seed = seedKey; cam.suppress = null; cam.manual = false;
+      // An automatic highlight or playback seed follows the action, but it does
+      // not take the camera back from the user once they have moved it.
+      cam.seed = seedKey; cam.suppress = null;
       follow.current = anchors.length
         ? { players: [event!.actor, event!.target].filter((n): n is string => Boolean(n)), points: anchors, at: event!.time }
         : { players: moment.focusPlayers ?? [], points: moment.focusPoints ?? [], at: time };
     }
-    const poses = recapPoses(model, time, event);
+    const allPoses = recapPoses(model, time, event, rappel);
+    // A scripted reel frames what the feed and tracks can prove; last-known
+    // ghosts are an interactive aid, not evidence for a cinematic shot.
+    const poses = cinematic ? allPoses.filter(pose => !pose.ghost) : allPoses;
     // Frame the event anchors; otherwise the held players' live poses (so
     // playing on after a kill tracks the survivor) together with the seeded
     // anchors while they are recent (a death anchor stays in frame at the
     // death), else the seeded points alone.
     const held = follow.current;
-    const framing = !cinematic && !overview;
+    const framing = !scripted && !overview;
     const useAnchors = framing && anchors.length > 0 && !dismissed;
     const live = framing && !useAnchors && held ? poses.filter(p => held.players.includes(p.player.name)).map(p => p.point) : [];
     const recent = held && held.at !== null && time !== null && Math.abs(time - held.at) <= 2;
@@ -373,8 +423,14 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     const emphasis = new Set(useAnchors || live.length ? held?.players ?? [] : []);
     const featuredPose = cinematic ? poses.find(p => p.player.name === cinematic.featured) : null;
     const opposingPose = cinematic?.opponent ? poses.find(p => p.player.name === cinematic.opponent) : null;
-    const subject = cinematic && !overview ? cinematicSubject(event, cinematic.featured, poses) : null;
-    const move = cinematicMove(subject && cinematic ? cinematic.progress : 0);
+    // A scripted shot frames the event actor, else the recorded victim/target,
+    // else the chapter's featured track pose. The focus point is always a
+    // recorded position; it never becomes a static whole-map view.
+    const focusPoint = cinematic?.focus ?? null;
+    const subject = cinematic && !overview
+      ? (focusPoint ? { name: cinematic.featured, point: focusPoint } : cinematicSubject(event, cinematic.featured, poses))
+      : null;
+    const move = cinematicMove(cinematic ? cinematic.progress : 0);
     const aspect = Math.max(0.5, width / Math.max(1, height));
     const { to, scratch } = points;
     const wideHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
@@ -391,7 +447,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
-    const target: CameraView = focused ?? { center: [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: wideHeight };
+    const target: CameraView = { center: focused ? [...focused.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: focused?.height ?? wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
       const sheet = map?.floors.find(f => f.name === selectedFloor);
@@ -401,42 +457,45 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     let settled = true;
     // Reduced-motion Fit and Reset camera snap instead of easing.
     const instant = !cinematic && Boolean(moment.instant);
-    // The default frame shows the whole map at zoom 1; camera-controls zooms it.
-    camera.left = -wideHeight * aspect / 2;
-    camera.right = -camera.left;
-    camera.top = wideHeight / 2;
-    camera.bottom = -camera.top;
-    camera.updateProjectionMatrix();
+    // A fixed-size render gets its own frustum, leaving the browser camera's
+    // projection untouched even when the export has a different aspect ratio.
+    const ortho = exportFrame && !cinematic ? points.exportCamera.copy(camera, false) : camera;
+    if (!cinematic) {
+      ortho.left = -wideHeight * aspect / 2;
+      ortho.right = -ortho.left;
+      ortho.top = wideHeight / 2;
+      ortho.bottom = -ortho.top;
+      ortho.updateProjectionMatrix();
+      renderCamera = ortho;
+    }
     const c = controls.current;
-    if (c) c.enabled = !cinematic && !exportFrame;
+    const resuming = Boolean(c && !c.enabled && !scripted);
+    if (c && c.enabled === scripted) c.enabled = !scripted;
     if (cinematic) {
-      // The reel camera is scripted and renders through its own camera. The
-      // interactive camera stays put and snaps to its framing on release.
-      cam.snap = true;
       to.copy(mapInfo.center);
       to.z += 0.8;
-    } else if (c) {
+    } else if (!scripted && c) {
       const overviewChanged = cam.overview !== overview;
       cam.overview = overview;
-      if (overviewChanged) cam.manual = false;
+      if (overviewChanged) { cam.manual = false; cam.force = true; }
       // Double-clicking the map re-pivots the orbit without moving the camera.
       const pivot = moment.pivot ?? null;
       if (pivot !== cam.pivot) {
         cam.pivot = pivot;
-        if (pivot) { c.stop(); c.setOrbitPoint(pivot[0], pivot[1], pivot[2]); cam.manual = true; }
+        cam.explicitOrbit = pivot !== null;
+        if (pivot) { repivot(c, camera, pivot); cam.manual = true; }
       }
       if (!cam.manual) {
         const last = cam.goal;
-        const moved = !last || resetNow || overviewChanged
-          || Math.hypot(last.center[0] - target.center[0], last.center[1] - target.center[1], last.center[2] - target.center[2]) > 0.005
-          || Math.abs(Math.log(last.height / target.height)) > 0.001;
+        const moved = framingMoved(last, target, cam.force);
         if (moved) {
           // Keep the user's orbit angle; the first frame, Reset camera and Map
           // overview return to the default angle.
           const defaultAngle = !last || resetNow || (overviewChanged && overview);
           const current = orbitState(c);
-          const animate = !(cam.snap || instant || exportFrame);
+          const animate = !(cam.snap || instant);
           cam.snap = false;
+          cam.force = false;
           cam.goal = { center: [...target.center], height: target.height };
           void applyOrbitState(c, {
             target: new THREE.Vector3(...target.center), radius: wideDistance,
@@ -447,24 +506,30 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
           void c.zoomTo(THREE.MathUtils.clamp(wideHeight / target.height, c.minZoom, c.maxZoom), animate);
         }
       }
-      if (c.update(dt)) settled = false;
+      if (resuming || c.update(dt)) settled = false;
     }
-    if (!cinematic) worldHeight = wideHeight / camera.zoom;
+    if (!cinematic) worldHeight = wideHeight / ortho.zoom;
     const goal = focused ? focusAmount(worldHeight, wideHeight, focused.height) : focusAmount(worldHeight, wideHeight, MIN_FOCUS_HEIGHT);
     const ease = dt > 0 ? 1 - Math.exp(-Math.min(0.1, dt) / 0.22) : 1;
-    cam.amount = cinematic ? 0 : cam.amount + (goal - cam.amount) * ease;
-    if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
-    const amount = cam.amount;
+    if (!scripted) {
+      cam.amount += (goal - cam.amount) * ease;
+      if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
+    }
+    const amount = cinematic ? 0 : exportFrame ? goal : cam.amount;
     if (cinematic) {
       const shot = points.camera;
       const wideFov = 2 * Math.atan(worldHeight / (2 * wideDistance));
       const fov = THREE.MathUtils.lerp(wideFov, THREE.MathUtils.degToRad(37), move.close);
       const subjectOpponent = cinematic.opponent === subject?.name ? cinematic.featured : cinematic.opponent;
-      const opponent = poses.find(p => p.player.name === subjectOpponent);
-      const separation = subject && opponent ? Math.hypot(opponent.point[0] - subject.point[0], opponent.point[1] - subject.point[1], opponent.point[2] - subject.point[2]) : 0;
+      // When the opponent's live pose drops out for a few frames (a track gap,
+      // or a feed death just before the event tick), frame its verified event
+      // anchor instead; otherwise the shot snaps to a close-up and back.
+      const opponent = poses.find(p => p.player.name === subjectOpponent)?.point
+        ?? (event?.result && subjectOpponent ? subjectOpponent === event.target ? event.targetPosition : subjectOpponent === event.actor ? event.actorPosition : null : null);
+      const separation = subject && opponent ? Math.hypot(opponent[0] - subject.point[0], opponent[1] - subject.point[1], opponent[2] - subject.point[2]) : 0;
       if (subject) {
         scratch.set(subject.point[0], subject.point[1], subject.point[2] + 0.92);
-        if (opponent) scratch.lerp(points.bounds.min.set(opponent.point[0], opponent.point[1], opponent.point[2] + 0.92), 0.42);
+        if (opponent) scratch.lerp(points.bounds.min.set(opponent[0], opponent[1], opponent[2] + 0.92), 0.42);
         to.lerp(scratch, move.center);
       }
       // Interpolate the view size logarithmically so the last meters don't rush past the actor.
@@ -489,15 +554,30 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     }
 
     if (map && geometry.current) {
-      const relevant = floorMode === 'auto' && focused ? new Set(floorPoints.map(p => recapFloor(p as Position, floors)).filter(Boolean)) : null;
+      // A scripted shot hides every floor except the subject's from frame 0.
+      // A cross-floor elimination also keeps the other floor at <= 0.1 alpha so
+      // both recorded positions stay locatable without upper walls occluding.
+      const isolation = cinematic?.floors ?? null;
+      const relevant = !isolation && floorMode === 'auto' && focused ? new Set(floorPoints.map(p => recapFloor(p as Position, floors)).filter(Boolean)) : null;
       const top = relevant?.size ? Math.max(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
       const activePoint = cinematic?.pov?.point ?? subject?.point;
-      const activeName = activePoint ? recapFloor(activePoint, floors) : null;
+      const activeName = isolation?.subject ?? (activePoint ? recapFloor(activePoint, floors) : null);
       const active = activeName ? map.floors.find(f => f.name === activeName) : null;
       const lowestVisible = floorMode === 'all' ? Math.min(...map.floors.map(f => f.zBase))
         : relevant?.size ? Math.min(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
       geometry.current.children.forEach((floor, i) => {
         const level = map.floors[i];
+        if (isolation) {
+          // No easing in the reel: the floor set is fixed for the chapter, so
+          // preview and export show the same isolation on the first frame.
+          const name = map.floors[i].name;
+          const subjectFloor = isolation.subject === null || isolation.subject === name;
+          const otherFloor = isolation.crossFloor && isolation.other === name;
+          const goalFade = subjectFloor ? 1 : otherFloor ? 0.1 : 0;
+          floor.visible = goalFade > 0.001;
+          styleFloor(floor, goalFade, subjectFloor, false, false, floorMaterials);
+          return;
+        }
         const upper = active && level.zBase > active.zBase && (cinematic || !relevant?.has(level.name));
         const seeThrough = !cinematic && level.zBase > lowestVisible && (floorMode === 'all' || Boolean(relevant?.has(level.name)));
         const goalFade = (upper ? 1 - move.cutaway : 1) * (map.floors[i].zBase > top ? 1 - amount : 1);
@@ -505,7 +585,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         const previous = cam.fades[i] ?? goalFade;
         let fade = cinematic || exportFrame || instant ? goalFade : previous + (goalFade - previous) * ease;
         if (Math.abs(goalFade - fade) < 0.002) fade = goalFade; else settled = false;
-        cam.fades[i] = fade;
+        if (!scripted) cam.fades[i] = fade;
         floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : fade > 0.001;
         styleFloor(floor, fade, selectedFloor === level.name || activeName === level.name || (amount >= 0.98 && Boolean(relevant?.has(level.name))), !cinematic, seeThrough, floorMaterials);
       });
@@ -514,6 +594,13 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       geometry.current.children.forEach(grid => { grid.visible = !selectedFloor || Boolean(band && Math.abs(grid.position.z - (band.zMin - 0.025)) < 1e-6); });
     }
     if (rim.current) rim.current.visible = Boolean(cinematic);
+    // The reel pass is brighter than the interactive stage so bodies and map
+    // read at 720p without washing out team colour. Interactive views keep the
+    // original lighting and background.
+    if (reelAmbient.current) reelAmbient.current.intensity = cinematic ? 2.2 : 0;
+    if (reelFill.current) reelFill.current.intensity = cinematic ? 2.5 : 0;
+    if (background.current) background.current.set(cinematic ? '#5c748b' : '#0a1322');
+    root.gl.toneMappingExposure = cinematic ? 1.3 : 1;
     bearing.visible = Boolean(featuredPose && opposingPose && move.close > 0.65);
     if (featuredPose && opposingPose && bearing.visible) {
       const points = bearing.geometry.getAttribute('position');
@@ -521,6 +608,12 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       points.setXYZ(1, opposingPose.point[0], opposingPose.point[1], opposingPose.point[2] + 0.24);
       points.needsUpdate = true;
       bearing.computeLineDistances();
+    }
+    // A held facing depends on what was drawn before; a reel starts from the
+    // mount orientation so the same chapters always export the same way.
+    if ((moment.facingKey ?? 0) !== cam.facingKey) {
+      cam.facingKey = moment.facingKey ?? 0;
+      for (const token of tokens.current.values()) token.group.rotation.z = 0;
     }
     for (const token of tokens.current.values()) token.group.visible = false;
     const labels: { token: TokenParts; priority: number }[] = [];
@@ -532,20 +625,24 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       const padding = 0.1;
       const radius = THREE.MathUtils.clamp(worldHeight * 0.017, 0.24, 1.55);
       const hero = subject?.name === pose.player.name;
-      // Event anchors replace track positions, but can keep the observed heading at that time.
-      const eventHeading = cinematic && pose.result && time !== null ? sampleAt(pose.player.track, time, []) : null;
-      const heading = pose.heading ?? (eventHeading?.headingSource === 'observed' ? eventHeading.heading : null);
+      const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
       const orientation = bodyHeading(heading, pose.stance, time ?? Number.NaN, pose.player.track, 4, MAX_GAP_SECONDS);
+      const ghost = pose.ghost;
       const groupZ = cinematic ? 0.025 : padding;
       const [x, y, z] = pose.point;
       const visualFloor = map?.floors.findIndex(floor => floor.zBand && z >= floor.zBand[0] && z < floor.zBand[1]) ?? -1;
       token.group.visible = true;
       token.group.position.set(x, y, visualFootZ(map, visualFloor < 0 ? null : visualFloor, x, y, z, stairs) + groupZ);
       token.group.scale.setScalar(1);
-      token.group.rotation.z = (orientation ?? 0) * Math.PI / 180;
+      // An unknown yaw never turns the body to a made-up facing: it keeps the
+      // last rotation, and the arrow and look cues are hidden. A prone body can
+      // still hold the last observed facing from its track (bodyHeading).
+      if (orientation !== null) token.group.rotation.z = orientation * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
+      token.ghostRing.visible = ghost && !cinematic;
+      token.downed.visible = !cinematic && pose.life === 'downed';
       token.victim.scale.setScalar(cinematic ? 1 : radius);
       // A prone pose needs a recorded heading; otherwise keep the neutral body
       // and let the candidate stance label carry the evidence.
@@ -564,12 +661,12 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       // Cancel the cue's hover padding so the shared body's measured soles rest
       // on the recorded floor; a downed cinematic victim keeps its lifted pose.
       token.body.root.position.set(0, 0, downed ? 0.39 : -groupZ);
-      token.bounds = pose.result === 'victim' ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
+      token.bounds = pose.result === 'victim' && !cinematic ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
       token.highlight.visible = Boolean(cinematic && hero);
       token.victim.visible = !cinematic && pose.result === 'victim';
       const selfPov = Boolean(cinematic?.pov?.name === pose.player.name);
       token.body.root.visible = !selfPov && (pose.result !== 'victim' || downed);
-      token.heading.visible = !cinematic && pose.result !== 'victim' && pose.heading !== null;
+      token.heading.visible = !cinematic && !ghost && pose.result !== 'victim' && pose.heading !== null;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
       const label = recapLabelPolicy({
@@ -578,28 +675,36 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       });
       token.label.material.opacity = label.opacity;
       token.label.visible = label.visible;
-      if (cinematic) {
-        token.label.position.set(0, 0, pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32);
-        token.label.scale.set(3.4, 0.71, 1);
+      if (!cinematic || token.label.visible) labels.push({ token, priority: pose.result ? 2 : hero ? 3 : emphasized ? 1 : 0 });
+      token.setEmphasis(ghost ? 0.24 : anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
+      const rappelling = Boolean(pose.rappel);
+      token.rappelRope.visible = rappelling;
+      token.setNote(rappelling ? 'Rappelling (inferred)' : cinematic ? null : ghost
+        ? `${pose.life === 'downed' ? 'Downed (inferred) · ' : pose.life === 'revived' ? 'Revived (inferred) · ' : ''}last seen ${(pose.lastSeenAge ?? 0).toFixed(1)} s ago`
+        : pose.life === 'downed' ? 'Downed (inferred)' : pose.life === 'revived' ? 'Revived (inferred)' : null);
+      if (token.note.visible) {
+        const base = pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32;
+        token.note.position.set(0, 0, cinematic ? base + 1.1 : 2.3);
+        token.note.scale.set(4.4, 0.58, 1);
       }
-      if (!cinematic) labels.push({ token, priority: pose.result ? 2 : emphasized ? 1 : 0 });
-      token.setEmphasis(anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
     }
     if (labels.length) {
       // Pack labels in screen space, with event participants getting the spot
       // nearest their marker. Camera-relative offsets do not alter track poses.
-      camera.updateMatrixWorld();
+      const projection = renderCamera;
+      projection.updateMatrixWorld();
       const { anchor, screen, right, up } = labelScratch;
-      right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-      up.set(0, 1, 0).applyQuaternion(camera.quaternion);
-      const mx = (camera.right - camera.left) / camera.zoom / width, my = worldHeight / height;
+      right.set(1, 0, 0).applyQuaternion(projection.quaternion);
+      up.set(0, 1, 0).applyQuaternion(projection.quaternion);
+      const mx = cinematic ? 0 : (ortho.right - ortho.left) / ortho.zoom / width;
+      const my = cinematic ? 0 : worldHeight / height;
       const boxW = 122, boxH = 23;
       const occupied: { x: number; y: number; w: number }[] = [];
       labels.sort((a, b) => b.priority - a.priority);
       for (const { token } of labels) {
         token.group.updateMatrixWorld(true);
         anchor.setFromMatrixPosition(token.group.matrixWorld);
-        screen.copy(anchor).project(camera);
+        screen.copy(anchor).project(projection);
         const x = (screen.x + 1) * width / 2, y = (1 - screen.y) * height / 2;
         if (x < 0 || x > width || y < 0 || y > height || width < boxW || height < boxH) { token.label.visible = false; continue; }
         // In an oblique view the forward end of a prone figure can project
@@ -609,7 +714,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         let top = y;
         for (let i = 0; i < 8; i++) {
           screen.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
-          screen.applyMatrix4(matrix).project(camera);
+          screen.applyMatrix4(matrix).project(projection);
           top = Math.min(top, (1 - screen.y) * height / 2);
         }
         const w = token.labelWidth;
@@ -622,10 +727,14 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         if (py === undefined) { token.label.visible = false; continue; }
         occupied.push({ x: px, y: py, w });
         const scale = token.group.scale.x;
-        anchor.addScaledVector(right, (px - x) * mx).addScaledVector(up, (y - py) * my);
+        const distance = cinematic ? anchor.distanceTo(projection.position) : 0;
+        const wpp = cinematic
+          ? 2 * Math.tan(THREE.MathUtils.degToRad((projection as THREE.PerspectiveCamera).fov) / 2) * distance / height
+          : my;
+        anchor.addScaledVector(right, (px - x) * (cinematic ? wpp : mx)).addScaledVector(up, (y - py) * wpp);
         token.group.worldToLocal(anchor);
         token.label.position.copy(anchor);
-        token.label.scale.set(boxW * mx / scale, 25 * my / scale, 1);
+        token.label.scale.set(boxW * wpp / scale, 25 * wpp / scale, 1);
       }
     }
     // Cinematic frames and exports are one normal depth-tested pass. Interactive
@@ -634,18 +743,15 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
     if (cinematic || exportFrame) renderSingleScene(root.gl, root.scene, renderCamera);
     else renderOverlayScene(root.gl, root.scene, camera);
     // Keep drawing until the eased camera and fades come to rest.
-    cam.moving = !settled && !exportFrame;
-    // paint() drives frames with a manual advance(), which would consume an
-    // invalidate() queued from inside it; schedule the next step ourselves.
-    if (cam.moving && !pendingFrame.current) pendingFrame.current = requestAnimationFrame(() => {
-      pendingFrame.current = 0;
-      state().advance(performance.now() / 1000, false);
-    });
+    cam.moving = !settled && !scripted;
+    if (cam.moving) kick();
   }, 1);
 
   return <>
     <primitive object={bearing} />
-    <color attach="background" args={['#0a1322']} />
+    <color ref={background} attach="background" args={['#0a1322']} />
+    <ambientLight ref={reelAmbient} intensity={0} />
+    <hemisphereLight ref={reelFill} args={['#eaf6ff', '#3d5f78', 0]} />
     <hemisphereLight args={['#cdeaff', '#29485c', 2.3]} />
     <directionalLight position={[-70, -35, 100]} intensity={2.6} color="#dae9ff" />
     <directionalLight ref={rim} visible={false} position={[28, 52, 36]} intensity={0.9} color="#fac9a2" />
@@ -672,12 +778,17 @@ interface TokenParts {
   highlight: THREE.Group;
   body: HumanoidFigure;
   victim: THREE.Group;
+  ghostRing: THREE.LineLoop;
+  downed: THREE.Group;
+  rappelRope: THREE.Object3D;
+  note: THREE.Sprite;
   heading: THREE.Mesh;
   look: THREE.Group;
   label: THREE.Sprite;
   labelWidth: number;
   bounds: THREE.Box3;
   setEmphasis: (amount: number) => void;
+  setNote: (text: string | null) => void;
 }
 
 function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<string, TokenParts>> }) {
@@ -685,9 +796,12 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   const marker = useRef<THREE.Group>(null);
   const highlight = useRef<THREE.Group>(null);
   const victim = useRef<THREE.Group>(null);
+  const downed = useRef<THREE.Group>(null);
+  const rappelRope = useRef<THREE.Mesh>(null);
   const heading = useRef<THREE.Mesh>(null);
   const look = useRef<THREE.Group>(null);
   const label = useRef<THREE.Sprite>(null);
+  const note = useRef<THREE.Sprite>(null);
   const color = recapColor(player.team);
   const materials = useMemo(() => ({
     suit: new THREE.MeshStandardMaterial({ color: SUIT_COLOR, roughness: 0.89, metalness: 0.18 }),
@@ -704,6 +818,53 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
     materials.armor.emissiveIntensity = 0.16 * amount;
     materials.trim.color.copy(DIM_COLOR).lerp(TRIM_COLOR, amount);
   }, [materials, teamColor]);
+  const ghostRing = useMemo(() => {
+    const points: THREE.Vector3[] = [];
+    for (let i = 0; i < 64; i++) {
+      const angle = (i / 64) * Math.PI * 2;
+      points.push(new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0.075));
+    }
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineDashedMaterial({ color, dashSize: 0.16, gapSize: 0.12,
+      transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
+    const line = new THREE.LineLoop(geometry, material);
+    line.computeLineDistances();
+    line.renderOrder = 10;
+    return line;
+  }, [color]);
+  useEffect(() => () => { ghostRing.geometry.dispose(); ghostRing.material.dispose(); }, [ghostRing]);
+  const noteCanvas = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 64;
+    return canvas;
+  }, []);
+  const noteTexture = useMemo(() => {
+    const result = new THREE.CanvasTexture(noteCanvas);
+    result.colorSpace = THREE.SRGBColorSpace;
+    return result;
+  }, [noteCanvas]);
+  const noteDrawn = useRef<string | null>(null);
+  useEffect(() => () => noteTexture.dispose(), [noteTexture]);
+  const setNote = useCallback((text: string | null) => {
+    const sprite = note.current;
+    if (!sprite) return;
+    if (!text) { sprite.visible = false; noteDrawn.current = null; return; }
+    if (noteDrawn.current !== text) {
+      const ctx = noteCanvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, noteCanvas.width, noteCanvas.height);
+        ctx.font = '600 30px system-ui';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const width = Math.min(496, ctx.measureText(text).width + 30);
+        ctx.fillStyle = '#0d1a2b'; ctx.beginPath(); ctx.roundRect((512 - width) / 2, 8, width, 48, 8); ctx.fill();
+        ctx.strokeStyle = '#ffe16a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#ffe16a'; ctx.fillText(text, 256, 34, 480);
+      }
+      noteTexture.needsUpdate = true;
+      noteDrawn.current = text;
+    }
+    sprite.visible = true;
+  }, [noteCanvas, noteTexture]);
   const { texture, labelWidth } = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 384;
@@ -726,12 +887,15 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   }, [player.name, player.team, color]);
   useEffect(() => () => texture.dispose(), [texture]);
   useEffect(() => {
-    if (!group.current || !marker.current || !highlight.current || !victim.current || !heading.current || !look.current || !label.current) return;
+    if (!group.current || !marker.current || !highlight.current || !victim.current || !downed.current
+      || !rappelRope.current || !heading.current || !look.current || !label.current || !note.current) return;
     const map = tokens.current;
     map?.set(player.name, { group: group.current, marker: marker.current, highlight: highlight.current, body: humanoid,
-      victim: victim.current, heading: heading.current, look: look.current, label: label.current, labelWidth, bounds: humanoidBounds(null), setEmphasis });
+      victim: victim.current, ghostRing, downed: downed.current, rappelRope: rappelRope.current, note: note.current,
+      heading: heading.current, look: look.current, label: label.current, labelWidth,
+      bounds: humanoidBounds(null), setEmphasis, setNote });
     return () => { map?.delete(player.name); };
-  }, [player.name, labelWidth, tokens, humanoid, setEmphasis]);
+  }, [player.name, labelWidth, tokens, humanoid, setEmphasis, setNote, ghostRing]);
   // Everything that belongs to the player cue renders on the overlay layer.
   // The map stays on layer 0 so its pointer raycasts are unchanged.
   useLayoutEffect(() => {
@@ -767,6 +931,28 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
         <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
       </mesh>)}
     </group>
+    <group ref={downed} visible={false}>
+      <mesh position={[0, 0, 0.075]} renderOrder={12}>
+        <ringGeometry args={[0.34, 0.43, 24]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, 0.085]} renderOrder={12}>
+        <boxGeometry args={[0.66, 0.1, 0.02]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, 0.085]} renderOrder={12}>
+        <boxGeometry args={[0.1, 0.66, 0.02]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
+    <primitive object={ghostRing} visible={false} />
+    <mesh ref={rappelRope} visible={false} position={[0, 0, 3.2]} renderOrder={8}>
+      <boxGeometry args={[0.035, 0.035, 6]} />
+      <meshBasicMaterial color="#e7edf6" transparent opacity={0.5} depthWrite={false} toneMapped={false} />
+    </mesh>
+    <sprite ref={note} visible={false} position={[0, 0, 2.3]} scale={[4.4, 0.58, 1]} renderOrder={14}>
+      <spriteMaterial map={noteTexture} depthTest={false} depthWrite={false} toneMapped={false} />
+    </sprite>
     <group ref={highlight} visible={false} position={[0, 0, 0.017]}>
       <mesh><circleGeometry args={[0.55, 40]} /><meshBasicMaterial color={color} transparent opacity={0.17} depthWrite={false} /></mesh>
       <mesh><ringGeometry args={[0.53, 0.56, 40]} /><meshBasicMaterial color={color} transparent opacity={0.68} depthWrite={false} /></mesh>

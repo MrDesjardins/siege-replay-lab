@@ -275,6 +275,9 @@ class LoaderTests(unittest.TestCase):
     def test_native_label_lookup(self):
         self.assertEqual(map3d.slug_for_native("ClubHouseY10"), "clubhouse")
         self.assertEqual(map3d.slug_for_native("Map(436375283234)"), "coastline")
+        self.assertEqual(map3d.slug_for_native("Map(447445273533)"), "stadiumalpha")
+        self.assertEqual(map3d.slug_for_native("Map(441825219764)"), "outback")
+        self.assertEqual(map3d.slug_for_native("Map(409325881472)"), "villa")
         self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
         self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
         self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")
@@ -305,6 +308,82 @@ class TransformTests(unittest.TestCase):
         geometry = {"floors": [{"name": "1F", "zBand": [0, 4]}, {"name": "2F", "zBand": [4, 8]}, {"name": "Roof", "zBand": None}]}
         self.assertEqual(map3d.floor_for_z(geometry, 5)["name"], "2F")
         self.assertIsNone(map3d.floor_for_z(geometry, 20))
+
+
+class MinedStairTests(unittest.TestCase):
+    """research/map3d/stairs.py: stair flights from saved climbs (display only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        sys.path.insert(0, str(ROOT / "research" / "map3d"))
+        import stairs  # noqa: E402
+        cls.stairs = stairs
+        # Two floors 4 m apart inside a 20 m square, with a wall along the stair.
+        square = [[0, 0], [20, 0], [20, 20], [0, 20]]
+        cls.geometry = {"floors": [
+            {"name": "1F", "zBase": 0.0, "zBand": [-1, 2], "footprint": square,
+             "walls": [{"a": [0, 4], "b": [20, 4]}]},
+            {"name": "2F", "zBase": 4.0, "zBand": [2, 6], "footprint": square, "walls": []},
+        ]}
+
+    def climb(self, t0=0.0, x0=2.0, y0=5.0, dz=4.0, run=6.0, *, rate=5):
+        n = int(run / 1.2 * rate)  # 1.2 m/s along the flight
+        return [[round(t0 + i / rate, 2), round(x0 + run * i / n, 3), y0, round(dz * i / n, 3)] for i in range(n + 1)]
+
+    def doc(self, *tracks):
+        return [{"match": "m", "rounds": [{"round": 1, "tracks": {f"p{i}": track for i, track in enumerate(tracks)}}]}]
+
+    def test_stair_slope_becomes_a_flight_with_rising_treads(self):
+        flights = self.stairs.mine(self.geometry, self.doc(self.climb(), self.climb(t0=50)))
+        self.assertEqual(len(flights), 1)
+        flight = flights[0]
+        self.assertEqual((flight["from"], flight["to"]), (0, 1))
+        self.assertEqual(flight["evidence"]["climbs"], 2)
+        self.assertEqual(flight["confidence"], "observed")
+        on_line = sorted((x, z) for x, y, z in flight["cells"] if abs(y - 5.0) < 0.01)
+        self.assertLess(on_line[0][1], 1.0)
+        self.assertGreater(on_line[-1][1], 3.0)
+        self.assertTrue(all(b[1] >= a[1] - 0.05 for a, b in zip(on_line, on_line[1:])))
+
+    def test_vertical_moves_and_flat_walks_are_not_stairs(self):
+        rappel = [[i / 5, 10.0, 10.0, min(4.0, i * 0.3)] for i in range(20)]     # straight up a wall
+        drop = [[i / 5, 10.0 + i * 0.05, 10.0, 4.0 if i < 5 else 0.0] for i in range(10)]  # hatch drop
+        flat = [[i / 5, 2.0 + i * 0.25, 12.0, 0.0] for i in range(40)]
+        self.assertEqual(self.stairs.mine(self.geometry, self.doc(rappel, drop, flat)), [])
+
+    def test_open_outdoor_slope_is_terrain(self):
+        far = {"floors": [dict(f, footprint=[[100, 100], [120, 100], [120, 120], [100, 120]], walls=[])
+                          for f in self.geometry["floors"]]}
+        self.assertEqual(self.stairs.mine(far, self.doc(self.climb(), self.climb(t0=50))), [])
+
+    def test_loader_merges_a_valid_sidecar_and_skips_malformed_flights(self):
+        doc = map3d.load_map("chalet")
+        stairs = doc.get("stairs")
+        self.assertIsNotNone(stairs, "run research/map3d/stairs.py")
+        self.assertEqual(stairs["schema"], map3d.STAIRS_SCHEMA)
+        names = [f["name"] for f in doc["floors"]]
+        self.assertTrue(any(names[f["from"]] == "B" and names[f["to"]] == "1F" for f in stairs["flights"]))
+        for flight in stairs["flights"]:
+            self.assertLess(flight["from"], flight["to"])
+            self.assertTrue(all(len(cell) == 3 for cell in flight["cells"]))
+        renumbered = [{"name": "1F"}, {"name": "B"}, {"name": "2F"}, {"name": "Roof"}]
+        self.assertIsNone(map3d.load_stairs("chalet", renumbered))
+        self.assertIsNone(map3d.load_stairs("../chalet"))
+        self.assertIsNone(map3d.load_stairs("nosuchmap"))
+class WindowSafetyTests(unittest.TestCase):
+    def test_build_helpers_hide_spawned_console_windows(self):
+        # ffmpeg/ffprobe/r6d are spawned by the map3d build; on Windows each
+        # create must carry CREATE_NO_WINDOW so a first-run build does not flash
+        # a shell window.
+        root = ROOT / "research" / "map3d"
+        imaging = (root / "imaging.py").read_text(encoding="utf-8")
+        collect = (root / "collect_tracks.py").read_text(encoding="utf-8")
+        self.assertIn("CREATE_NO_WINDOW = getattr(subprocess", imaging)
+        for call in ("probe = subprocess.run(", "raw = subprocess.run(", "subprocess.run(\n"):
+            self.assertIn(call, imaging)
+        self.assertGreaterEqual(imaging.count("creationflags=CREATE_NO_WINDOW"), 3)
+        self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', collect)
 
 
 if __name__ == "__main__":

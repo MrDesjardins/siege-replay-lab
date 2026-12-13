@@ -839,8 +839,70 @@ def fit_calibrated(scorer, sheets, matches, bands, mapping, roof_sheets, log=pri
     return winner, 0, best_score
 
 
-def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=None) -> dict:
+def rebuild_keep_registration(slug: str, log=print) -> dict:
+    """Re-extract only the floor geometry and keep the published registration.
+
+    The fitted pixel/world transform, z levels, floor bands and footprint are
+    reused byte-for-byte, so a soft-wall correction can be published for every
+    map without a local replay cache (and without moving anything).
+    """
     spec = map3d.MAPS[slug]
+    source = HERE / f"{slug}.json"
+    if not source.is_file():
+        raise SystemExit(f"no published geometry to keep registration from: {source}")
+    published = json.loads(source.read_text(encoding="utf-8"))
+    registration_before = json.dumps(published["registration"], sort_keys=True)
+    reg = published["registration"]
+    M = reg["pixelToWorld"]
+    m_per_px = reg["metersPerPixel"]
+    calibrated = slug in CALIBRATED_STROKES
+    roof_sheets = {i for i, (_, name) in enumerate(spec["sheets"]) if name == "Roof"}
+    sheets = []
+    for num, name in spec["sheets"]:
+        sh = extract_sheet(BLUEPRINTS / f"{slug}-{num}.jpg",
+                           trace_bounds=TRACE_BOUNDS.get((slug, num)), m_per_px=m_per_px)
+        if calibrated:
+            stylize_walls(sh, *CALIBRATED_STROKES[slug])
+        sheets.append(sh)
+        log(f"  sheet {num} {name}: {len(sh.walls) + len(sh.segments)} walls, "
+            f"{sum(1 for w in sh.walls if w[4] == 'breakable')} breakable, {len(sh.hatches)} hatches")
+
+    floors = []
+    for i, ((num, name), old) in enumerate(zip(spec["sheets"], published["floors"])):
+        sh = sheets[i]
+        walls, hatches, _foot, _parts = floor_geometry(sh, M, m_per_px,
+                                                       include_windows=i not in roof_sheets)
+        floor = dict(old)
+        floor["walls"] = walls
+        floor["windows"] = window_geometry(sh, M, m_per_px) if i not in roof_sheets else []
+        floor["hatches"] = hatches
+        floors.append(floor)
+
+    doc = dict(published)
+    doc["floors"] = floors
+    for old, new in zip(published["floors"], floors):
+        for key in ("zBase", "height", "zBand", "imageCorners", "footprint",
+                    "footprintParts", "reasons"):
+            assert old.get(key) == new.get(key), (slug, key)
+
+    DEBUG_DIR.mkdir(parents=True, exist_ok=True)
+    for i, (num, _name) in enumerate(spec["sheets"]):
+        write_extract_png(DEBUG_DIR / f"extract_{slug}-{num}.png",
+                          BLUEPRINTS / f"{slug}-{num}.jpg", sheets[i])
+    write_svg(OUT_DIR / f"preview_{slug}.svg", doc, {})
+    write_atomic(OUT_DIR / f"{slug}.json", json.dumps(doc, separators=(",", ":")))
+    after = json.loads((OUT_DIR / f"{slug}.json").read_text(encoding="utf-8"))
+    assert json.dumps(after["registration"], sort_keys=True) == registration_before, slug
+    log(f"  => kept {reg['status']} registration ({reg['metrics']}); "
+        f"geometry rebuilt with {sum(len(f['walls']) for f in floors)} walls")
+    return doc
+
+
+def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=None,
+              keep_registration=False) -> dict:
+    spec = map3d.MAPS[slug]
+    if keep_registration:
+        return rebuild_keep_registration(slug, log=log)
     t_start = time.time()
     calibrated = slug in CALIBRATED_STROKES
     # Keep the known validated rotation-capable search for Chalet. Fixing its
@@ -850,9 +912,15 @@ def build_map(slug: str, replays: Path | None, parser: Path, log=print, only=Non
     sheet_specs = spec["sheets"]
     ns = len(sheet_specs)
     roof_sheets = {i for i, (_, name) in enumerate(sheet_specs) if name == "Roof"}
+    m_hint = map3d.DEFAULT_M_PER_PX
+    try:
+        m_hint = json.loads((HERE / f"{slug}.json").read_text(encoding="utf-8"))["registration"]["metersPerPixel"]
+    except (OSError, ValueError, KeyError):
+        pass
     sheets = []
     for num, name in sheet_specs:
-        sh = extract_sheet(BLUEPRINTS / f"{slug}-{num}.jpg", trace_bounds=TRACE_BOUNDS.get((slug, num)))
+        sh = extract_sheet(BLUEPRINTS / f"{slug}-{num}.jpg", trace_bounds=TRACE_BOUNDS.get((slug, num)),
+                           m_per_px=m_hint)
         if calibrated:
             stylize_walls(sh, *CALIBRATED_STROKES[slug])
         sheets.append(sh)
@@ -1085,6 +1153,9 @@ def main(argv=None) -> int:
     ap.add_argument("--trial", type=Path, metavar="DIR",
                     help="write outputs to DIR instead of research/map3d and out/map3d")
     ap.add_argument("--no-scan", action="store_true", help="use the track cache only; decode nothing")
+    ap.add_argument("--keep-registration", action="store_true",
+                    help="re-extract walls/breakables/hatches/windows only; reuse the published "
+                         "pixelToWorld, zLevels, floor heights/bands and footprint (no tracks needed)")
     args = ap.parse_args(argv)
     global ORIENTATIONS, FREE_ROTATION, OUT_DIR, DEBUG_DIR
     if args.search_orientations:
@@ -1099,7 +1170,7 @@ def main(argv=None) -> int:
             ap.error(f"unknown map {slug!r}")
         print(f"[{slug}]", flush=True)
         doc = build_map(slug, replays, args.parser, log=lambda *a: print(*a, flush=True),
-                        only=set(args.match) or None)
+                        only=set(args.match) or None, keep_registration=args.keep_registration)
         reg = doc["registration"]
         summary.append((slug, reg["status"], reg["metrics"], [len(f["walls"]) for f in doc["floors"]]))
     print("\nmap        status        inside  wallHit  heldOut  walls/floor")

@@ -7,10 +7,25 @@ export function registeredReplayBands(map: Map3D | null | undefined): NativeFloo
     ? [{ name, zMin: zBand[0], zMax: zBand[1] }] : []).sort((a, b) => b.zMin - a.zMin);
 }
 
+/** Bands a floor control offers: the registered map's when it has any, else the decoder's coarse bands. */
+export function replayFloorBands(map: Map3D | null | undefined, decoded: readonly NativeFloor[] | null | undefined): NativeFloor[] {
+  const registered = registeredReplayBands(map);
+  return registered.length ? registered : [...(decoded ?? [])];
+}
+
 /** Pair a sheet only with its own registered band; heuristic bands never identify a sheet. */
 export function registeredReplayFloor(map: Map3D | null | undefined, band: NativeFloor | undefined): Map3DFloor | null {
   if (!band || !registeredReplayBands(map).some(entry => entry.name === band.name && entry.zMin === band.zMin && entry.zMax === band.zMax)) return null;
   return map?.floors.find(floor => floor.name === band.name) ?? null;
+}
+
+/**
+ * A map's official sheets share one image frame, so any sheet of a fitted or approximate map can
+ * borrow its registered corners. Unregistered maps carry placeholder corners and return null.
+ */
+export function registeredSheetFloor(map: Map3D | null | undefined, sheet: number): Map3DFloor | null {
+  if (!registeredReplayBands(map).length) return null;
+  return map?.floors.find(floor => floor.sheet === sheet && floor.imageCorners?.length === 4) ?? null;
 }
 
 /** Canvas/SVG affine transform for a normalized sheet, including rotation or reflection. */

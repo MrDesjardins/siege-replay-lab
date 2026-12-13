@@ -87,7 +87,7 @@ export function RoundRail({ rounds, selectedIndex, reviewReady, onSelect }: Roun
       )}
 
       <p className="panel__hint">
-        Native playback: <kbd>Space</kbd> play/pause, <kbd>←</kbd> <kbd>→</kbd> scrub 1 s
+        Native playback: <kbd>Space</kbd> play/pause, <kbd>Left</kbd> <kbd>Right</kbd> scrub 1 s
         (<kbd>Shift</kbd> 5 s), <kbd>1</kbd>–<kbd>9</kbd> rounds, <kbd>F</kbd> cycle floor.
         Outside native playback, arrows change rounds and step events.
       </p>

@@ -66,6 +66,12 @@ STATIONARY_SPEED = 0.5
 # snapshot stream drops that entity. Holding the last known pose inside this
 # tolerance is a clamp, not an interpolated bridge; longer gaps stay unknown.
 DEATH_POSITION_TOLERANCE = 3.0
+# Caught-together is a spacing heuristic, not decoded utility state. A teammate
+# death tick that lands on the same health update (or within 0.25 s) as a >= 25
+# HP loss for another teammate within 5 m on the same floor is a review cue.
+CAUGHT_TOGETHER_HP_LOSS = 25.0
+CAUGHT_TOGETHER_DISTANCE_M = 5.0
+CAUGHT_TOGETHER_WINDOW_S = 0.25
 MAX_SPACING_SAMPLES = 400
 # Named response windows. Coaching counts a traded death only from the kill
 # feed inside 5 s; Aim's duel reconciliation uses 3 s. They are deliberately
@@ -162,6 +168,15 @@ WHY: dict[str, str] = {
                     "a plan the replay cannot see; it is a lineup question, not a verdict.",
     "kost": "KOST counts rounds with a kill, objective action, survival or a traded death: a compact view of "
             "round-to-round contribution.",
+    "killer_already_eliminated": "The credited killer was already out of the fight when the victim died. The replay "
+                                 "does not decode the damage source, so treat this as a possible posthumous or "
+                                 "device kill, not a decoded gunfight.",
+    "caught_together": "A teammate took heavy damage within about half a second of another teammate dying, within a few "
+                       "metres on the same floor. Even without line-of-sight evidence, that is a spacing question: "
+                       "utility that catches one player often catches the pair.",
+    "low_ammo_death": "Dying with only a few rounds left, or while a reload was completing just after the death, "
+                      "turns a winnable fight into a forced pause. Reloading behind cover before the fight is the "
+                      "habit this review targets.",
 }
 
 _POSITIVE = {"opening_pick", "multikill", "clutch_win", "trade", "man_advantage_converted"}
@@ -188,6 +203,13 @@ METHODS: dict[str, str] = {
     "checkpoint_not_reached": "Round duration is shorter than the slow-entry checkpoint; no verdict is issued.",
     "operator_gap": "Picked operator names checked against the signature-role lists.",
     "objective_unverified": "Plant events report a planter, but attribution is not verified on this build.",
+    "killer_already_eliminated": "Kill feed plus the killer's elimination evidence: a packet-timed death event, or a "
+                                 "terminal 0 HP run with no later above-0 reading.",
+    "caught_together": "Health updates within 0.25 s of the victim's death: another teammate losing at least 25 HP, "
+                       "5 m or less away on the same floor.",
+    "low_ammo_death": "Recorded weapon ammunition at a packet-timed death: a fresh (?3 s) magazine-style "
+                      "counter with no intervening untimed sample, plus any upward jump (reload or pickup) "
+                      "within 2.5 s after it. Absence of a jump stays unknown.",
 }
 
 LIMIT_BY_CATEGORY: dict[str, str] = {
@@ -202,6 +224,13 @@ LIMIT_BY_CATEGORY: dict[str, str] = {
     "trade": "Only kill-feed order counts. Proximity does not create a trade.",
     "untraded_death": "No feed trade within 5 s; line of sight and comms are not decoded.",
     "objective_unverified": "Planter attribution is unreliable on this build.",
+    "killer_already_eliminated": "The damage source, device kind, ownership and trigger actor are not decoded. A "
+                                 "terminal 0 HP run is not a decoded death.",
+    "caught_together": "A heuristic, not decoded utility state: HP loss is measured from the previous health "
+                       "reading, not from the exact damage packet.",
+    "low_ammo_death": "Weapon ownership is inferred from prefix refs, the exact field (magazine vs. chamber) is "
+                      "not decoded, and packets can aggregate rounds. The finding needs a packet-timed "
+                      "elimination and a fresh counter; read it as recorded evidence, not a HUD value.",
 }
 _IMPACT = {
     "clutch_win": 96,
@@ -222,6 +251,9 @@ _IMPACT = {
     "clutch_unknown": 30,
     "checkpoint_not_reached": 20,
     "no_coverage": 20,
+    "killer_already_eliminated": 86,
+    "caught_together": 88,
+    "low_ammo_death": 42,
 }
 
 
@@ -610,6 +642,8 @@ def kill_list(round_record: Mapping[str, Any],
             "killerPos": event.get("killerPos"),
             "victimPos": event.get("victimPos"),
             "feedIndex": event.get("feedIndex"),
+            "timestampSource": event.get("timestampSource"),
+            "packetBracketed": event.get("packetBracketed"),
             "eventId": f"kill:{round(t, 3)}:{killer}:{victim}",
         })
     # Stable sort on time only: same-tick packets keep their feed order. Sorting
@@ -638,6 +672,234 @@ def roster_deaths(round_record: Mapping[str, Any], roster: Mapping[str, Mapping[
 def opening_event(kills: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     enemy = [kill for kill in kills if kill["killerTeam"] != kill["victimTeam"]]
     return enemy[0] if enemy else None
+
+
+# ---------------------------------------------------------------------------
+# Health-derived evidence
+#
+# The replay decodes health snapshots but not down or revive events. These
+# helpers only read recorded HP samples; they never invent a death, a reviver or
+# a device. They are separate from the feed's kill/death counts.
+
+
+def _health_samples(round_record: Mapping[str, Any], name: str) -> list[tuple[float, float]]:
+    """Time-ordered (t, hp) readings for one player; onlyAt is not used here."""
+    block = (round_record.get("health") or {}).get(name) or {}
+    out: list[tuple[float, float]] = []
+    for raw in block.get("samples") or []:
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or len(raw) < 2:
+            continue
+        t, hp = _num(raw[0]), _num(raw[1])
+        if t is None or hp is None:
+            continue
+        out.append((t, hp))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def _health_sample_at(samples: Sequence[tuple[float, float]], t: float,
+                      window: float) -> tuple[float, float] | None:
+    """The recorded reading at the tick, within ``window``; never a held one."""
+    best: tuple[float, tuple[float, float]] | None = None
+    for sample in samples:
+        age = abs(sample[0] - t)
+        if age > window:
+            continue
+        if best is None or age < best[0]:
+            best = (age, sample)
+    return best[1] if best else None
+
+
+def _health_previous(samples: Sequence[tuple[float, float]],
+                     t: float) -> tuple[float, float] | None:
+    previous = None
+    for sample in samples:
+        if sample[0] < t - 1e-9:
+            previous = sample
+        else:
+            break
+    return previous
+
+
+def health_elimination_time(samples: Sequence[tuple[float, float]]) -> float | None:
+    """First 0 HP reading of a trailing run with no later above-0 reading.
+
+    A 0 HP reading followed by a revive is DBNO, never a death.
+    """
+    candidate = None
+    later_positive = False
+    for t, hp in reversed(samples):
+        if hp > 0:
+            later_positive = True
+        elif not later_positive:
+            candidate = t
+    return candidate
+
+
+def _trusted_event_time(event: Mapping[str, Any]) -> bool:
+    return event.get("timestampSource") == "packet" and event.get("packetBracketed") is not False
+
+
+def trusted_elimination_times(round_record: Mapping[str, Any],
+                              roster: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Earliest trusted elimination per player, with the evidence behind it.
+
+    A packet-time death/kill is an elimination. A terminal 0 HP run (no later
+    above-0 reading) is only *out of the fight*; the replay decodes no death
+    there, so the two bases are kept distinct. Packet evidence is preferred
+    whenever it exists: an earlier zero-HP run cannot mask a later packet death.
+    """
+    event_times: dict[str, list[float]] = {}
+    for event in round_record.get("events") or []:
+        kind = event.get("type")
+        if kind not in ("kill", "death") or not _trusted_event_time(event):
+            continue
+        victim = event.get("victim") or (event.get("killer") if kind == "death" else None)
+        t = _num(event.get("t"))
+        if victim in roster and t is not None:
+            event_times.setdefault(victim, []).append(t)
+    out: dict[str, dict[str, Any]] = {}
+    for name in roster:
+        event_t = min(event_times[name]) if event_times.get(name) else None
+        health_t = health_elimination_time(_health_samples(round_record, name))
+        if event_t is not None:
+            out[name] = {"t": event_t, "basis": "death event"}
+        elif health_t is not None:
+            out[name] = {"t": health_t, "basis": "health 0 (no death event)"}
+    return out
+
+
+def posthumous_kills(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapping[str, Any]],
+                     floors: Sequence[Mapping[str, Any]], eliminations: Mapping[str, Mapping[str, Any]],
+                     plant_t: float | None = None) -> list[dict[str, Any]]:
+    """Kills landed after the killer's own trusted elimination.
+
+    The credited kill's own timestamp provenance travels with the record: a
+    firm posthumous claim needs a packet-timed kill as well as a packet-timed
+    elimination. An HP-only elimination never names a damage source.
+    """
+    out = []
+    for kill in kills:
+        killer = kill["killer"]
+        record = eliminations.get(killer)
+        if record is None:
+            continue
+        eliminated_t = record["t"]
+        if kill["t"] <= eliminated_t + 1e-9:
+            continue
+        out.append({
+            "t": round(kill["t"], 2),
+            "clock": kill["clock"],
+            "phase": kill["phase"],
+            "killer": killer,
+            "killerOperator": (roster.get(killer) or {}).get("operator"),
+            "victim": kill["victim"],
+            "eventId": kill.get("eventId"),
+            "killerEliminatedT": round(eliminated_t, 2),
+            "killerEliminatedClock": clock_label(eliminated_t, plant_t),
+            "eliminationBasis": record["basis"],
+            "killTimestampSource": kill.get("timestampSource"),
+            "killPacketBracketed": kill.get("packetBracketed"),
+            "killTimeTrusted": _trusted_event_time(kill),
+            "delayS": round(kill["t"] - eliminated_t, 2),
+            "source": ("device or other (weapon not decoded)"
+                       if record["basis"] == "death event" else "damage source not decoded"),
+            "distance": kill.get("distance"),
+            "victimFloor": floor_for_z((kill.get("victimPos") or [None, None, None])[2], floors)
+            if isinstance(kill.get("victimPos"), Sequence) and len(kill["victimPos"]) >= 3 else None,
+        })
+    return out
+
+
+def spacing_gap_phrase(earlier: float, later: float) -> str:
+    """Wording for two timestamps joined through two ±0.25 s windows.
+
+    The join is not a same-tick match: each side is a separate health sample
+    inside its own window, so the readings can be up to ~0.5 s apart. Only
+    equal recorded timestamps justify "the same tick".
+    """
+    return "at the same recorded tick" if abs(earlier - later) <= 1e-9 else "within ~0.5 s"
+
+
+def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, Any]],
+                    roster: Mapping[str, Mapping[str, Any]], kills: Sequence[Mapping[str, Any]],
+                    eliminations: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Same-tick HP loss for a teammate near another teammate's death.
+
+    Both thresholds are named heuristics. The HP loss is measured from the
+    previous recorded reading, because the health track only samples changes.
+    """
+    tracks = {name: clean_track(round_record.get("tracks", {}).get(name)) for name in roster}
+    death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items()
+                                     if t is not None}
+    for kill in kills:
+        death_times.setdefault(kill["victim"], kill["t"])
+    for name, record in eliminations.items():
+        death_times.setdefault(name, record["t"])
+
+    def alive_at(name: str, t: float) -> bool:
+        death = death_times.get(name)
+        return death is None or t < death - 1e-9
+
+    out = []
+    for kill in kills:
+        victim = kill["victim"]
+        victim_team = kill["victimTeam"]
+        samples = _health_samples(round_record, victim)
+        tick_sample = _health_sample_at(samples, kill["t"], CAUGHT_TOGETHER_WINDOW_S)
+        tick = tick_sample[0] if tick_sample else kill["t"]
+        # Positions are measured at the kill tick so the spacing matches the
+        # elimination; the HP loss is measured at the health tick.
+        point = (_event_point(kill.get("victimPos"), floors)
+                 or interp_clamped(tracks.get(victim, []), kill["t"], floors,
+                                   tolerance=DEATH_POSITION_TOLERANCE))
+        victim_floor = point.get("floor") if point is not None else None
+        if point is None or victim_floor is None:
+            continue
+        for name, player in roster.items():
+            if player["team"] != victim_team or name == victim:
+                continue
+            if not alive_at(name, kill["t"]):
+                continue
+            other_samples = _health_samples(round_record, name)
+            sample = _health_sample_at(other_samples, tick, CAUGHT_TOGETHER_WINDOW_S)
+            if sample is None:
+                continue
+            previous = _health_previous(other_samples, sample[0])
+            if previous is None:
+                continue
+            loss = previous[1] - sample[1]
+            if loss < CAUGHT_TOGETHER_HP_LOSS:
+                continue
+            other = interp_clamped(tracks.get(name, []), kill["t"], floors,
+                                   tolerance=DEATH_POSITION_TOLERANCE)
+            if other is None or other.get("floor") != victim_floor:
+                continue
+            distance = horizontal_distance(point, other)
+            if distance is None or distance > CAUGHT_TOGETHER_DISTANCE_M:
+                continue
+            out.append({
+                "t": round(kill["t"], 2),
+                "tRaw": kill["t"],
+                "clock": kill["clock"],
+                "phase": kill["phase"],
+                "tick": round(tick, 2),
+                "teammateT": round(sample[0], 2),
+                "teammateTRaw": sample[0],
+                "victim": victim,
+                "teammate": name,
+                "killer": kill["killer"],
+                "killerOperator": (roster.get(kill["killer"]) or {}).get("operator"),
+                "eventId": kill.get("eventId"),
+                "hpLoss": round(loss, 1),
+                "previousHp": round(previous[1], 1),
+                "teammateHp": round(sample[1], 1),
+                "distance": round(distance, 2),
+                "floor": victim_floor,
+                "victimPoseSource": point.get("source"),
+                "teammatePoseSource": other.get("source"),
+            })
+    return out
 
 
 def feed_summary(round_record: Mapping[str, Any],
@@ -1296,6 +1558,7 @@ def round_story(findings: Sequence[Mapping[str, Any]],
     """
     spatial_categories = {
         "untraded_death", "trade", "isolated_death", "roam_death", "late_rotation",
+        "killer_already_eliminated", "caught_together",
     }
     items: list[dict[str, Any]] = []
     for item in findings:
@@ -2010,6 +2273,9 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
                     deaths_spacing: Sequence[Mapping[str, Any]], tempo: Mapping[str, Any],
                     roam: Mapping[str, Any],
                     operator_gaps_list: Sequence[Mapping[str, Any]],
+                    posthumous: Sequence[Mapping[str, Any]] = (),
+                    caught: Sequence[Mapping[str, Any]] = (),
+                    ammo_by_feed: Mapping[int, Mapping[str, Any]] | None = None,
                     plant_t: float | None = None) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     opening_victim = opening["victim"] if opening else None
@@ -2025,6 +2291,12 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
             trade_by_death[(death["victim"], round(death["t"], 2))] = {
                 "traded": False, "avenger": None, "tradedAt": None,
             }
+    # A firm posthumous claim needs both times packet-timed: the killer's
+    # elimination and the credited kill. An HP-only terminal run or a feed-clock
+    # kill is hedged wording, not proof, so it does not suppress a possible
+    # gunfight or attach a firm posthumous context.
+    posthumous_by_death = {(item["victim"], round(item["t"], 2)): item for item in posthumous
+                           if item["eliminationBasis"] == "death event" and item.get("killTimeTrusted")}
 
     if opening is not None:
         findings.append(finding(
@@ -2050,6 +2322,10 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
         for death in record["untradedDeaths"]:
             if death["victim"] == opening_victim and death["t"] == (opening["t"] if opening else None):
                 continue
+            if (death["victim"], round(death["t"], 2)) in posthumous_by_death:
+                # Reported by killer_already_eliminated instead. Counting it as
+                # an untraded duel would imply a gunfight that never happened.
+                continue
             findings.append(finding(
                 "untraded_death", round_number, death["t"], death["clock"], None,
                 [death["victim"], death["killer"]],
@@ -2073,6 +2349,97 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
                 thresholds={"tradeWindowS": TRADE_WINDOW},
                 event_id=death.get("eventId"),
             ))
+
+    for item in posthumous:
+        operator = item.get("killerOperator") or "operator unknown"
+        basis_note = ("eliminated" if item["eliminationBasis"] == "death event"
+                      else "out of the fight at 0 HP")
+        if item["eliminationBasis"] == "death event" and item.get("killTimeTrusted"):
+            title_tail = "a posthumous kill, not a gunfight"
+            why = (
+                f"The credited killer, {item['killer']}, has a packet-timed elimination at "
+                f"{item['killerEliminatedClock']}, {item['delayS']} s before {item['victim']} died. "
+                "No gunfight was possible. The replay decodes no damage source (possibly a trap or "
+                "device)."
+            )
+        elif item["eliminationBasis"] == "death event":
+            title_tail = "a possible posthumous kill, not a decoded gunfight"
+            why = (
+                f"The credited killer, {item['killer']}, has a packet-timed elimination at "
+                f"{item['killerEliminatedClock']}, {item['delayS']} s before {item['victim']} died. "
+                "The credited kill's own time is not packet-timed, so this is not proof of a "
+                "posthumous kill. The replay decodes no damage source (possibly a trap or device)."
+            )
+        else:
+            title_tail = "a possible posthumous or device kill, not a decoded gunfight"
+            why = (
+                f"The credited killer, {item['killer']}, has a terminal 0 HP reading at "
+                f"{item['killerEliminatedClock']} with no later above-0 reading, {item['delayS']} s before "
+                f"{item['victim']} died. That is not a decoded death, so this is not proof of a posthumous "
+                "kill. The replay decodes no damage source (possibly a trap or device)."
+            )
+        findings.append(finding(
+            "killer_already_eliminated", round_number, item["t"], item["clock"], None,
+            [item["victim"], item["killer"]],
+            f"{item['victim']} died to {item['killer']} ({operator}), who was "
+            f"{basis_note} at {item['killerEliminatedClock']} - {title_tail}",
+            {"killer": item["killer"], "killerOperator": item.get("killerOperator"),
+             "victim": item["victim"], "killerEliminatedT": item["killerEliminatedT"],
+             "killerEliminatedClock": item["killerEliminatedClock"],
+             "eliminationBasis": item["eliminationBasis"], "killTimeTrusted": item.get("killTimeTrusted", False),
+             "killTimestampSource": item.get("killTimestampSource"), "delayS": item["delayS"],
+             "source": item["source"], "distance": item.get("distance"),
+             "deviceKind": None, "triggerActor": None},
+            why=why,
+            subject=item["victim"], plant_t=plant_t,
+            event_id=item.get("eventId"), floor=item.get("victimFloor"),
+            thresholds={"posthumousAfterS": 0.0},
+        ))
+
+    for item in caught:
+        timing = spacing_gap_phrase(item.get("tRaw", item["t"]), item.get("teammateTRaw", item["teammateT"]))
+        context = posthumous_by_death.get((item["victim"], round(item["t"], 2)))
+        if context is not None:
+            basis = ("packet-timed elimination" if context.get("eliminationBasis") == "death event"
+                     else "terminal 0 HP reading with no later recovery")
+            claim = ("so no gunfight was possible" if context.get("eliminationBasis") == "death event"
+                     else "so the replay decodes no gunfight for that death")
+            detail = (
+                f"{context['killer']} ({context.get('killerOperator') or 'operator unknown'}) had a {basis} at "
+                f"{context['killerEliminatedClock']}, {context['delayS']} s before the kill, {claim}. "
+                "The damage source is not decoded (possibly a trap or device). "
+                f"{item['teammate']} lost {item['hpLoss']} HP {timing}, {item['distance']} m away on "
+                f"{item['floor']}: the pair was stacked close enough to be caught together. Keep more spacing when "
+                "clearing defender-held areas."
+            )
+        else:
+            detail = (
+                f"{item['victim']} died while {item['teammate']} lost {item['hpLoss']} HP {timing}, "
+                f"{item['distance']} m away on {item['floor']}: the pair was stacked close enough to be caught "
+                "together. Keep more spacing when clearing defender-held areas."
+            )
+        findings.append(finding(
+            "caught_together", round_number, item["t"], item["clock"], None,
+            [item["victim"], item["teammate"], item["killer"]],
+            f"{item['victim']} and {item['teammate']} were caught together: {item['teammate']} lost "
+            f"{item['hpLoss']} HP {timing}, {item['distance']} m away on {item['floor']}",
+            {"victim": item["victim"], "teammate": item["teammate"], "killer": item["killer"],
+             "killerOperator": item.get("killerOperator"), "tick": item["tick"],
+             "teammateT": item["teammateT"],
+             "hpLoss": item["hpLoss"], "previousHp": item["previousHp"], "teammateHp": item["teammateHp"],
+             "distanceM": item["distance"], "floor": item["floor"],
+             "victimPoseSource": item.get("victimPoseSource"),
+             "teammatePoseSource": item.get("teammatePoseSource"),
+             "posthumous": context is not None,
+             "posthumousContext": ({key: context.get(key) for key in
+                                    ("killer", "killerEliminatedT", "killerEliminatedClock", "eliminationBasis",
+                                     "delayS", "source")}
+                                   if context is not None else None)},
+            why=detail, subject="", plant_t=plant_t,
+            event_id=item.get("eventId"), floor=item.get("floor"),
+            thresholds={"hpLoss": CAUGHT_TOGETHER_HP_LOSS, "distanceM": CAUGHT_TOGETHER_DISTANCE_M,
+                        "tickWindowS": CAUGHT_TOGETHER_WINDOW_S},
+        ))
 
     for item in multikills:
         findings.append(finding(
@@ -2300,6 +2667,36 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
             subject="", plant_t=plant_t,
         ))
 
+    # Ammunition is only reported when the recorded counter and its inferred
+    # owner are both available for the victim. A low magazine or a reload
+    # completing just after the death is the conservative review cue.
+    for kill in kills:
+        summary = (ammo_by_feed or {}).get(kill.get("feedIndex"))
+        if not summary or not summary.get("victimKnown"):
+            continue
+        if (summary.get("timeBasis") != "packet_bracketed"
+                or not summary.get("victimOwnerBasis")
+                or summary.get("victimMagAgeS") is None
+                or summary["victimMagAgeS"] > 3.0 + 1e-9):
+            continue
+        mag = summary.get("victimMagAtDeath")
+        if type(mag) is not int or mag > 3:
+            continue
+        mid = summary.get("victimMidReload")
+        findings.append(finding(
+            "low_ammo_death", round_number, kill["t"], kill["clock"], None,
+            [kill["victim"], kill["killer"]],
+            # State the recorded counter, not a claim that the player was
+            # reloading: a transfer or a missing reload jump is unknown.
+            (f"{kill['victim']}'s weapon counter read {mag} at death (inferred owner)"
+             + (" and a possible reload or pickup followed" if mid else "")),
+            {"magazine": mag, "midReload": mid, "weapon": summary.get("victimWeapon"),
+             "ownerBasis": summary.get("victimOwnerBasis"),
+             "magAgeS": summary.get("victimMagAgeS")},
+            subject=kill["victim"], plant_t=plant_t,
+            thresholds={"lowMagazine": 3, "reloadWindowS": 2.5},
+        ))
+
     findings.sort(key=lambda item: (-item["impact"], item["t"] if item["t"] is not None else 0))
     return findings
 
@@ -2330,6 +2727,9 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
     kost = _kost(round_record, roster, kills, trades, plant_events)
     spacing = spacing_series(round_record, floors, roster, kills)
     deaths_spacing = deaths_with_spacing(round_record, floors, roster, kills)
+    eliminations = trusted_elimination_times(round_record, roster)
+    posthumous = posthumous_kills(kills, roster, floors, eliminations, plant_t)
+    caught = caught_together(round_record, floors, roster, kills, eliminations)
     feed = feed_summary(round_record, roster)
     occupancy = occupancy_breakdown(round_record, floors, roster, plant_t, duration)
     routes = route_series(round_record, floors, roster, plant_t, duration)
@@ -2430,9 +2830,13 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
                     if round_record.get("winner") in (0, 1) else None),
         })
 
+    ammo_by_feed = {row["feedIndex"]: row
+                    for row in ((round_record.get("ammo") or {}).get("kills") or [])
+                    if row.get("feedIndex") is not None}
     findings = _round_findings(
         number, roster, kills, trades, multikills, opening,
         simulation["clutches"], simulation, deaths_spacing, tempo, roam, gaps,
+        posthumous, caught, ammo_by_feed,
         plant_t=plant_t,
     )
     changes = spacing_changes(round_record, floors, roster, spacing, plant_t)
@@ -2705,6 +3109,7 @@ __all__ = [
     "analyze_trades",
     "build_coaching",
     "build_round",
+    "caught_together",
     "clean_track",
     "defender_prep",
     "deaths_with_spacing",
@@ -2712,6 +3117,7 @@ __all__ = [
     "finding",
     "floor_timeline",
     "floor_transitions",
+    "health_elimination_time",
     "heatmap",
     "interp",
     "kill_list",
@@ -2720,6 +3126,7 @@ __all__ = [
     "occupancy_breakdown",
     "operator_gaps",
     "phase_at",
+    "posthumous_kills",
     "roam_metrics",
     "roster_of",
     "round_story",
@@ -2731,4 +3138,5 @@ __all__ = [
     "team_side",
     "tempo_metrics",
     "track_metrics",
+    "trusted_elimination_times",
 ]

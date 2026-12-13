@@ -35,7 +35,8 @@ def rounds_json_for(match_dir: Path, parser: Path) -> list[dict]:
         return list(data["rounds"])
     out = []
     for rec in sorted(p for p in match_dir.glob("*.rec") if p.is_file()):
-        proc = subprocess.run([str(parser), str(rec)], check=True, stdout=subprocess.PIPE)
+        proc = subprocess.run([str(parser), str(rec)], check=True, stdout=subprocess.PIPE,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         out.append(json.loads(proc.stdout))
     return out
 

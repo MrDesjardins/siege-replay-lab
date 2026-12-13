@@ -1,4 +1,5 @@
 import type { NativePayload } from '../types';
+import { MAP_ID_PLAYER_LABELLED, MAP_ID_SLUGS, MAP_LABELS, mapKey } from './mapLabels.ts';
 
 export interface MatchMap {
   name: string;
@@ -6,18 +7,6 @@ export interface MatchMap {
   inferred: boolean;
   note: string | null;
 }
-
-const ID_GUESSES: Record<string, { name: string; slug: string }> = {
-  '436375283234': { name: 'Coastline', slug: 'coastline' },
-  '441408792952': { name: 'Kanal', slug: 'kanal' },
-  '434715462383': { name: 'Oregon', slug: 'oregon' },
-  '419965653950': { name: 'Calypso Casino', slug: 'calypso' },
-};
-
-const SLUG_ALIASES: Record<string, string> = {
-  calypsocasino: 'calypso', herefordbase: 'hereford', kafedostoyevsky: 'kafe',
-  nighthavenlabs: 'nighthaven', presidentialplane: 'plane', stadium: 'stadiumalpha',
-};
 
 const SITE_GUESSES: { pattern: RegExp; name: string; slug: string }[] = [
   { pattern: /hookah lounge|billiards room|penthouse.*theater|service entrance/i, name: 'Coastline', slug: 'coastline' },
@@ -33,18 +22,21 @@ export function matchMap(payload: { match: NativePayload['match']; rounds?: Pick
       name: guess.name,
       slug: guess.slug ?? null,
       inferred: true,
-      note: guess.source === 'bomb sites' ? 'inferred from bomb sites' : null,
+      note: guess.source === 'bomb sites' ? 'inferred from bomb sites'
+        : guess.source === 'player label' ? 'identified from a player-labelled match' : null,
     };
   }
   const label = meta?.map?.trim();
   if (label) {
     const id = /^Map\((\d+)\)$/.exec(label)?.[1];
     if (!id) {
-      const normalized = label.toLowerCase().replace(/y\d+$/, '').replace(/[^a-z]/g, '');
-      return { name: label, slug: (SLUG_ALIASES[normalized] ?? normalized) || null, inferred: false, note: null };
+      // Parser labels carry build suffixes (``ChaletY10``); only an unknown map keeps the raw label.
+      const slug = mapKey(label) || null;
+      return { name: (slug && Object.hasOwn(MAP_LABELS, slug) ? MAP_LABELS[slug] : null) ?? label, slug, inferred: false, note: null };
     }
-    const known = ID_GUESSES[id];
-    if (known) return { ...known, inferred: true, note: 'inferred from bomb sites' };
+    const known = MAP_ID_SLUGS[id];
+    if (known) return { name: MAP_LABELS[known], slug: known, inferred: true,
+      note: MAP_ID_PLAYER_LABELLED.has(id) ? 'identified from a player-labelled match' : 'inferred from bomb sites' };
   }
   const sites = (payload?.rounds ?? []).map((round) => round.site ?? '').join(' · ');
   for (const hint of SITE_GUESSES) {

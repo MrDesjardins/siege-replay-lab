@@ -49,7 +49,14 @@ General rules:
     }
   ],
   "outside": { "zBase": -0.3 },   // ground plane level
-  "caveats": ["string"]
+  "caveats": ["string"],
+  // Optional, display only: stair flights mined from saved climbs (research/map3d/stairs.py sidecar).
+  "stairs": { "schema": "map3d-stairs/1", "cell": 0.25, "method": "string", "sources": ["match"],
+              "caveats": ["string"],
+              "flights": [{ "from": 0, "to": 1, "floors": ["B", "1F"], "zRange": [-3.7, 0.0],
+                            "cells": [[x, y, treadZ]],
+                            "evidence": { "climbs": 13, "players": 9, "rounds": 8, "matches": 2 },
+                            "confidence": "observed" }] }  // or "single-climb"
 }
 ```
 
@@ -64,11 +71,27 @@ All responses are JSON. Errors come back as `{"error": "..."}` with an HTTP stat
 { "matchesInRoot": 16, "matchesStored": 14, "importing": false,
   "progress": { "done": 14, "total": 16, "current": "Match-...", "errors": [{"match": "...", "error": "..."}] },
   "players": [ { "name": "noSleep_rb6", "matches": 14, "isRecorder": true } ],
-  "defaultPlayer": "noSleep_rb6" }
+  "defaultPlayer": "noSleep_rb6",
+  "pending": [],
+  "failed": [ { "matchId": "...", "name": "...", "reason": "...", "fingerprint": "...",
+                "files": ["...-R01.rec"] } ] }
 ```
+`failed` is in memory for this service run and carries the verified file scope a
+manual retry can repeat; `lastErrors` is the durable copy (without a scope).
 
-### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }` or `{ "all": true }`
-Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`.
+### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }`, `{ "all": true }`, optional `"force": true`, `"auto": true` and `"files": ["<name>", ...]`
+Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`. `"files"` scopes a manual import to a single match (for example, the failed job's scope from `status.failed`); omitting it keeps the full-match behaviour. An automatic client sends `"auto": true`; the server then imports only files Live Review has verified as readable. Automatic imports fail closed:
+
+- `409 {"code": "aim_auto_unverified", ...}` when no readable file has been verified yet (transient: wait for the next Live poll; it never falls back to the whole inventory).
+- `409 {"code": "aim_busy", ...}` when another import holds the slot (transient).
+- `409 {"code": "aim_auto_failed", ...}` when that exact fingerprint already failed (terminal for the revision; an explicit retry without `auto` still runs).
+
+A stored index records each source file's size and mtime stamp. Readiness and
+automatic scheduling use file coverage: a wider stored index covers a narrower
+verified Live scope only when every target file is present at the same stamp.
+An automatic job is dropped without publishing if a verified stamp changes at
+parse time or immediately before publish, and a narrower automatic job never
+replaces a wider index whose files are all still current.
 
 ### `GET /api/aim/overview?player=&since=&map=`
 ```jsonc
@@ -101,10 +124,13 @@ Starts a background import (decode → native tracks → engagements → store) 
 }
 ```
 
-### `GET /api/aim/matches/<matchId>?player=`
+`score` is `null` when the replays record no result (0-0 or a missing team score) or the player's team is unknown. `won` is `null` then, and also when the scores are equal; a client must not render `null` as a loss.
+
+### `GET /api/aim/matches/<matchId>?player=&fingerprint=`
 ```jsonc
 {
   "match": { "matchId": "...", "name": "...", "playedAt": "...", "map": "coastline", "mapName": "Coastline", "score": {...}, "won": false, "version": "..." },
+  "fingerprint": "<sha256 of the stored index generation>",
   "player": "noSleep_rb6",
   "roster": [{ "name": "noSleep_rb6", "profileId": "..." }],  // participants in this match, independent of selected player
   "rounds": [ { "round": 1, "side": "Defense", "site": "...", "won": false, "operator": "Doc",
@@ -113,6 +139,11 @@ Starts a background import (decode → native tracks → engagements → store) 
   "feedback": [ { "tone": "good|warn|info", "text": "...", "engagementIds": [12] } ]
 }
 ```
+
+The response names the index generation the rows belong to. When the optional
+`fingerprint` query matches Live Review's expected generation it must equal the
+stored one; a mismatch returns `409 {"code": "aim_stale_index"}` so a client can
+discard the read and refetch on a later poll.
 
 `EngagementSummary`:
 ```jsonc
@@ -126,8 +157,14 @@ Starts a background import (decode → native tracks → engagements → store) 
    "pitchDeg": 5.1, "pitchKillDeg": 3.5, "verticalErrorDeg": 4.1, "verticalErrorHead": 3.7,
    "verticalErrorKillDeg": 2.6, "verticalModel": "equal_eye_height", "plotVerticalErrorHead": 3.7,
   "timeToAlignMs": 310, "facingKiller": true, "maxYawGapMs": 72,
+  "playable": true,
   "reasons": { "timeToAlignMs": "yaw gap 420 ms > 150 ms" } }
 ```
+
+`playable` is the Replay3D playback gate computed at import time: a finite
+playback window and at least one player/enemy track with two consecutive
+observed positions inside it at most 0.5 s apart. It is `null` on indexes written
+before this field; Live Review only enables **Open in 3D** on `true`.
 
 ### `GET /api/aim/engagements/<id>`
 ```jsonc
@@ -172,7 +209,8 @@ These are additive. Older fields keep their meaning.
 - **Headshots.** Headshot statistics count only known flags. Every headshot stat carries `known: n`, the count of kills with a decoded flag.
 - **KPIs.** Each `kpis[]` item adds `rolling: [{ index, playedAt, value, n }]`, an engagement-level rolling window of 20 (WP4.2), plus `minN`. The overview adds `thresholds: { kpiMinN, groupMinN, focusMinN, biasMinN }`, so the UI never hard-codes them.
 - **Pending imports.** `/api/aim/status` adds:
-  - `pending: [{ matchId, name, reason: "new"|"changed" }]`, derived from current inventory IDs and fingerprints.
+  - `pending: [{ matchId, name, reason: "new"|"changed" }]`, derived from current inventory IDs, the engine version and per-file stamps. A match whose stored index covers the verified Live scope (every target file present at the identical stamp) is not pending, even when the index is wider.
+  - `failed: [{ matchId, name, reason, fingerprint, files }]`, the in-memory failed jobs and the verified scope a manual retry can repeat.
   - `lastErrors: [{ matchId, name, error }]`, which persists after an import finishes.
 - **Stable IDs.** Engagement `id`s are stable across re-imports of an unchanged match. They are keyed on match, round, player profile ID and source event or contact identity. A replaced or missing ID returns `404 {"error": "engagement not found"}`, and the samples are read in one consistent transaction with the row.
 - **Players.** `players[]` in status adds `profileId` and `aliases: []`, so history follows renames. `?player=` accepts a name or profile ID.
@@ -244,3 +282,11 @@ These fields are additive; older indexes stay readable and show explicit unavail
 - **Native payload.** A `native/1` round may include `stance`, keyed by roster name: `{raw, timed, clockValidated, source, valueScale, uncertainty}`. `raw` rows are `[snapshotTick, 0|1|2|null]` and are independent of position samples. `timed` rows are `[elapsedSeconds, 0|1|2|null]` only when the round clock passed a conservative phase-aware check; otherwise it is `null`. `0`, `1` and `2` mean standing, crouched and prone as a candidate mapping; a `null` value is an explicit unknown boundary (conflict, unsupported sample or assessable coverage break). No initial stance is invented and a decoded track with `clockValidated: false` is never used.
 - **Aim actors.** Engagement actors may include `stance` (timed transitions clipped to the window plus the last row before it), `stanceTimebase: "elapsed"` and `stanceUncertainty`. Engagement summaries add `playerStance` and `enemyStance` labels at contact time. The labels are candidate text such as `standing (candidate)`, never verified facts. A label is stored only when the contact time is a detected contact or the explicitly supported kill fallback; feed-only reports get no fabricated label. Lookups and published transitions share millisecond-normalised bounds. Resolvers reject malformed bool/string/fractional values and treat a `null` boundary as unknown.
 - **Re-import.** `METRIC_VERSION` is now `tierA/8` and `aim_engine/8`. Older indexes keep their existing fields and show stance as unknown; re-import from the Aim hub or `POST /api/aim/import` with `{"all": true}` to expose the new channel. The stance matchup breakdown remains locked because initial stance and labeled coverage are still unverified. See [stance research](research/STANCE.md#implementation-and-verification-2026-12-10).
+
+## 9. Weapon ammunition (`native_tracks/17`)
+
+- **Native payload.** A `native/1` round may include `ammo: {weapons, kills, coverage}`. Each weapon is `{entity, owner, ownerBasis, ownerRefDistance, samples, unsupported, shots, reloads, transfers, shotCount, reloadCount, transferCount}` with `samples[i] = {t, tick, value, timeBasis, offset, transferState?}` and `timeBasis` `"group_tick"` (snapshot-timer join, the whole 18-byte record inside the group) or `"clock_anchor"` (only inside the anchor span). `owner` is a roster name or `null`; a non-null owner always carries `ownerBasis: "prefix-ref inferred"` and a positive `ownerRefDistance` of `20` or `27`, the observed byte offsets before the init block. If any supported offset implicates more than one roster player, the union across offsets keeps the weapon unowned. A shot is a recorded decrement (`{t, fromT, rounds, timeBasis, timeUnknown}`), a reload is an upward jump (`{t, from, to}`) labelled reload or pickup, and a transfer is a multi-field magazine/reserve move; the reading it produces carries `transferState: true` until a later non-transfer reading and is not a magazine value. Transitions are derived in source byte order; `t` is `null` with `timeUnknown: true` when the projected time was non-monotonic. An invalid or untimed reading resets the delta baseline, so a drop is never chained across a gap. Counter values above 250 are unsupported. Elapsed times outside `[0, 285]` (225 s prep + action, plus the 45 s defuse phase and 15 s margin) are not used. `coverage` counts timed entities, owned entities, samples, shots, reloads and transfers.
+- **Per-kill summaries.** `ammo.kills[]` carries one row per feed kill: `{feedIndex, killer, victim, t, timeBasis, tick, killerWeapon, killerOwnerBasis, killerShotsBefore, killerRoundsBefore, killerMagAtKill, killerMagAgeS, killerReloadedAfter, killerKnown, victimWeapon, victimOwnerBasis, victimMagAtDeath, victimMagAgeS, victimMidReload, victimKnown, killerReason, victimReason, known, reason}`. `t` is present only with `timeBasis: "packet_bracketed"`; otherwise the ammo fields are null with reason `no packet-timed elimination`. `killerRoundsBefore` sums counter drops **strictly before** the kill within 3 s on the single resolved killer weapon, and only when the previous reading (`fromT`) is also inside that window: a drop whose interval straddles the window start is excluded. It is a counter drop, not a round-fired count. The magazine requires a fresh reading (`≤3 s`) with no intervening untimed observation; a reading produced by a reserve transfer is not a magazine value and yields reason `reload in progress (counter moved to reserve)`. `victimMidReload` is `true` only when a fresh low counter (`≤3`) has an upward jump within 2.5 s after death; absence of a jump is `null` (unknown), never `false`. `killerReloadedAfter` is `false` only when timed readings cover the whole 5 s window with no upward jump: a reading within 1 s of the window end and no gap over 2 s. An uncovered window is `null`. A side without a resolved owner or fresh counter keeps null fields and a reason.
+- **Aim actors.** The followed player and enemy actor may include `ammo: {entity, ownerBasis, samples: [[t, value]], shots: [t], reloads: [t]}` clipped to the encounter window. The Aim charts and scrubber draw counter-drop and possible reload/pickup markers with unique ids, and the fight brief reports one line per actor: the last recorded counter, the elapsed time, the drop count and the possible-reload count. An actor with no recorded counter says **counter unknown** instead of being omitted. These are recorded counter changes, not decoded per-bullet shots.
+- **Live deaths.** A Live Review death may include the matching `ammo` row. Live and native use the same packet-bracketed elimination time keyed by feed index. The UI names the subject, e.g. `Killer's counter dropped by 9 in the 3 s before · 12 left (inferred owner)` or `Your counter at death: 3 (inferred owner) · reload or pickup unknown`; the inferred-owner qualifier is visible without hover. The round carries `ammoState`: `pending` while ammo is retried after the verified feed is published, `ready` when ammo was joined, and `unavailable` for a definitive empty decode. It never claims the HUD value.
+- **Re-import.** `EXTRACTOR` is now `native_tracks/17`. Older native caches and Aim indexes carry the old ammo timing/count and ownership semantics; decode or re-import to expose the corrected fields. See [ammo research](research/AMMO.md).

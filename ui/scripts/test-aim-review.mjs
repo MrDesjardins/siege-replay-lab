@@ -7,11 +7,12 @@ import { aimHref, engagementMatchesRoute, parseAimHash } from '../src/aim/route.
 import { buildCompareModel, resolveCompare } from '../src/aim/compare.ts';
 import { chooseVisibleResult, resultCtaLabel } from '../src/aim/selection.ts';
 import { eventContext, replayEvents } from '../src/aim/theater/events.ts';
-import { actorAvailability, availabilityText, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
+import { actorAvailability, availabilityText, followCoverage, followViewStatus, firstFollowUsable, HEALTH_UNAVAILABLE } from '../src/aim/theater/availability.ts';
 import { deathTime, eliminationRecorded, floorIndexAt } from '../src/aim/theater/sample.ts';
-import { actionFloorStates, blueprintStairs, coastlineBalcony, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
+import { actionFloorStates, blueprintStairs, coastlineBalcony, stairTread, visualFootZ } from '../src/aim/theater/mapSurfaces.ts';
+import { existsSync } from 'node:fs';
 import { deathTimes, nativeLifeState } from '../src/lib/nativeTracks.ts';
-import { clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt, HEATMAP_MAX_ZOOM } from '../src/lib/heatmapView.ts';
+import { buildHeatmapLayer, heatCellAt, heatCellRect, heatColor, heatValue, mergeHeatCells } from '../src/lib/heatmapCells.ts';
 
 const point = (engagementId, band, head, vertical, extra = {}) => ({
   engagementId, matchId: 'm1', round: 1, clock: '1:00', t: 10,
@@ -21,7 +22,17 @@ const point = (engagementId, band, head, vertical, extra = {}) => ({
   horizontalErrorDeg: head, verticalErrorDeg: vertical, ...extra,
 });
 
-const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+const savedMap = name => {
+  const map = JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+  // Same merge as map3d.load_map: the mined stair sidecar rides along with the fitted map.
+  const stairs = new URL(`../../research/map3d/stairs/${name}.json`, import.meta.url);
+  if (existsSync(stairs)) map.stairs = JSON.parse(readFileSync(stairs, 'utf8'));
+  return map;
+};
+const sheetToWorld = (map, u, v) => {
+  const [[a, b, c], [d, e, f]] = map.registration.pixelToWorld;
+  return [a * u + b * v + c, d * u + e * v + f];
+};
 
 test('Coastline 2F west deck replaces the outlines of the lower rooms', () => {
   const map = savedMap('coastline');
@@ -66,15 +77,52 @@ test('fitted reference surfaces clear saved floor clipping with bounded display 
     [coastline, 59.755, 39.897, 2.284, 3.125],
   ]) {
     const floor = floorIndexAt(map, z);
-    assert.ok(Math.abs(visualFootZ(map, floor, x, y, z, blueprintStairs(map)) - expected) < 1e-6);
+    assert.ok(Math.abs(visualFootZ(map, floor, x, y, z) - expected) < 1e-6);
     assert.equal(visualFootZ(map, floor, x + 1000, y, z), z);
     assert.equal(visualFootZ(map, floor, x, y, z - 2), z - 2);
     assert.equal(visualFootZ(map, null, x, y, z), z);
   }
+});
+
+test('mined stairs rediscover the traced Clubhouse east flight and stay display-only', () => {
+  const clubhouse = savedMap('clubhouse');
   const stairs = blueprintStairs(clubhouse);
-  assert.equal(stairs.length, 1);
-  assert.deepEqual(stairs.map(stair => [clubhouse.floors[stair.from].name, clubhouse.floors[stair.to].name]), [['1F', '2F']]);
-  assert.deepEqual(blueprintStairs(coastline), []);
+  assert.ok(stairs.length > 1);
+  assert.equal(blueprintStairs(clubhouse), stairs, 'flights are cached per map');
+  // The east stair traced on sheets 2/3 from (1175, 420) up to (1175, 351).
+  const treads = [405, 385, 360].map(v => {
+    const [x, y] = sheetToWorld(clubhouse, 1175, v);
+    const hits = stairs.filter(stair => clubhouse.floors[stair.from].name === '1F' && clubhouse.floors[stair.to].name === '2F')
+      .map(stair => stairTread(stair, x, y)).filter(top => top !== null);
+    assert.ok(hits.length, `no 1F->2F tread at sheet (1175, ${v})`);
+    return Math.max(...hits);
+  });
+  assert.ok(treads[0] < treads[1] && treads[1] < treads[2], `treads rise toward 2F: ${treads}`);
+  for (const stair of stairs) {
+    assert.ok(stair.columns.every(({ top, bottom }) => top > bottom && top <= clubhouse.floors[stair.to].zBase + 1e-9));
+  }
+  // Clubhouse 2356: StonedLadd at -0.50 m sits on the top tread of the basement stair that saved climbs
+  // put there, so the mined tread wins over lifting the feet 1 m onto the fitted 1F slab.
+  const top = visualFootZ(clubhouse, floorIndexAt(clubhouse, -0.499), -50.523, 85.133, -0.499, stairs);
+  assert.ok(Math.abs(top - (-0.475)) < 1e-6, `StonedLadd tread ${top}`);
+  const unregistered = { ...clubhouse, registration: { ...clubhouse.registration, status: 'approximate' } };
+  assert.deepEqual(blueprintStairs(unregistered), []);
+  assert.deepEqual(blueprintStairs({ ...clubhouse, stairs: undefined }), []);
+});
+
+test('a defender climbing the Chalet basement stair stands on a tread, not beside a wall', () => {
+  // Saved Chalet match 2026-12-12_20-09-36, Round 6: joecho4a (Defense) between B and 1F.
+  const chalet = savedMap('chalet');
+  const stairs = blueprintStairs(chalet);
+  for (const [t, x, y, z] of [[153.2, -3.9, -23.72, -3.02], [155.6, -1.11, -25.61, -1.55], [158.4, -0.64, -25.66, -1.16]]) {
+    const floor = floorIndexAt(chalet, z);
+    const flight = stairs.find(stair => chalet.floors[stair.from].name === 'B' && chalet.floors[stair.to].name === '1F'
+      && stairTread(stair, x, y) !== null);
+    assert.ok(flight, `no B->1F stair under joecho4a at ${t} s`);
+    const foot = visualFootZ(chalet, floor, x, y, z, stairs);
+    assert.ok(Math.abs(foot - z) <= 0.4, `${t} s: feet ${foot} stay near recorded ${z}`);
+    assert.ok(Math.abs(foot - 0.025 - stairTread(flight, x, y)) < 1e-9, `${t} s: feet rest on the drawn tread`);
+  }
 });
 
 test('compare home links retain filters, trim and cap selections without leaking into match links', () => {
@@ -288,42 +336,74 @@ test('the 3D action picks a valid focus or the first visible result, and names i
   assert.equal(resultCtaLabel({ round: 2, outcome: 'won', enemy: null }), 'Round 2 · won vs unknown opponent');
 });
 
-test('heatmap zoom and pan stay bounded and share one group transform', () => {
-  const viewport = { width: 400, height: 300 };
-  const content = { x: 20, y: 15, width: 360, height: 270 };
-  const fit = fitHeatmapView();
-  assert.deepEqual(heatmapMatrix(fit, viewport), { tx: 0, ty: 0, scale: 1 });
+test('heatmap layer merges team cells per floor and keeps phases separate', () => {
+  const cell = (floor, cx, cy, count) => ({ floor, cx, cy, x: cx * 2 + 1, y: cy * 2 + 1, count, dwellS: count * 0.2 });
+  const round = {
+    playerStats: { A: { team: 0 }, B: { team: 0 }, C: { team: 1 } },
+    teamStats: [{ team: 0, players: ['A', 'B'] }, { team: 1, players: ['C'] }],
+    heatmaps: {
+      A: [cell('1F', 0, 0, 10), cell('2F', 1, 1, 5)],
+      B: [cell('1F', 0, 0, 30), cell('1F', 2, 0, 4)],
+      C: [cell('1F', 0, 0, 99)],
+    },
+    positions: { A: { heatmapsByPhase: { prep: [cell('2F', 1, 1, 5)] } }, B: {} },
+  };
+  const merged = mergeHeatCells(round, ['A', 'B'], 'all');
+  assert.equal(merged.find(item => item.floor === '1F' && item.cx === 0).count, 40, 'same bin sums across players');
+  assert.equal(round.heatmaps.A[0].count, 10, 'merging does not mutate the source cells');
 
-  const zoomed = zoomHeatmapView(fit, 2, content, viewport);
-  assert.equal(zoomed.zoom, 2);
-  const centre = heatmapMatrix(zoomed, viewport);
-  // The viewport centre stays fixed while zooming.
-  assert.ok(Math.abs(centre.tx + centre.scale * viewport.width / 2 - viewport.width / 2) < 1e-9);
-  assert.ok(Math.abs(centre.ty + centre.scale * viewport.height / 2 - viewport.height / 2) < 1e-9);
+  const player = buildHeatmapLayer(round, 'A', { scope: 'player', phase: 'all' });
+  assert.equal(player.label, 'A');
+  assert.deepEqual(player.floors.map(entry => [entry.floor, entry.maxDwellS]), [['1F', 2], ['2F', 1]]);
 
-  // Wheel zoom keeps the content under the pointer in place.
-  const anchor = { x: 120, y: 90 };
-  const at = zoomHeatmapViewAt(fit, 1.5, anchor, content, viewport);
-  const m = heatmapMatrix(at, viewport);
-  assert.equal(at.zoom, 1.5);
-  assert.ok(Math.abs(m.tx + m.scale * anchor.x - anchor.x) < 1e-9);
-  assert.ok(Math.abs(m.ty + m.scale * anchor.y - anchor.y) < 1e-9);
-  assert.deepEqual(zoomHeatmapViewAt(fit, 0.5, anchor, content, viewport), fit, 'zooming out past fit stays at fit');
-  const capped = zoomHeatmapView(zoomed, 100, content, viewport);
-  assert.equal(capped.zoom, HEATMAP_MAX_ZOOM);
-  const floored = zoomHeatmapView(zoomed, 0.01, content, viewport);
-  assert.equal(floored.zoom, 1);
+  const team = buildHeatmapLayer(round, 'A', { scope: 'team', phase: 'all' });
+  assert.match(team.label, /2 tracked/);
+  assert.equal(team.floors[0].floor, '1F');
+  assert.equal(team.floors[0].maxDwellS, 8);
+  assert.ok(Math.abs(team.floors[0].dwellS - 8.8) < 1e-9);
+  assert.ok(!team.cells.some(item => item.count === 99), 'the other team is never summed in');
 
-  const panned = panHeatmapView(zoomed, 10000, -10000, content, viewport);
-  const matrix = heatmapMatrix(panned, viewport);
-  const left = matrix.tx + matrix.scale * content.x;
-  const right = matrix.tx + matrix.scale * (content.x + content.width);
-  const top = matrix.ty + matrix.scale * content.y;
-  const bottom = matrix.ty + matrix.scale * (content.y + content.height);
-  assert.ok(left <= 0.001 && right >= viewport.width - 0.001, 'content still covers the viewport horizontally');
-  assert.ok(top <= 0.001 && bottom >= viewport.height - 0.001, 'content still covers the viewport vertically');
-  const bounded = clampHeatmapView(panned, content, viewport);
-  assert.deepEqual(bounded, panned, 'clamping is idempotent');
+  const prep = buildHeatmapLayer(round, 'A', { scope: 'player', phase: 'prep' });
+  assert.equal(prep.available, true);
+  assert.deepEqual(prep.floors.map(entry => entry.floor), ['2F']);
+  assert.match(buildHeatmapLayer(round, 'A', { scope: 'team', phase: 'prep' }).label, /1 tracked/);
+  const missing = buildHeatmapLayer(round, 'B', { scope: 'player', phase: 'action' });
+  assert.equal(missing.available, false, 'a decode without phase cells says so instead of showing an empty floor');
+});
+
+test('heatmap colour rises with dwell even when sample counts are identical', () => {
+  const heatmaps = { A: [0, 0.2].map((dwellS, cx) => ({ floor: '2F', cx, cy: 0, count: 1, dwellS })) };
+  const layer = buildHeatmapLayer({ heatmaps }, 'A', { scope: 'player', phase: 'all' });
+  assert.deepEqual(layer.cells.map(cell => heatValue(cell.dwellS, layer.floors[0].maxDwellS)), [0, 1]);
+  assert.equal(heatValue(0, 10), 0);
+  assert.equal(heatValue(10, 10), 1);
+  assert.equal(heatValue(5, 0), 0);
+  const values = [1, 2, 5, 9, 10].map(seconds => heatValue(seconds, 10));
+  values.slice(1).forEach((value, index) => assert.ok(value > values[index]));
+  const alpha = (value) => Number(heatColor(value).match(/([\d.]+)\)$/)[1]);
+  assert.ok(alpha(0) < alpha(0.5) && alpha(0.5) < alpha(1));
+  assert.match(heatColor(Number.NaN), /^rgba\(/);
+});
+
+test('heatmap cells paint and hit-test through the replay map projection', () => {
+  const projection = { scale: 10, px: (x) => 50 + x * 10, py: (y) => 200 - y * 10 };
+  const cells = [
+    { x: 1, y: 2, count: 4, dwellS: 2 },
+    { x: 3, y: 2, count: 9, dwellS: 4 },
+  ];
+  assert.deepEqual(heatCellRect(cells[0], projection), { x: 50.5, y: 170.5, w: 19, h: 19 });
+  // The map's own projection of a cell centre lands inside the square it paints.
+  assert.equal(heatCellAt(cells, projection.px(1), projection.py(2), projection), cells[0]);
+  assert.equal(heatCellAt(cells, 75, 175, projection), cells[1], 'the next 2 m bin is a different cell');
+  assert.equal(heatCellAt(cells, 49, 175, projection), null);
+  assert.equal(heatCellAt(cells, 70, 175, projection), null, 'the painted gap does not report dwell');
+  assert.equal(heatCellAt(cells, 60, 160, projection), null);
+
+  // Pan and zoom move paint and hit test together; no second static transform.
+  const panned = { scale: 20, px: (x) => 35 + x * 20, py: (y) => 260 - y * 20 };
+  const rect = heatCellRect(cells[1], panned);
+  assert.deepEqual(rect, { x: 75.5, y: 200.5, w: 39, h: 39 });
+  assert.equal(heatCellAt(cells, panned.px(3), panned.py(2), panned), cells[1]);
 });
 
 test('match and theater return context is validated before it is kept', () => {
@@ -423,14 +503,54 @@ test('native roster life state names an untimed or extrapolated elimination inst
   assert.equal(nativeLifeState(trusted, 'A', 3).state, 'eliminated');
 });
 
-test('heatmap bounds include the full drawn extent of visible occupied cells', () => {
-  const bounds = { x: [0, 10], y: [0, 10] };
-  const world = heatmapWorldBounds(bounds, [[-1, 11]], [{ x: 12, y: -2 }], 1);
-  assert.deepEqual(world, { x: [-1, 13], y: [-3, 11] });
-  // The extended right edge is reachable after a maximum zoom and pan limit.
-  const viewport = { width: 400, height: 300 };
-  const content = { x: 0, y: 0, width: 520, height: 300 };
-  const panned = panHeatmapView({ zoom: HEATMAP_MAX_ZOOM, panX: -10000, panY: 0 }, 0, 0, content, viewport);
-  const matrix = heatmapMatrix(panned, viewport);
-  assert.ok(matrix.tx + matrix.scale * (content.x + content.width) >= viewport.width - 0.001);
+test('a follow view names a track gap instead of silently showing an above shot', () => {
+  const rows = [];
+  for (let t = 160; t <= 165.6 + 1e-9; t += 0.2) rows.push([Number(t.toFixed(1)), 2, 2, 0, 74.6, null, true]);
+  // Chalet repro: osean.y has no recorded position from 165.63 to 171.43 s.
+  for (let t = 171.4; t <= 173 + 1e-9; t += 0.2) rows.push([Number(t.toFixed(1)), 3, 2, 0, -170.4, null, true]);
+  const enemy = { name: 'osean.y', role: 'enemy', team: 1, track: rows, deathT: 172.999 };
+  const stored = detail([], [
+    { name: 'noSleep_rb6', role: 'player', team: 0, track: [[160, 1, 1, 0, 0], [175, 1, 1, 0, 0]] },
+    enemy,
+  ]);
+  stored.window = { t0: 160, t1: 175, contactT: 171.0, killT: 172.999 };
+  const window = { t0: 160, t1: 175 };
+
+  const gap = followViewStatus(stored, 'enemy', 168, window);
+  assert.equal(gap.mode, 'above');
+  assert.equal(gap.reason, 'gap');
+  assert.match(gap.banner, /Enemy view paused — no recorded position for osean\.y \(track gap 165\.6–171\.4 s\); showing from above/);
+  assert.equal(gap.gap.from, 165.6);
+  assert.equal(gap.gap.to, 171.4);
+  // Samples resume: the same preset returns to first person automatically.
+  assert.equal(followViewStatus(stored, 'enemy', 171.6, window).mode, 'first-person');
+  // After death there is no first-person view and the banner says so.
+  const dead = followViewStatus(stored, 'enemy', 173, window);
+  assert.equal(dead.reason, 'eliminated');
+  assert.match(dead.banner, /was eliminated at 173\.0 s/);
+  // Opening the view can start at the first covered sample in the window.
+  assert.equal(firstFollowUsable(stored, 'enemy', window), 160);
+  assert.equal(gap.firstUsableT, 160);
+
+  const coverage = followCoverage(stored, 'enemy', window);
+  assert.equal(coverage.windowSeconds, 15);
+  assert.ok(coverage.recordedSeconds > 6 && coverage.recordedSeconds < 9, `${coverage.recordedSeconds}`);
+});
+
+test('a live pose without a recorded yaw is an above shot with a named reason', () => {
+  const track = [
+    [167.8, 2, 2, 0, null, null, true],
+    [168, 2, 2, 0, null, null, true],
+    [168.2, 2, 2, 0, null, null, true],
+  ];
+  const stored = detail([], [
+    { name: 'A', role: 'player', team: 0, track },
+    { name: 'B', role: 'enemy', team: 1, track: [[167, 3, 2, 0, 0], [169, 3, 2, 0, 0]] },
+  ]);
+  stored.window = { t0: 160, t1: 175, contactT: null, killT: null };
+  const status = followViewStatus(stored, 'player', 168, { t0: 160, t1: 175 });
+  assert.equal(status.mode, 'above');
+  assert.equal(status.reason, 'no-heading');
+  assert.match(status.banner, /no recorded heading for A at 168\.0 s; showing from above/);
+  assert.equal(status.firstUsableT, null);
 });

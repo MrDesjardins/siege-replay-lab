@@ -1,4 +1,4 @@
-import { healthAt } from './health.ts';
+import { healthAt, healthLife } from './health.ts';
 import type {
   DecodeEvent,
   NativeEvent,
@@ -103,11 +103,33 @@ export function phaseLabel(t: number, plantT: number | null): string {
   return 'action';
 }
 
-export function plantTime(round: NativeRound): number | null {
+export interface PlantReading {
+  t: number;
+  /**
+   * How the elapsed placement was derived. `clock_reset` is fitted from the
+   * round clock reset; `feed_clock` is the fallback countdown value. Null when
+   * this payload does not name a source.
+   */
+  source: 'clock_reset' | 'feed_clock' | null;
+}
+
+/**
+ * The plant completion observed in the feed and how its elapsed placement was
+ * derived. The completion itself is observed; its time on the replay clock is
+ * never a decoded stamp.
+ */
+export function plantReading(round: NativeRound): PlantReading | null {
   for (const event of round.events ?? []) {
-    if (event.type === 'plant' && Number.isFinite(event.t)) return event.t;
+    if (event.type !== 'plant' || !Number.isFinite(event.t)) continue;
+    const source = event.timestampSource === 'clock_reset' || event.timestampSource === 'feed_clock'
+      ? event.timestampSource : null;
+    return { t: event.t, source };
   }
   return null;
+}
+
+export function plantTime(round: NativeRound): number | null {
+  return plantReading(round)?.t ?? null;
 }
 
 function finite(value: unknown): value is number {
@@ -240,6 +262,53 @@ export function sampleAt(
   const point = inside(samples, t);
   if (!point) return null;
   return { ...point, floor: floorForZ(point.z, floors) };
+}
+
+/**
+ * Turn a body smoothly between two recorded yaws of the 5 Hz track (the
+ * shorter way round), like the Aim theater. Only inside one gap-free bracket
+ * whose ends both carry a yaw; otherwise the caller keeps the sampled heading.
+ */
+export function displayHeading(track: NativeSample[], t: number): number | null {
+  let lo = 0, hi = track.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (track[mid][0] <= t) lo = mid + 1; else hi = mid;
+  }
+  const left = track[lo - 1], right = track[lo];
+  if (!left || !right) return null;
+  const a = left[4], b = right[4];
+  const span = right[0] - left[0];
+  if (typeof a !== 'number' || typeof b !== 'number' || !(span > 0) || span > MAX_GAP_SECONDS) return null;
+  const turn = ((b - a + 540) % 360) - 180;
+  return a + turn * ((t - left[0]) / span);
+}
+
+/**
+ * The one yaw rule for Team Recap bodies, first-person cameras and captions:
+ * turn between bracketing samples, else the sampler's recorded yaw (fresh or
+ * held within the gap rule). Null stays unknown.
+ */
+export function recapHeading(track: NativeSample[] | undefined, t: number): number | null {
+  return displayHeading(sampleTrack(track), t) ?? sampleAt(track, t, [])?.heading ?? null;
+}
+
+/**
+ * For an event-anchored body only. A victim's track usually stops shortly before
+ * the feed time, so the last yaw it recorded is held for up to the gap rule.
+ * For a victim (`upToEvent`), samples after the event are ignored: a yaw recorded
+ * after the elimination is not evidence of the facing at it.
+ */
+export function eventHeading(track: NativeSample[] | undefined, t: number, upToEvent = false): number | null {
+  const all = sampleTrack(track);
+  const samples = upToEvent ? all.filter(sample => sample[0] <= t + 1e-9) : all;
+  const end = samples.at(-1)?.[0];
+  if (end === undefined || t <= end) return recapHeading(samples, t);
+  for (let i = samples.length - 1; i >= 0 && t - samples[i][0] <= MAX_GAP_SECONDS; i--) {
+    const yaw = samples[i][4];
+    if (typeof yaw === 'number' && Number.isFinite(yaw)) return yaw;
+  }
+  return null;
 }
 
 /** Use the subject's own position, never a bystander's or a pose held through a gap. */
@@ -561,7 +630,7 @@ export function isTrustedEliminationTime(event: NativeEvent): boolean {
   return Number.isFinite(event.t) && event.timestampSource === 'packet' && event.packetBracketed !== false;
 }
 
-export type NativeLifeState = 'live' | 'eliminated' | 'reported';
+export type NativeLifeState = 'live' | 'downed' | 'eliminated' | 'reported';
 
 export interface NativeLife {
   state: NativeLifeState;
@@ -569,6 +638,10 @@ export interface NativeLife {
   deathT: number | null;
   /** The feed or decoded events record an elimination for this player. */
   reported: boolean;
+  /** First HP-0 reading of the current downed run, when downed is inferred. */
+  downedSince?: number | null;
+  /** First above-0 reading after the last HP-0 run, when revived since. */
+  revivedAt?: number | null;
 }
 
 /**
@@ -579,13 +652,20 @@ export interface NativeLife {
 export function nativeLifeState(round: NativeRound, name: string, t: number): NativeLife {
   const reports = (round.events ?? []).filter((event) =>
     (event.type === 'kill' || event.type === 'death') && event.victim === name);
-  if (!reports.length) return { state: 'live', deathT: null, reported: false };
+  if (!reports.length) return { deathT: null, reported: false, ...downedLife(round, name, t) };
   const trusted = reports.filter(isTrustedEliminationTime).map((event) => event.t);
   const untrusted = reports.some((event) => !isTrustedEliminationTime(event));
   const deathT = trusted.length ? Math.min(...trusted) : null;
   if (deathT !== null && t >= deathT) return { state: 'eliminated', deathT, reported: true };
   if (untrusted) return { state: 'reported', deathT, reported: true };
-  return { state: 'live', deathT, reported: true };
+  return { deathT, reported: true, ...downedLife(round, name, t) };
+}
+
+/** A 0 HP reading with no trusted elimination at that time is inferred DBNO, not a death. */
+function downedLife(round: NativeRound, name: string, t: number): Pick<NativeLife, 'state' | 'downedSince' | 'revivedAt'> {
+  const health = healthLife(round.health?.[name], t);
+  if (health.downed) return { state: 'downed', downedSince: health.downedSince, revivedAt: null };
+  return { state: 'live', downedSince: null, revivedAt: health.revivedAt };
 }
 
 export function nativeEventHealth(round: NativeRound | null | undefined, event: NativeEvent | null | undefined, name: string | null | undefined) {

@@ -1,4 +1,6 @@
 import type {
+  AppStatus,
+  AssetStatus,
   BlueprintCalibration,
   CoachingResponse,
   DecodeResponse,
@@ -7,7 +9,9 @@ import type {
   MatchesResponse,
   NativePayload,
   ReviewResponse,
+  UpdateStatus,
 } from './types';
+import { readSrlToken } from './lib/appToken';
 import type {
   AimMatch,
   AimOverview,
@@ -25,21 +29,30 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Server error kind (for example `aim_auto_failed`), when one was sent. */
+  readonly code: string | null;
 
-  constructor(message: string, status = 0) {
+  constructor(message: string, status = 0, code: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (path.startsWith('/api/app/') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+    const token = readSrlToken();
+    if (token) headers.set('X-SRL-Token', token);
+  }
+
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      ...init,
-    });
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch {
     throw new ApiError(
       'The local Replay Lab service is unreachable. Start it on 127.0.0.1:8765, then retry.',
@@ -61,7 +74,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error
         : `The service returned HTTP ${response.status}.`;
-    throw new ApiError(message, response.status);
+    const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+      ? body.code
+      : null;
+    throw new ApiError(message, response.status, code);
   }
 
   if (body === null) {
@@ -69,6 +85,54 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return body as T;
+}
+
+export function fetchAppStatus(): Promise<AppStatus> {
+  return request<AppStatus>('/api/app/status');
+}
+
+/** True while the local service answers its health route (used after updates). */
+export async function fetchHealth(): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_BASE}/api/health`, { cache: 'no-store' });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+export function fetchAssetStatus(): Promise<AssetStatus> {
+  return request<AssetStatus>('/api/app/assets');
+}
+
+export function installAssets(): Promise<AssetStatus> {
+  return request<AssetStatus>('/api/app/assets/install', { method: 'POST', body: '{}' });
+}
+
+export function fetchUpdateStatus(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update');
+}
+
+export function checkForUpdates(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update/check', { method: 'POST', body: '{}' });
+}
+
+export function installUpdate(): Promise<UpdateStatus> {
+  return request<UpdateStatus>('/api/app/update/install', { method: 'POST', body: '{}' });
+}
+
+export function setReplayRoot(path: string): Promise<AppStatus> {
+  return request<AppStatus>('/api/app/replay-root', {
+    method: 'POST',
+    body: JSON.stringify({ path }),
+  });
+}
+
+export function shutdownApp(): Promise<{ ok: boolean; stopping?: boolean }> {
+  return request<{ ok: boolean; stopping?: boolean }>('/api/app/shutdown', {
+    method: 'POST',
+    body: '{}',
+  });
 }
 
 export function listMatches(): Promise<MatchesResponse> {
@@ -173,9 +237,11 @@ export function fetchAimStatus(): Promise<AimStatus> {
   return request<AimStatus>('/api/aim/status');
 }
 
-export function startAimImport(
-  body: { matches: string[]; force?: boolean } | { all: true; force?: boolean },
-): Promise<AimStatus> {
+export type AimImportBody =
+  | { matches: string[]; files?: string[]; force?: boolean; auto?: boolean }
+  | { all: true; force?: boolean; auto?: boolean };
+
+export function startAimImport(body: AimImportBody): Promise<AimStatus> {
   return request<AimStatus>('/api/aim/import', { method: 'POST', body: JSON.stringify(body) });
 }
 
@@ -188,9 +254,13 @@ export function fetchAimOverview(filters: OverviewFilters = {}): Promise<AimOver
   return request<AimOverview>(`/api/aim/overview${text ? `?${text}` : ''}`);
 }
 
-export function fetchAimMatch(matchId: string, player?: string | null): Promise<AimMatch> {
-  const suffix = player ? `?player=${encodeURIComponent(player)}` : '';
-  return request<AimMatch>(`/api/aim/matches/${encodeURIComponent(matchId)}${suffix}`);
+export function fetchAimMatch(matchId: string, player?: string | null,
+  fingerprint?: string | null): Promise<AimMatch> {
+  const query = new URLSearchParams();
+  if (player) query.set('player', player);
+  if (fingerprint) query.set('fingerprint', fingerprint);
+  const text = query.toString();
+  return request<AimMatch>(`/api/aim/matches/${encodeURIComponent(matchId)}${text ? `?${text}` : ''}`);
 }
 
 export function fetchAimEngagement(id: number): Promise<EngagementDetail> {

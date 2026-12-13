@@ -14,8 +14,14 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+import app_paths
+
 SCHEMA = "map3d/1"
-DATA_DIR = Path(__file__).resolve().parent / "research" / "map3d"
+# Read-only geometry shipped with the app.  DATA_DIR stays the bundled path for
+# callers and tests that check the generated artifacts.
+BUNDLED_DATA_DIR = app_paths.bundled_map3d_dir()
+WRITABLE_DATA_DIR = app_paths.writable_map3d_dir()
+DATA_DIR = BUNDLED_DATA_DIR
 DEFAULT_M_PER_PX = 0.08  # standalone drawing scale for unregistered maps
 
 # ``sheets`` lists (sheet number, floor label) bottom-up; sheet n is
@@ -127,7 +133,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "outback": {
         "title": "Outback",
-        "native": ["Outback", "OutbackY10"],
+        # Build Y11S4_Alpha05 reports ``Map(441825219764)``; the recording player
+        # named it Outback and its bomb-site names agree.
+        "native": ["Outback", "OutbackY10", "Map(441825219764)"],
         "sheets": [(1, "1F"), (2, "2F"), (3, "Roof")],
     },
     "plane": {
@@ -143,7 +151,10 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "stadiumalpha": {
         "title": "Stadium Alpha",
-        "native": ["Stadium2020", "StadiumAlpha", "Stadium"],
+        # Build Y11S4_Alpha05 reports ``Map(447445273533)``; the recording
+        # player identified the 2026-12-12 Quick Match as Stadium Alpha (it
+        # names no bomb site, so there is no site check).
+        "native": ["Stadium2020", "StadiumAlpha", "Stadium", "Map(447445273533)"],
         # Sheet 1 is an annotated overview of the roof; sheet 5 is the roof
         # sheet proper and sheet 4 the tunnels below the field.
         "sheets": [(4, "B"), (2, "1F"), (3, "2F"), (5, "Roof")],
@@ -167,7 +178,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "villa": {
         "title": "Villa",
-        "native": ["Villa", "VillaY10"],
+        # Build Y11S4_Alpha05 reports ``Map(409325881472)``; its bomb sites
+        # (2F Aviator Room) identify Villa.
+        "native": ["Villa", "VillaY10", "Map(409325881472)"],
         # Sheet 2 of the archive is blank (the building is masked out).
         "sheets": [(1, "B"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },
@@ -193,7 +206,13 @@ def slug_for_native(label: str | None) -> str | None:
 def map_path(slug: str) -> Path | None:
     if not isinstance(slug, str) or slug not in MAPS:
         return None
-    return DATA_DIR / f"{slug}.json"
+    # A writable copy (dev: research/map3d; frozen: user data) wins when both
+    # exist, so a local re-fit can override the bundled geometry.
+    name = f"{slug}.json"
+    writable = WRITABLE_DATA_DIR / name
+    if writable.is_file():
+        return writable
+    return BUNDLED_DATA_DIR / name
 
 
 def load_map(slug: str) -> dict | None:
@@ -211,7 +230,55 @@ def load_map(slug: str) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return None
+    stairs = load_stairs(slug, data.get("floors"))
+    if stairs is not None:
+        data["stairs"] = stairs
     return data
+
+
+STAIRS_SCHEMA = "map3d-stairs/1"
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+    """Stair flights mined from saved climbs (``research/map3d/stairs.py``).
+
+    The sidecar lives next to the fitted geometry so a refit never drops it.
+    Display only: malformed flights are skipped, never repaired. With ``floors``,
+    a flight whose recorded floor names no longer match those indices is dropped.
+    """
+    if map_path(slug) is None:
+        return None
+    path = DATA_DIR / "stairs" / f"{slug}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != STAIRS_SCHEMA or not _number(data.get("cell")):
+        return None
+    flights = []
+    for flight in data.get("flights") or []:
+        if not isinstance(flight, dict):
+            continue
+        cells = flight.get("cells")
+        if (not isinstance(flight.get("from"), int) or not isinstance(flight.get("to"), int)
+                or not isinstance(cells, list) or not cells
+                or not all(isinstance(c, list) and len(c) == 3 and all(_number(v) for v in c) for c in cells)):
+            continue
+        if floors is not None:
+            names = flight.get("floors")
+            if not (isinstance(names, list) and len(names) == 2 and 0 <= flight["from"] < flight["to"] < len(floors)
+                    and [floors[flight["from"]].get("name"), floors[flight["to"]].get("name")] == names):
+                continue
+        flights.append({key: flight[key] for key in ("from", "to", "floors", "zRange", "cells", "evidence", "confidence")
+                        if key in flight})
+    if not flights:
+        return None
+    return {"schema": STAIRS_SCHEMA, "cell": float(data["cell"]), "method": data.get("method"),
+            "sources": data.get("sources") or [], "caveats": data.get("caveats") or [], "flights": flights}
 
 
 Matrix = Sequence[Sequence[float]]

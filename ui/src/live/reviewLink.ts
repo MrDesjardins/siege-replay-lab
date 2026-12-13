@@ -1,14 +1,25 @@
-export type ReviewWorkspace = 'replay' | 'deterministic' | 'recap' | 'custom' | 'coaching' | 'team' | 'notes';
-export type ReviewMapView = 'native' | 'blueprint' | 'tracks' | 'aim';
+export type ReviewWorkspace = 'replay' | 'deterministic' | 'recap' | 'custom' | 'coaching' | 'team' | 'notes' | 'aim';
+/** Parsed legacy map slugs collapse to the two real surfaces: Native 2D and 3D & Aim. */
+export type ReviewMapView = 'native' | 'aim';
+export type ReviewMapSlug = 'native' | 'blueprint' | 'tracks' | 'aim';
+export type ReviewCoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks';
 
 // `deterministic` is a legacy alias: it now opens the same full-width Coaching
 // workspace as `coaching`, and both stay accepted so older saved and Live links
 // keep working. Parsing and building both normalize it, so the app only ever
 // sees and emits `coaching`.
 export const REVIEW_WORKSPACE_SLUGS: readonly ReviewWorkspace[] = [
-  'replay', 'deterministic', 'recap', 'custom', 'coaching', 'team', 'notes',
+  'replay', 'deterministic', 'recap', 'custom', 'coaching', 'team', 'notes', 'aim',
 ];
-export const REVIEW_MAP_SLUGS: readonly ReviewMapView[] = ['native', 'blueprint', 'tracks', 'aim'];
+export const REVIEW_MAP_SLUGS: readonly ReviewMapSlug[] = ['native', 'blueprint', 'tracks', 'aim'];
+export const REVIEW_COACH_TABS: readonly ReviewCoachTab[] = ['findings', 'rounds', 'spacing', 'heatmap', 'picks'];
+
+/** Blueprint and Tracks were removed as 2D views; old links open Native. */
+export function canonicalMapView(map: ReviewMapSlug | null | undefined): ReviewMapView | null {
+  if (map === 'aim') return 'aim';
+  if (map === 'native' || map === 'blueprint' || map === 'tracks') return 'native';
+  return null;
+}
 
 export interface ReviewLink {
   matchId: string;
@@ -20,6 +31,10 @@ export interface ReviewLink {
   files: string[] | null;
   workspace: ReviewWorkspace | null;
   mapView: ReviewMapView | null;
+  /** Coaching tab to open on arrival (`coach=heatmap`). */
+  coach: ReviewCoachTab | null;
+  /** Selected floor band; null means Follow. `all` is the explicit all-floors view. */
+  floor: string | null;
   /** Stable `event_index` from the decoded feed, not an array position. */
   eventIndex: number | null;
   noEvent?: true;
@@ -76,6 +91,12 @@ function safeRevision(value: string | null): string | null {
   return value && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
 }
 
+/** A floor band label from the decoded/registered plan, or `all`. */
+function safeFloor(value: string | null): string | null {
+  const text = value?.trim();
+  return text && /^[A-Za-z0-9 _'’.-]{1,24}$/.test(text) ? text : null;
+}
+
 /** New links repeat `files`; accept the earlier comma-delimited spelling too. */
 function safeFileList(values: string[]): string[] | null {
   const parts = values.length === 1 ? values[0].split(',') : values;
@@ -86,7 +107,7 @@ function safeFileList(values: string[]): string[] | null {
 }
 
 export function reviewHref({
-  matchId, round, player, file, files, workspace, mapView, eventIndex, noEvent, t, tick, encounter, invalidEncounter, revision, revisionFile, recap,
+  matchId, round, player, file, files, workspace, mapView, eventIndex, noEvent, t, tick, encounter, invalidEncounter, revision, revisionFile, recap, coach, floor,
 }: {
   matchId: string;
   round?: number | null;
@@ -94,7 +115,7 @@ export function reviewHref({
   file?: string | null;
   files?: readonly string[] | null;
   workspace?: ReviewWorkspace | null;
-  mapView?: ReviewMapView | null;
+  mapView?: ReviewMapSlug | null;
   eventIndex?: number | null;
   noEvent?: boolean;
   t?: number | null;
@@ -104,6 +125,8 @@ export function reviewHref({
   revision?: string | null;
   revisionFile?: string | null;
   recap?: boolean;
+  coach?: ReviewCoachTab | null;
+  floor?: string | null;
 }): string {
   const params = new URLSearchParams({ match: matchId });
   if (round !== null && round !== undefined) params.set('round', String(round));
@@ -112,7 +135,11 @@ export function reviewHref({
   if (file) params.set('file', file);
   else if (scope.length > 1) scope.forEach(name => params.append('files', name));
   if (workspace && workspace !== 'replay') params.set('workspace', canonicalWorkspace(workspace));
-  if (mapView && mapView !== 'native') params.set('map', mapView);
+  const canonicalMap = canonicalMapView(mapView);
+  if (canonicalMap && canonicalMap !== 'native') params.set('map', canonicalMap);
+  if (coach && coach !== 'findings') params.set('coach', coach);
+  const floorValue = safeFloor(floor ?? null);
+  if (floorValue && floorValue.toLowerCase() !== 'follow') params.set('floor', floorValue);
   if (eventIndex !== null && eventIndex !== undefined) params.set('event', String(eventIndex));
   else if (noEvent) params.set('event', 'none');
   if (t !== null && t !== undefined) params.set('t', String(t));
@@ -150,8 +177,12 @@ export function parseReviewLink(hash: string): ReviewLink | null {
   const workspace = REVIEW_WORKSPACE_SLUGS.includes(workspaceValue as ReviewWorkspace)
     ? canonicalWorkspace(workspaceValue as ReviewWorkspace) : null;
   const mapValue = params.get('map');
-  const mapView = REVIEW_MAP_SLUGS.includes(mapValue as ReviewMapView)
-    ? mapValue as ReviewMapView : null;
+  const mapView = REVIEW_MAP_SLUGS.includes(mapValue as ReviewMapSlug)
+    ? canonicalMapView(mapValue as ReviewMapSlug) : null;
+  const coachValue = params.get('coach');
+  const coach = REVIEW_COACH_TABS.includes(coachValue as ReviewCoachTab)
+    ? coachValue as ReviewCoachTab : null;
+  const floor = safeFloor(params.get('floor'));
   const file = safeFile(params.get('file'));
   const files = file ? null : safeFileList(params.getAll('files'));
   const namedRevision = safeFile(params.get('revisionFile'));
@@ -172,6 +203,8 @@ export function parseReviewLink(hash: string): ReviewLink | null {
     files,
     workspace,
     mapView,
+    coach,
+    floor,
     eventIndex: safeIndex(params.get('event')),
     ...(params.get('event') === 'none' ? { noEvent: true } : {}),
     t: safePlayhead(params.get('t')),

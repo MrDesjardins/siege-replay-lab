@@ -21,6 +21,18 @@ export function focusFrame(points: readonly Vec3[], aspect: number, wideHeight: 
 }
 
 /**
+ * Whether automatic framing should command the camera: no goal yet, a forced
+ * framing request (selection, Reset camera, overview or floor), or a real
+ * change of target. A repeated selection still re-frames even when its target
+ * matches the last goal.
+ */
+export function framingMoved(last: CameraView | null, target: CameraView, force: boolean): boolean {
+  return !last || force
+    || Math.hypot(last.center[0] - target.center[0], last.center[1] - target.center[1], last.center[2] - target.center[2]) > 0.005
+    || Math.abs(Math.log(last.height / target.height)) > 0.001;
+}
+
+/**
  * How far the current view has moved from the map view toward a focused view,
  * from 0 (wide) to 1 (at or inside the focus). Used to fade upper floors,
  * bystander labels and bystander tokens with the camera rather than ahead of it.

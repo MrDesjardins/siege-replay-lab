@@ -94,6 +94,40 @@ the unverified objective report.
   **trade kill** is a kill that avenged a teammate's death inside the window.
   Team differential sums those two counts.
 
+### Posthumous kills and caught together (2026-12-12)
+
+The replay health track records HP but not down, revive or gadget events. Two
+findings use it without pretending to know more:
+
+- **`killer_already_eliminated`** - when the credited killer's trusted
+  elimination time (a kill/death event with a packet time, or a 0 HP reading with
+  no later above-0 reading) is earlier than the kill. The firm wording
+  (**a posthumous kill, not a gunfight**) needs both times packet-timed: the
+  elimination and the credited kill, with the elimination strictly first. A
+  feed-clock kill time or a terminal 0 HP run is hedged
+  (**a possible posthumous or device kill**) because one side is not decoded
+  evidence. The card says the damage source is not decoded and never names the
+  device or trigger actor; an HP-only run's source row says
+  **damage source not decoded** rather than **device or other**. Only the firm
+  variant suppresses `untraded_death`, because only then is no gunfight possible;
+  a hedged claim leaves the death eligible as an untraded duel. Packet death
+  evidence is preferred over an earlier zero-HP run. Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with
+  noSleep_rb6's 0:34 death after being eliminated at 1:21, 46.9 s earlier.
+- **`caught_together`** - a spacing heuristic, not decoded utility state. When a
+  teammate's death tick is within `0.25 s` of another teammate losing at least
+  `25 HP` within `5 m` on the same floor, the coach emits one cue for both
+  players. The two windows can join readings up to about `0.5 s` apart, so the
+  cue says **within ~0.5 s** unless the recorded timestamps are equal. The HP
+  loss is measured from the previous recorded health reading, because the track
+  only samples changes; the distance is measured at the kill tick on the same
+  floor. R6: aliciadakilla lost 62 HP at the 191.094 s health tick, about 4 m away
+  on 2F from noSleep_rb6's death.
+
+Both thresholds are named constants (`CAUGHT_TOGETHER_HP_LOSS`,
+`CAUGHT_TOGETHER_DISTANCE_M`, `CAUGHT_TOGETHER_WINDOW_S`) and both findings state
+their method and limit. A cue with an empty subject is visible for either
+involved player, so reviewing as either teammate shows it.
+
 ### Multikill, clutch, man advantage
 
 - **Multikill** — cluster one player's enemy kills while each kill is within
@@ -133,12 +167,15 @@ From each track (5 Hz, cleaned to strictly increasing finite samples):
 - **Floor timeline** — observed runs per floor band; a gap over 1.5 s or a
   floor change closes a run.
 - **Heatmap** — 2 m cells per floor. `dwellS` is the sum of the sample-to-sample
-  intervals, an estimate from 5 Hz sampling. When the map has a registered
-  plan, the view draws that floor's sheet through the same world→sheet
-  transform as the replay map and lists every registered floor. Otherwise it
-  shows a world-coordinate grid and says so; it never invents a room name.
-  The coaching map hides preparation-footprint squares because those cells are
-  unlabelled occupancy, not rooms.
+  intervals, an estimate from 5 Hz sampling. The cells are a layer on the
+  Coaching replay map, painted below the trails and player markers, so they use
+  that canvas's world→screen projection and its pan, zoom and Fit. The playhead
+  markers stay at the current pose; the heat covers the chosen phase of the
+  whole round. A decode with no per-phase cells says so rather than drawing an
+  empty floor, and team heat sums only the members the decode tracks. Empty
+  cells mean no supported sample, never an unsecured room. The coaching map
+  hides preparation-footprint squares because those cells are unlabelled
+  occupancy, not rooms.
 
 The decoder resamples to a 5 Hz grid, so a sample between two packets is an
 interpolated pose, not an observed one. Downstream code treats samples inside a
@@ -325,16 +362,19 @@ round, `t`, clock and players, so the UI can seek and highlight.
   player with the map. The review route accepts both `workspace=coaching` and the
   legacy `workspace=deterministic`; new links emit `workspace=coaching`, and the
   old slug stays accepted so saved and Live links still resolve.
-- The heatmap draws 2 m cells per floor. **Zoom out**, **Zoom in** and **Fit**
-  are visible above the map; the mouse wheel zooms around the pointer (at a
-  zoom limit it scrolls the page); drag or use the arrow keys to pan, `+`/`-`
-  to zoom and `0` to fit. Zoom and pan are bounded to the payload extent, the registered
-  sheet corners and the full drawn extent of the visible occupied cells, so an
-  edge cell stays reachable at maximum zoom. The registered sheet image and the
-  heat cells share one group transform, and vertical touch scrolling is left to
-  the page. A floor, map or round change resets the view; phase and player/team
-  scope keep it. Empty cells still mean no supported occupancy in the selected
-  phase, not an unsecured room.
+- The heatmap is a layer on the Coaching replay map, not a second chart. The
+  map's **Heatmap** button and the on-map legend turn it on, choose **Player**
+  or **Team** and **Prep**, **Action**, **Post-plant** or **Whole round**, and
+  list floors with tracked time. The cells use the replay canvas's own
+  projection, so they pan, zoom and Fit with the registered sheet and the same
+   painted rectangles answer hover hit testing. Hover clears when the view or
+   data changes. Colour uses estimated dwell relative to the longest dwell in
+   a cell on the current floor. The legend shows the floor and cell dwell, and
+   selecting a floor there moves the map. The heat summarises the selected
+   phase of the whole round; Team counts only members with cells in that phase.
+   Empty cells mean no supported occupancy in the selected phase. If the map
+   and Coaching use different floor registrations, or a visible plan sheet
+   does not match the replay floor, the legend explains why the layer is hidden.
 
 ## API
 

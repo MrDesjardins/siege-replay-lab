@@ -13,6 +13,12 @@ Two checks on the local archive reproduced the structural coverage (86 rounds, 8
 
 Standard Replay and Replay 3D use 5 Hz tracks with heading only. Open a full-rate Aim encounter to review its observed pitch marks and estimated low/high placement. The match dartboard offers **Both axes** when the current selection has same-tick pairs. The 16-match index had such pairs for 466 of 1,220 eligible duel perspectives. The [vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) traces where data drops out and records the new raw health lead.
 
+## Automatic index after a saved round
+
+Live Review now keeps the Aim index ready without a click. When it publishes a new readable round, it checks that match's fingerprint over only the files it has verified as complete and readable (the published round's file and earlier settled files), and queues one import on the existing background Aim thread when the stored index is stale. A settling or retrying sibling is never parsed, so it cannot fail the whole match. Imports never overlap: a request that arrives while one runs is queued once. Each queued item is rechecked against the current inventory and store before it runs, so a stale snapshot cannot replace a newer index or record an error after the files returned to the indexed revision. The live response reports `indexed`, `importing`, `queued`, `failed` or `unavailable`, with the index fingerprint, and the page shows **Preparing 3D fights…**, **3D fights ready** or the failure reason. When the index becomes ready, the deaths panel reloads its Aim facts for the new fingerprint, so distance, heading and alignment appear in place.
+
+The embedded **3D & aim** view and an Aim match page (`#aim/match/...`) also start the import themselves when the match is pending, instead of waiting for **Index this match**. Their automatic request carries `auto: true`; the server refuses that request with 409 when the fingerprint already failed, and the client refreshes status and keeps the button as an explicit retry. They show progress, open the requested fight when the index completes, and never retry a failed fingerprint in a loop. The small in-app import still renders from decoded feed data and native tracks; the index only adds fights and measurements. A missing parser reports `unavailable`, an unsupported round clock or decode failure is recorded once per file fingerprint, and an extended Custom countdown remains unavailable rather than retried in a loop.
+
 ## Implemented in Aim
 
 1. **Shared playhead.** Both views use elapsed round time and distinguish contact (including fallback), elimination anchor, and feed time. Playback respects death cutoffs and supported pose spans; a resampled or held pose is labeled as such. On saved Kanal R1 (`f5c36e8056ba3265`) at `111.5 s`, encounters `2848` and `2862` reported the explicit outside-window state for `105.6–108.1 s` and `217.5–220.6 s`, while `2849` opened inside its window at `111.5 s`; returning to Replay kept `111.5 s`. See [Review 5](reviews/review-5.md#recorded-evidence-browser-validation-2026-12-10).
@@ -81,6 +87,14 @@ In the saved Dec 5 match `f0a85b73876efaac` (build `10050079`), engagement 3410 
 The saved Aim window and eight observed Victordasun positions from the full-rate R2 decode at 186.352–186.590 s elapsed both show a crossing in the horizontal projection between the duelists. Using time-matched positions, Victordasun was about 0.6 m from MyaimisbipoIar and roughly 87% of the way from noSleep_rb6 to MyaimisbipoIar at 186.459 s. The horizontal offset changed sides before 186.489 s. This measures pawn positions in one saved round. Whether a character blocked visibility or a shot is unknown from this comparison, and no independent footage was checked.
 
 The local Aim page and engagement API put noSleep_rb6's elimination of MyaimisbipoIar at 187.197 s elapsed (feed `0:39`). The next engagement, 3411, records Victordasun eliminating noSleep_rb6 at 188.482 s (feed `0:38`), 1.285 s later. That event accounts for the **Traded** label.
+
+## Follow-view fallback notice, 2026-12-12
+
+**Your view**, **Enemy view** and **Chase** reconstruct a first-person camera from a live tracked pose and a recorded heading. When either is missing, `Theater3D` already fell back to an above shot, but the stage said nothing, so a track gap looked like broken POV. `followViewStatus` in `ui/src/aim/theater/availability.ts` now classifies the instant as `first-person`, `above` or `unavailable` and returns the banner text, the recorded gap, and the first usable time in the encounter window. `FollowBanner` shows it on the stage and the view returns to first person automatically when samples resume. Opening a follow view on a gap seeks to the first covered sample; the camera buttons report recorded seconds out of the window (e.g. **Enemy view · 2.0 of 3.5 s recorded**) and the Enemy view action carries the same coverage.
+
+The Chalet repro (`301e7c0da5a7d3d1`, R2, `noSleep_rb6`, event 2) has a gap from 165.6 to 171.4 s in the enemy track. Scrubbing into the gap in **Enemy view** shows **Enemy view paused — no recorded position for osean.y (track gap 165.6–171.4 s); showing from above. First usable position with heading at 171.53 s.** The kill moment itself is first-person. `ui/scripts/test-aim-review.mjs` covers the gap banner, the no-heading banner, the automatic return, elimination, first-usable time and coverage seconds. Local screenshots: `out/reel/aim-gap-168.png` and `out/reel/aim-kill-173.png`.
+
+
 
 ## How to test
 

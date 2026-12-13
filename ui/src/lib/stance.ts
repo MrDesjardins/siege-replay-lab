@@ -5,9 +5,11 @@
  * The extractor keeps raw snapshot ticks always and elapsed transitions only
  * when its conservative clock check passes. This resolver is the single reader
  * for 2D, 3D, Aim, Recap, Custom and annotation surfaces. It never invents an
- * initial stance, holds across a gap, or interpolates between transitions: the
- * recorded state holds only inside a continuous run of recorded evidence. An
- * explicit `null` transition is a visible unknown boundary.
+ * initial stance or interpolates between transitions. A recorded state is held,
+ * however long, until the next transition, an explicit `null` or death. The
+ * extractor (research/native/extract.py `stance_tracks`) writes those `null`
+ * boundaries for unsupported or conflicting samples and for breaks in snapshot
+ * coverage; a gap in one player's position track alone does not end the hold.
  */
 
 export type Stance = 'standing' | 'crouched' | 'prone';

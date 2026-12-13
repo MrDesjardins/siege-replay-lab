@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/14"  # 14: candidate stance transitions (raw + validated timed)
+EXTRACTOR = "native_tracks/17"  # 17: transfer-state, gap and coverage rules for ammo
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -75,6 +75,10 @@ LIMITATIONS = [
     "standing/crouched/prone. Raw snapshot ticks are always kept; elapsed times are exposed only when "
     "the round clock passes a conservative phase-aware check. Initial stance and gaps between "
     "transitions stay unknown, and the field supplies no eye height or rendered-pose timing.",
+    "Weapon ammunition is a recorded magazine-style counter on build 10050079. One observed decrement "
+    "is one shot; an upward jump is a reload or pickup. Weapon identity is not decoded and weapon "
+    "ownership is inferred from prefix refs, so per-kill ammo lines can be missing or wrong for a "
+    "weapon with no unique ref.",
     "Plant attribution is unreliable on this build; planter names are surfaced as reported.",
     "Floor bands are clustered from observed z values per match and are only as precise as the "
     "sampled z distribution.",
@@ -134,9 +138,16 @@ def _map_label(rounds_json: Sequence[Mapping[str, Any]]) -> str | None:
 
 
 _MAP_ID_GUESSES = {
-    "436375283234": ("Coastline", "coastline"),
-    "441408792952": ("Kanal", "kanal"),
-    "434715462383": ("Oregon", "oregon"),
+    "436375283234": ("Coastline", "coastline", "bomb sites"),
+    "441408792952": ("Kanal", "kanal", "bomb sites"),
+    "434715462383": ("Oregon", "oregon", "bomb sites"),
+    # Quick Match names no bomb site; the recording player named this map.
+    "447445273533": ("Stadium Alpha", "stadiumalpha", "player label"),
+    # Build Y11S4: the recording player named this Outback; its sites (Laundry,
+    # Piano Room, Party Room, Office, Green/Red Bedroom) agree.
+    "441825219764": ("Outback", "outback", "player label"),
+    # Build Y11S4: "2F Aviator Room, 2F Games Room" (Aviator Room is Villa-only).
+    "409325881472": ("Villa", "villa", "bomb sites"),
 }
 _MAP_SITE_HINTS = (
     (re.compile(r"hookah lounge|billiards room|penthouse.*theater|service entrance", re.I),
@@ -152,7 +163,7 @@ def _map_guess(rounds_json: Sequence[Mapping[str, Any]]) -> dict | None:
         if match:
             known = _MAP_ID_GUESSES.get(match.group(1))
             if known:
-                return {"name": known[0], "slug": known[1], "source": "bomb sites"}
+                return {"name": known[0], "slug": known[1], "source": known[2]}
         else:
             return None
     sites = " · ".join(str(raw.get("site") or "") for raw in rounds_json)
@@ -602,6 +613,7 @@ def build_payload(
                                   for track in rnd.get("tracks", {}).values()
                                   for sample in track if len(sample) > 7),
             "health": any(rnd.get("health") for rnd in decoded),
+            "ammo": any(rnd.get("ammo") for rnd in decoded),
             "stance": any(rnd.get("stance") for rnd in decoded),
             "visibility": False,
             "utility": False,

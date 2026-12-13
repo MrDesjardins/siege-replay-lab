@@ -1,8 +1,6 @@
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import type { FloorMode } from './view';
 
-export const BLUEPRINT_STEPS = 18;
-
 export function actionFloorStates(count: number, mode: FloorMode, indices: readonly number[]): ('active' | 'ghost' | 'hidden')[] {
   return Array.from({ length: count }, (_, index) => {
     if (mode === 'all') return 'active';
@@ -12,7 +10,21 @@ export function actionFloorStates(count: number, mode: FloorMode, indices: reado
   });
 }
 
-export type BlueprintStair = { from: number; to: number; bottom: Vec2; top: Vec2; width: number; opening: Vec2[] };
+/** Treads are drawn in steps of about this height between the two fitted slabs. */
+export const STAIR_RISE = 0.2;
+
+/**
+ * A display stair flight mined from saved climbs (`research/map3d/stairs.py`).
+ * `treads` maps a grid cell to its quantized tread height; `opening` is the
+ * upper-slab hole above the flight's high treads, when one is drawable.
+ */
+export type BlueprintStair = {
+  from: number; to: number; cell: number; rise: number;
+  columns: { x: number; y: number; bottom: number; top: number; step: number }[];
+  treads: Map<string, number>;
+  opening: Vec2[] | null;
+  evidence: { climbs: number; confidence: string };
+};
 
 function sheetPoint([tl, tr, , bl]: NonNullable<Map3DFloor['imageCorners']>, [x, y]: Vec2): Vec2 {
   return [
@@ -21,16 +33,90 @@ function sheetPoint([tl, tr, , bl]: NonNullable<Map3DFloor['imageCorners']>, [x,
   ];
 }
 
-/** Clubhouse east stair, traced on blueprint sheets 2/3 and checked against a saved climb. */
+const cellKey = (i: number, j: number) => `${i},${j}`;
+
+function hull(points: Vec2[]): Vec2[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (sorted.length < 3) return sorted;
+  const cross = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: Vec2[] = [], upper: Vec2[] = [];
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (const p of [...sorted].reverse()) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+export function overlaps(a: Vec2[], b: Vec2[]): boolean {
+  const box = (p: Vec2[]) => [Math.min(...p.map(v => v[0])), Math.min(...p.map(v => v[1])), Math.max(...p.map(v => v[0])), Math.max(...p.map(v => v[1]))];
+  const [ax0, ay0, ax1, ay1] = box(a), [bx0, by0, bx1, by1] = box(b);
+  return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+}
+
+const STAIRS = new WeakMap<Map3D, BlueprintStair[]>();
+
+/**
+ * Stair flights for a fitted map, mined from saved climbs. Each cell becomes a
+ * column from the lower slab up to its tread, quantized to steps between the
+ * fitted slabs. Maps with no saved climb have none. Display only.
+ */
 export function blueprintStairs(map: Map3D): BlueprintStair[] {
-  if (map.map !== 'clubhouse' || map.registration.status !== 'fitted') return [];
-  const from = map.floors.findIndex(f => f.name === '1F');
-  const to = map.floors.findIndex(f => f.name === '2F');
-  const corners = map.floors[from]?.imageCorners;
-  if (!corners || to < 0) return [];
-  const point = (x: number, y: number) => sheetPoint(corners, [x, y]);
-  return [{ from, to, bottom: point(1175, 420), top: point(1175, 351), width: 1.35,
-    opening: [point(1164, 420), point(1186, 420), point(1186, 355), point(1164, 355)] }];
+  if (map.registration.status !== 'fitted') return [];
+  const cached = STAIRS.get(map);
+  if (cached) return cached;
+  const cell = map.stairs?.cell ?? 0;
+  const out: BlueprintStair[] = [];
+  for (const flight of (cell > 0 && map.stairs?.flights) || []) {
+    const lower = map.floors[flight.from], upper = map.floors[flight.to];
+    if (!lower || !upper || !(upper.zBase > lower.zBase) || !Array.isArray(flight.cells)) continue;
+    const lo = lower.zBase, hi = upper.zBase;
+    const rise = (hi - lo) / Math.max(1, Math.round((hi - lo) / STAIR_RISE));
+    const treads = new Map<string, number>();
+    const columns: BlueprintStair['columns'] = [];
+    const high: Vec2[] = [];
+    for (const [x, y, z] of flight.cells) {
+      if (![x, y, z].every(Number.isFinite)) continue;
+      const step = Math.max(0, Math.min(Math.round((hi - lo) / rise), Math.round((z - lo) / rise)));
+      const top = lo + step * rise;
+      treads.set(cellKey(Math.round(x / cell), Math.round(y / cell)), top);
+      if (step > 0) columns.push({ x, y, bottom: lo, top, step });
+      // Headroom under the upper slab: open the slab above the high treads.
+      if (top > hi - 2.2 && top < hi - 0.3) {
+        const h = cell / 2;
+        high.push([x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]);
+      }
+    }
+    if (!treads.size) continue;
+    out.push({
+      from: flight.from, to: flight.to, cell, rise, columns, treads,
+      opening: high.length >= 3 ? hull(high) : null,
+      evidence: { climbs: flight.evidence?.climbs ?? 0, confidence: flight.confidence ?? 'observed' },
+    });
+  }
+  // Slab holes must not overlap or ShapeGeometry cannot triangulate them.
+  const kept: BlueprintStair[] = [];
+  for (const stair of out) {
+    const hole = stair.opening;
+    if (!hole) continue;
+    if (kept.some(other => other.to === stair.to && overlaps(other.opening!, hole))) stair.opening = null;
+    else kept.push(stair);
+  }
+  STAIRS.set(map, out);
+  return out;
+}
+
+/** Upper-slab holes above the stairs reaching floor `index`. */
+export function stairOpenings(stairs: BlueprintStair[], index: number): Vec2[][] {
+  return stairs.filter(stair => stair.to === index && stair.opening).map(stair => stair.opening!);
+}
+
+/** The tread under `(x, y)` on a flight, or null outside its cells. */
+export function stairTread(stair: BlueprintStair, x: number, y: number): number | null {
+  return stair.treads.get(cellKey(Math.round(x / stair.cell), Math.round(y / stair.cell))) ?? null;
 }
 
 function contains(polygon: Vec2[], x: number, y: number): boolean {
@@ -66,15 +152,10 @@ export function coastlineBalcony(map: Map3D, floor: Map3DFloor) {
 export function visualFootZ(map: Map3D | null, floor: number | null, x: number, y: number, z: number, stairs: BlueprintStair[] = []): number {
   if (!map || map.registration.status !== 'fitted' || floor === null || !map.floors[floor]) return z;
   for (const stair of stairs) {
-    if (!contains(stair.opening, x, y)) continue;
-    // Preserve the recorded vertical movement along the opening while clearing the drawn steps.
-    const [ax, ay] = stair.bottom, [bx, by] = stair.top;
-    const fraction = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2);
-    const lo = map.floors[stair.from].zBase, hi = map.floors[stair.to].zBase;
-    const step = Math.ceil(Math.max(0, Math.min(1, fraction)) * BLUEPRINT_STEPS);
-    const top = lo + (hi - lo) * step / BLUEPRINT_STEPS;
-    if (z <= top && top - z <= 1.25) return top + 0.025;
-    return z;
+    const top = stairTread(stair, x, y);
+    if (top === null) continue;
+    // Place the feet on the visible tread when the recorded height is near it.
+    if (z - top <= 0.4 && top - z <= 1.25) return top + 0.025;
   }
   const sheet = map.floors[floor];
   const offset = sheet.zBase - z;

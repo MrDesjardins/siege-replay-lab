@@ -1,10 +1,9 @@
 import type CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
-import { clampElevation, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG } from '../lib/cameraNav';
+import { clampElevation, DEG2RAD, MAX_ELEVATION_DEG, RAD2DEG } from '../lib/cameraNav.ts';
 
-// Orbit state shared by the camera-controls stages (Aim theater, Team Recap).
-// The nav pad edits this state, so rotate, tilt and north-up keep the camera
-// at the same distance from the same target.
+// Orbit state shared by the Aim Theater and Team Recap. The nav pad edits
+// this state so rotate, tilt and north-up keep the same distance and target.
 
 export interface OrbitState {
   target: THREE.Vector3;
@@ -21,7 +20,9 @@ export function orbitState(controls: CameraControlsImpl): OrbitState {
   const position = controls.getPosition(new THREE.Vector3());
   const offset = position.sub(target);
   const radius = Math.max(0.001, offset.length());
-  const elevation = THREE.MathUtils.clamp(Math.asin(offset.z / radius), -1, 1) * RAD2DEG;
+  // Clamp the sine, not the angle: clamping the angle to +/-1 would cap every
+  // view above 57.3 degrees and make Top view read back wrong.
+  const elevation = Math.asin(THREE.MathUtils.clamp(offset.z / radius, -1, 1)) * RAD2DEG;
   return { target, radius, elevation, azimuth: Math.atan2(offset.y, offset.x) };
 }
 

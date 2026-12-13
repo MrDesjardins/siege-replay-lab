@@ -78,6 +78,125 @@ class LiveReviewTest(ServerTestBase):
         self._stamp(next_match / "R01.rec")
         self.assertEqual(self._check()["round"]["key"], "next-match:1")
 
+    def test_live_summary_includes_every_elimination(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        payload = round_payload(1, site="Deaths", score=(1, 0))
+        payload["players"] += [
+            {"username": "Eve", "teamIndex": 0, "operator": {"name": "Eve"}, "profileID": "pE", "id": 5},
+            {"username": "Fay", "teamIndex": 1, "operator": {"name": "Fay"}, "profileID": "pF", "id": 6},
+        ]
+        # The second kill is 3v2 -> 3v1: no tag, so it is a death without a
+        # turning point. The summary must still list it in `deaths`.
+        payload["matchFeedback"] = [
+            {"type": {"name": "Kill", "id": 0}, "username": "Alice", "target": "Cara",
+             "time": "2:00", "timeInSeconds": 120, "headshot": True},
+            {"type": {"name": "Kill", "id": 0}, "username": "Bob", "target": "Dan",
+             "time": "1:30", "timeInSeconds": 90, "headshot": False},
+        ]
+        (self.match_a / "R02.json").write_text(json.dumps(payload))
+        self._stamp(self.match_a / "R01.rec", age=120)
+        self._stamp(self.match_a / "R02.rec", age=30)
+        reviewed = self._check()["round"]
+        self.assertEqual((reviewed["number"], reviewed["site"]), (1, "Deaths"))
+        self.assertEqual([death["victim"] for death in reviewed["deaths"]], ["Cara", "Dan"])
+        first = reviewed["deaths"][0]
+        self.assertEqual((first["killer"], first["killerOperator"], first["killerTeam"]), ("Alice", "Ash", 0))
+        self.assertEqual((first["victimOperator"], first["victimTeam"]), ("Valkyrie", 1))
+        self.assertEqual(first["headshot"], True)
+        self.assertEqual(first["t"], 105.0)
+        self.assertEqual(reviewed["deaths"][1]["headshot"], False)
+        # Moments keep their tag filter; deaths do not. Index 1 is a real
+        # elimination with no tagged turning point.
+        self.assertEqual([moment["index"] for moment in reviewed["moments"]], [0])
+        self.assertEqual([death["index"] for death in reviewed["deaths"]], [0, 1])
+        self.assertNotIn(1, [moment["index"] for moment in reviewed["moments"]])
+
+    def _ammo_payload(self, site="Deadline", number=2):
+        payload = round_payload(number, site=site, score=(0, 1))
+        payload["codeVersion"] = server.weapon_ammo.BUILD
+        (self.match_a / f"R{number:02d}.json").write_text(json.dumps(payload))
+        (self.match_a / f"R{number:02d}.rec").write_bytes(b"R6REC safe")
+        if (self.match_a / "R01.rec").exists():
+            self._stamp(self.match_a / "R01.rec", age=120)
+        for path in self.match_a.glob("*.rec"):
+            if path.name != "R01.rec":
+                self._stamp(path, age=30)
+
+    def test_ammo_deadline_publishes_the_feed_with_pending_ammo(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        self._ammo_payload()
+        with mock.patch.object(server.extract, "load_stream", return_value=b"stream"), \
+             mock.patch.object(server.player_health, "live_moments",
+                               return_value=({}, [])), \
+             mock.patch.object(server.weapon_ammo, "summaries_for_deaths",
+                               side_effect=server.weapon_ammo.DeadlineReached):
+            result = self._check()
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["round"]["file"], "R02.rec")
+        self.assertEqual(result["round"]["ammoState"], "pending")
+
+    def test_deadline_after_health_still_publishes_a_pending_feed(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        for suffix in (".rec", ".json"):
+            (self.match_a / f"R01{suffix}").unlink(missing_ok=True)
+        self._ammo_payload()
+        clock = mock.Mock(return_value=1000.0)
+
+        def health(*_args, **_kwargs):
+            clock.return_value = 1006.0  # past the 5 s budget
+            return {}, []
+
+        with mock.patch.object(server.time, "monotonic", clock), \
+             mock.patch.object(server.extract, "load_stream", return_value=b"stream"), \
+             mock.patch.object(server.player_health, "live_moments", side_effect=health), \
+             mock.patch.object(server.weapon_ammo, "summaries_for_deaths") as ammo:
+            result = self._check()
+        self.assertEqual((result["state"], result["round"]["file"]), ("ready", "R02.rec"))
+        self.assertEqual(result["round"]["ammoState"], "pending")
+        ammo.assert_not_called()
+
+    def test_repeated_ammo_timeouts_keep_publishing_the_feed(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        self._ammo_payload()
+        with mock.patch.object(server, "LIVE_RETRY_SECONDS", 0), \
+             mock.patch.object(server.extract, "load_stream", return_value=b"stream"), \
+             mock.patch.object(server.player_health, "live_moments",
+                               return_value=({}, [])), \
+             mock.patch.object(server.weapon_ammo, "summaries_for_deaths",
+                               side_effect=server.weapon_ammo.DeadlineReached) as ammo:
+            first = self._check()
+            second = self._check()
+        self.assertEqual((first["state"], first["round"]["file"]), ("ready", "R02.rec"))
+        self.assertEqual((second["state"], second["round"]["file"]), ("ready", "R02.rec"))
+        self.assertEqual(second["round"]["ammoState"], "pending")
+        self.assertGreaterEqual(ammo.call_count, 2)
+
+    def test_stream_error_is_pending_and_retried(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        self._ammo_payload()
+        with mock.patch.object(server, "LIVE_RETRY_SECONDS", 0), \
+             mock.patch.object(server.extract, "load_stream",
+                               side_effect=OSError("file is busy")), \
+             mock.patch.object(server.weapon_ammo, "summaries_for_deaths") as ammo:
+            result = self._check()
+        self.assertEqual((result["state"], result["round"]["file"]), ("ready", "R02.rec"))
+        self.assertEqual(result["round"]["ammoState"], "pending")
+        self.assertEqual(result["round"]["ammoReason"],
+                         "the replay stream could not be read")
+        ammo.assert_not_called()
+
+    def test_empty_decode_is_a_final_unavailable_state(self):
+        self.srv, self.port = self._serve(self.match_a, None)
+        self._ammo_payload()
+        with mock.patch.object(server.extract, "load_stream", return_value=b"stream"), \
+             mock.patch.object(server.player_health, "live_moments",
+                               return_value=({}, [])), \
+             mock.patch.object(server.weapon_ammo, "summaries_for_deaths",
+                               return_value={}):
+            result = self._check()
+        self.assertEqual(result["state"], "ready")
+        self.assertEqual(result["round"]["ammoState"], "unavailable")
+
     def test_settling_incomplete_and_locked_rounds_are_retried(self):
         self.srv, self.port = self._serve(self.match_a, None)
         for file in self.match_a.glob("*.rec"):

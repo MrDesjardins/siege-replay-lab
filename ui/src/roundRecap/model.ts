@@ -1,7 +1,8 @@
-import { DEFUSE_SECONDS, PREP_SECONDS, ROUND_SECONDS, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
+import { DEFUSE_SECONDS, fmtSeconds, MAX_GAP_SECONDS, PREP_SECONDS, ROUND_SECONDS, eventHeading, recapHeading, roundDuration, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import type { DecodeEvent, DecodeRound, NativeFloor, NativePlayer, NativeRound, NativeSample } from '../types';
-import { healthAt, type HealthTrack } from '../lib/health.ts';
+import { healthAt, healthLife, type HealthTrack } from '../lib/health.ts';
 import { stanceAt, timedStance, type StanceReading, type StanceTransition } from '../lib/stance.ts';
+import { inferRappelAt, type RappelContext, type RappelReading } from './rappel.ts';
 
 export type Position = [number, number, number];
 export type Team = 0 | 1 | null;
@@ -186,6 +187,44 @@ export function recapHealth(model: RecapRound, name: string, at: number | null) 
   return healthAt(model.players.find(player => player.name === name)?.health, at, model.deaths.get(name));
 }
 
+export type RecapLifeState = 'live' | 'downed' | 'revived' | 'eliminated' | 'unknown';
+
+export interface RecapLife {
+  state: RecapLifeState;
+  /** Short status for the roster, without the separate position-gap note. */
+  label: string;
+  /** First above-0 HP reading after the last 0 HP run, when revived since. */
+  revivedAt: number | null;
+  /** First HP-0 reading of the current downed run. */
+  downedSince: number | null;
+  /** Trusted feed elimination time, or null. */
+  deathT: number | null;
+}
+
+/**
+ * Feed eliminations stay authoritative. Between them, a 0 HP reading is an
+ * inferred DBNO and a later above-0 reading an inferred revive, because the
+ * replay decodes neither event. No reviver is ever named.
+ */
+export function recapLife(model: RecapRound, name: string, time: number | null): RecapLife {
+  const deathT = model.deaths.get(name) ?? null;
+  if (time === null || !Number.isFinite(time)) {
+    return { state: 'unknown', label: 'Status unknown', revivedAt: null, downedSince: null, deathT };
+  }
+  if (deathT !== null && time >= deathT) {
+    return { state: 'eliminated', label: 'Eliminated', revivedAt: null, downedSince: null, deathT };
+  }
+  const health = healthLife(model.players.find(player => player.name === name)?.health, time);
+  if (health.downed) {
+    return { state: 'downed', label: 'Downed (inferred)', revivedAt: null, downedSince: health.downedSince, deathT };
+  }
+  if (health.revivedAt !== null) {
+    return { state: 'revived', label: `Revived (inferred) at ${fmtSeconds(health.revivedAt)}`,
+      revivedAt: health.revivedAt, downedSince: null, deathT };
+  }
+  return { state: 'live', label: 'Live', revivedAt: null, downedSince: null, deathT };
+}
+
 function participants(result: Result | null, a?: string | null, b?: string | null, native = false) {
   const actor = clean(a);
   const target = clean(b);
@@ -219,24 +258,83 @@ function decodedTime(event: DecodeEvent, kind: string, postPlant: boolean, actio
   return seconds <= ROUND_SECONDS - PREP_SECONDS ? timeIn(ROUND_SECONDS - seconds, duration) : null;
 }
 
-export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim'; heading: number | null;
+export interface RecapPose { player: RecapPlayer; point: Position; result?: 'killer' | 'victim';
+  /**
+   * Recorded yaw at this time: fresh at its 5 Hz sample, turned between two
+   * samples, or the nearest recorded yaw held within the track gap rule. The
+   * stage does not flag which. Requiring a fresh yaw on every frame made bodies
+   * snap between the heading and east several times a second between samples.
+   */
+  heading: number | null;
   /** Candidate stance at this time; null stays unknown. */
-  stance: StanceReading | null }
+  stance: StanceReading | null;
+  /** Last observed pose held inside a track gap; never interpolated or bridged. */
+  ghost: boolean;
+  /** Seconds since the last observed sample for a ghost, else null. */
+  lastSeenAge: number | null;
+  /** Inferred life state at this time, from trusted deaths and the health track. */
+  life: RecapLifeState;
+  /** Inferred rappel pose from recorded motion; never a decoded pose. */
+  rappel: RappelReading | null }
 
-export function recapPoses(round: RecapRound, time: number | null, event: RecapEvent | null): RecapPose[] {
+function lastObserved(track: NativeSample[], time: number): NativeSample | null {
+  let lo = 0, hi = track.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (track[mid][0] <= time + 1e-9) lo = mid + 1; else hi = mid;
+  }
+  return track[lo - 1] ?? null;
+}
+
+/** True when `time` sits inside a real gap or after the track's final sample. */
+function inTrackGap(track: NativeSample[], time: number): boolean {
+  let lo = 0, hi = track.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (track[mid][0] < time) lo = mid + 1; else hi = mid;
+  }
+  const left = track[lo - 1];
+  const right = track[lo];
+  if (!left) return false;
+  if (!right) return true;
+  return right[0] - left[0] > MAX_GAP_SECONDS && time > left[0] + 1e-9;
+}
+
+export function recapPoses(
+  round: RecapRound, time: number | null, event: RecapEvent | null, rappel?: RappelContext,
+): RecapPose[] {
   if (time === null) return [];
   const atEvent = event?.time != null && Math.abs(event.time - time) < 0.001 && event.result;
   return round.players.flatMap((player): RecapPose[] => {
     const actor = event?.result && player.name === event.actor;
     const victim = event?.result && player.name === event.target;
     const death = round.deaths.get(player.name);
+    const life = recapLife(round, player.name, time);
     const stance = stanceAt(player.stance, time, death ?? null);
+    const reading = rappel ? inferRappelAt(player.track, time, rappel, player.side) : null;
     const marker = atEvent ? victim ? event.targetPosition : actor ? event.actorPosition : null : null;
-    if (marker) return [{ player, point: marker, result: victim ? 'victim' : 'killer', heading: null, stance }];
+    if (marker) {
+      // The event verifies the position; the facing still comes from the track, under the same gap rule.
+      return [{ player, point: marker, result: victim ? 'victim' : 'killer',
+        heading: eventHeading(player.track, time, Boolean(victim)), stance,
+        ghost: false, lastSeenAge: null, life: life.state, rappel: reading }];
+    }
     if (atEvent && (actor || victim)) return []; // Don't substitute a pose the event did not verify.
     if (death !== undefined && time >= death) return [];
     const pose = sampleAt(player.track, time, []);
-    return pose ? [{ player, point: [pose.x, pose.y, pose.z], heading: pose.headingSource === 'observed' ? pose.heading : null, stance }] : [];
+    if (pose) {
+      return [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), stance,
+        ghost: false, lastSeenAge: null, life: life.state, rappel: reading }];
+    }
+    // Never silently drop a living player whose 5 Hz track has a real gap: hold
+    // the last observed pose as a ghost. The position is evidence of that
+    // earlier instant, not an estimate of the current one, and is never bridged.
+    if (!inTrackGap(player.track, time)) return [];
+    const last = lastObserved(player.track, time);
+    if (!last) return [];
+    return [{ player, point: [last[1], last[2], last[3]], heading: null,
+      stance: stanceAt(player.stance, last[0], death ?? null),
+      ghost: true, lastSeenAge: Math.max(0, time - last[0]), life: life.state, rappel: reading }];
   });
 }
 
@@ -397,4 +495,15 @@ export function recapInitialSelection(
   if (linkedTime !== null) return { event: null, time: linkedTime };
   const opening = round.eliminations.find(entry => entry.actorPosition || entry.targetPosition) ?? null;
   return { event: opening, time: opening?.time ?? null };
+}
+
+/**
+ * A mounted recap owns its own moment; an external seek (the header plant chip,
+ * a shared cursor) must be applied once per revision rather than only at mount.
+ */
+export function externalSeekPending(
+  appliedRevision: number,
+  request: { revision: number } | null | undefined,
+): boolean {
+  return Boolean(request) && request!.revision !== appliedRevision;
 }

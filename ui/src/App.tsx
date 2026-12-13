@@ -1,8 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  decodeMatch, fetchCoaching, fetchNative, importEncounter, listMatches, reviewMatch,
+  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, fetchUpdateStatus,
+  importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp,
 } from './api';
 import type {
+  AppStatus,
   CoachingFinding,
   CoachingDeath,
   CoachingResponse,
@@ -17,14 +19,13 @@ import type {
   ReviewResponse,
   ReviewRound,
   SpatialRoundData,
+  UpdateStatus,
 } from './types';
 import {
   normalizePlayers,
   operatorLabel,
   scoreLabel,
   sideLabel,
-  sideTone,
-  resultTone,
 } from './lib/format';
 import {
   findClockResets,
@@ -33,34 +34,48 @@ import {
   type PersonalLink,
 } from './lib/replay';
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
+import { knownMapName } from './lib/mapLabels';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
+import { AssetNotice } from './components/AssetNotice';
+import { UpdateNotice } from './components/UpdateNotice';
+import { checkMessage, isInstalling, shouldPollUpdate, updateRetryAction } from './lib/update';
+
+const MAX_UPDATE_POLL_FAILURES = 10;
+import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
 import { LiveReview } from './live/LiveReview';
-import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewMapView, type ReviewWorkspace } from './live/reviewLink';
+import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { MatchPicker } from './components/MatchPicker';
 import { MatchGallery } from './components/MatchGallery';
-import { groupMatches, matchDisplay } from './lib/matchLibrary';
+import { groupMatches } from './lib/matchLibrary';
 import { nextFileSelection } from './lib/fileSelection';
-import { RoundRail, type RoundView } from './components/RoundRail';
 import { EventTimeline } from './components/EventTimeline';
 import { MatchBriefing } from './components/MatchBriefing';
 import { TeamBriefing } from './components/TeamBriefing';
 import { PovWatchlist } from './components/PovWatchlist';
 import { EventDetail, type EventDetailOverride } from './components/EventDetail';
-import { SpatialView } from './components/SpatialView';
 import { EncounterPanel } from './components/EncounterPanel';
+import { SpatialView } from './components/SpatialView';
 import { BlueprintView } from './components/BlueprintView';
 import { RoundLab } from './components/RoundLab';
 import { RoundPlayback } from './components/RoundPlayback';
 import { NativeReplay } from './components/NativeReplay';
 import { NativeCoaching } from './components/NativeCoaching';
-import { OperatorIcon } from './components/OperatorIcon';
+import { HeatmapControls } from './components/HeatmapControls';
+import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
+import { ReviewHeader, type WorkspaceTab } from './components/ReviewHeader';
+import { ReviewRail, RailSection, ReviewRoster, type RosterEntry } from './components/ReviewRail';
+import {
+  FOLLOW_FLOOR, floorChoices as floorChoiceModel, nextFloor, nextRoundNumber,
+  playerFloorAt, railCollapsedFrom, reportedCarrier, roundTabs as roundTabModel,
+  saveRailCollapsed, siteFloorChip, toggleRailCollapsed, type FloorChoice, type RoundTab,
+} from './lib/reviewModel';
 import {
   eventPosition, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
-  nativeLifeState, roundDuration, sampleAt,
+  nativeLifeState, plantReading, roundDuration, sampleAt,
 } from './lib/nativeTracks';
 import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
 import { stanceAt, timedStance } from './lib/stance';
@@ -68,13 +83,14 @@ import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewD
 import { PracticeNotebook } from './components/PracticeNotebook';
 import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
-import { MatchStrip, ReplayTransport } from './components/MatchStrip';
+import { ReplayTransport } from './components/MatchStrip';
 import { NativeTeamComparison } from './components/NativeTeamComparison';
 import { ErrorBanner } from './components/Feedback';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-} from './components/Icons';
+import { ChevronRightIcon } from './components/Icons';
+import { getMap3D } from './aim/data';
+import type { Map3D } from './aim/types';
+import { matchMap } from './lib/matchMap';
+import { replayFloorBands } from './lib/replayFloorPlan';
 
 const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
@@ -101,38 +117,25 @@ const defaultEventIndex = (round: DecodedRound, player: string | null) => {
 };
 
 const REVIEW_WORKSPACES = [
-  ['Replay', 'Replay', 'Watch the round and inspect individual events.'],
+  ['Replay', 'Replay', 'Watch the round on the single native 2D map.'],
+  ['3D & Aim', '3D & Aim', 'Replay an indexed encounter and inspect recorded heading and pitch.'],
   ['Team Recap', '3D Team Recap', 'Watch both teams’ eliminations, seek the full round, or download a highlight reel.'],
   ['Custom Inspect', 'Custom 3D', 'Inspect a saved Custom round by raw tick and annotate wall or hatch landmarks.'],
-  ['Coaching', 'Coaching', 'Review this player’s positioning, decisions and practice priorities. The full-width map sits above the Findings, Rounds, Spacing, Heatmap and Picks tabs.'],
+  ['Coaching', 'Coaching', 'Review this player’s positioning, decisions and practice priorities.'],
   ['Team', 'Team analysis', 'Compare first picks, trades and results against the opponents.'],
   ['Notes & evidence', 'Practice notes', 'Revisit saved moments and turn findings into practice.'],
 ] as const;
 type ReviewMode = typeof REVIEW_WORKSPACES[number][0];
 
-const REPLAY_VIEWS = [
-  ['Native', 'Watch the round with player heading, trails and event markers.'],
-  ['Blueprint', 'Read official floor plans. Tracks appear only where a sheet is registered.'],
-  ['Tracks', 'Inspect player paths on a coordinate grid. The grid does not show rooms.'],
-  ['3D & aim', 'Replay a short indexed encounter and inspect recorded heading and pitch.'],
-] as const;
-type MapView = typeof REPLAY_VIEWS[number][0];
-
-// parseReviewLink already normalizes the legacy `deterministic` alias to
-// `coaching`; the entry stays only to keep this map total over the slug type.
+// parseReviewLink normalizes legacy slugs; the entry stays only to keep these
+// maps total over the link types.
 const WORKSPACE_BY_SLUG: Record<ReviewWorkspace, ReviewMode> = {
   replay: 'Replay', deterministic: 'Coaching', recap: 'Team Recap', custom: 'Custom Inspect',
-  coaching: 'Coaching', team: 'Team', notes: 'Notes & evidence',
-};
-const MAP_VIEW_BY_SLUG: Record<ReviewMapView, MapView> = {
-  native: 'Native', blueprint: 'Blueprint', tracks: 'Tracks', aim: '3D & aim',
+  coaching: 'Coaching', team: 'Team', notes: 'Notes & evidence', aim: '3D & Aim',
 };
 const SLUG_BY_WORKSPACE: Record<ReviewMode, ReviewWorkspace> = {
-  Replay: 'replay', 'Team Recap': 'recap',
+  Replay: 'replay', '3D & Aim': 'aim', 'Team Recap': 'recap',
   'Custom Inspect': 'custom', Coaching: 'coaching', Team: 'team', 'Notes & evidence': 'notes',
-};
-const SLUG_BY_MAP_VIEW: Record<MapView, ReviewMapView> = {
-  Native: 'native', Blueprint: 'blueprint', Tracks: 'tracks', '3D & aim': 'aim',
 };
 
 function errorMessage(error: unknown): string {
@@ -154,6 +157,15 @@ export default function App() {
   const [historyTraversal, setHistoryTraversal] = useState(0);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [appStatus, setAppStatus] = useState<AppStatus | null>(null);
+  const [appStatusError, setAppStatusError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updatePollFailures, setUpdatePollFailures] = useState(0);
+  const [updateCheckBusy, setUpdateCheckBusy] = useState(false);
+  const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null);
+  const updateNoteTimer = useRef<number | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [stopped, setStopped] = useState(false);
 
   const [decode, setDecode] = useState<DecodeResponse | null>(null);
   const [decoding, setDecoding] = useState(false);
@@ -167,7 +179,6 @@ export default function App() {
   const [roundIndex, setRoundIndex] = useState(0);
   const [timelineRevision, setTimelineRevision] = useState(0);
   const [reviewMode, setReviewMode] = useState<ReviewMode>('Replay');
-  const [mapView, setMapView] = useState<MapView>('Native');
   const [selectedEvent, setSelectedEvent] = useState<number | null>(null);
   const [aimEncounter, setAimEncounter] = useState<number | 'invalid' | null>(null);
   const [routeSeek, setRouteSeek] = useState<{ round: DecodedRound; t: number } | null>(null);
@@ -186,25 +197,23 @@ export default function App() {
   const [cursor, setCursor] = useState<{ round: DecodeResponse['rounds'][number]; t: number } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
   const [nativeSpeed, setNativeSpeed] = useState(1);
-  const [nativeFloor, setNativeFloor] = useState<string | null>(null);
+  const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
+  const [pendingRound, setPendingRound] = useState<number | null>(null);
+  const [railCollapsed, setRailCollapsed] = useState(() => railCollapsedFrom(
+    typeof window === 'undefined' ? null : window.localStorage,
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches,
+  ));
+  const [aimRailHost, setAimRailHost] = useState<HTMLDivElement | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<NativeEvent | null>(null);
   const [nativeFocus, setNativeFocus] = useState<string | null>(null);
+  const [heatmapSettings, setHeatmapSettings] = useState<HeatmapSettings>(DEFAULT_HEATMAP);
   const [linkedTick, setLinkedTick] = useState<{ round: DecodeResponse['rounds'][number]; tick: number } | null>(null);
   const resumeMoments = useRef(new WeakMap<DecodedRound, ReviewMoment>());
   const [recapSeed, setRecapSeed] = useState<{ round: DecodeResponse['rounds'][number]; eventIndex: number } | null>(null);
-  const [evidenceView, setEvidenceView] = useState<'timeline' | 'detail' | 'pov'>('timeline');
+  const [recapSeek, setRecapSeek] = useState<{ round: DecodeResponse['rounds'][number]; t: number; revision: number } | null>(null);
 
-  const handleFocusOnMap = useCallback((name: string) => {
-    setNativeFocus(name);
-    setLocatedEvent(null);
-    setNativeFloor(null);
-    setNativeHighlight([name]);
-  }, []);
   const [nativeHighlight, setNativeHighlight] = useState<string[]>([]);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
-  const [narrowViewport, setNarrowViewport] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
-  );
 
   const notebook = usePracticeNotes();
   const cueStore = usePracticeCues();
@@ -254,12 +263,119 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    fetchAppStatus()
+      .then((status) => {
+        if (!active) return;
+        setAppStatus(status);
+        setAppStatusError(null);
+      })
+      .catch((error) => {
+        if (active) setAppStatusError(errorMessage(error));
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchUpdateStatus()
+      .then((status) => { if (active) setUpdateStatus(status); })
+      .catch(() => { /* an older service without the update route just hides the notice */ });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!updateStatus) return;
+    if (!isInstalling(updateStatus.state) && !shouldPollUpdate(updateStatus)) return;
+    if (updatePollFailures >= MAX_UPDATE_POLL_FAILURES) return;
+    // Poll quickly during download/verify, and also while the startup check is
+    // still idle/checking so a completed check can reveal the banner. A failed
+    // poll schedules another attempt (bounded) instead of stopping for good.
+    let active = true;
+    const delay = isInstalling(updateStatus.state) ? 1000 : 2000;
+    const timer = window.setTimeout(() => {
+      fetchUpdateStatus()
+        .then((next) => {
+          if (!active) return;
+          setUpdatePollFailures(0);
+          setUpdateStatus(next);
+        })
+        .catch(() => {
+          // The service may be restarting; the notice also polls health.
+          if (active) setUpdatePollFailures((count) => count + 1);
+        });
+    }, delay);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [updateStatus, updatePollFailures]);
+
+  const showUpdateNote = useCallback((message: string | null) => {
+    setUpdateCheckNote(message);
+    if (updateNoteTimer.current !== null) window.clearTimeout(updateNoteTimer.current);
+    if (message) {
+      updateNoteTimer.current = window.setTimeout(() => setUpdateCheckNote(null), 6000);
+    }
+  }, []);
+
+  const handleCheckForUpdates = useCallback(async () => {
+    setUpdateCheckBusy(true);
+    try {
+      const next = await checkForUpdates();
+      setUpdateStatus(next);
+      showUpdateNote(checkMessage(next));
+    } catch (error) {
+      showUpdateNote(errorMessage(error));
+    } finally {
+      setUpdateCheckBusy(false);
+    }
+  }, [showUpdateNote]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    try {
+      const next = await installUpdate();
+      setUpdateStatus(next);
+      showUpdateNote(null);
+    } catch (error) {
+      setUpdateStatus((previous) => previous
+        ? { ...previous, state: 'error', error: errorMessage(error) }
+        : previous);
+    }
+  }, [showUpdateNote]);
+
+  const handleUpdateRetry = useCallback(() => {
+    // Retry what can actually succeed: the server says whether the cached
+    // release is still installable; otherwise run the check again.
+    if (updateRetryAction(updateStatus) === 'install') void handleInstallUpdate();
+    else void handleCheckForUpdates();
+  }, [updateStatus, handleInstallUpdate, handleCheckForUpdates]);
+
+  const handleRootChanged = useCallback((next: AppStatus) => {
+    setAppStatus(next);
+    setFolderOpen(false);
+    window.location.reload();
+  }, []);
+
+  const handleQuit = useCallback(async () => {
+    if (!window.confirm('Quit Siege Replay Lab? The local service will stop.')) return;
+    try {
+      await shutdownApp();
+    } catch {
+      // The service may already be stopping; the tab is done either way.
+    }
+    setStopped(true);
+  }, []);
+
+  useEffect(() => {
     if (appMode !== 'Review' && appMode !== 'Decode') return;
     if (appMode === 'Review' && openedReviewLink.current === hash) return;
+    if (!appStatus && !appStatusError) return;
+    if (appStatus && !appStatus.replayRootOk) return;
     let active = true;
     void loadMatches().then(() => { if (active) setInventoryForHash(hash); });
     return () => { active = false; setInventoryForHash(null); };
-  }, [appMode, hash, historyTraversal, loadMatches]);
+  }, [appMode, hash, historyTraversal, loadMatches, appStatus?.replayRootOk, appStatusError]);
 
   const selectedMatch = useMemo(
     () => matches?.find((match) => match.id === selectedMatchId) ?? null,
@@ -298,7 +414,9 @@ export default function App() {
     setCoachingResult(null);
     setCursor(null);
     setNativePlaying(false);
-    setNativeFloor(null);
+    setFloor(null);
+    setFloor(FOLLOW_FLOOR);
+    setPendingRound(null);
     setNativeFocus(null);
     setNativeHighlight([]);
     setSelectedFinding(null);
@@ -385,6 +503,7 @@ export default function App() {
     const sequence = decodeSeq.current;
     const requestHash = window.location.hash;
     setDecoding(true);
+    let ok = false;
     try {
       if (target?.invalidScope) throw new Error('This link does not name a valid replay file scope or revision.');
       const data = await decodeMatch(selectedMatch.id, files, target?.revision,
@@ -398,6 +517,8 @@ export default function App() {
         decodedFiles,
         changedFiles: [],
         reviewRounds: decodedFiles.length,
+        // The same title the server lists after its next scan.
+        mapName: knownMapName(data.map) ?? (data.map?.trim() || match.mapName),
       } : match) ?? previous);
       const index = decodedReviewIndex(data, decodedFiles, target);
       if (index < 0) {
@@ -425,7 +546,8 @@ export default function App() {
       if (target) {
         if (target.workspace) setReviewMode(WORKSPACE_BY_SLUG[target.workspace]);
         else if (target.recap) setReviewMode('Team Recap');
-        if (target.mapView) setMapView(MAP_VIEW_BY_SLUG[target.mapView]);
+        else if (target.mapView === 'aim') setReviewMode('3D & Aim');
+        setFloor(target.floor ?? FOLLOW_FLOOR);
         const restored = reviewHistory.restore(requestHash, routeScope(data, index, preferred));
         const tick = restored ? restored.tick : target.tick;
         const elapsed = restored ? restored.t : target.t;
@@ -443,13 +565,15 @@ export default function App() {
           player: preferred,
           ...reviewFileScope(decodedFiles, index, linkedRound.fileRevision),
           workspace: SLUG_BY_WORKSPACE[reviewMode],
-          mapView: SLUG_BY_MAP_VIEW[mapView],
+          coach: parseReviewLink(window.location.hash)?.coach ?? null,
+          floor: floor ?? FOLLOW_FLOOR,
         });
         // Mark the route we just generated. Otherwise the hash effect below
         // treats it as an external deep link and decodes the whole match again.
         openedReviewLink.current = nextHash;
         window.location.hash = nextHash;
       }
+      ok = true;
     } catch (error) {
       if (sequence !== decodeSeq.current) return;
       setDecodeError(errorMessage(error));
@@ -457,7 +581,8 @@ export default function App() {
     } finally {
       if (sequence === decodeSeq.current) setDecoding(false);
     }
-  }, [decode, loadMatches, loadNative, loadReview, mapView, resetDecodedState, reviewHistory, reviewMode, selectedFiles, selectedMatch]);
+    return ok;
+  }, [decode, floor, loadMatches, loadNative, loadReview, resetDecodedState, reviewHistory, reviewMode, selectedFiles, selectedMatch]);
   // The route effect must not re-run just because a view switch produced a new
   // callback identity; that race decoded an already-open link again.
   const handleDecodeRef = useRef(handleDecode);
@@ -469,9 +594,9 @@ export default function App() {
    * not treat it as an external deep link and re-decode every file.
    */
   function reviewScopeHref(partial?: {
-    workspace?: ReviewMode; mapView?: MapView; roundIndex?: number;
+    workspace?: ReviewMode; roundIndex?: number;
     eventIndex?: number | null; t?: number | null; player?: string | null; tick?: number | null;
-    encounter?: number | null;
+    encounter?: number | null; coach?: ReviewLink['coach']; floor?: string | null;
   }): string | null {
     if (!decode) return null;
     const rounds = decode.rounds;
@@ -480,10 +605,13 @@ export default function App() {
     if (!entry) return null;
     const number = roundNumberAt(entry, nextIndex);
     const nextWorkspace = partial?.workspace ?? reviewMode;
-    const nextMapView = partial?.mapView ?? mapView;
+    const nextCoach = partial?.coach !== undefined ? partial.coach
+      : parseReviewLink(window.location.hash)?.coach ?? null;
     const sameRound = nextIndex === roundIndex;
     const nextPlayer = partial?.player !== undefined ? partial.player : player;
     const samePerspective = sameRound && nextPlayer === player;
+    // A round or player change resets the floor to Follow, so the link must not keep the old floor.
+    const nextFloor = partial?.floor !== undefined ? partial.floor : samePerspective ? floor : null;
     const defaultEvent = defaultEventIndex(entry, nextPlayer);
     const moments = resumeMoments.current.get(entry);
     const eventIndex = partial?.eventIndex !== undefined ? partial.eventIndex
@@ -495,7 +623,8 @@ export default function App() {
       player: nextPlayer,
       ...reviewFileScope(decode.files, nextIndex, entry.fileRevision),
       workspace: SLUG_BY_WORKSPACE[nextWorkspace],
-      mapView: SLUG_BY_MAP_VIEW[nextMapView],
+      coach: nextCoach,
+      floor: nextFloor,
       eventIndex,
       noEvent: nextWorkspace !== 'Team Recap' && eventIndex === null,
       t: partial?.t !== undefined ? partial.t : moments?.t ?? (sameRound ? reviewCursor : null),
@@ -526,7 +655,7 @@ export default function App() {
       setNativeHighlight([]);
       setSelectedFinding(null);
       setLocatedEvent(null);
-      setNativeFloor(null);
+      setFloor(null);
     }
     const link = parseReviewLink(href);
     try { window.history.pushState(null, '', href); } catch { window.location.hash = href; return; }
@@ -536,6 +665,35 @@ export default function App() {
     window.dispatchEvent(new Event('hashchange'));
   };
 
+  // Focusing a player on the map follows that player, so the header and the
+  // URL must drop any explicit floor together.
+  const handleFocusOnMap = (name: string) => {
+    setNativeFocus(name);
+    setLocatedEvent(null);
+    setFloor(null);
+    setNativeHighlight([name]);
+    if (decode && parseReviewLink(window.location.hash)) {
+      replaceReviewHref(reviewScopeHref({ floor: null }));
+    }
+  };
+
+  /**
+   * Replace the current review URL without adding a browser entry. The address
+   * bar, the React hash state and the opened-link marker must move together:
+   * otherwise navigateReview and recordMoment still compare against the old
+   * hash and silently do nothing.
+   */
+  function replaceReviewHref(href: string | null) {
+    if (!href || href === window.location.hash) return;
+    try {
+      window.history.replaceState(window.history.state, '', href);
+      openedReviewLink.current = href;
+      window.dispatchEvent(new Event('hashchange'));
+    } catch {
+      // The address bar refused the new URL; keep the current route and state.
+    }
+  }
+
   function applyReviewRoute(link: ReviewLink, data: DecodeResponse, index: number, incomingHash: string,
     partial?: Parameters<typeof reviewScopeHref>[0]) {
     const round = data.rounds[index];
@@ -543,8 +701,10 @@ export default function App() {
     const nextPlayer = link.player && data.players.includes(link.player) ? link.player : player;
     const changedPlayer = nextPlayer !== player;
     const changedRound = index !== roundIndex;
-    const workspace = link.workspace ? WORKSPACE_BY_SLUG[link.workspace] : link.recap ? 'Team Recap' : context ? reviewMode : 'Replay';
-    const view = link.mapView ? MAP_VIEW_BY_SLUG[link.mapView] : context ? mapView : 'Native';
+    const workspace = link.workspace ? WORKSPACE_BY_SLUG[link.workspace]
+      : link.recap ? 'Team Recap'
+        : link.mapView === 'aim' ? '3D & Aim'
+          : context ? reviewMode : 'Replay';
     const restored = partial ? null : reviewHistory.restore(incomingHash, routeScope(data, index, nextPlayer));
     const elapsed = restored ? restored.t : link.t;
     const tick = restored ? restored.tick : link.tick;
@@ -554,7 +714,7 @@ export default function App() {
       setNativeHighlight([]);
       setSelectedFinding(null);
       setLocatedEvent(null);
-      setNativeFloor(null);
+      setFloor(null);
     }
     if (changedPlayer) {
       setPlayer(nextPlayer);
@@ -562,7 +722,8 @@ export default function App() {
       if (nextPlayer) void loadReview(data, nextPlayer);
     }
     setReviewMode(workspace);
-    setMapView(view);
+    if (!partial) setFloor(link.floor ?? FOLLOW_FLOOR);
+    else if (partial.floor !== undefined) setFloor(partial.floor ?? FOLLOW_FLOOR);
     setRoundIndex(index);
     if (!context || changedPlayer) {
       const position = link.eventIndex === null ? defaultEventIndex(round, nextPlayer)
@@ -577,8 +738,7 @@ export default function App() {
       setCursor(null);
       setLinkedTick(tick !== null && round.inspectionRevision ? { round, tick } : null);
     }
-    if (!partial || changedRound || changedPlayer || workspace !== reviewMode || view !== mapView
-      || partial.t !== undefined || partial.eventIndex !== undefined) setPlaybackRevision(previous => previous + 1);
+    if (!partial || changedRound || changedPlayer || workspace !== reviewMode || partial.t !== undefined || partial.eventIndex !== undefined) setPlaybackRevision(previous => previous + 1);
     openedReviewLink.current = incomingHash;
   }
   const applyReviewRouteRef = useRef(applyReviewRoute);
@@ -614,13 +774,15 @@ export default function App() {
       return;
     }
     if (selectedMatchId !== link.matchId) { setSelectedMatchId(link.matchId); return; }
+    if (link.coach === 'heatmap') setHeatmapSettings(previous => previous.on ? previous : { ...previous, on: true });
     if (isReviewContextLink(link) && decode && selectedMatch && verifiedReviewDecode(decode, selectedMatch, decode.files ?? [])) {
       applyReviewRouteRef.current(link, decode, roundIndex, hash);
       return;
     }
     openedReviewLink.current = hash;
-    setReviewMode(link.workspace ? WORKSPACE_BY_SLUG[link.workspace] : link.recap ? 'Team Recap' : 'Replay');
-    setMapView(link.mapView ? MAP_VIEW_BY_SLUG[link.mapView] : 'Native');
+    setReviewMode(link.workspace ? WORKSPACE_BY_SLUG[link.workspace]
+      : link.recap ? 'Team Recap' : link.mapView === 'aim' ? '3D & Aim' : 'Replay');
+    setFloor(link.floor ?? FOLLOW_FLOOR);
     void handleDecodeRef.current(link);
   }, [decode, hash, historyTraversal, inventoryForHash, matches, matchesError, matchesLoading, resetDecodedState, roundIndex, selectedMatch, selectedMatchId]);
 
@@ -660,9 +822,6 @@ export default function App() {
     const matches = native?.rounds.filter((entry) => entry.number === indexedRound);
     return matches?.length === 1 ? matches[0] : null;
   }, [native, indexedRound]);
-  const replayHasTracks = useMemo(() => Boolean(nativeRound?.players.some(({ name }) =>
-    nativeRound.tracks[name]?.some(([t, x, y, z]) => Number.isFinite(t) && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)),
-  )), [nativeRound]);
   const coachingRound = coaching?.rounds.find((entry) => entry.number === currentRoundNumber);
   const selectedFindingItem = coachingRound?.findings.find((entry) => entry.id === selectedFinding) ?? null;
   const cueRevisionFor = (number: number) => {
@@ -680,7 +839,7 @@ export default function App() {
     return {
       matchId: selectedMatch?.id ?? decode?.id ?? '',
       matchName: selectedMatch?.name ?? decode?.name ?? '',
-      map: decode?.map ?? null,
+      map: knownMapName(decode?.map) ?? decode?.map ?? null,
       player: activePlayer,
       side,
       site: decodeRound?.site ?? reviewRound?.site ?? null,
@@ -689,11 +848,17 @@ export default function App() {
   }, [coaching?.player, coachingRound, cueRoundRevision, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
   const activeLink = parseReviewLink(hash);
+  // The heatmap is drawn on the Coaching map for the highlighted player, the
+  // same subject the Heatmap tab describes.
+  const heatmapSubject = nativeFocus ?? player ?? coaching?.player ?? null;
+  const heatmapLayer = useMemo(
+    () => coachingRound && heatmapSubject ? buildHeatmapLayer(coachingRound, heatmapSubject, heatmapSettings) : null,
+    [coachingRound, heatmapSubject, heatmapSettings],
+  );
   const showGallery = appMode === 'Review' && (!decode || hash === '#review'
     || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
   const nativeVisible = appMode === 'Review' && !showGallery && Boolean(nativeRound)
-    && (reviewMode === 'Coaching'
-      || (reviewMode === 'Replay' && replayHasTracks && mapView !== '3D & aim'));
+    && (reviewMode === 'Coaching' || reviewMode === 'Replay');
   // The decoded round object identifies a particular file in one verified
   // decode. Round numbers alone recur across files, revisions and matches.
   const requestedTime = cursorForRound(routeSeek, decodeRound);
@@ -770,12 +935,15 @@ export default function App() {
     if (pending && pending.round === nativeRound.number) {
       pendingNativeJump.current = null;
       setNativeHighlight(pending.players);
-      setNativeFloor(pending.floor);
+      setFloor(pending.floor);
       setLocatedEvent(pending.event ?? null);
     } else {
       setLocatedEvent(null);
       setNativeHighlight([]);
-      setNativeFloor(null);
+      // Keep the floor selected by a review URL or the header. Round and
+      // player changes reset it on their own navigation, so clearing it here
+      // would drop a `floor=` selection as soon as the round's native payload
+      // arrived.
     }
     setNativePlaying(false);
   }, [nativeRound]);
@@ -790,22 +958,15 @@ export default function App() {
   useEffect(() => {
     setCursor(previous => previous?.round === decodeRound ? previous : null);
     setRecapSeed(previous => previous?.round === decodeRound ? previous : null);
+    setRecapSeek(previous => previous?.round === decodeRound ? previous : null);
     setLinkedTick(previous => previous?.round === decodeRound ? previous : null);
   }, [decodeRound]);
   useEffect(() => {
     setNativePlaying(false);
-  }, [decodeRound, appMode, reviewMode, mapView]);
+  }, [decodeRound, appMode, reviewMode]);
   useEffect(() => {
     if (reviewMode !== 'Team Recap') setRecapSeed(null);
   }, [reviewMode]);
-
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 640px)');
-    const update = () => setNarrowViewport(media.matches);
-    update();
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
 
   useEffect(() => {
     if (!nativeVisible) {
@@ -813,12 +974,13 @@ export default function App() {
       return;
     }
     if (!nativePlaying || !nativeRound) return;
-    let time = nativeTimeRef.current;
     let previous: number | null = null;
     let frame = 0;
     const tick = (now: number) => {
       if (previous !== null) {
-        time = Math.min(nativeDuration, time + ((now - previous) * nativeSpeed) / 1000);
+        // Advance from the shared cursor, not a private copy: a timeline click
+        // or ±5 s during playback keeps playing from the new time.
+        const time = Math.min(nativeDuration, nativeTimeRef.current + ((now - previous) * nativeSpeed) / 1000);
         setNativeTime(time);
         if (time >= nativeDuration) {
           setNativePlaying(false);
@@ -832,7 +994,7 @@ export default function App() {
     return () => cancelAnimationFrame(frame);
     // The driver owns playback once started; each animation callback updates
     // the same round cursor, and switching views cancels the driver.
-  }, [nativePlaying, nativeSpeed, nativeRound, nativeDuration, nativeVisible, setNativeTime, reviewMode, mapView]);
+  }, [nativePlaying, nativeSpeed, nativeRound, nativeDuration, nativeVisible, setNativeTime, reviewMode]);
 
   const playerAbsentInRound = Boolean(decodeRound && review && !reviewRound);
 
@@ -864,6 +1026,15 @@ export default function App() {
   const healthForEvent = (index: number | null, name: string) => {
     const feed = index === null ? undefined : events[index];
     return nativeEventHealth(nativeRound, nativeRound && feed ? nativeEventForFeed(nativeRound, feed) : null, name);
+  };
+  const ammoForEvent = (index: number | null) => {
+    if (!nativeRound?.ammo?.kills || index === null) return null;
+    const feed = events[index];
+    if (!feed) return null;
+    const nativeEvent = nativeEventForFeed(nativeRound, feed);
+    const feedIndex = nativeEvent?.feedIndex ?? feed.event_index ?? null;
+    if (feedIndex === null) return null;
+    return nativeRound.ammo.kills.find((row) => row.feedIndex === feedIndex) ?? null;
   };
   const stanceForEvent = (index: number | null, name: string) => {
     if (!nativeRound) return null;
@@ -955,49 +1126,29 @@ export default function App() {
   }, [encounter]);
 
 
-  const rounds = useMemo<RoundView[]>(() => {
-    if (decode) {
-      return decode.rounds.map((entry, index) => {
-        const number = typeof entry.number === 'number' ? entry.number : index + 1;
-        const entryReview = reviewByNumber.get(number);
-        const entryPlayer = normalizePlayers(entry.players).find(
-          (candidate) => candidate.name === player,
-        );
-        return {
-          index,
-          number,
-          site: entryReview?.site ?? entry.site ?? null,
-          side: entryReview?.side ?? entryPlayer?.side ?? null,
-          operator: entryReview?.operator ?? entryPlayer?.operator ?? null,
-          won: entryReview?.won ?? null,
-          score: entryReview?.score ? scoreLabel(entryReview.score) : null,
-          kills: entryReview ? (entryReview.kills ?? 0) : null,
-          deaths: entryReview ? (entryReview.deaths ?? 0) : null,
-          reviewed: Boolean(entryReview),
-        };
-      });
-    }
-    if (review) {
-      return review.rounds.map((entry, index) => ({
-        index,
-        number: entry.round,
-        site: entry.site ?? null,
-        side: entry.side ?? null,
-        operator: entry.operator ?? null,
-        won: entry.won ?? null,
-        score: scoreLabel(entry.score),
-        kills: entry.kills ?? 0,
-        deaths: entry.deaths ?? 0,
-        reviewed: true,
-      }));
-    }
-    return [];
-  }, [review, reviewByNumber, decode, player]);
+  const reviewTabs = useMemo<RoundTab[]>(
+    () => roundTabModel(selectedMatch, decode, review, player),
+    [selectedMatch, decode, review, player],
+  );
+  // The header must offer the same floors as the replay stage: a registered map's
+  // bands (Chalet B/1F/2F) replace the decoder's coarse z bands, which can lack a basement.
+  const floorMapSlug = native ? matchMap(native).slug : null;
+  const [floorMap, setFloorMap] = useState<{ slug: string; map: Map3D | null } | null>(null);
+  useEffect(() => {
+    if (!floorMapSlug) return;
+    let active = true;
+    getMap3D(floorMapSlug).then(map => { if (active) setFloorMap({ slug: floorMapSlug, map }); },
+      () => { if (active) setFloorMap({ slug: floorMapSlug, map: null }); });
+    return () => { active = false; };
+  }, [floorMapSlug]);
+  const floorBands = useMemo(() => replayFloorBands(floorMap?.slug === floorMapSlug ? floorMap?.map : null, native?.bounds.floors),
+    [floorMap, floorMapSlug, native?.bounds.floors]);
+  const floorBandNames = useMemo(() => floorBands.map(band => band.name), [floorBands]);
+  const headerFloorChoices: FloorChoice[] = useMemo(() => floorChoiceModel(floorBandNames), [floorBandNames]);
 
   useEffect(() => {
-    if (rounds.length === 0) return;
-    setRoundIndex((previous) => clamp(previous, 0, rounds.length - 1));
-  }, [rounds.length]);
+    if (decode?.rounds.length) setRoundIndex(previous => clamp(previous, 0, decode.rounds.length - 1));
+  }, [decode?.rounds.length]);
 
   useEffect(() => {
     const onKeyDown = (nativeEvent: KeyboardEvent) => {
@@ -1031,27 +1182,31 @@ export default function App() {
         return;
       }
       if (/^[1-9]$/.test(nativeEvent.key)) {
-        const targetIndex = Number(nativeEvent.key) - 1;
-        if (targetIndex < rounds.length) {
+        const target = reviewTabs[Number(nativeEvent.key) - 1];
+        if (target) {
           nativeEvent.preventDefault();
-          handleSelectRound(targetIndex);
+          void handleSelectRoundTab(target.number);
         }
         return;
       }
-      if (nativeActive && (nativeEvent.key === 'f' || nativeEvent.key === 'F')) {
-        const choices = [...document.querySelectorAll<HTMLButtonElement>(
-          '#replay-native-map .native-floor-bar__choices button, #native-workspace .native-floor-bar__choices button',
-        )];
-        if (!choices.length) return;
+      if (nativeEvent.key === 'f' || nativeEvent.key === 'F') {
         nativeEvent.preventDefault();
-        const current = choices.findIndex((button) => button.getAttribute('aria-pressed') === 'true');
-        choices[(current + 1) % choices.length].click();
+        handleFloorChange(nextFloor(floor, headerFloorChoices));
+        return;
+      }
+      if (nativeEvent.key === '[' || nativeEvent.key === ']') {
+        const next = nextRoundNumber(reviewTabs, roundNumber, nativeEvent.key === ']' ? 1 : -1);
+        if (next !== null) {
+          nativeEvent.preventDefault();
+          void handleSelectRoundTab(next);
+        }
         return;
       }
       if (nativeEvent.key === 'ArrowLeft' || nativeEvent.key === 'ArrowRight') {
-        if (rounds.length === 0) return;
+        const next = nextRoundNumber(reviewTabs, roundNumber, nativeEvent.key === 'ArrowRight' ? 1 : -1);
+        if (next === null) return;
         nativeEvent.preventDefault();
-        handleSelectRound(clamp(roundIndex + (nativeEvent.key === 'ArrowRight' ? 1 : -1), 0, rounds.length - 1));
+        void handleSelectRoundTab(next);
       } else if (reviewMode !== 'Team Recap' && reviewMode !== 'Custom Inspect' && (nativeEvent.key === 'ArrowUp' || nativeEvent.key === 'ArrowDown') && events.length > 0) {
         nativeEvent.preventDefault();
         handleSelectEvent(clamp((selectedEvent ?? 0) + (nativeEvent.key === 'ArrowDown' ? 1 : -1), 0, events.length - 1));
@@ -1071,8 +1226,106 @@ export default function App() {
   const selectEventRef = useRef(handleSelectEvent);
   selectEventRef.current = handleSelectEvent;
   const handleSelectRound = (index: number, workspace = reviewMode) => {
-    if (index < 0 || index >= rounds.length || (index === roundIndex && workspace === reviewMode)) return;
+    if (!decode || index < 0 || index >= decode.rounds.length || (index === roundIndex && workspace === reviewMode)) return;
     navigateReview({ roundIndex: index, workspace });
+  };
+
+  const handleFloorChange = (value: string | null) => {
+    setFloor(value);
+    if (!decode) return;
+    replaceReviewHref(reviewScopeHref({ floor: value }));
+  };
+
+  const handleWorkspace = (mode: ReviewMode) => {
+    if (mode === reviewMode) return;
+    navigateReview({ workspace: mode });
+  };
+
+  const handleCoachTab = (tab: ReviewCoachTab) => {
+    if (tab === 'heatmap') setHeatmapSettings(previous => previous.on ? previous : { ...previous, on: true });
+    if (!decode) return;
+    replaceReviewHref(reviewScopeHref({ coach: tab === 'findings' ? null : tab }));
+  };
+
+  const handleHeatmapSettings = (next: HeatmapSettings) => {
+    // Turning the layer on from the map opens the Heatmap tab beside it, where
+    // the time per floor and the reading notes live.
+    if (next.on && !heatmapSettings.on && activeLink?.coach !== 'heatmap') handleCoachTab('heatmap');
+    setHeatmapSettings(next);
+  };
+
+  const handleSelectRoundTab = async (number: number) => {
+    const tab = reviewTabs.find(entry => entry.number === number);
+    if (!tab || !selectedMatch) return;
+    if (tab.index !== null && tab.decoded) {
+      handleSelectRound(tab.index);
+      return;
+    }
+    const pinned = Boolean(decode?.files && decode.files.length < selectedMatch.files.length);
+    const files = pinned ? selectedMatch.files : null;
+    const target = parseReviewLink(reviewHref({
+      matchId: selectedMatch.id, round: number, player,
+      ...(files ? { files } : tab.file ? { file: tab.file } : {}),
+    }));
+    setPendingRound(number);
+    try {
+      if (!await handleDecode(target ?? undefined)) return;
+      const href = reviewHref({
+        matchId: selectedMatch.id,
+        round: number,
+        player,
+        ...(files ? { files } : tab.file ? { file: tab.file } : {}),
+        workspace: SLUG_BY_WORKSPACE[reviewMode],
+        coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
+        floor: null, // handleDecode resets the floor to Follow
+      });
+      openedReviewLink.current = href;
+      try { window.history.pushState(window.history.state, '', href); } catch { window.location.hash = href; }
+      window.dispatchEvent(new Event('hashchange'));
+    } finally {
+      setPendingRound(null);
+    }
+  };
+
+  const handleDecodeAll = () => {
+    if (!selectedMatch) return;
+    const target = parseReviewLink(reviewHref({
+      matchId: selectedMatch.id, round: roundNumber, player, files: selectedMatch.files,
+    }));
+    setPendingRound(roundNumber);
+    void handleDecode(target ?? undefined).then((ok) => {
+      if (!ok) return;
+      const href = reviewHref({
+        matchId: selectedMatch.id, round: roundNumber, player, files: selectedMatch.files,
+        workspace: SLUG_BY_WORKSPACE[reviewMode],
+        coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
+        floor: null, // handleDecode resets the floor to Follow
+      });
+      openedReviewLink.current = href;
+      try { window.history.pushState(window.history.state, '', href); } catch { window.location.hash = href; }
+      window.dispatchEvent(new Event('hashchange'));
+    }).finally(() => setPendingRound(null));
+  };
+
+  const handleSeekPlant = () => {
+    if (plantT === null) return;
+    setNativePlaying(false);
+    if (nativeRound && decodeRound) {
+      setNativeTime(plantT);
+      // A mounted Team Recap reads the shared cursor only at mount, so name the
+      // seek and let it apply once per revision.
+      setRecapSeek(previous => ({
+        round: decodeRound, t: plantT, revision: (previous?.revision ?? 0) + 1,
+      }));
+    } else navigateReview({ t: plantT });
+  };
+
+  const handleToggleRail = () => {
+    setRailCollapsed(previous => {
+      const next = toggleRailCollapsed(previous);
+      saveRailCollapsed(window.localStorage, next);
+      return next;
+    });
   };
 
   const nativeRoundFor = (index: number) => {
@@ -1086,7 +1339,6 @@ export default function App() {
     if (targetIndex !== roundIndex) pendingNativeJump.current = { round: round.number, players, floor, event };
     else {
       setNativeHighlight(players);
-      setNativeFloor(floor);
       setLocatedEvent(event ?? null);
     }
   };
@@ -1106,7 +1358,7 @@ export default function App() {
     const matched = nativeTarget && decoded ? nativeEventForFeed(nativeTarget, decoded) : null;
     const time = boundedCursor(eventElapsed(matched), nativeTarget ? roundDuration(nativeTarget) : null);
     navigateReview({ workspace: 'Replay', roundIndex: targetIndex, eventIndex: sourceIndex, encounter: null,
-      ...(time !== null ? { t: time, mapView: 'Native' } : {}) });
+      floor: null, ...(time !== null ? { t: time } : {}) });
     if (nativeTarget && matched && time !== null) {
       const players = [...new Set([matched.killer, matched.victim]
         .filter((name): name is string => Boolean(name)))];
@@ -1123,7 +1375,7 @@ export default function App() {
     if (!native || !nativeRound || boundedCursor(eventElapsed(event), nativeDuration) === null) return;
     setNativePlaying(false);
     setNativeTime(clamp(event.t, 0, nativeDuration));
-    setNativeFloor(null);
+    setFloor(null);
     setSelectedFinding(null);
     setNativeHighlight([]);
     setLocatedEvent({ ...event });
@@ -1145,10 +1397,20 @@ export default function App() {
     setLocatedEvent({ ...event });
   };
 
+  const handleBackToEvent = useCallback((value: number, nextFloor: string | null) => {
+    setNativePlaying(false);
+    setFloor(nextFloor);
+    // recordMoment rejects a write once the address bar and React hash
+    // disagree, so record the seek before the floor route changes the hash.
+    if (nativeRound) setNativeTime(value);
+    if (decode && parseReviewLink(window.location.hash)) {
+      replaceReviewHref(reviewScopeHref({ floor: nextFloor }));
+    }
+  }, [decode, nativeRound, setNativeTime]);
+
   const showSelectedEventOnMap = () => {
     if (!selectedNativeEvent || !selectedEventFloor || boundedCursor(eventElapsed(selectedNativeEvent), nativeDuration) === null) return;
-    navigateReview({ mapView: 'Native', t: selectedNativeEvent.t });
-    setNativeFloor(null);
+    navigateReview({ t: selectedNativeEvent.t, floor: null });
     setSelectedFinding(null);
     setNativeHighlight([]);
     setLocatedEvent({ ...selectedNativeEvent });
@@ -1160,7 +1422,7 @@ export default function App() {
   };
 
   const browseFloorPlans = () => {
-    navigateReview({ mapView: 'Blueprint' });
+    navigateReview({ workspace: 'Replay' });
     requestAnimationFrame(() => {
       const reference = blueprintReference.current;
       if (!reference || reference.hidden) return;
@@ -1177,7 +1439,6 @@ export default function App() {
   } : undefined;
 
   const focusRoundEvidence = useCallback(() => {
-    setEvidenceView('detail');
     requestAnimationFrame(() => {
       const region = document.getElementById('round-evidence');
       const disclosure = region?.querySelector('details');
@@ -1256,7 +1517,7 @@ export default function App() {
       ?? floorForJump(targetIndex, t, event?.victim ? [event.victim] : players.slice(0, 1));
     // No timestamp means no honest seek: keep the target round's cursor, if any.
     navigateReview({ workspace: 'Coaching', roundIndex: targetIndex, player: nextPlayer,
-      ...(t !== null ? { t } : {}) });
+      floor, ...(t !== null ? { t } : {}) });
     setSelectedFinding(item.category === 'positioning' ? null : item.id);
     placeNativeJump(targetIndex, targetRound, players, floor);
     requestAnimationFrame(() => focusNativeWorkspace());
@@ -1319,7 +1580,7 @@ export default function App() {
     const matchingEvents = decoded?.events?.flatMap((item, position) => participantsMatch(item)
       && death.clock && item.clock === death.clock ? [position] : []) ?? [];
     const position = feedPosition >= 0 ? feedPosition : matchingEvents.length === 1 ? matchingEvents[0] : null;
-    navigateReview({ workspace: 'Replay', mapView: 'Native', roundIndex: index, t, encounter: null,
+    navigateReview({ workspace: 'Replay', roundIndex: index, t, encounter: null,
       eventIndex: position === null ? null : decoded?.events?.[position]?.event_index ?? null });
     setSelectedFinding(null);
     placeNativeJump(index, round, players, floor, event);
@@ -1367,6 +1628,85 @@ export default function App() {
       ? scoreLabel(decodeRound?.score)
       : null;
 
+  const plant = nativeRound ? plantReading(nativeRound) : null;
+  const plantT = plant?.t ?? null;
+  const plantSource = plant?.source ?? null;
+  const siteChip = siteFloorChip(siteValue, floorBandNames);
+  const playerFloorValue = playerFloorAt(nativeRound, player, nativeTime, floorBands);
+  const matchMapLabel = knownMapName(decode?.map) ?? selectedMatch?.mapName ?? decode?.map ?? 'Map unknown';
+  const matchTime = selectedMatch?.playedAt
+    ? new Date(selectedMatch.playedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    : null;
+  const headerScore = activeScore ?? (native?.match.finalScore
+    ? `${native.match.finalScore.us}–${native.match.finalScore.them}` : null);
+
+  const teamRound = review?.teamReview?.rounds.find(entry => entry.number === roundNumber) ?? null;
+  const rosterEntries: RosterEntry[] = [];
+  const rosterSeen = new Set<string>();
+  const addRoster = (name: string, detail: { operator?: string | null; side?: string | null; team?: string | null; absent?: boolean }) => {
+    if (!name || rosterSeen.has(name)) return;
+    rosterSeen.add(name);
+    const nativeEntry = nativeRound?.players.find(entry => entry.name === name);
+    const current = roster.find(entry => entry.name === name);
+    const life = nativeRound ? nativeLifeState(nativeRound, name, nativeTime).state : null;
+    rosterEntries.push({
+      name,
+      operator: detail.operator ?? current?.operator ?? nativeEntry?.operator ?? null,
+      side: detail.side ?? current?.side ?? nativeEntry?.side ?? null,
+      team: detail.team ?? sideLabel(detail.side ?? current?.side ?? nativeEntry?.side ?? null),
+      recording: name === (decode?.recordingPlayer ?? native?.match.recordingPlayer ?? null),
+      absent: detail.absent ?? !current,
+      life: life === 'live' ? null : life,
+    });
+  };
+  if (teamRound) {
+    for (const entry of teamRound.ownRoster) addRoster(entry.name, { operator: entry.operator, side: teamRound.side, team: sideLabel(teamRound.side) });
+    for (const entry of teamRound.enemyRoster) addRoster(entry.name, { operator: entry.operator, side: teamRound.enemySide, team: sideLabel(teamRound.enemySide) });
+  }
+  for (const entry of roster) addRoster(entry.name, { operator: entry.operator, side: entry.side });
+  for (const name of decode?.players ?? []) addRoster(name, { absent: !roster.some(entry => entry.name === name) });
+  rosterEntries.sort((a, b) => (a.team === b.team ? (a.absent === b.absent ? a.name.localeCompare(b.name) : a.absent ? 1 : -1) : a.team.localeCompare(b.team)));
+
+  const headerPlayerOptions = rosterEntries.map(entry => ({
+    name: entry.name,
+    value: entry.name,
+    operator: entry.operator,
+    side: entry.side,
+    team: entry.team,
+    recording: entry.recording,
+    absent: entry.absent,
+  }));
+
+  const sideOfName = (name: string) => roster.find(entry => entry.name === name)?.side
+    ?? nativeRound?.players.find(entry => entry.name === name)?.side ?? null;
+  const carrierReading = reportedCarrier(
+    (decodeRound?.events ?? []).map(event => ({ kind: event.kind, actor: event.actor })),
+    sideOfName,
+  );
+  const carrier = carrierReading.name
+    ? { label: `reported carrier (unverified): ${carrierReading.name}`,
+        detail: 'A DefuserPlantStart event named an Attack player. It is still reported, not verified.' }
+    : { label: 'Defuser carrier: not decoded',
+        detail: 'No DefuserPlantStart with an Attack actor exists in this decode. The reported plant-complete planter is a defender on this build, so it is never used as the carrier.' };
+
+  const headerWorkspaces: WorkspaceTab[] = REVIEW_WORKSPACES
+    .filter(([mode]) => mode !== 'Custom Inspect' || Boolean(decodeRound?.customInspection))
+    .map(([mode, label, hint]) => ({ mode, label, hint }));
+
+  useEffect(() => {
+    const node = document.querySelector<HTMLElement>('.review-header');
+    if (!node) return;
+    const update = () => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--review-header-h', `${height}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [decode?.id, reviewMode, plantT, player, railCollapsed, floorBandNames.join('|')]);
+
+
   const matchPicker = (
     <MatchPicker
       matches={matches}
@@ -1401,14 +1741,77 @@ export default function App() {
     setNativePlaying(false);
   };
 
+  const headerControls = {
+    appVersion: appStatus?.version,
+    onOpenReplayFolder: appStatus ? () => setFolderOpen(true) : undefined,
+    onQuit: () => void handleQuit(),
+    onCheckForUpdates: () => void handleCheckForUpdates(),
+    updateCheckBusy,
+    updateCheckMessage: updateCheckNote,
+  };
+  const updateNotice = (
+    <UpdateNotice
+      status={updateStatus}
+      onInstall={() => void handleInstallUpdate()}
+      onRetry={handleUpdateRetry}
+    />
+  );
+  const folderDialog = folderOpen && appStatus ? (
+    <ReplayFolderDialog
+      status={appStatus}
+      onChanged={handleRootChanged}
+      onClose={() => setFolderOpen(false)}
+    />
+  ) : null;
+
+  if (stopped) {
+    return (
+      <div className="app app--stopped">
+        <main className="app-stopped" id="main">
+          <p className="eyebrow">Local service stopped</p>
+          <h1>Siege Replay Lab has stopped.</h1>
+          <p>You can close this tab.</p>
+        </main>
+      </div>
+    );
+  }
+
+  if (appStatus && !appStatus.replayRootOk) {
+    return (
+      <div className="app app--setup">
+        <AppHeader
+          selectedMatch={null}
+          mode={appMode}
+          aimHref={defaultAimHref}
+          appVersion={appStatus.version}
+          onQuit={() => void handleQuit()}
+          onCheckForUpdates={() => void handleCheckForUpdates()}
+          updateCheckBusy={updateCheckBusy}
+          updateCheckMessage={updateCheckNote}
+        >
+          <span className="topbar__status">Replay folder setup</span>
+        </AppHeader>
+        {updateNotice}
+        <AssetNotice initial={appStatus.assets ?? null} />
+        <main className="main main--setup" id="main">
+          <ReplayFolderSetup status={appStatus} onChanged={handleRootChanged} />
+        </main>
+      </div>
+    );
+  }
+
   if (appMode === 'Live') {
     return (
-      <div className="app app--live">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref}>
-          <span className="topbar__status">Saved replay feed</span>
-        </AppHeader>
-        <LiveReview />
-      </div>
+      <>
+        <div className="app app--live">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
+            <span className="topbar__status">Saved replay feed</span>
+          </AppHeader>
+          {updateNotice}
+          <LiveReview />
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
@@ -1417,30 +1820,37 @@ export default function App() {
     const trendsHref = aimHref({ view: 'home', player: route.view === 'invalid' ? player : route.player ?? player });
     const backHref = reviewScopeHref();
     return (
-      <div className="app app--aim">
-        <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined}>
-           {backHref && <a href={backHref} className="btn btn--ghost">
-            Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
-          </a>}
-          {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
-          {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
-            Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
-          </a>}
-        </AppHeader>
-        <main className="main main--aim" id="main">
-          <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
-            <AimHub />
-          </Suspense>
-        </main>
-      </div>
+      <>
+        <div className="app app--aim">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={hash} reviewHref={backHref ?? undefined} {...headerControls}>
+             {backHref && <a href={backHref} className="btn btn--ghost">
+              Back to Match Review{indexedRound !== null ? ` · R${indexedRound}` : ''}
+            </a>}
+            {route.view !== 'home' && <a className="btn btn--ghost" href={trendsHref}>Aim trends</a>}
+            {aimRoundHref && route.view === 'home' && <a className="btn btn--ghost" href={aimRoundHref}>
+              Aim for current {indexedRound !== null ? `round · R${indexedRound}` : 'match'}
+            </a>}
+          </AppHeader>
+          {updateNotice}
+          <main className="main main--aim" id="main">
+            <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
+              <AimHub />
+            </Suspense>
+          </main>
+        </div>
+        {folderDialog}
+      </>
     );
   }
 
   return (
+    <>
     <div className="app" data-shortcut-scope onClickCapture={saveBeforeFollowingLink}>
-      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref}>
-        {decode ? <><EvidenceBadges native={native} /><a className="btn btn--ghost" href={aimTrendsHref}>Aim trends ↗</a></> : undefined}
+      <AppHeader selectedMatch={selectedMatch} mode={appMode} aimHref={defaultAimHref} {...headerControls}>
+        {decode ? <a className="btn btn--ghost btn--compact" href={aimTrendsHref}>Aim trends</a> : undefined}
       </AppHeader>
+      {updateNotice}
+      <AssetNotice initial={appStatus?.assets ?? null} />
 
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
@@ -1489,502 +1899,430 @@ export default function App() {
             </div>
           ) : (
             <>
-              <div className="review-context" role="group" aria-label="Current match and player">
-                <label>Match
-                  <select value={selectedMatch?.id ?? ''} onChange={(event) => {
-                    const match = matches?.find((item) => item.id === event.currentTarget.value);
-                    if (match) {
-                      reviewHistory.checkpoint();
-                      setNativePlaying(false);
-                      window.location.hash = reviewHref({ matchId: match.id });
-                    }
-                  }}>
-                    {!selectedMatch && <option value="">Choose a match</option>}
-                     {groupMatches(matches ?? []).map(([day, entries]) => <optgroup key={day} label={day}>
-                       {entries.map(match => <option key={match.id} value={match.id}>{matchDisplay(match)} · {match.files.length} R</option>)}
-                     </optgroup>)}
-                  </select>
-                </label>
-                 <a className="btn btn--ghost" href="#review">Browse matches</a>
-                <label>Review player
-                  <select value={player ?? ''} onChange={(event) => handlePickPlayer(event.target.value)} disabled={!decode.players.length}>
-                    {!player && <option value="">No player available</option>}
-                    {decode.players.map((name) => <option key={name} value={name}>
-                      {name}{name === decode.recordingPlayer ? ' · recorder' : ''}{roster.length && !roster.some((member) => member.name === name) ? ' · absent this round' : ''}
-                    </option>)}
-                  </select>
-                </label>
-                <span className="review-context__round">Round {roundNumber}{siteValue ? ` · ${siteValue}` : ''}</span>
-              </div>
-              {native && nativeRound ? (
-                <MatchStrip
-                  native={native}
-                  round={nativeRound}
-                  rounds={rounds}
-                  roundIndex={roundIndex}
-                  time={nativeTime}
-                  playing={nativePlaying}
-                  speed={nativeSpeed}
-                  cursorTime={reviewMode === 'Custom Inspect' ? null : reviewCursor}
-                  onSelectRound={handleSelectRound}
-                  onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
-                  onEvent={handleNativeMarker}
-                  onPlaying={setNativePlaying}
-                  onSpeed={setNativeSpeed}
-                  active={false}
-                />
-              ) : null}
-              {!(native && nativeRound) ? (
-              <div>
-              <section className="round-hero" aria-label={`Round ${roundNumber} overview`}>
-                <div className="round-hero__main">
-                  <p className="eyebrow">Round {roundNumber}</p>
-                  <h2>{siteValue || 'Site not reported by decode'}</h2>
-                  <div className="round-hero__chips">
-                    <span className={`chip chip--side chip--side-${sideTone(sideValue)}`}>
-                      <span className={`side-dot side-dot--${sideTone(sideValue)}`} />
-                      {sideLabel(sideValue)}
-                    </span>
-                    <span className="chip">{operatorLabel(operatorValue)}</span>
-                    {playerAbsentInRound ? (
-                      <span className="chip chip--warn">POV absent this round</span>
-                    ) : (
-                      <span className={`chip chip--${resultTone(reviewRound?.won)}`}>
-                        {review
-                          ? reviewRound?.won === true
-                            ? 'Won'
-                            : reviewRound?.won === false
-                              ? 'Lost'
-                              : 'Outcome unknown'
-                          : 'Review loading…'}
-                      </span>
-                    )}
-                    {activeScore ? <span className="chip chip--score">{activeScore}</span> : null}
-                    {reviewRound?.attack_spawn ? (
-                      <span className="chip chip--wide" title={reviewRound.attack_spawn}>
-                        Attack spawn · {reviewRound.attack_spawn}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="pov-line">
-                    <span className="pov-line__label">POV</span>
-                    <strong>{player ?? 'No player selected'}</strong>
-                    {player && player === decode.recordingPlayer ? (
-                      <span className="tag tag--pov">REC</span>
-                    ) : null}
-                    <span className="pov-line__op operator-lockup"><OperatorIcon operator={operatorValue} />{operatorLabel(operatorValue)}</span>
-                    {playerAbsentInRound ? (
-                      <span className="tag tag--warn">absent from round</span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="round-hero__nav">
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--icon"
-                    onClick={() => handleSelectRound(roundIndex - 1)}
-                    disabled={roundIndex <= 0}
-                    aria-label="Previous round"
-                  >
-                    <ChevronLeftIcon />
-                  </button>
-                  <span className="round-hero__count">
-                    {roundIndex + 1} / {rounds.length}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn--ghost btn--icon"
-                    onClick={() => handleSelectRound(roundIndex + 1)}
-                    disabled={roundIndex >= rounds.length - 1}
-                    aria-label="Next round"
-                  >
-                    <ChevronRightIcon />
-                  </button>
-                </div>
-              </section>
-
-              <RoundRail
-                rounds={rounds}
-                selectedIndex={roundIndex}
-                reviewReady={review !== null}
-                 onSelect={handleSelectRound}
+              <ReviewHeader
+                match={selectedMatch}
+                matches={matches}
+                mapLabel={matchMapLabel}
+                matchTime={matchTime}
+                score={headerScore}
+                rounds={reviewTabs}
+                selectedNumber={roundNumber}
+                pendingRound={pendingRound}
+                onSelectRound={number => void handleSelectRoundTab(number)}
+                onMatchChange={(id) => {
+                  const match = matches?.find(item => item.id === id);
+                  if (!match) return;
+                  reviewHistory.checkpoint();
+                  setNativePlaying(false);
+                  window.location.hash = reviewHref({ matchId: match.id });
+                }}
+                playerOptions={headerPlayerOptions}                player={player}
+                onPlayer={(_value, name) => handlePickPlayer(name)}
+                floorChoices={headerFloorChoices}
+                floor={floor}
+                onFloor={handleFloorChange}
+                siteChip={siteChip}
+                playerFloor={playerFloorValue}
+                playerName={player}
+                workspaces={headerWorkspaces}
+                workspace={reviewMode}
+                onWorkspace={(mode) => handleWorkspace(mode as ReviewMode)}
+                plantT={plantT}
+                plantSource={plantSource}
+                onSeekPlant={handleSeekPlant}
+                carrier={carrier}
               />
-              </div>
-              ) : null}
-
-              {reviewError ? (
-                <ErrorBanner
-                  title={`Review failed for ${player ?? 'the selected player'}`}
-                  message={reviewError}
-                  action={
-                    <button
-                      type="button"
-                      className="btn btn--ghost"
-                      onClick={() => {
-                        if (decode && player) void loadReview(decode, player);
-                      }}
-                    >
-                      Retry review
-                    </button>
-                  }
-                />
-              ) : null}
-
-              <div className="review-workspaces">
-                <nav className="review-modes" aria-label="Review workspace">
-                  {REVIEW_WORKSPACES.map(([mode, label, hint]) => mode === 'Custom Inspect' && !decodeRound?.customInspection ? null : <button key={mode}
-                    type="button" className="btn btn--ghost" aria-pressed={reviewMode === mode}
-                    aria-describedby={reviewMode === mode ? 'review-workspace-hint' : undefined}
-                    title={hint} onClick={() => {
-                      if (mode === reviewMode) return;
-                      navigateReview({ workspace: mode });
-                    }}>{label}</button>)}
-                </nav>
-                <p className="workspace-hint" id="review-workspace-hint">{REVIEW_WORKSPACES.find(([mode]) => mode === reviewMode)?.[2]}</p>
-              </div>
-              {invalidTime && <p className="inline-status" role="status">The linked elapsed time is outside this round’s supported playback range.</p>}
-
-              {reviewMode === 'Custom Inspect' && decodeRound && (
-                decodeRound.inspectionRevision ? (
-                  <Suspense fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
-                    <CustomInspector key={playbackRevision} matchId={decode.id} round={decodeRound.number}
-                      revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === decodeRound ? linkedTick.tick : null}
-                      onTick={handleCustomTick} />
-                  </Suspense>
-                ) : <div className="inline-status">Select a Custom round to inspect its raw snapshot ticks.</div>
-              )}
-              {reviewMode === 'Team Recap' && (decodeRound ? nativeLoading ? (
-                <div className="inline-status" role="status">Loading round tracks for Team Recap…</div>
-              ) : (
-                <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
-                  <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
-                    decoded={decodeRound} round={nativeRound} native={nativeRound ? native : null}
-                     mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
-                    initialEventIndex={recapSeed?.round === decodeRound ? recapSeed.eventIndex : null}
-                    initialTime={reviewCursor}
-                    onTime={nativeRound ? handleSharedTime : undefined}
-                    story={coachingRound?.story}
-                    loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode)} />
-                </Suspense>
-              ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
-
-              {reviewMode === 'Coaching' && (
-                <div className="native-workspace"
-                  id="native-workspace" role="region" aria-label="Replay map and finding" tabIndex={-1}>
-                  {nativeLoading ? (
-                    <div className="inline-status" role="status">
-                      <span className="spinner" aria-hidden="true" />
-                      Decoding native tracks and coaching evidence on the local service.
-                    </div>
-                  ) : nativeError ? (
-                    <ErrorBanner
-                      title="Native decode failed"
-                      message={nativeError}
-                      action={
-                        <button type="button" className="btn btn--ghost"
-                          onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode); }}>
-                          Retry native decode
-                        </button>
-                      }
-                    />
-                  ) : native && nativeRound ? (
+              <div className={`review-shell${railCollapsed ? ' is-collapsed' : ''}`} data-review-mode={reviewMode}>
+                <ReviewRail collapsed={railCollapsed} onToggle={handleToggleRail}>
+                  {reviewMode === '3D & Aim' ? (
+                    <div className="review-rail__portal" ref={node => setAimRailHost(node)} />
+                  ) : (
                     <>
-                      <NativeReplay
-                        round={nativeRound}
-                        payload={native}
-                        matchId={selectedMatch?.id ?? null}
-                        build={decode?.build}
-                        mapLabel={decode?.map}
-                        time={nativeTime}
-                        onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
-                        playing={nativePlaying}
-                        onPlaying={setNativePlaying}
-                        speed={nativeSpeed}
-                        onSpeed={setNativeSpeed}
-                        floor={nativeFloor}
-                        onFloor={setNativeFloor}
-                         focus={nativeFocus ?? player}
-                         onFocus={handleFocusOnMap}
-                        highlight={nativeHighlight}
-                        locatedEvent={locatedEvent}
-                        finding={selectedFindingItem}
-                         chrome={false}
-                         transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                      />
-                      {coaching && coachingRound && (
-                        <NativeCoaching
-                          payload={native}
-                          coaching={coaching}
-                          round={coachingRound}
-                          player={coaching.player}
-                          time={nativeTime}
-                          onSelectRound={handleSelectCoachingRound}
-                           onJump={handleCoachingJump}
-                           onSeekTime={value => { setNativeTime(value); setNativePlaying(false); }}
-                          focusPlayer={nativeFocus ?? player}
-                           onFocusPlayer={handleFocusOnMap}
-                          selectedFinding={selectedFinding}
-                          onSelectFinding={(finding) => handleCoachingJump(finding)}
-                          cueStore={cueStore}
-                          cueContext={cueContext}
-                        />
+                      <RailSection title="Roster" defaultOpen>
+                        <ReviewRoster entries={rosterEntries} player={player} onPick={handlePickPlayer}
+                          loading={reviewLoading || nativeLoading}
+                          decodedRounds={decode?.rounds.length ?? 0}
+                          totalRounds={selectedMatch?.files.length ?? 0}
+                          onDecodeAll={handleDecodeAll} />
+                      </RailSection>
+
+                      {reviewMode === 'Replay' && <>
+                        <RailSection title="Round info" kicker={`R${roundNumber}`} defaultOpen>
+                          <p className="rail-note">
+                            {siteValue ? `Site ${siteValue}` : 'Site not reported by the decode'}
+                            {sideValue ? ` · ${sideLabel(sideValue)}` : ''}
+                            {operatorValue ? ` · ${operatorLabel(operatorValue)}` : ''}
+                          </p>
+                          <p className="rail-note" title={carrier.detail}>{carrier.label}</p>
+                          {plantT === null ? <p className="rail-note">Plant completion time is not decoded for this round.</p> : null}
+                        </RailSection>
+
+                        {coachingRound?.story?.length ? (
+                          <RailSection title="Round story" kicker="Coaching" defaultOpen={false}>
+                            <ol className="rail-list">{coachingRound.story.map((item, index) => (
+                              <li key={`${item.kind}:${item.category}:${item.t}:${index}`}>
+                                <button type="button" onClick={() => {
+                                  const targetNumber = item.jump?.round ?? roundNumber;
+                                  const targetIndex = roundIndexFor(targetNumber);
+                                  if (targetIndex < 0) return;
+                                  navigateReview({ workspace: 'Replay', roundIndex: targetIndex, t: item.t });
+                                }}>
+                                  <span>{item.title}</span>
+                                  <span className="rail-list__meta">
+                                    <span>{item.clock ?? 'no verified clock'}</span>
+                                    <span>{item.category.replace(/_/g, ' ')}</span>
+                                  </span>
+                                </button>
+                              </li>
+                            ))}</ol>
+                          </RailSection>
+                        ) : null}
+
+                        <RailSection title="Player feedback" kicker={player ?? 'No player'} defaultOpen={false}>
+                          {insights.length ? <ol className="rail-list">{insights.map(item => (
+                            <li key={`${item.code}:${item.event_index}`}>
+                              <button type="button" onClick={() => jumpToEvidence(roundIndex, item.event_index)}>
+                                <span>{item.label}</span>
+                                <span className="rail-list__meta"><span>{item.clock ?? 'clock unknown'}</span><span>{item.fact}</span></span>
+                              </button>
+                            </li>
+                          ))}</ol> : <p className="rail-note">{reviewLoading ? 'Loading feedback…' : 'No personal feedback was reported for this round.'}</p>}
+                        </RailSection>
+
+                        <RailSection title="What to review" kicker="Next" defaultOpen={false}>
+                          {selectedFindingItem ? <p className="rail-note">{selectedFindingItem.title} — {selectedFindingItem.whyItMatters}</p>
+                            : coachingRound?.findings?.length ? <ol className="rail-list">{coachingRound.findings.slice(0, 4).map(item => (
+                              <li key={item.id}><button type="button" onClick={() => handleCoachingJump(item)}>
+                                <span>{item.title}</span>
+                                <span className="rail-list__meta"><span>{item.severity}</span><span>{item.clock ?? 'clock unknown'}</span></span>
+                              </button></li>
+                            ))}</ol> : <p className="rail-note">{coaching ? 'No coaching findings for this round.' : 'Coaching findings load with native tracks.'}</p>}
+                        </RailSection>
+
+                        <details className="rail-section" ref={blueprintReference}>
+                          <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><ChevronRightIcon className="rail-section__chevron" /></summary>
+                          <div className="rail-section__body">
+                            <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
+                              site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
+                              player={player} frozen={appStatus?.frozen ?? false} />
+                          </div>
+                        </details>
+
+                        <details className="rail-section">
+                          <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><ChevronRightIcon className="rail-section__chevron" /></summary>
+                          <div className="rail-section__body">
+                            {canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
+                              time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
+                            <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
+                              roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
+                            <EncounterPanel
+                              matchId={selectedMatch?.id ?? null}
+                              round={currentRoundNumber}
+                              event={selectedFeedEvent ?? null}
+                              decodedMap={decode.map ?? null}
+                              sourceIdentity={`${decode.files?.[roundIndex] ?? ''}:${cueRevisionFor(currentRoundNumber) ?? ''}`}
+                              ambiguousRound={decode.rounds.filter(item => item.number === currentRoundNumber).length !== 1}
+                              decodedBuild={decode.build ?? null}
+                              defaultActor={selectedFeedEvent?.actor ?? player}
+                              encounter={encounter}
+                              loading={encounterLoading}
+                              error={encounterError}
+                              selected={encounterSelected}
+                              onImport={(manifest) => void handleImportEncounter(manifest)}
+                              onClear={clearEncounter}
+                            />
+                          </div>
+                        </details>
+
+                        <RailSection title="Event detail" kicker={selectedEvent === null ? 'No event selected' : `Feed event ${selectedSourceIndex ?? ''}`} defaultOpen={false}>
+                          <EventDetail
+                            events={events}
+                            roster={roster}
+                            selectedIndex={selectedEvent}
+                            link={selectedEvent !== null ? links[selectedEvent] : undefined}
+                            override={override}
+                            player={player}
+                            encounter={encounter}
+                            encounterSelected={encounterSelected}
+                            noteContext={noteContext}
+                            notebook={notebook}
+                            mapLocation={mapLocation}
+                            eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
+                            eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
+                            ammo={override ? null : ammoForEvent(selectedEvent)}
+                            onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
+                            onPrev={handlePrevEvent}
+                            onNext={handleNextEvent}
+                          />
+                        </RailSection>
+
+                        <RailSection title="POV watchlist" kicker={player ?? 'No player'} defaultOpen={false}>
+                          <PovWatchlist
+                            round={reviewRound}
+                            player={player}
+                            absent={playerAbsentInRound}
+                            personalLinks={personalLinks}
+                            selectedEventIndex={selectedEvent}
+                            overrideEventIndex={override?.personal.event_index ?? null}
+                            loading={reviewLoading}
+                            eventHealth={healthForEvent}
+                            eventStance={stanceForEvent}
+                            onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
+                          />
+                        </RailSection>
+                      </>}
+
+                      {reviewMode === 'Coaching' && (
+                        <RailSection title="Coaching" kicker={coaching?.player ?? player ?? 'No player'} defaultOpen>
+                          {nativeLoading ? <p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>
+                            : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
+                              : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
+                                <button type="button" className="btn btn--ghost btn--compact" onClick={() => setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
+                                : coaching && coachingRound ? <NativeCoaching
+                                  payload={native!}
+                                  coaching={coaching}
+                                  round={coachingRound}
+                                  player={coaching.player}
+                                  time={nativeTime}
+                                  onSelectRound={handleSelectCoachingRound}
+                                  onJump={handleCoachingJump}
+                                  onSeekTime={value => { setNativeTime(value); setNativePlaying(false); }}
+                                  focusPlayer={nativeFocus ?? player}
+                                  onFocusPlayer={handleFocusOnMap}
+                                  selectedFinding={selectedFinding}
+                                  onSelectFinding={(finding) => handleCoachingJump(finding)}
+                                  cueStore={cueStore}
+                                  cueContext={cueContext}
+                                  floor={floor}
+                                  initialTab={activeLink?.coach ?? 'findings'}
+                                  onTabChange={handleCoachTab}
+                                  heatmap={heatmapSettings}
+                                  onHeatmap={handleHeatmapSettings}
+                                  heatmapLayer={heatmapLayer}
+                                /> : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
+                        </RailSection>
                       )}
-                      {currentCoaching?.error ? (
-                        <ErrorBanner title="Coaching failed" message={currentCoaching.error}
-                          action={<button type="button" className="btn btn--ghost" onClick={() => setCoachingRetry((n) => n + 1)}>Retry coaching</button>} />
-                      ) : !player ? <p className="native-coach-status">Pick a player to load coaching.</p>
-                        : !currentCoaching ? <p className="native-coach-status" role="status">Loading coaching for {player}…</p>
-                        : !coachingRound ? <p className="native-coach-status">Coaching is unavailable for this round.</p> : null}
+
+                      {reviewMode === 'Team Recap' && coachingRound?.story?.length ? (
+                        <RailSection title="Round story" kicker="Coaching" defaultOpen>
+                          <ol className="rail-list">{coachingRound.story.map((item, index) => (
+                            <li key={`${item.category}:${item.t}:${index}`}><button type="button" onClick={() => {
+                              const targetIndex = roundIndexFor(item.jump?.round ?? roundNumber);
+                              if (targetIndex >= 0) navigateReview({ workspace: 'Team Recap', roundIndex: targetIndex, t: item.t });
+                            }}><span>{item.title}</span><span className="rail-list__meta"><span>{item.clock ?? 'clock unknown'}</span></span></button></li>
+                          ))}</ol>
+                        </RailSection>
+                      ) : null}
                     </>
-                  ) : (
-                    <p className="native-coach-status">No native tracks are available for this round.</p>
                   )}
-                </div>
-              )}
 
-              {reviewMode === 'Team' && (
-                <>
-                  {review?.teamReview?.schema === 'siege-team-review/1' ? (
-                    <TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
-                      coachingStatus={coaching ? 'No native trade or spacing measurements match these rounds.'
-                        : nativeLoading || (native && !currentCoaching) ? 'Loading native trade and spacing evidence…'
-                          : 'Native trade and spacing evidence is unavailable. You can still review opening picks and round results.'}
-                      player={player} selectedRound={roundNumber} onSelectRound={handleSelectCoachingRound}
-                      onJump={(number, sourceIndex) => jumpToEvidence(roundIndexFor(number), sourceIndex)} onDeath={handleTeamDeath}
-                      onSeekFinding={handleCoachingJump} />
-                  ) : (
-                    <p className="inline-status" role="status">{reviewLoading ? `Loading team analysis for ${player}…`
-                      : !player ? 'Choose a player to compare their team with the opposition.'
-                        : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
+                  <RailSection title="Evidence & limits" defaultOpen={false}>
+                    <EvidenceBadges native={native} />
+                    <NativeEvidenceDisclosure native={native} build={decode.build} map={decode.map} coverage={decode.coverage} />
+                  </RailSection>
+                </ReviewRail>
+
+                <div className="review-main">
+                  {reviewError ? (
+                    <ErrorBanner
+                      title={`Review failed for ${player ?? 'the selected player'}`}
+                      message={reviewError}
+                      action={<button type="button" className="btn btn--ghost" onClick={() => { if (decode && player) void loadReview(decode, player); }}>Retry review</button>}
+                    />
+                  ) : null}
+                  {invalidTime && <p className="inline-status" role="status">The linked elapsed time is outside this round’s supported playback range.</p>}
+
+                  {reviewMode === 'Replay' && (
+                    <div className="review-replay" id="replay-workspace">
+                      {native && nativeRound ? (
+                        <>
+                          <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
+                            <NativeReplay
+                              round={nativeRound}
+                              payload={native}
+                              matchId={selectedMatch?.id ?? null}
+                              build={decode.build}
+                              mapLabel={decode.map}
+                              time={nativeTime}
+                              onTime={setNativeTime}
+                              playing={nativePlaying}
+                              onPlaying={setNativePlaying}
+                              speed={nativeSpeed}
+                              onSpeed={setNativeSpeed}
+                              floor={floor}
+                              onFloor={handleFloorChange}
+                              onEventBack={handleBackToEvent}
+                              focus={nativeFocus ?? player}
+                              onFocus={handleFocusOnMap}
+                              highlight={nativeHighlight}
+                              locatedEvent={locatedEvent}
+                              finding={selectedFindingItem}
+                              chrome={false}
+                              display="Native"
+                              transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
+                                onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                            />
+                          </div>
+                          {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
+                            selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
+                            story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}
+                          <section className="panel review-timeline" aria-labelledby="review-timeline-title">
+                            <header className="panel__head"><div><p className="eyebrow">Round</p><h2 id="review-timeline-title">Timeline</h2></div>
+                              <span className="count-chip">{events.length}</span></header>
+                            <EventTimeline
+                              key={timelineRevision}
+                              events={events}
+                              roster={decodeRound?.players}
+                              links={links}
+                              resets={resets}
+                              selectedIndex={selectedEvent}
+                              player={player}
+                              eventHealth={(name) => healthForEvent(selectedEvent, name)}
+                              onSelect={handleSelectEvent}
+                              onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
+                            />
+                          </section>
+                        </>
+                      ) : (
+                        <div className="inline-status replay-viewport__empty">
+                          {nativeLoading ? <span role="status"><span className="spinner" aria-hidden="true" />Loading native tracks…</span>
+                            : nativeError ? <><span role="alert">Native tracks are unavailable: {nativeError}</span>
+                              <button type="button" className="btn btn--ghost" onClick={() => decode && void loadNative(decode)}>Retry native decode</button></>
+                              : <span role="status">No native tracks are available for round {roundNumber}.</span>}
+                          <button type="button" className="btn btn--ghost" onClick={browseFloorPlans}>Browse floor plans</button>
+                        </div>
+                      )}
+                    </div>
                   )}
-                  {coaching && <NativeTeamComparison coaching={coaching}
-                    onSelectRound={(number) => {
-                      handleSelectRound(roundIndexFor(number), 'Coaching');
-                      // The clicked button unmounts with Team analysis; move focus to the map.
-                      requestAnimationFrame(() => focusNativeWorkspace());
-                    }} />}
-                  {review?.stats && <details className="team-briefing-archive">
-                    <summary>Player match statistics and pivotal moments</summary>
-                    <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
-                  </details>}
-                </>
-              )}
 
-              {reviewMode === 'Replay' && (
-              <div className="replay-desk" id="replay-workspace">
-                <div className="workbench__column">
-                  <div className="replay-views">
-                    <div className="review-modes" role="group" aria-label="Replay display">
-                      {REPLAY_VIEWS.map(([view, hint]) => <button key={view} type="button" className="btn btn--ghost"
-                        aria-pressed={mapView === view} aria-controls="replay-viewport" aria-describedby={mapView === view ? 'replay-view-hint' : undefined}
-                        title={hint} onClick={() => {
-                          if (view === mapView) return;
-                           navigateReview({ mapView: view });
-                        }}>{view}</button>)}
+                  {reviewMode === '3D & Aim' && (
+                    <div className="review-3d" id="replay-workspace">
+                      {requestedTime !== null && nativeLoading ? <div className="inline-status" role="status">Checking the linked round time…</div>
+                        : indexedRound !== null ? (
+                          <Suspense fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
+                            <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
+                              matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
+                              file={decode.files?.[roundIndex] ?? null} fileRevision={decodeRound?.fileRevision ?? null}
+                              time={reviewCursor} onTime={handleSharedTime}
+                              selectedEncounter={aimEncounter}
+                              onEncounter={id => navigateReview({ encounter: id })}
+                              railHost={aimRailHost}
+                              railCollapsed={railCollapsed}
+                              floor={floor} onFloor={handleFloorChange} />
+                          </Suspense>
+                        ) : <div className="inline-status">This round has no unique round number in the decode. Choose another round to look up encounters in Aim.</div>}
                     </div>
-                    <div className="workspace-hint replay-views__hint" id="replay-view-hint">
-                      {REPLAY_VIEWS.map(([view, hint]) => <span key={view} aria-hidden={mapView !== view}
-                        style={mapView === view ? undefined : { visibility: 'hidden' }}>{hint}</span>)}
-                    </div>
-                  </div>
-                  <div className="replay-viewport" id="replay-viewport" role="region" aria-label={`${mapView} replay display`} tabIndex={-1}>
-                   {mapView === '3D & aim' ? requestedTime !== null && nativeLoading ? (
-                     <div className="inline-status" role="status">Checking the linked round time…</div>
-                   ) : indexedRound !== null ? (
-                    <Suspense fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
-                      <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
-                        matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
-                        file={decode.files?.[roundIndex] ?? null} fileRevision={decodeRound?.fileRevision ?? null}
-                        time={reviewCursor} onTime={handleSharedTime}
-                        selectedEncounter={aimEncounter}
-                        onEncounter={id => navigateReview({ encounter: id })} />
+                  )}
+
+                  {reviewMode === 'Custom Inspect' && decodeRound && (
+                    decodeRound.inspectionRevision ? (
+                      <Suspense fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
+                        <CustomInspector key={playbackRevision} matchId={decode.id} round={decodeRound.number}
+                          revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === decodeRound ? linkedTick.tick : null}
+                          onTick={handleCustomTick} />
+                      </Suspense>
+                    ) : <div className="inline-status">Select a Custom round to inspect its raw snapshot ticks.</div>
+                  )}
+
+                  {reviewMode === 'Team Recap' && (decodeRound ? nativeLoading ? (
+                    <div className="inline-status" role="status">Loading round tracks for Team Recap…</div>
+                  ) : (
+                    <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
+                      <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
+                        decoded={decodeRound} round={nativeRound} native={nativeRound ? native : null}
+                        mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
+                        initialEventIndex={recapSeed?.round === decodeRound ? recapSeed.eventIndex : null}
+                        initialTime={reviewCursor}
+                        onTime={nativeRound ? handleSharedTime : undefined}
+                        story={coachingRound?.story}
+                        floor={floor} onFloor={handleFloorChange}
+                        seekRequest={recapSeek?.round === decodeRound ? recapSeek : null}
+                        loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode)} />
                     </Suspense>
-                  ) : <div className="inline-status">This round has no unique round number in the decode. Choose another round to look up encounters in Aim.</div>
-                   : native && nativeRound && replayHasTracks ? (
-                    <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
-                       <NativeReplay
-                        round={nativeRound}
-                        payload={native}
-                        matchId={selectedMatch?.id ?? null}
-                        build={decode.build}
-                        mapLabel={decode.map}
-                        time={nativeTime}
-                        onTime={(value) => { setNativeTime(value); setNativePlaying(false); }}
-                        playing={nativePlaying}
-                        onPlaying={setNativePlaying}
-                        speed={nativeSpeed}
-                        onSpeed={setNativeSpeed}
-                        floor={nativeFloor}
-                        onFloor={setNativeFloor}
-                        focus={nativeFocus ?? player}
-                         onFocus={handleFocusOnMap}
-                        highlight={nativeHighlight}
-                        locatedEvent={locatedEvent}
-                        finding={selectedFindingItem}
-                        chrome={false}
-                         display={mapView}
-                         transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                           onTime={value => { setNativePlaying(false); setNativeTime(value); }} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                      />
+                  ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
+
+                  {reviewMode === 'Coaching' && (
+                    <div className="native-workspace" id="native-workspace" role="region" aria-label="Replay map and finding" tabIndex={-1}>
+                      {nativeLoading ? <div className="inline-status" role="status"><span className="spinner" aria-hidden="true" />Decoding native tracks and coaching evidence on the local service.</div>
+                        : nativeError ? <ErrorBanner title="Native decode failed" message={nativeError}
+                          action={<button type="button" className="btn btn--ghost" onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode); }}>Retry native decode</button>} />
+                          : native && nativeRound ? (
+                            <NativeReplay
+                              round={nativeRound}
+                              payload={native}
+                              matchId={selectedMatch?.id ?? null}
+                              build={decode?.build}
+                              mapLabel={decode?.map}
+                              time={nativeTime}
+                              onTime={setNativeTime}
+                              playing={nativePlaying}
+                              onPlaying={setNativePlaying}
+                              speed={nativeSpeed}
+                              onSpeed={setNativeSpeed}
+                              floor={floor}
+                              onFloor={handleFloorChange}
+                              onEventBack={handleBackToEvent}
+                              focus={nativeFocus ?? player}
+                              onFocus={handleFocusOnMap}
+                              highlight={nativeHighlight}
+                              locatedEvent={locatedEvent}
+                              finding={selectedFindingItem}
+                              chrome={false}
+                              display="Native"
+                              heatmap={heatmapSettings.on ? heatmapLayer : null}
+                              heatmapRegistration={coaching?.heatmapRegistration ?? null}
+                              heatmapOn={heatmapSettings.on}
+                              onHeatmapToggle={coachingRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
+                              heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
+                              transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
+                                onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                            />
+                          ) : <p className="native-coach-status">No native tracks are available for this round.</p>}
                     </div>
-                   ) : (
-                     <div className="inline-status replay-viewport__empty">
-                       {nativeLoading ? (
-                         <span role="status"><span className="spinner" aria-hidden="true" />Loading native tracks…</span>
-                       ) : nativeError ? (
-                         <>
-                           <span role="alert">Native tracks are unavailable: {nativeError}</span>
-                            <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode)}>Retry native decode</button>
-                         </>
-                       ) : (
-                         <span role="status">No native tracks are available for round {roundNumber}.</span>
-                       )}
-                       {mapView === 'Native' && <button type="button" className="btn btn--ghost" onClick={browseFloorPlans}>Browse floor plans</button>}
-                       {mapView === 'Blueprint' && <span>Browse official floor plans below.</span>}
-                       {mapView === 'Tracks' && <span>Check for decoded tracks or import annotations below.</span>}
-                     </div>
-                   )}
-                   <details className="replay-reference" ref={blueprintReference} hidden={mapView !== 'Blueprint'} open={!replayHasTracks || undefined}>
-                    <summary>Browse official sheets and registered annotations</summary>
-                    {mapView === 'Blueprint' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:blueprint`} start={windowStart} end={windowEnd}
-                      time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
-                    <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
-                       site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT} player={nativeFocus ?? player} />
-                  </details>
-                   <details className="replay-reference" hidden={mapView !== 'Tracks'} open={!replayHasTracks || undefined}>
-                    <summary>Decoded tracks and imported annotations</summary>
-                    {mapView === 'Tracks' && canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:tracks`} start={windowStart} end={windowEnd}
-                      time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
-                     <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
-                      roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
-                    <EncounterPanel
-                      matchId={selectedMatch?.id ?? null}
-                      round={currentRoundNumber}
-                      event={selectedFeedEvent ?? null}
-                       decodedMap={decode.map ?? null}
-                      sourceIdentity={`${decode.files?.[roundIndex] ?? ''}:${cueRevisionFor(currentRoundNumber) ?? ''}`}
-                      ambiguousRound={decode.rounds.filter(item => item.number === currentRoundNumber).length !== 1}
-                      decodedBuild={decode.build ?? null}
-                      defaultActor={selectedFeedEvent?.actor ?? player}
-                      encounter={encounter}
-                      loading={encounterLoading}
-                      error={encounterError}
-                      selected={encounterSelected}
-                      onImport={(manifest) => void handleImportEncounter(manifest)}
-                      onClear={clearEncounter}
-                    />
-                  </details>
-                  </div>
-                  {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
-                     selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
-                     story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}
-                </div>
-                <div className="workbench__column review-focus" role="region" aria-label="Round event evidence" id="round-evidence" tabIndex={-1}>
-                   <div className="replay-evidence-tabs" role="group" aria-label="Round evidence views">
-                     {([['timeline', 'Timeline'], ['detail', 'Event detail'], ['pov', 'POV watchlist']] as const).map(([value, label]) =>
-                       <button type="button" className="btn btn--ghost" key={value} aria-pressed={evidenceView === value} onClick={() => setEvidenceView(value)}>{label}</button>)}
-                   </div>
-                   <div hidden={evidenceView !== 'detail'}>{narrowViewport ? (
-                     <details className="phone-evidence-disclosure" open>
-                      <summary>Event evidence · {events.length} decoded events</summary>
-                      <EventDetail
-                        events={events}
-                        roster={roster}
-                        selectedIndex={selectedEvent}
-                        link={selectedEvent !== null ? links[selectedEvent] : undefined}
-                        override={override}
-                        player={player}
-                        encounter={encounter}
-                        encounterSelected={encounterSelected}
-                        noteContext={noteContext}
-                        notebook={notebook}
-                        mapLocation={mapLocation}
-                        eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
-                        eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
-                        onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
-                        onPrev={handlePrevEvent}
-                        onNext={handleNextEvent}
-                      />
-                    </details>
-                  ) : (
-                    <EventDetail
-                      events={events}
-                      roster={roster}
-                      selectedIndex={selectedEvent}
-                      link={selectedEvent !== null ? links[selectedEvent] : undefined}
-                      override={override}
-                      player={player}
-                      encounter={encounter}
-                      encounterSelected={encounterSelected}
-                      noteContext={noteContext}
-                      notebook={notebook}
-                      mapLocation={mapLocation}
-                      eventHealth={(name) => override ? null : healthForEvent(selectedEvent, name)}
-                      eventStance={(name) => override ? null : stanceForEvent(selectedEvent, name)}
-                      onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
-                        onPrev={handlePrevEvent}
-                      onNext={handleNextEvent}
-                    />
-                   )}</div>
-                   <div hidden={evidenceView !== 'timeline'}><EventTimeline
-                    key={timelineRevision}
-                    events={events}
-                    roster={decodeRound?.players}
-                    links={links}
-                    resets={resets}
-                    selectedIndex={selectedEvent}
-                    player={player}
-                    eventHealth={(name) => healthForEvent(selectedEvent, name)}
-                      onSelect={handleSelectEvent}
-                      onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
-                   /></div>
-                   <div hidden={evidenceView !== 'pov'}><PovWatchlist
-                    round={reviewRound}
-                    player={player}
-                    absent={playerAbsentInRound}
-                    personalLinks={personalLinks}
-                    selectedEventIndex={selectedEvent}
-                    overrideEventIndex={override?.personal.event_index ?? null}
-                    loading={reviewLoading}
-                    eventHealth={healthForEvent}
-                     eventStance={stanceForEvent}
-                     onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
-                   /></div>
+                  )}
+
+                  {reviewMode === 'Team' && (
+                    <>
+                      {review?.teamReview?.schema === 'siege-team-review/1' ? (
+                        <TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
+                          coachingStatus={coaching ? 'No native trade or spacing measurements match these rounds.'
+                            : nativeLoading || (native && !currentCoaching) ? 'Loading native trade and spacing evidence…'
+                              : 'Native trade and spacing evidence is unavailable. You can still review opening picks and round results.'}
+                          player={player} selectedRound={roundNumber} onSelectRound={handleSelectCoachingRound}
+                          onJump={(number, sourceIndex) => jumpToEvidence(roundIndexFor(number), sourceIndex)} onDeath={handleTeamDeath}
+                          onSeekFinding={handleCoachingJump} />
+                      ) : (
+                        <p className="inline-status" role="status">{reviewLoading ? `Loading team analysis for ${player}…`
+                          : !player ? 'Choose a player to compare their team with the opposition.'
+                            : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
+                      )}
+                      {coaching && <NativeTeamComparison coaching={coaching}
+                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Coaching'); requestAnimationFrame(() => focusNativeWorkspace()); }} />}
+                      {review?.stats && <details className="team-briefing-archive">
+                        <summary>Player match statistics and pivotal moments</summary>
+                        <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
+                      </details>}
+                    </>
+                  )}
+
+                  {reviewMode === 'Notes & evidence' && (
+                    <div className="workbench">
+                      <PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
+                        player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} />
+                      <PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
+                        rounds={coaching?.rounds ?? []} onOpenCue={openPracticeCue} unavailableReason={cueUnavailable}
+                        onOpenFinding={handleCoachingJump} />
+                    </div>
+                  )}
+
                 </div>
               </div>
-              )}
-              {reviewMode === 'Notes & evidence' && (
-                <div className="workbench">
-                  <PracticeNotebook
-                    store={notebook}
-                    matchId={selectedMatch?.id ?? null}
-                    matchName={selectedMatch?.name ?? null}
-                    player={player}
-                    currentRound={currentRoundNumber}
-                    selectedSourceIndex={selectedSourceIndex}
-                    onOpenNote={handleOpenNote}
-                  />
-                  <PracticeCues
-                    store={cueStore}
-                    currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
-                    rounds={coaching?.rounds ?? []}
-                    onOpenCue={openPracticeCue}
-                    unavailableReason={cueUnavailable}
-                    onOpenFinding={handleCoachingJump}
-                  />
-                </div>
-              )}
-              <NativeEvidenceDisclosure
-                native={native}
-                build={decode.build}
-                map={decode.map}
-                coverage={decode.coverage}
-              />
             </>
           )}
         </main>
       </div>
     </div>
+    {folderDialog}
+    </>
   );
 }

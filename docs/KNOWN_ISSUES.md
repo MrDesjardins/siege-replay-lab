@@ -2,6 +2,63 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Weapon identity and ammunition field semantics are not decoded
+
+- **Expected:** An ammo line names the weapon and the exact magazine value the HUD shows.
+- **Observed:** Build `10050079` records a per-weapon magazine-style counter (`0xDE96CA77` property records and the matching ammo packet). One decrement is one recorded shot, an upward jump is a reload or pickup, and a multi-field drop with an unchanged running total is a reserve transfer. The weapon identity is not decoded and the field's exact meaning (magazine vs. loaded magazine + chamber vs. reserve) is open. Reload-packet hash labels are inconsistent on this build. Weapon ownership is inferred from unique prefix refs at `-20`/`-27`; conflicting candidates stay unowned. On the 2026-12-12 standard corpus 349/408 eliminations (85.5%) are packet-timed, 250 (61.3%) have any killer-side evidence, 244 (59.8%) have a fresh killer magazine, and 82.7% of timed weapons (940/1137) have an inferred owner. The non-standard respawn round's feed clocks do not map to a usable elapsed time and are excluded from the standard statistic. It remains open whether a property reading and a packet-TLV-only reading can ever diverge; the old TLV fallback was removed because it added zero standard-corpus rows.
+- **Impact:** Aim markers and death lines are recorded counter changes, not a HUD reading or a per-bullet shot log; a decrement does not prove a hit or aim at the victim, packets can aggregate a burst, and a post-death drop is never counted. A weapon without a unique prefix ref, a stale counter, or a missing packet-timed elimination keeps null kill fields and a reason. Coaching's `low_ammo_death` fires only with a packet-timed elimination, an unambiguous owner and a fresh non-transfer counter; a reserve-transfer reading is shown as "reload in progress (counter moved to reserve)" and is never a low-ammo death. Live Review publishes the verified feed while ammo is still `pending`, so a timeout does not hide the round.
+- **Next check:** One annotated Custom capture with the HUD ammo count visible and two named players: one fires three single shots, the other a ten-round burst, then both reload and one kills the other or a bot. Annotate the fire, reload and kill times. That confirms the field name, magazine size, reload jump, source-byte transition order and the killer-weapon owner join. See [ammo research](research/AMMO.md) and [the capture checklist](CUSTOM_MATCH_CAPTURE.md).
+
+## Revive and DBNO events are not decoded
+
+- **Expected:** A saved round names who downed, revived or finished a player, and the exact down/revive timing.
+- **Observed:** The replay health track records HP snapshots but no down, revive or reviver identity. Team Recap and Coaching infer **Downed (inferred)** from a 0 HP reading with no trusted elimination and **Revived (inferred)** from a later above-0 reading. The health track only samples changes, so the revive time is the first recorded above-0 reading, not the exact revive tick. Saved Coastline R6 (match `9dd756bb7b9bef72`) is the current fixture: noSleep_rb6 reads 0 HP at 151.28, 20 HP at 163.186, then 0 at 191.094.
+- **Impact:** Downed and revived are inferred, never official. No reviver is named and DBNO never increments a kill or death count. A 0 HP reading held across a sparse gap can lag the real state change.
+- **Next check:** Find a replay or labelled footage that decodes a revive actor and the down/revive ticks, then replace the inference or label it beside the observed event. See [Team Recap](ROUND_RECAP.md) and [the decision](DECISIONS.md#2026-12-12--infer-dbno-and-revive-from-the-health-track).
+
+## Gadget ownership, gadget kind and the trigger actor are not decoded
+
+- **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
+- **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
+- **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md).
+
+## Live Review does not attribute off-roster victims to a team
+
+- **Expected:** A guest teammate who dies appears in the recorder's **Deaths this round** list.
+- **Observed:** The team filter uses the roster's `teamIndex`. A feed name that is absent from the roster (for example a Quick Match guest) has no team, so it is shown only when the recorder's team is unknown. Its operator and team are marked unknown and it is never guessed onto a side. A guest killer is shown by name on a roster victim's row.
+- **Impact:** A team death by a guest victim can be absent from the filtered list even though it is in the decoded feed. The row still appears in the **Team unknown** view, and an off-roster killer is visible on the victim's row.
+- **Next check:** Find a saved round where a guest teammate dies and confirm the feed carries any stable team field; then join on it rather than the roster. See [Live Review](LIVE_REVIEW.md#deaths-this-round) and [the decision](DECISIONS.md#2026-12-12--deaths-are-feed-first-and-aim-facts-need-an-existing-index).
+
+## The Windows binaries are unsigned
+
+- **Expected:** A downloaded installer and app run without a SmartScreen or antivirus warning.
+- **Observed:** Neither `SiegeReplayLab-Setup-<version>.exe` nor the bundled executable is code-signed. Windows may show **Windows protected your PC** and some antivirus products may quarantine a newly published unsigned executable. The release publishes `SHA256SUMS.txt` from the same release, which detects a corrupt or truncated download but not a compromised GitHub account or a malicious release.
+- **Impact:** Friends need the **More info → Run anyway** step, or a false-positive report to their antivirus vendor. A hostile release publisher could replace both the installer and its checksum.
+- **Next check:** Confirm a clean Windows 10 and Windows 11 install from the published release, then add Authenticode signing (and publisher pinning in the updater) when a certificate is available. See [install](INSTALL.md#2-run-it-past-smartscreen) and the updater [security boundary](DISTRIBUTION.md#in-app-updates-from-github-releases).
+- **Unverified here:** No signed build, no clean-machine install from an actual GitHub Release, and no antivirus scan were performed in this change.
+
+## First-run asset downloads depend on Ubisoft's CDN and archive layout
+
+- **Expected:** Clicking **Download** fetches all 27 map archives and 78 operator badges, so the installed app can show official sheets and icons.
+- **Observed:** The installer reuses the research scripts' fixed archive table and page scraping (`ubistatic-a.ubisoft.com`, `staticctf.ubisoft.com`) and normalises every sheet with Pillow. Automated tests use injected downloaders and a local fake archive only. The fetchers now cap uncompressed archive data at 200 MB and 12 sheets per map, reject Pillow decompression bombs, verify every output image (including the 1600x900 fast path) and limit icons to 1024x1024 PNGs; redirects are checked hop by hop. A complete live run of all 181 files was not performed on this checkout, and Ubisoft may rename an archive, change the roster page markup, move the operator image host or block requests.
+- **Impact:** A changed CDN can leave `partial` or `error` with a readable message while the rest of the app still works; missing files fall back to the "not installed" text and operator initials. The known operator manifest can lag a new operator release.
+- **Next check:** Run one real first-install on a clean machine, compare the `have`/`expected` counts with the downloaded folders, and repeat after a Ubisoft site change. Update the archive table or roster manifest when an item fails; see [Distribution](DISTRIBUTION.md#first-run-ubisoft-assets).
+
+## Review overlays can cover Team Recap controls
+
+- **Expected:** The download and camera reset buttons remain clickable when scrolled into view.
+- **Observed:** In Edge on saved Lair R4 (`5a6ff235289aeb6e`), the open review rail intercepted the reel download button at 390×844, and the missing-assets notice intercepted Reset camera at 1440×900.
+- **Impact:** The controls still work with keyboard focus and Enter; the overlapping UI can block pointer activation.
+- **Next check:** Repeat with the rail collapsed and with assets installed, then verify that both overlays leave a way to reach the controls at each size.
+
+## A figure with unknown yaw keeps an earlier facing
+
+- **Expected:** A figure with no recorded yaw shows no facing.
+- **Observed:** The humanoid model always has a front. Team Recap, Aim and Custom hide the arrow or cone, but before a figure's first known yaw it is drawn at the default 0° (east) orientation, and afterwards it keeps the last drawn facing, so after a seek it can face a direction recorded at another moment. A Team Recap reel export, and a reel preview started from the beginning, start from the default orientation. Held yaws (up to 1.5 s old) are not flagged on screen.
+- **Impact:** In the interactive views, read facing only from the arrow or cone. The reel and export draw no heading arrow, and the look cue appears only for some featured or chapter players with a known yaw outside first-person shots, so a body's facing there is not evidence when its yaw is unknown.
+- **Next check:** Decide on a facing-free figure for this state. See [the decision](DECISIONS.md#2026-12-12--unknown-yaw-keeps-the-last-facing-and-0-0-is-not-a-result).
+
 ## Candidate stance is not verified footage
 
 - **Expected:** A stance readout that can be trusted at a playhead or event time.
@@ -47,7 +104,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 ## Floor geometry remains schematic
 
-Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Clubhouse's east stair is the only stair flight currently traced. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
+Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Stair flights are now mined from saved climbs on every fitted map with local replays. A stair no one climbed in a saved replay is still missing, and flight outlines are blocky corridors, not surveyed steps. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-10--display-surfaces-and-clubhouse-east-stairs).
 
 ## Camera, gadget and world state are incomplete
 
@@ -61,6 +118,13 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 - **Expected:** Interactive names stay readable and pivots come from visible map surfaces.
 - **Observed:** [The camera follow-up](reviews/review-5.md#camera-and-label-follow-up) closed the camera-jump issue in the sampled Lair views. Three player labels were present without overlap. It did not cover a packed ten-player elimination or a visible floor directly behind a fully faded one.
 - **Impact and next check:** In crowded views some names may be hidden when no slot fits. Check a ten-player elimination and repeat pivot picking on overlapping floors and a sparse reference at desktop and phone widths.
+
+## Defuser plant start and carrier are undecoded
+
+- **Expected:** Show who carried and planted the defuser, and the planting duration.
+- **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The reported planter is always a defender, so it cannot be the attacker carrier. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
+- **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
+- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage.
 
 ## Objective attribution and elapsed-time accuracy need controls
 
@@ -92,3 +156,38 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 - **Observed:** [Independent review 4](reviews/review-4.md) rated team/opponent review 8/10 and the other categories 7/10, before subsequent fixes. Helper tests cover some of the fixes, but do not measure browser paint latency or certify keyboard focus and narrow-layout behavior.
 - **Impact:** The old scores are useful for choosing regressions to retest, not for judging the current build.
 - **Next check:** Repeat the [scorecard](SCORECARD.md) on desktop and phone widths, including timeline clusters, focus after an event jump, and input-to-painted-map scrub latency.
+
+## Map auto-build is unavailable in the installed app
+
+- **Expected:** A new map with no bundled geometry could be fitted from imported replays, as it is in a source checkout.
+- **Observed:** The installed (frozen) launcher constructs `MapAutoBuilder` with `available=False` and never spawns `sys.executable` build scripts. Imported tracks are still cached under the user data folder, bundled `research/map3d` geometry is read, and the API reports `{"state": "unavailable"}` with a clear reason instead of queuing a build.
+- **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
+- **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
+
+## Kafe windows are not detected
+
+- **Expected:** Window symbols on Kafe's 1F/2F/3F sheets become `windows[]` cutouts with a sill and lintel, as on Clubhouse.
+- **Observed:** Kafe publishes 0 / 1 / 0 windows. Its window strokes are dark gold/amber, and `windows.py` only recognises a neutral (chroma ≤ 28) dark stripe enclosed by bright ink. The wall geometry is unaffected; only the openings are missing.
+- **Impact:** The 3D plan shows solid wall runs where the game has windows. No track or registration metric depends on windows.
+- **Next check:** Crop a labelled Kafe window symbol, add a gold-stripe variant to `_has_window_ink` and `_embedded_runs`, and require the window span to remain inside a single solid wall before publishing. Do not loosen the neutral test globally without a Clubhouse regression.
+
+## Red LOS walls are not extracted
+
+- **Expected:** If the red dashed marks on some sheets are the legend's line-of-sight symbols, they would render as low red-tinted walls (`kind: "los"`) with a separate solid filter in `MapModel.tsx`.
+- **Observed:** Red ink (R − B large, G low) exists on several sheets, including Kafe, but this work could not confirm that the red dashes are the LOS legend style rather than spawn, camera or hazard annotations. No red mask or `los` kind was added; `map3d/1` still allows only `solid` and `breakable`.
+- **Impact:** LOS-only walls stay absent rather than guessed. Breakable and solid geometry is unaffected.
+- **Next check:** Compare a legend crop with labelled in-game footage, then add `kind: "los"`, schema/type/test updates and a ~1.0 m red render. Keep it out of the solid-wall registration metric.
+
+## In-app update has not been exercised across two real releases
+
+- **Expected:** A user on an older installed build sees the new release, installs it, the app restarts and reports the new version.
+- **Observed:** The updater, checksum path, launcher contract and shutdown are covered by unit tests and one offline smoke with a fake `file://` feed and a dry-run launcher. The release workflow now builds and publishes in separate jobs, the installer waits for the app's mutex during a silent `/SRLRELAUNCH=1` upgrade, and the app holds that mutex until its process ends. The production GitHub check (a GET with a keyword timeout) is covered by a mocked-transport unit test; an earlier build sent the timeout as a request body, which turned the check into a failing POST. The updater binds asset URLs to the exact repository/tag/name, re-validates cached metadata, checks every redirect hop and re-hashes the signed-off file immediately before launch. No real GitHub API check, Inno-built installer, or upgrade from one published release to the next was run on a clean Windows profile in this step.
+- **Impact:** Asset naming, the silent-switch contract, the relaunch flag and the health reconnect loop can still disagree on a real release. The UI also cannot show a real release's notes/HTML URL until a published release exists.
+- **Next check:** Publish two real tagged releases, install the first, update to the second on a clean Windows user profile, confirm the installer runs silently, the app relaunches and `/api/app/update` reports the new version.
+
+## Inverted rappel orientation is not decoded
+
+- **Expected:** A rappelling body is drawn in the orientation the game used, including upside-down if that is what happened.
+- **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
+- **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
+- **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).

@@ -1,9 +1,10 @@
 // Cursor-anchored camera moves for the Z-up 3D stages.
 //
 // Wheel zoom and left-drag orbit pivot on the map point under the pointer, so
-// that point stays under the pointer. Both moves are rigid transforms about
-// the pivot (a scale for zoom, a rotation for orbit) applied to the camera
-// position and its look-at target together.
+// that point stays under the pointer. Both moves are rigid transforms about the
+// pivot (a scale for zoom, a rotation for orbit) applied to the camera position
+// and its look-at target together. The view direction never jumps, and no
+// camera-space focal offset is needed.
 
 export type Vec3 = readonly [number, number, number];
 
@@ -19,11 +20,17 @@ export interface CameraPose {
   target: [number, number, number];
 }
 
+/** Distance scale for one wheel event: >1 zooms out (wheel down), <1 zooms in. */
 export function wheelZoomScale(deltaY: number, deltaMode: number): number {
   const px = deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 400 : deltaY;
   return Math.exp(clamp(px, -300, 300) * 0.0015);
 }
 
+/**
+ * Scale the camera toward (s < 1) or away from (s > 1) `pivot`. The pivot keeps
+ * its screen position. The new target sits on the unchanged view ray at the
+ * pivot's depth, so later orbits and nav-pad steps turn around what is in view.
+ */
 export function zoomAboutPivot(
   position: Vec3, target: Vec3, pivot: Vec3, s: number,
   { minPivotDistance = 1, minDistance = 3.5, maxDistance = 400 } = {},
@@ -41,6 +48,7 @@ export function zoomAboutPivot(
   return { position: next, target: add(next, scale(dir, targetDistance)) };
 }
 
+/** Rodrigues rotation of `v` about unit axis `k` by `angle`. */
 function rotate(v: Vec3, k: Vec3, angle: number): [number, number, number] {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
@@ -49,6 +57,11 @@ function rotate(v: Vec3, k: Vec3, angle: number): [number, number, number] {
   return [v[0] * c + cross[0] * s + k[0] * d, v[1] * c + cross[1] * s + k[1] * d, v[2] * c + cross[2] * s + k[2] * d];
 }
 
+/**
+ * Orbit the camera about `pivot`: `dElevation` tilts the view (positive raises
+ * the camera), clamped so the view elevation stays within the given degrees,
+ * then `dAzimuth` turns it around world +Z. Radians, same signs as `orbitDragDelta`.
+ */
 export function orbitAboutPivot(
   position: Vec3, target: Vec3, pivot: Vec3, dAzimuth: number, dElevation: number,
   minElevationDeg: number, maxElevationDeg: number,
@@ -62,6 +75,7 @@ export function orbitAboutPivot(
   let t = sub(target, pivot);
   const horizontal = Math.hypot(offset[0], offset[1]);
   if (Math.abs(tilt) > 1e-9 && horizontal > 1e-9) {
+    // Axis h × Z, where h points horizontally from the target to the camera.
     const axis: Vec3 = [offset[1] / horizontal, -offset[0] / horizontal, 0];
     p = rotate(p, axis, tilt);
     t = rotate(t, axis, tilt);

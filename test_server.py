@@ -654,11 +654,15 @@ class NativeApiTest(ServerTestBase):
             self.assertEqual(status, 200)
 
     def test_registered_floor_bands_replace_collapsed_clusters(self):
-        bands = server.ReplayLibrary._registered_floor_bands({"match": {"map": "LairY10"}})
-        if not bands:
+        if not server.map3d.load_map("lair"):
             self.skipTest("Lair map geometry is not available")
+        payload = {"match": {"map": "LairY11"}, "bounds": {"floors": [{"name": "B", "zMin": 30, "zMax": 40}]}}
+        coaching = server.ReplayLibrary._coaching_payload(payload)
+        self.assertEqual(coaching["coachingFloorRegistration"], "lair")
+        bands = coaching["bounds"]["floors"]
         self.assertEqual([band["name"] for band in bands], ["Roof", "2F", "1F", "B"])
         self.assertLess(bands[-1]["zMin"], 28)
+        self.assertEqual(server.native_tracks.floor_for_z(36, bands), "2F")
         self.assertEqual(server.ReplayLibrary._registered_floor_bands(
             {"match": {"map": "Map(999999999999)"}}), [])
 
@@ -668,7 +672,8 @@ class NativeApiTest(ServerTestBase):
         native["match"]["map"] = "Oregon"
         native["rounds"][0]["players"] = [{"name": "Alice", "team": 0, "side": "Attack"}]
         native["rounds"][0]["tracks"] = {"Alice": [[46, 10, 10, 5], [46.2, 10, 10, 7]]}
-        geometry = {"floors": [{"name": "2F", "zBand": [3, 5.6]}, {"name": "Roof", "zBand": [9, 12]}]}
+        geometry = {"registration": {"status": "fitted"},
+                    "floors": [{"name": "2F", "zBand": [3, 5.6]}, {"name": "Roof", "zBand": [9, 12]}]}
         with mock.patch.object(server.native_tracks, "build_payload", return_value=native), \
                 mock.patch.object(server.map3d, "slug_for_native", return_value="oregon"), \
                 mock.patch.object(server.map3d, "load_map", return_value=geometry):
@@ -894,6 +899,32 @@ class CustomInspectApiTest(ServerTestBase):
             self.assertEqual(self._json("GET", route + new)[0], 200)
 
 
+class ParserWindowTest(unittest.TestCase):
+    def test_parser_runs_without_a_console_window(self):
+        import subprocess
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            parser = Path(tmp) / "r6d.exe"
+            parser.write_bytes(b"")
+            replay = Path(tmp) / "R01.rec"
+            replay.write_bytes(b"x")
+            library = server.ReplayLibrary(Path(tmp), parser=parser, cache_dir=Path(tmp) / "c")
+            calls = []
+
+            def fake_run(command, **kwargs):
+                calls.append(kwargs)
+                return subprocess.CompletedProcess(command, 0, b"{}", b"")
+
+            item = server.ReplayFile(name="R01.rec", path=replay, size=1, mtime_ns=0)
+            with mock.patch.object(server.subprocess, "run", fake_run):
+                library._parse(item)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["creationflags"], server.NO_WINDOW_FLAGS)
+        self.assertIs(calls[0]["stdin"], subprocess.DEVNULL)
+        if os.name == "nt":
+            self.assertTrue(server.NO_WINDOW_FLAGS & subprocess.CREATE_NO_WINDOW)
+
+
 class PathSafetyTest(unittest.TestCase):
     def test_within_rejects_siblings_and_accepts_descendants(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -919,3 +950,18 @@ class PathSafetyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DisplayMapNameTest(unittest.TestCase):
+    def test_numeric_map_ids_use_the_identified_title(self):
+        self.assertEqual(server._display_map_name("Map(419965653950)"), "Calypso Casino")
+        self.assertEqual(server._display_map_name("Map(447445273533)"), "Stadium Alpha")
+        self.assertEqual(server._display_map_name("Map(441825219764)"), "Outback")
+        self.assertEqual(server._display_map_name("Map(409325881472)"), "Villa")
+        self.assertEqual(server._display_map_name("ClubHouseY10"), "Clubhouse")
+        self.assertEqual(server._display_map_name("Map(1)"), "Map(1)")
+        # An unlisted build suffix is named like the UI does, without selecting geometry.
+        self.assertEqual(server._display_map_name("TowerY11"), "Tower")
+        self.assertIsNone(server.map3d.slug_for_native("TowerY11"))
+        self.assertEqual(server._display_map_name("HouseboatY11"), "HouseboatY11")
+        self.assertIsNone(server._display_map_name(None))

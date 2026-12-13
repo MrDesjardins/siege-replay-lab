@@ -11,10 +11,9 @@
   gap: 5px;
   padding: 3px 8px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: var(--panel);
-  font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -49,7 +48,7 @@
   border-radius: var(--radius-sm);
   padding: 8px 12px;
   background: var(--panel);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
@@ -83,7 +82,7 @@
 
 .evidence-facts dt {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -101,7 +100,7 @@
 .evidence-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .evidence-table th,
@@ -136,7 +135,7 @@
 
 .evidence-checks {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 

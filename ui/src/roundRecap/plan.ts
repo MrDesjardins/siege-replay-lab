@@ -1,8 +1,10 @@
 import type { NativeFloor } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position } from './model.ts';
+import { REEL_CHAPTER_SECONDS, REEL_OUTRO_SECONDS, REEL_TITLE_SECONDS } from './reelPlan.ts';
 
-export const RECAP_CHAPTER_SECONDS = 12;
+/** One chapter's video length; the reel adds a title and outro around them. */
+export const RECAP_CHAPTER_SECONDS = REEL_CHAPTER_SECONDS;
 
 export interface RecapPlanItem {
   key: string;
@@ -57,7 +59,7 @@ export function summarizeRecapSelection(
   const floors = [...new Set(chosen.flatMap((item) => item.floor ? [item.floor] : []))];
   return {
     count: chosen.length,
-    totalSeconds: chosen.length * RECAP_CHAPTER_SECONDS,
+    totalSeconds: chosen.length ? chosen.length * REEL_CHAPTER_SECONDS + REEL_TITLE_SECONDS + REEL_OUTRO_SECONDS : 0,
     format,
     withVerifiedTime: chosen.filter((item) => item.verifiedTime).length,
     withPosition: chosen.filter((item) => item.located).length,
