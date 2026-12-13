@@ -39,6 +39,70 @@ export interface MatchesResponse {
   matches: MatchSummary[];
 }
 
+export type AssetState = 'missing' | 'partial' | 'downloading' | 'ready' | 'error';
+
+export interface AssetStatus {
+  state: AssetState;
+  blueprints: { have: number; expected: number };
+  operators: { have: number; expected: number };
+  progress: { done: number; total: number; current: string | null };
+  error: string | null;
+  lastRun: string | null;
+}
+
+export type UpdateState =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'error'
+  | 'disabled_dev'
+  | 'downloading'
+  | 'verifying'
+  | 'launching';
+
+export interface UpdateRelease {
+  version: string;
+  tag: string;
+  name: string;
+  publishedAt: string | null;
+  notes: string;
+  htmlUrl: string | null;
+}
+
+export interface UpdateStatus {
+  currentVersion: string;
+  state: UpdateState;
+  updateCheck?: UpdateState;
+  /** Server-side: whether POST /api/app/update/install would be accepted now. */
+  installable?: boolean;
+  latest: UpdateRelease | null;
+  progress: { done: number; total: number } | null;
+  error: string | null;
+  checkedAt: string | null;
+}
+
+export interface UpdateSummary {
+  state: UpdateState;
+  updateCheck?: UpdateState;
+  latestVersion: string | null;
+  error: string | null;
+}
+
+export interface AppStatus {
+  version: string;
+  frozen: boolean;
+  replayRoot: string | null;
+  replayRootSource: 'cli' | 'env' | 'config' | 'auto' | null;
+  replayRootOk: boolean;
+  parserOk: boolean;
+  candidates: string[];
+  dataDir: string;
+  logFile: string | null;
+  assets?: AssetStatus;
+  update?: UpdateSummary;
+}
+
 export interface ApiErrorBody {
   error: string;
 }
@@ -82,6 +146,115 @@ export interface DecodeRound {
   spatial?: SpatialRoundData | null;
 }
 
+export interface RoundDeath {
+  /** Feed index, the same stable value used by moments and review links. */
+  index: number;
+  /** In-game countdown label from the feed. */
+  clock: string | null;
+  /** Round-elapsed seconds, or null when the feed time cannot be converted. */
+  t: number | null;
+  victim: string;
+  victimOperator: string | null;
+  /** Roster team index, or null when the feed name is not in the roster. */
+  victimTeam: number | null;
+  /** Killer from a Kill event; null for a standalone Death event. */
+  killer: string | null;
+  killerOperator: string | null;
+  killerTeam: number | null;
+  /** Kill-feed flag when the feed carries it, otherwise null. */
+  headshot: boolean | null;
+  before: number[];
+  after: number[];
+  tags: string[];
+  /** The victim's personal insight code for this death, when one applies. */
+  insight: string | null;
+  /** Recorded ammunition joined at this elimination; owner is inferred, not HUD. */
+  ammo?: AmmoDeathSummary | null;
+}
+
+/**
+ * One elimination's recorded ammunition. Fields are null when the killer or
+ * victim weapon owner did not resolve. `killerRoundsBefore` sums recorded round
+ * drops in the 3 s before the kill and may aggregate a burst.
+ */
+export interface AmmoDeathSummary {
+  feedIndex: number | null;
+  killer: string | null;
+  victim: string | null;
+  t: number | null;
+  /** `packet_bracketed` when a packet-timed elimination supported the summary. */
+  timeBasis: string | null;
+  tick: number | null;
+  killerWeapon: string | null;
+  killerOwnerBasis: string | null;
+  killerShotsBefore: number | null;
+  /** Sum of recorded counter drops strictly before the kill, within 3 s. */
+  killerRoundsBefore: number | null;
+  killerMagAtKill: number | null;
+  killerMagAgeS: number | null;
+  killerReloadedAfter: boolean | null;
+  killerKnown: boolean;
+  victimWeapon: string | null;
+  victimOwnerBasis: string | null;
+  victimMagAtDeath: number | null;
+  victimMagAgeS: number | null;
+  victimMidReload: boolean | null;
+  victimKnown: boolean;
+  killerReason: string | null;
+  victimReason: string | null;
+  known: boolean;
+  reason: string | null;
+}
+
+export interface NativeAmmoShot {
+  /** Null when the projected time was non-monotonic; the drop still counts. */
+  t: number | null;
+  rounds: number;
+  timeBasis?: string | null;
+  timeUnknown?: boolean;
+  /** Time of the previous reading; a window count needs it inside the window. */
+  fromT?: number | null;
+}
+
+export interface NativeAmmoReload {
+  t: number | null;
+  from: number;
+  to: number;
+  timeBasis?: string | null;
+  timeUnknown?: boolean;
+}
+
+export interface NativeAmmoSample {
+  t: number;
+  tick: number | null;
+  value: number;
+  timeBasis: string | null;
+  offset?: number;
+  /** This reading is a magazine/reserve transfer, not a magazine value. */
+  transferState?: boolean;
+}
+
+export interface NativeWeaponAmmo {
+  entity: string;
+  owner: string | null;
+  ownerBasis: string | null;
+  ownerRefDistance: number | null;
+  samples: NativeAmmoSample[];
+  /** Byte offsets of untimed or rejected observations; they break freshness. */
+  unsupported?: number[];
+  shots: NativeAmmoShot[];
+  shotCount: number;
+  reloads: NativeAmmoReload[];
+  reloadCount: number;
+  transfers?: { t: number | null; from: number; to: number }[];
+}
+
+export interface NativeAmmo {
+  weapons: NativeWeaponAmmo[];
+  kills: AmmoDeathSummary[];
+  coverage: { entities: number; owned: number; samples: number; shots: number; reloads: number; transfers?: number };
+}
+
 export interface RoundLabData {
   teams: { side: string | null; won: boolean | null; players: string[] }[];
   moments: { index: number; clock: string | null; t?: number | null; tags: string[]; actor: string | null; victim: string | null;
@@ -92,6 +265,8 @@ export interface RoundLabData {
     stanceObservedT?: Record<string, number>;
     /** Direct bracketed stance timestamp used for the join, when one exists. */
     stanceT?: number | null }[];
+  /** Every elimination in the feed, including untagged and off-roster deaths. */
+  deaths: RoundDeath[];
   players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
 }
 
@@ -116,7 +291,16 @@ export interface LiveReviewRound {
   winningTeam: number;
   teams: (RoundLabData['teams'][number] & { score: number })[];
   moments: RoundLabData['moments'];
+  deaths: RoundLabData['deaths'];
   players: RoundLabData['players'];
+  /**
+   * Round-level ammunition enrichment state. `pending` means the verified feed
+   * is published and ammo is decoded on a later poll; `unavailable` means a
+   * definitive empty decode. Absent when the build does not support ammo.
+   */
+  ammoState?: 'pending' | 'ready' | 'unavailable';
+  /** Why ammo is pending or unavailable, when the server supplies one. */
+  ammoReason?: string;
 }
 
 export interface LiveReviewSource {
@@ -126,11 +310,21 @@ export interface LiveReviewSource {
   detail: string | null;
 }
 
+export interface LiveAimState {
+  state: 'indexed' | 'importing' | 'queued' | 'failed' | 'unavailable';
+  /** Present for failed and unavailable states. */
+  reason?: string;
+  /** Fingerprint of the files the state describes; changes on a reindex. */
+  fingerprint?: string;
+}
+
 export interface LiveReviewResponse {
   state: 'checking' | 'ready' | 'waiting' | 'settling' | 'retrying';
   round: LiveReviewRound | null;
   /** Present only when the displayed round's source is changed or removed. */
   source?: LiveReviewSource;
+  /** Aim index state for the displayed round; absent without an Aim service. */
+  aim?: LiveAimState;
 }
 
 export interface Coverage {
@@ -578,6 +772,7 @@ export interface NativeRound {
   tracks: Record<string, NativeSample[]>;
   stance?: Record<string, NativeStanceTrack>;
   health?: HealthTracks;
+  ammo?: NativeAmmo;
   gadgets?: NativeGadget[];
   events: NativeEvent[];
   validation: NativeRoundValidation;

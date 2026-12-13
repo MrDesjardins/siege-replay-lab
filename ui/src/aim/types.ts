@@ -37,6 +37,8 @@ export interface AimStatus {
   players: { name: string; matches: number; isRecorder?: boolean; profileId?: string | null; aliases?: string[] }[];
   defaultPlayer?: string | null;
   pending?: { matchId: string; name: string; reason: 'new' | 'changed' }[];
+  /** In-memory failed jobs, including the verified file scope to retry. */
+  failed?: { matchId: string; name?: string | null; reason: string; fingerprint?: string | null; files?: string[] }[];
   lastErrors?: { matchId: string; name: string; error: string }[];
 }
 
@@ -251,6 +253,8 @@ export interface EngagementSummary {
   confidence: 'kill_anchored' | 'proximity_only' | (string & {});
   /** How the contact anchor was found. `fallback` = no contact detected; aim is read 2 s before the kill. Missing/null = detected. */
   contactSource?: 'detected' | 'fallback' | null;
+  /** Server-side Replay3D gate: a playback window plus usable position tracks. */
+  playable?: boolean | null;
   player?: string;
   playerProfileId?: string | null;
   eventClass?: EventClass;
@@ -345,6 +349,8 @@ export interface FeedbackItem {
 
 export interface AimMatch {
   match: MatchInfo;
+  /** Stored index fingerprint these rows belong to; absent on older servers. */
+  fingerprint?: string | null;
   player: string;
   roster?: { name: string; profileId?: string | null }[];
   rounds: MatchRound[];
@@ -384,6 +390,19 @@ export interface EngagementActor {
   stance?: [number, number | null][];
   stanceTimebase?: 'elapsed' | (string & {});
   stanceUncertainty?: string;
+  /** Recorded magazine markers clipped to the encounter; owner is inferred, not HUD. */
+  ammo?: EngagementAmmo | null;
+}
+
+export interface EngagementAmmo {
+  entity: string;
+  ownerBasis?: string | null;
+  /** `[elapsedSeconds, value]` at each recorded change. */
+  samples: [number, number][];
+  /** Times of recorded decrements (shots). */
+  shots: number[];
+  /** Times of upward jumps (reload or pickup). */
+  reloads: number[];
 }
 
 export interface EngagementEvent {

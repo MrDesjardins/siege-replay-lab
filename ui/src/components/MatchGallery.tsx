@@ -2,13 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MatchSummary } from '../types';
 import { groupMatches } from '../lib/matchLibrary';
 import { matchMap } from '../lib/matchMap';
+import { blueprintMap } from '../lib/blueprintMaps';
 import { EMPTY_LIBRARY_FILTERS, filterMatches, libraryFacets, matchedPeople, peopleTerms, type LibraryFilters } from '../lib/matchFilters';
 
 function MatchBanner({ match }: { match: MatchSummary }) {
   const [failed, setFailed] = useState(false);
   const slug = match.mapName ? matchMap({ match: { map: match.mapName } }).slug : null;
+  // Not every map ships sheet 1 (Stadium Alpha's is an annotated overview the app leaves out).
+  const sheets = blueprintMap(slug)?.sheets ?? [];
+  const sheet = sheets.length === 0 || sheets.some(item => item.sheet === 1) ? 1 : sheets[0].sheet;
   return <span className="review-match-card__banner" aria-hidden="true">
-    {slug && !failed && <img src={`/blueprints/${slug}-1.jpg`} alt="" loading="lazy" onError={() => setFailed(true)} />}
+    {slug && !failed && <img src={`/blueprints/${slug}-${sheet}.jpg`} alt="" loading="lazy" onError={() => setFailed(true)} />}
   </span>;
 }
 
@@ -113,7 +117,7 @@ export function MatchGallery({ matches, loading, pending, error }: {
             <strong>{match.mapName ?? 'Map unknown'}</strong>
             <span>{time} · {match.files.length} {match.files.length === 1 ? 'round' : 'rounds'}</span>
             {people.length > 0 && <span className="review-match-card__people">With {people.join(', ')}</span>}
-            <span className="review-match-card__cta">Review match <span aria-hidden="true">→</span></span>
+            <span className="review-match-card__cta">Review match</span>
           </span>
         </a></li>;
       })}</ul>

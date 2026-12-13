@@ -230,6 +230,9 @@ class LoaderTests(unittest.TestCase):
     def test_native_label_lookup(self):
         self.assertEqual(map3d.slug_for_native("ClubHouseY10"), "clubhouse")
         self.assertEqual(map3d.slug_for_native("Map(436375283234)"), "coastline")
+        self.assertEqual(map3d.slug_for_native("Map(447445273533)"), "stadiumalpha")
+        self.assertEqual(map3d.slug_for_native("Map(441825219764)"), "outback")
+        self.assertEqual(map3d.slug_for_native("Map(409325881472)"), "villa")
         self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
         self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
         self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")
@@ -323,6 +326,19 @@ class MinedStairTests(unittest.TestCase):
         self.assertIsNone(map3d.load_stairs("chalet", renumbered))
         self.assertIsNone(map3d.load_stairs("../chalet"))
         self.assertIsNone(map3d.load_stairs("nosuchmap"))
+class WindowSafetyTests(unittest.TestCase):
+    def test_build_helpers_hide_spawned_console_windows(self):
+        # ffmpeg/ffprobe/r6d are spawned by the map3d build; on Windows each
+        # create must carry CREATE_NO_WINDOW so a first-run build does not flash
+        # a shell window.
+        root = ROOT / "research" / "map3d"
+        imaging = (root / "imaging.py").read_text(encoding="utf-8")
+        collect = (root / "collect_tracks.py").read_text(encoding="utf-8")
+        self.assertIn("CREATE_NO_WINDOW = getattr(subprocess", imaging)
+        for call in ("probe = subprocess.run(", "raw = subprocess.run(", "subprocess.run(\n"):
+            self.assertIn(call, imaging)
+        self.assertGreaterEqual(imaging.count("creationflags=CREATE_NO_WINDOW"), 3)
+        self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', collect)
 
 
 if __name__ == "__main__":

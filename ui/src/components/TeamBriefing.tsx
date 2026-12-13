@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { CoachingDeath, CoachingFinding, CoachingResponse, CoachingRound, CoachingTradeRecord, TeamReview, TeamReviewRound } from '../types';
 import { OperatorIcon } from './OperatorIcon';
 import './TeamBriefing.css';
@@ -28,6 +28,13 @@ function tradeFor(round: CoachingRound, death: CoachingDeath): CoachingTradeReco
   const trades = round.trades[death.victim];
   return [...(trades?.deathTrades ?? []), ...(trades?.untradedDeaths ?? [])]
     .find((trade) => trade.killer === death.killer && Math.abs(trade.t - death.t) <= 0.01);
+}
+
+function MethodNote({ children }: { children: ReactNode }) {
+  return <details className="method-note">
+    <summary>Method note</summary>
+    <p>{children}</p>
+  </details>;
 }
 
 export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, player, onSelectRound, onJump, onDeath, onSeekFinding }: {
@@ -108,8 +115,8 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
 
   return <section className="team-briefing" aria-labelledby="team-briefing-title">
     <header className="team-briefing__head">
-      <p className="eyebrow">Match review · {player ?? 'Selected player'}</p>
-      <h2 id="team-briefing-title">How did your team play the round?</h2>
+      <p className="eyebrow">Team · {player ?? 'Selected player'}</p>
+      <h2 id="team-briefing-title">Team analysis</h2>
       <p>Start with the opening pick, check who responded and where teammates were, then compare your team with the opposition. “Your team” follows the selected player’s roster each round.</p>
     </header>
 
@@ -136,7 +143,7 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
         <div><dt>Won after our first death</dt><dd>{record(theirPicks, true)}</dd></div>
         <div><dt>Got both first and next pick</dt><dd>{followUps.length ? `${followUps.filter((round) => round.followUp?.side === 'own').length} / ${followUps.length}` : '—'}</dd></div>
       </dl>
-      <p className="team-briefing__limit">{cohort.length - ourPicks.length - theirPicks.length} rounds without a decoded opener · {cohort.filter((round) => round.won == null).length} without a known result. Win rates use known outcomes. Next-pick rate only uses our opening-pick rounds with a decoded follow-up.</p>
+      <MethodNote>{cohort.length - ourPicks.length - theirPicks.length} rounds without a decoded opener · {cohort.filter((round) => round.won == null).length} without a known result. Win rates use known outcomes. Next-pick rate only uses our opening-pick rounds with a decoded follow-up.</MethodNote>
       {priority?.opening && <div className="team-briefing__cue">
         <strong>{missedPick ? 'First pick, lost round' : recovered ? 'First death, recovered round' : 'Review the first fight'} · Round {priority.number}</strong>
         <p>{priority.opening.killer} eliminated {priority.opening.victim}. {missedPick
@@ -157,8 +164,8 @@ export function TeamBriefing({ review, coaching, coachingStatus, selectedRound, 
           <TradeMetrics label="Opponents" stats={theirStats} />
           <div><span>Same-floor spacing measured</span><strong>{deathRounds.filter(({ death }) => typeof death.isolated === 'boolean').length} / {deathRounds.length}</strong></div>
         </div>
-        <p className="team-briefing__limit">Native team stats cover {ourStats.length} of {cohort.length} rounds for your team. A Coaching trade means a teammate eliminated the killer within 5 seconds, counted only from the kill feed. Aim reconciles duels within 3 seconds, so a reply between 3 and 5 seconds is a Coaching trade and not an Aim trade. Nearest living same-floor teammate measures spacing; it does not establish sightline or tradeability.</p>
-        {feedNote ? <p className="team-briefing__limit">R{selectedRound} feed order: {feedNote.kills} kills and {feedNote.deaths} deaths recorded; {feedNote.timed} timed, {feedNote.untimed} untimed. Untimed results are counted here and never placed on an elapsed-time axis.</p> : null}
+        <MethodNote>Native team stats cover {ourStats.length} of {cohort.length} rounds for your team. A Coaching trade means a teammate eliminated the killer within 5 seconds, counted only from the kill feed. Aim reconciles duels within 3 seconds, so a reply between 3 and 5 seconds is a Coaching trade and not an Aim trade. Nearest living same-floor teammate measures spacing; it does not establish sightline or tradeability.</MethodNote>
+        {feedNote ? <MethodNote>R{selectedRound} feed order: {feedNote.kills} kills and {feedNote.deaths} deaths recorded; {feedNote.timed} timed, {feedNote.untimed} untimed. Untimed results are counted here and never placed on an elapsed-time axis.</MethodNote> : null}
         {tradePriority && <div className="team-briefing__cue">
           <strong>{tradePriority.trade?.avenger ? 'Review a recorded trade' : tradePriority.trade ? 'Review an unanswered death' : 'Check teammate spacing'} · Round {tradePriority.number}</strong>
           <p>{tradePriority.death.victim} died to {tradePriority.death.killer}{tradePriority.death.clock ? ` at ${tradePriority.death.clock}` : ''}.{' '}
@@ -337,7 +344,7 @@ function RouteComparison({ player, round, cohort, coachingByRound }: {
     return [{ number: other.number, shared, eligible, otherFloors, mean: sum / shared, max }];
   }).sort((a, b) => b.shared / b.eligible - a.shared / a.eligible || a.mean - b.mean).slice(0, 3);
   return <article className="team-briefing__round">
-    <h4>Repeated route � {player}</h4>
+    <h4>Repeated route · {player}</h4>
     {candidates.length === 0 ? <p className="team-briefing__limit">No other round with a compatible sampled route. Missing bins are not filled, and attacker preparation has no replicated track.</p> : <>
       <ul className="team-briefing__rotation-list">
         {candidates.map((candidate) => <li key={candidate.number}>
@@ -345,7 +352,7 @@ function RouteComparison({ player, round, cohort, coachingByRound }: {
           <small>{candidate.shared}/{candidate.eligible} comparable {base.stepSeconds}s bins · mean {candidate.mean.toFixed(1)} m · max {candidate.max.toFixed(1)} m apart{candidate.otherFloors ? ` · ${candidate.otherFloors} different-floor bins excluded` : ''}. Only matching phases and known floors are compared.</small>
         </li>)}
       </ul>
-      <p className="team-briefing__limit">Route bins come from supported 5 Hz samples at the same elapsed times. They compare path shape, not intent, sightline, or the attacker&apos;s missing preparation.</p>
+      <MethodNote>Route bins come from supported 5 Hz samples at the same elapsed times. They compare path shape, not intent, sightline, or the attacker&apos;s missing preparation.</MethodNote>
     </>}
   </article>;
 }

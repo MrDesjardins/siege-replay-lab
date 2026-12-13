@@ -14,8 +14,14 @@ import json
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+import app_paths
+
 SCHEMA = "map3d/1"
-DATA_DIR = Path(__file__).resolve().parent / "research" / "map3d"
+# Read-only geometry shipped with the app.  DATA_DIR stays the bundled path for
+# callers and tests that check the generated artifacts.
+BUNDLED_DATA_DIR = app_paths.bundled_map3d_dir()
+WRITABLE_DATA_DIR = app_paths.writable_map3d_dir()
+DATA_DIR = BUNDLED_DATA_DIR
 DEFAULT_M_PER_PX = 0.08  # standalone drawing scale for unregistered maps
 
 # ``sheets`` lists (sheet number, floor label) bottom-up; sheet n is
@@ -127,7 +133,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "outback": {
         "title": "Outback",
-        "native": ["Outback", "OutbackY10"],
+        # Build Y11S4_Alpha05 reports ``Map(441825219764)``; the recording player
+        # named it Outback and its bomb-site names agree.
+        "native": ["Outback", "OutbackY10", "Map(441825219764)"],
         "sheets": [(1, "1F"), (2, "2F"), (3, "Roof")],
     },
     "plane": {
@@ -143,7 +151,10 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "stadiumalpha": {
         "title": "Stadium Alpha",
-        "native": ["Stadium2020", "StadiumAlpha", "Stadium"],
+        # Build Y11S4_Alpha05 reports ``Map(447445273533)``; the recording
+        # player identified the 2026-12-12 Quick Match as Stadium Alpha (it
+        # names no bomb site, so there is no site check).
+        "native": ["Stadium2020", "StadiumAlpha", "Stadium", "Map(447445273533)"],
         # Sheet 1 is an annotated overview of the roof; sheet 5 is the roof
         # sheet proper and sheet 4 the tunnels below the field.
         "sheets": [(4, "B"), (2, "1F"), (3, "2F"), (5, "Roof")],
@@ -167,7 +178,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "villa": {
         "title": "Villa",
-        "native": ["Villa", "VillaY10"],
+        # Build Y11S4_Alpha05 reports ``Map(409325881472)``; its bomb sites
+        # (2F Aviator Room) identify Villa.
+        "native": ["Villa", "VillaY10", "Map(409325881472)"],
         # Sheet 2 of the archive is blank (the building is masked out).
         "sheets": [(1, "B"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },
@@ -193,7 +206,13 @@ def slug_for_native(label: str | None) -> str | None:
 def map_path(slug: str) -> Path | None:
     if not isinstance(slug, str) or slug not in MAPS:
         return None
-    return DATA_DIR / f"{slug}.json"
+    # A writable copy (dev: research/map3d; frozen: user data) wins when both
+    # exist, so a local re-fit can override the bundled geometry.
+    name = f"{slug}.json"
+    writable = WRITABLE_DATA_DIR / name
+    if writable.is_file():
+        return writable
+    return BUNDLED_DATA_DIR / name
 
 
 def load_map(slug: str) -> dict | None:

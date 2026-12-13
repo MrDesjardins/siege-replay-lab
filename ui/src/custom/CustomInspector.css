@@ -7,7 +7,7 @@
 
 .custom-inspect__header p, .custom-inspect__caption, .custom-inspect__tick-ends {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: var(--text-md);
 }
 
 .custom-inspect__scrub, .custom-inspect__samples, .custom-inspect__annotations, .custom-inspect__unavailable {
@@ -45,10 +45,10 @@
   display: block;
   padding: 2px 5px;
   border: 1px solid #416b7e;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: #101f2b;
   color: #e1f8ff;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .custom-inspect__gadget { color: var(--warning); }
@@ -57,7 +57,7 @@
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 5px 8px;
   min-height: 30px;
   font: inherit;
@@ -87,13 +87,13 @@
   min-width: 0;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--panel);
   overflow-wrap: anywhere;
 }
 
-.custom-inspect__pitch { display: grid; gap: 4px; margin-top: 4px; color: var(--muted); font-size: 0.82rem; }
-.custom-inspect__pitch svg { width: 100%; height: 58px; background: var(--panel-2); border-radius: 5px; }
+.custom-inspect__pitch { display: grid; gap: 4px; margin-top: 4px; color: var(--muted); font-size: var(--text-sm); }
+.custom-inspect__pitch svg { width: 100%; height: 58px; background: var(--panel-2); border-radius: var(--radius-sm); }
 .custom-inspect__pitch-zero { stroke: var(--faint); opacity: 0.55; stroke-dasharray: 3 4; }
 .custom-inspect__pitch-mark { stroke: var(--cyan); stroke-width: 1.5; }
 .custom-inspect__pitch-cursor { stroke: var(--accent); }

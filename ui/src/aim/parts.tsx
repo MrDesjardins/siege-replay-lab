@@ -30,7 +30,7 @@ export function OutcomePill({ outcome, headshot, kind = 'duel' }: { outcome: str
   return (
     <span className={`aim-outcome aim-outcome--${tone}`}>
       <span className="aim-outcome__glyph" aria-hidden="true">
-        {tone === 'won' ? '◆' : tone === 'lost' ? '✕' : '○'}
+        {tone === 'won' ? 'W' : tone === 'lost' ? 'L' : '-'}
       </span>
       {kind === 'duel' ? outcomeLabel(outcome) : EVENT_LABELS[kind]}
       {headshot ? <span className="aim-hs" title="Headshot kill">HS</span> : null}

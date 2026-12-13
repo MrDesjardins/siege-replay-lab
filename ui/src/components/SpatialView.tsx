@@ -19,6 +19,7 @@ import { sampleTrack } from '../lib/trackPlayback';
 import { OperatorIcon } from './OperatorIcon';
 import { StanceGlyph } from './StanceGlyph';
 import { stanceFromValue, stanceText, STANCE_GLYPH } from '../lib/stance';
+import { knownMapName } from '../lib/mapLabels';
 
 export interface SpatialViewProps {
   round: DecodeRound | undefined;
@@ -399,7 +400,7 @@ function RoundContext({
         </div>
         <div>
           <dt>Map</dt>
-          <dd>{mapName || 'Not reported by decode'}</dd>
+          <dd>{knownMapName(mapName) ?? (mapName || 'Not reported by decode')}</dd>
         </div>
         <div>
           <dt>Site</dt>

@@ -2,7 +2,10 @@
 
 ## Start here
 
+- [Install the Windows app](INSTALL.md) - download, SmartScreen, first launch, updates, data folders and troubleshooting
 - [Run the app and rebuild the parser](../README.md)
+- [Releasing](RELEASING.md) - tag-driven GitHub Actions build, local builds, and update testing
+- [Distribution, data folders and the launcher](DISTRIBUTION.md) — installed vs. source paths, replay-folder detection, token guard and launcher flags
 - [Current status and priorities](STATUS.md) — what exists, what has been checked, and what still needs evidence
 - [Siege Custom Match checklist](CUSTOM_MATCH_CAPTURE.md) — exactly what to capture and send back
 - [Decisions](DECISIONS.md) and [known issues](KNOWN_ISSUES.md) — rationale, limitations, and reopen criteria
@@ -21,6 +24,7 @@
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
 - [Vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) — pitch coverage in match review and candidate health properties in saved rounds
 - [Stance in saved replays](research/STANCE.md) — Oregon control, the candidate standing/crouched/prone field, and the labelled gated display
+- [Rappel and vertical descent](research/RAPPEL.md) — the Kafe descent, the inferred-rappel rule, and what is not decoded
 - [Replay improvement backlog](REPLAY_OPPORTUNITIES.md) — what can be built from existing evidence, and what still needs validation
 - [Container audit](research/native_audit.md), [earlier raw-byte findings](research/FINDINGS.md), and [earlier corpus audit](research/CORPUS.md)
 - [3D map generation](research/MAP3D.md), [blueprint prop evidence](BLUEPRINT_PROPS.md), and [wall-state experiments](WALL_STATE_RESEARCH.md)

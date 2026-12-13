@@ -1,34 +1,7 @@
 import type { EngagementSummary, Kpi, RateInterval, TrendPoint } from './types';
+import { MAP_LABELS } from '../lib/mapLabels.ts';
 
-export const MAP_LABELS: Record<string, string> = {
-  coastline: 'Coastline',
-  bank: 'Bank',
-  clubhouse: 'Clubhouse',
-  chalet: 'Chalet',
-  kanal: 'Kanal',
-  oregon: 'Oregon',
-  lair: 'Lair',
-  nighthaven: 'Nighthaven Labs',
-  consulate: 'Consulate',
-  border: 'Border',
-  calypso: 'Calypso Casino',
-  closequarter: 'Close Quarter',
-  emeraldplains: 'Emerald Plains',
-  favela: 'Favela',
-  fortress: 'Fortress',
-  hereford: 'Hereford Base',
-  house: 'House',
-  kafe: 'Kafe Dostoyevsky',
-  outback: 'Outback',
-  plane: 'Presidential Plane',
-  skyscraper: 'Skyscraper',
-  stadiumalpha: 'Stadium Alpha',
-  stadiumbravo: 'Stadium Bravo',
-  themepark: 'Theme Park',
-  tower: 'Tower',
-  villa: 'Villa',
-  yacht: 'Yacht',
-};
+export { MAP_LABELS };
 
 export function mapLabel(slug: string | null | undefined, name?: string | null): string {
   const explicit = name?.trim();

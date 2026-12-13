@@ -1,5 +1,6 @@
 import type { Coverage, NativePayload } from '../types';
 import { matchMap } from '../lib/matchMap';
+import { knownMapName } from '../lib/mapLabels';
 import { mappedPawns, validationText } from '../lib/evidence';
 import './EvidenceBadges.css';
 
@@ -26,14 +27,14 @@ export function EvidenceBadges({ native }: { native: NativePayload | null }) {
       >
         <span className="evidence-chip__dot" />
         {!native
-          ? 'Native tracks not loaded'
+          ? 'No tracks'
           : status === 'validated'
-            ? `Native tracks validated · ${pawns?.count ?? 0}/${pawns?.total ?? rounds} · ${rounds} rounds`
-            : `Native tracks loaded · not validated (${status ?? 'unknown'}) · ${rounds} rounds`}
+            ? 'Tracks validated'
+            : 'Tracks not validated'}
       </span>
       <span className="evidence-chip evidence-chip--off" title="The native decode carries positions and heading, not a visibility channel.">
         <span className="evidence-chip__dot" />
-        Visibility not recorded
+        No visibility
       </span>
     </div>
   );
@@ -63,7 +64,7 @@ export function NativeEvidenceDisclosure({
   const pawns = pawnsMapped(native);
   const source = native.source ?? 'native replay';
   const resolvedMap = matchMap(native);
-  const shownMap = map && !/^Map\(/.test(map) ? map : resolvedMap.name;
+  const shownMap = knownMapName(map) ?? (map && !/^Map\(/.test(map) ? map : resolvedMap.name);
   const provenance = native.provenance && typeof native.provenance === 'object'
     ? native.provenance as Record<string, unknown>
     : {};
@@ -75,8 +76,7 @@ export function NativeEvidenceDisclosure({
   return (
     <details className="evidence-disclosure">
       <summary>
-        How this replay was checked — {validated ? 'validated' : 'loaded but not validated'} native tracks,
-        {' '}{rounds} rounds. Open for source, build and check meanings.
+        Track checks and sources — {validated ? 'validated' : 'not validated'}, {rounds} rounds
       </summary>
       <div className="evidence-disclosure__body">
         <p className="evidence-disclosure__note">

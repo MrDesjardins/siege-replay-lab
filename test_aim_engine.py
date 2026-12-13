@@ -945,6 +945,27 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(m["meta"]["teamScores"], [1, 4])
         self.assertEqual(self.store.fingerprint("m1"), "fp")
 
+    def test_tied_or_unrecorded_score_is_not_a_loss(self):
+        payload = synthetic_payload()
+        built = ae.build_match(payload, None, ["A"])
+        cases = {
+            "tie": ([{"score": 3}, {"score": 3}], {"us": 3, "them": 3}),
+            "zero": ([{"score": 0}, {"score": 0}], None),
+            "missing": ([{}, {}], None),
+            "half": ([{"score": 2}, {}], None),
+            "noteams": (None, None),
+        }
+        for match_id, (teams, score) in cases.items():
+            with self.subTest(match_id):
+                raw = [{"map": {"name": "BankY10"}, **({"teams": teams} if teams else {})}]
+                record = ae.match_record(payload, raw, match_id=match_id, name="Match-2026-12-02_10-00-00-1",
+                                         fingerprint=match_id)
+                self.store.import_match(record, built["rounds"], built["engagements"], built["round_players"])
+                summary = ae.match_summary(self.store, self.store.get_match(match_id), "A")
+                self.assertIsNone(summary["won"])
+                self.assertEqual(summary["score"], score)
+        self.assertEqual(self.store.get_match("missing")["meta"]["teamScores"], [None, None])
+
     def test_match_detail_shape(self):
         d = ae.match_detail(self.store, "m1", "A")
         self.assertEqual(d["match"]["score"], {"us": 1, "them": 4})
@@ -1481,6 +1502,38 @@ class ReviewRound2Tests(unittest.TestCase):
         feed = [{"type": {"name": "Kill"}, "username": "p1", "target": "Ghost"},
                 {"type": {"name": "DefuserPlantComplete"}, "username": "Other"}]
         self.assertEqual(extract.feed_strangers({"players": nine, "matchFeedback": feed}), ["Ghost"])
+
+
+class WindowPlayableTest(unittest.TestCase):
+    """The server-side Live Review gate matches Replay3D's movingActors rule."""
+
+    @staticmethod
+    def blob(**overrides):
+        actor = {"role": "player", "deathT": None,
+                 "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        data = {"window": {"t0": 0.0, "t1": 2.0}, "actors": [actor]}
+        data.update(overrides)
+        return data
+
+    def test_requires_a_finite_window_and_consecutive_observed_positions(self):
+        self.assertTrue(ae._window_playable(self.blob()))
+        self.assertFalse(ae._window_playable(self.blob(window={"t0": 2.0, "t1": 1.0})))
+        self.assertFalse(ae._window_playable(self.blob(window=None)))
+        gap = {"role": "player", "deathT": None,
+               "track": [[0.0, 0, 0, 0], [0.7, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[gap])))
+        dead = {"role": "enemy", "deathT": 0.0,
+                "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[dead])),
+                         "positions at the death anchor are not a playback window")
+        mate = {"role": "teammate", "deathT": None,
+                "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}
+        self.assertFalse(ae._window_playable(self.blob(actors=[mate])))
+
+    def test_summary_exposes_the_stored_gate(self):
+        summary = ae.engagement_summary({"metrics": {"playable": True}})
+        self.assertIs(summary["playable"], True)
+        self.assertIsNone(ae.engagement_summary({"metrics": {}})["playable"])
 
 
 if __name__ == "__main__":

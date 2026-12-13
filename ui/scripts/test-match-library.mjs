@@ -8,6 +8,9 @@ import {
   matchCoverage,
 } from '../src/lib/matchFilters.ts';
 import { nextFileSelection } from '../src/lib/fileSelection.ts';
+import { readFileSync } from 'node:fs';
+import { knownMapName, knownMapSlug, MAP_LABELS } from '../src/lib/mapLabels.ts';
+import { matchMap } from '../src/lib/matchMap.ts';
 
 const matches = [
   {
@@ -104,4 +107,20 @@ test('an explicit empty file selection survives an asynchronous match refresh', 
   const grown = { ...previous, files: ['R1.rec', 'R2.rec', 'R3.rec'] };
   assert.deepEqual([...nextFileSelection(all, previous, grown)], ['R1.rec', 'R2.rec', 'R3.rec']);
   assert.deepEqual([...nextFileSelection(all, previous, { id: 'b', name: 'B', files: ['R1.rec'] })], ['R1.rec']);
+});
+
+test('every parser label resolves to the map3d title, so no build suffix reaches the screen', () => {
+  const source = readFileSync(new URL('../../map3d.py', import.meta.url), 'utf8');
+  const maps = [...source.matchAll(/"(\w+)": \{\s*"title": "([^"]+)",[^[]*?"native": \[([^\]]*)\]/g)];
+  assert.deepEqual(maps.map(([, slug]) => slug).sort(), Object.keys(MAP_LABELS).sort());
+  for (const [, slug, title, native] of maps) {
+    assert.equal(MAP_LABELS[slug], title);
+    for (const label of [title, slug, ...[...native.matchAll(/"([^"]+)"/g)].map(match => match[1])]) {
+      assert.equal(knownMapSlug(label), slug, label);
+      assert.equal(matchMap({ match: { map: label } }).name, title, label);
+    }
+  }
+  assert.equal(knownMapName('NewMapY11'), null);
+  assert.equal(matchMap({ match: { map: 'NewMapY11' } }).name, 'NewMapY11');
+  assert.equal(matchMap({ match: { map: 'Map(1)' } }).name, 'Map(1)');
 });

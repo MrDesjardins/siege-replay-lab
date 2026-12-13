@@ -279,6 +279,9 @@ function OperatorFigure({ actor, position, tick, map }: { actor: Actor; position
   // and let the candidate stance label carry the evidence.
   const orientation = bodyHeading(heading, stance, tick, actor.heading, 1, POSITION_GAP);
   const displayStance = renderStance(stance?.stance, orientation !== null);
+  // An unknown heading (outside a held prone run) keeps the last drawn facing rather than turning east.
+  const facing = useRef(0);
+  if (orientation !== null) facing.current = orientation * DEG2RAD;
   const anchor = displayStance ? STANCE_ANCHOR_HEIGHT[displayStance] : 1.9;
   const invalidate = useThree((s) => s.invalidate);
   const materials = useMemo(() => ({
@@ -296,7 +299,7 @@ function OperatorFigure({ actor, position, tick, map }: { actor: Actor; position
     invalidate();
   }, [humanoid, displayStance, invalidate]);
   return <group position={[x, y, visualZ]}>
-    <group rotation={[0, 0, (orientation ?? 0) * DEG2RAD]}>
+    <group rotation={[0, 0, facing.current]}>
       <primitive object={humanoid.root} />
       {heading !== undefined && <mesh position={[0.49, 0, 0.09]} rotation={[0, 0, -Math.PI / 2]} renderOrder={12}>
         <coneGeometry args={[0.11, 0.29, 8]} />

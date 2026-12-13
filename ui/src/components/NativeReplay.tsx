@@ -37,6 +37,7 @@ import { getMap3D } from '../aim/data';
 import type { Map3D } from '../aim/types';
 import { matchMap } from '../lib/matchMap';
 import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../lib/replayFloorPlan';
+import { plantWindow } from '../lib/reviewModel';
 import { recorderTeam, teamRelation } from '../lib/teamLabels';
 import { TimelineMarkers } from './TimelineMarkers';
 import './NativeReplay.css';
@@ -255,6 +256,8 @@ export interface NativeReplayProps {
   onSpeed: (value: number) => void;
   floor: string | null;
   onFloor: (value: string | null) => void;
+  /** Seek and floor in one update, so the seek is not rejected by a stale hash. */
+  onEventBack?: (value: number, floor: string | null) => void;
   focus: string | null;
   onFocus: (value: string) => void;
   highlight: string[];
@@ -272,14 +275,15 @@ export interface NativeReplayProps {
 
 export function NativeReplay({
   round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
-  speed, onSpeed, floor, onFloor, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
+  speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
 }: NativeReplayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverCluster, setHoverCluster] = useState<string[]>([]);
-  const [overlay, setOverlay] = useState(false);
+  const [planMode, setPlanMode] = useState<'registered' | 'sheet' | 'off'>('registered');
+  const [planOpacity, setPlanOpacity] = useState(0.66);
   const [sheet, setSheet] = useState(1);
   const [calibration, setCalibration] = useState<BlueprintCalibration | null>(null);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
@@ -432,10 +436,10 @@ export function NativeReplay({
   useEffect(() => {
     setPendingPixels([]);
     setPendingWorld([['0', '0'], ['0', '0']]);
-  }, [overlay, slug, sheet]);
+  }, [planMode, slug, sheet]);
 
   useEffect(() => {
-    if (!overlay || !matchId || !slug) {
+    if (planMode !== 'sheet' || !matchId || !slug) {
       setCalibration(null);
       return;
     }
@@ -452,17 +456,17 @@ export function NativeReplay({
         );
       });
     return () => { cancelled = true; };
-  }, [overlay, matchId, slug, build, sheet]);
+  }, [planMode, matchId, slug, build, sheet]);
 
   useEffect(() => {
-    if (!overlay || !calibration || !slug) { setImage(null); return; }
+    if (planMode !== 'sheet' || !calibration || !slug) { setImage(null); return; }
     const asset = `/blueprints/${slug}-${calibration.sheet}.jpg`;
     const next = new Image();
     next.onload = () => { setImage(next); setImageFailed(false); };
     next.onerror = () => { setImage(null); setImageFailed(true); };
     next.src = asset;
     return () => { next.onload = null; next.onerror = null; };
-  }, [overlay, calibration, slug]);
+  }, [planMode, calibration, slug]);
 
   const worldFromPixel = useCallback((u: number, v: number): [number, number] | null => {
     if (!calibration) return null;
@@ -503,16 +507,16 @@ export function NativeReplay({
     ctx.fillStyle = mapBg;
     ctx.fillRect(0, 0, width, height);
 
-    if (planImage && planProjected) {
+    if (planMode === 'registered' && planImage && planProjected) {
       const transform = sheetTransform(plan?.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
         ctx.save();
-        ctx.globalAlpha = display === 'Blueprint' ? 0.94 : display === 'Tracks' ? 0.42 : 0.66;
+        ctx.globalAlpha = planOpacity;
         ctx.transform(...transform);
         ctx.drawImage(planImage, 0, 0, 1, 1);
         ctx.restore();
       }
-    } else if (!display && overlay && image && calibration && worldFromPixel) {
+    } else if (planMode === 'sheet' && image && calibration && worldFromPixel) {
       const corners = [
         worldFromPixel(0, 0), worldFromPixel(1, 0),
         worldFromPixel(1, 1), worldFromPixel(0, 1),
@@ -526,7 +530,7 @@ export function NativeReplay({
         const h = Math.max(...ys) - y0;
         if (w > 0 && h > 0) {
           ctx.save();
-          ctx.globalAlpha = 0.58;
+          ctx.globalAlpha = planOpacity;
           ctx.drawImage(image, x0, y0, w, h);
           ctx.restore();
           ctx.strokeStyle = 'rgba(76,201,240,0.5)';
@@ -814,7 +818,7 @@ export function NativeReplay({
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, overlay, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredBands]);
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredBands]);
 
   useEffect(() => {
     draw();
@@ -907,6 +911,14 @@ export function NativeReplay({
         poseLabel = 'Resampled pose';
       }
     }
+    const stateLabel = life.state === 'eliminated' ? 'Eliminated'
+      : life.state === 'reported' ? 'Reported eliminated'
+        : life.state === 'downed' ? 'Downed (inferred)'
+          : life.revivedAt != null ? 'Revived (inferred)' : 'Live';
+    const stateClass = life.state === 'eliminated' ? ' is-dead'
+      : life.state === 'reported' ? ' is-reported'
+        : life.state === 'downed' ? ' is-downed'
+          : life.revivedAt != null ? ' is-revived' : '';
     let mate: { name: string; distance: number; floor: string | null; sameFloor: boolean } | null = null;
     if (alive && point) {
       for (const other of round.players) {
@@ -926,6 +938,8 @@ export function NativeReplay({
       floor: point?.floor ?? null,
       floorHeld: Boolean(point?.held),
       poseLabel,
+      stateLabel,
+      stateClass,
       alive,
       life,
       health: healthAt(round.health?.[player.name], time, life.state === 'eliminated' ? time : null),
@@ -949,8 +963,11 @@ export function NativeReplay({
         {nativeEventLocationLabel(locatedEvent)} · {clockLabel(locatedEvent.t, plantT)} · {eventFloor ? `Floor ${eventFloor}` : 'Floor unavailable'}
       </span>
       {eventFloor && !visibleEventPoint && <button type="button" className="map-btn native-floor-bar__event-link" onClick={() => {
-        onFloor(eventFloor);
-        onTime(locatedEvent.t);
+        if (onEventBack) onEventBack(locatedEvent.t, eventFloor);
+        else {
+          onFloor(eventFloor);
+          onTime(locatedEvent.t);
+        }
         onPlaying(false);
         setView({ k: 1, dx: 0, dy: 0 });
         canvasRef.current?.focus({ preventScroll: true });
@@ -1017,6 +1034,7 @@ export function NativeReplay({
               markers={roundMarkers}
               duration={duration}
               plantT={plantT}
+              plantWindow={plantWindow(plantT)}
               onSeek={(value) => { onTime(value); onPlaying(false); }}
             />
           </div>
@@ -1068,17 +1086,34 @@ export function NativeReplay({
               {fitMode === 'all' ? 'Fit floor' : 'Fit all'}
             </button>
           </div>
+          <div className="native-plan-control" role="group" aria-label="Plan overlay">
+            <span className="native-plan-control__label">Plan</span>
+            {([['registered', 'Registered plan'], ['sheet', 'Sheet'], ['off', 'Off']] as const).map(([mode, label]) => (
+              <button key={mode} type="button" className="map-btn" aria-pressed={planMode === mode}
+                onClick={() => setPlanMode(mode)}>{label}</button>
+            ))}
+            <label className="native-plan-control__opacity" title="Plan overlay opacity">
+              <span>Opacity</span>
+              <input type="range" min={0.2} max={1} step={0.05} value={planOpacity}
+                disabled={planMode === 'off'} onChange={(event) => setPlanOpacity(Number(event.target.value))} />
+            </label>
+          </div>
         </div>
         {transport}
+        {plantT !== null && time >= plantT && (
+          <div className="native-plant-banner" role="status">
+            Defuser planted (decoded) · {clockLabel(plantT, plantT)}
+          </div>
+        )}
         {display && floorBar}
-        {display ? <p className="native-note native-map-source">{planStatus}.
-          {display === 'Native' && !planProjected && registeredBands.length === 0
-            && ' Shaded cells count observed defender positions during prep; they do not outline rooms.'}
-          {display === 'Blueprint' && !planProjected && ' Browse official sheets below as a separate reference.'}
-          {display === 'Tracks' && ' Showing up to 12 seconds of recorded movement on this floor.'}
-        </p> : <p className="native-note native-map-source">{planStatus}.
-          {!planProjected && registeredBands.length === 0
-            && ' Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.'}
+        {display ? <p className="native-note native-map-source" title={[
+          display === 'Native' && !planProjected && registeredBands.length === 0
+            ? 'Shaded cells count observed defender positions during prep; they do not outline rooms.' : null,
+          display === 'Blueprint' && !planProjected ? 'Browse official sheets below as a separate reference.' : null,
+          display === 'Tracks' ? 'Showing up to 12 seconds of recorded movement on this floor.' : null,
+        ].filter(Boolean).join(' ')}>{planStatus}.
+        </p> : <p className="native-note native-map-source" title={!planProjected && registeredBands.length === 0
+          ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}.
         </p>}
       </div>
 
@@ -1116,32 +1151,35 @@ export function NativeReplay({
         </aside>
       ) : null}
 
-      <div className="native-legend" aria-label="Replay legend">        <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
-        <span><i className="native-swatch native-swatch--defense" /> Defender</span>
-        {(display !== 'Blueprint' || !planProjected) && legendTeams.map((team) => {
-          const side = sideForTeam(team);
-          return (
-            <span key={team}>
-              <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
-              {teamRelation(payload, team)}
-              {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
-            </span>
-          );
-        })}
-        {(!display || display === 'Native') && <>
-          <span><i className="native-swatch native-swatch--death" /> Elimination</span>
-          <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
-        </>}
-        <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
-        <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance glyph · candidate</span>
-        <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
-        <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
-        <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
-      </div>
+      <details className="native-legend">
+        <summary>Legend</summary>
+        <div className="native-legend__items">
+          <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
+          <span><i className="native-swatch native-swatch--defense" /> Defender</span>
+          {(display !== 'Blueprint' || !planProjected) && legendTeams.map((team) => {
+            const side = sideForTeam(team);
+            return (
+              <span key={team}>
+                <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
+                {teamRelation(payload, team)}
+                {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
+              </span>
+            );
+          })}
+          {(!display || display === 'Native') && <>
+            <span><i className="native-swatch native-swatch--death" /> Elimination</span>
+            <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
+          </>}
+          <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
+          <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance · candidate</span>
+          <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
+          <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
+          <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
+        </div>
+      </details>
 
-      <p className="native-note">
-        Live / eliminated comes from decoded eliminations. An elimination whose packet time is
-        extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.
+      <p className="native-note" title="Live / eliminated comes from decoded eliminations. An elimination whose packet time is extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.">
+        Life state and HP come from decoded feeds; untimed eliminations stay feed reports.
       </p>
 
       <div className="native-players" aria-label="Players on the map">
@@ -1183,16 +1221,18 @@ export function NativeReplay({
                 className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
                 onClick={() => onFocus(row.player.name)}
                 aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.life.state === 'reported' ? 'reported eliminated, time unknown' : row.life.state}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.stateLabel}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
               >
                 <span className="native-player__index">{row.index}</span>
                 <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
                 <span className="native-player__name">{row.player.name}</span>
                 <span className="native-player__op">{row.player.operator ?? '-'}</span>
                 <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '-'}{row.floorHeld ? ' ·last' : ''}</span>
-                <span className={`native-player__state${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
-                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.' : undefined}>
-                  {row.life.state === 'eliminated' ? 'Eliminated' : row.life.state === 'reported' ? 'Reported eliminated' : 'Live'}
+                <span className={`native-player__state${row.stateClass}`}
+                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.'
+                    : row.life.state === 'downed' ? '0 HP with no trusted elimination: inferred downed from the replay health track; the replay does not decode down events.'
+                      : row.life.revivedAt != null ? `HP returned above 0 after a 0 HP reading at ${row.life.revivedAt.toFixed(1)} s: inferred revived; no reviver is decoded.` : undefined}>
+                  {row.stateLabel}
                 </span>
                 <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
                 <span className="native-player__mate">
@@ -1213,17 +1253,17 @@ export function NativeReplay({
         </ul>
       </div>
 
-      {!display && <details className="native-blueprint">
+      {chrome && <details className="native-blueprint">
         <summary>Blueprint overlay (manual, optional)</summary>
         <label className="native-toggle">
           <input
             type="checkbox"
-            checked={overlay}
-            onChange={(event) => setOverlay(event.target.checked)}
+            checked={planMode === 'sheet'}
+            onChange={(event) => setPlanMode(event.target.checked ? 'sheet' : 'registered')}
           />
           Show Ubisoft blueprint behind tracks
         </label>
-        {overlay ? (
+        {planMode === 'sheet' ? (
           <>
             <label className="native-speed">
               Sheet

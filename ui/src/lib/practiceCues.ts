@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { knownMapSlug } from './mapLabels.ts';
 import type { CoachingFinding, CoachingRound } from '../types';
 
 /**
@@ -341,11 +342,13 @@ export function compatibleCues(cue: PracticeCue, cues: PracticeCue[], limit = 3)
   const replayStart = (name: string) => /^Match-(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})-(\d{2})/.exec(name)?.slice(1).join('') ?? '';
   const start = replayStart(cue.matchName);
   if (!start || !cue.map || !cue.site || !cue.side) return [];
+  // Cues saved earlier hold the parser's label; compare the map, not the spelling.
+  const mapOf = (label: string | null) => knownMapSlug(label) ?? label;
   return cues
     .filter((other) =>
       other.id !== cue.id &&
       other.category === cue.category &&
-      other.player === cue.player && other.map === cue.map && other.site === cue.site && other.side === cue.side &&
+      other.player === cue.player && mapOf(other.map) === mapOf(cue.map) && other.site === cue.site && other.side === cue.side &&
       other.matchId !== cue.matchId && replayStart(other.matchName) > start,
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

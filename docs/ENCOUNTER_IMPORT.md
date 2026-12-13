@@ -13,7 +13,7 @@ selected encounter when a clip anchor segment covers its canonical time.
 
 ### Place imported tracks on the official blueprint
 
-In **Replay → Blueprint**, open **Register tracks to blueprint** and choose a local JSON file. `world` refers to the same XY coordinates and units used in the encounter; `uv` is the position in the exact blueprint image (top-left `[0,0]`, bottom-right `[1,1]`). The first three landmarks solve translation, rotation, scale and shear. The fourth must be independently measured and have normalized image error at most 0.02. Use different registrations for each floor/sheet; register only when the exact blueprint revision matches the landmarks you measured.
+In Replay's left rail, open **Plan reference** (the former Blueprint browser) and choose **Register tracks to blueprint** with a local JSON file. `world` refers to the same XY coordinates and units used in the encounter; `uv` is the position in the exact blueprint image (top-left `[0,0]`, bottom-right `[1,1]`). The first three landmarks solve translation, rotation, scale and shear. The fourth must be independently measured and have normalized image error at most 0.02. Use different registrations for each floor/sheet; register only when the exact blueprint revision matches the landmarks you measured.
 
 ```json
 {
@@ -31,14 +31,14 @@ In **Replay → Blueprint**, open **Register tracks to blueprint** and choose a 
 }
 ```
 
-These numbers are examples, not actual Coastline calibration. Switch to **Tracks** to import the encounter, then back to **Blueprint** and press **Play tracks**. Markers are shown only for matching map, sheet, floor, and supported sample times. The registration stays in memory and does not validate replay-derived positions or line of sight.
+These numbers are examples, not actual Coastline calibration. Open Replay's rail → **Data & annotations** to import the encounter and scrub it; use **Plan reference** for the registered sheet and credit. Markers are shown only for matching map, sheet, floor, and supported sample times. The registration stays in memory and does not validate replay-derived positions or line of sight.
 
 Example: [`fixtures/encounter.synthetic.json`](../fixtures/encounter.synthetic.json).
 It is synthetic and media-free; no real capture is used by the tests.
 
 ### Author from a selected event
 
-In **Replay → Tracks**, select a decoded feed event, then open **Author from the selected event**. The form builds the manifest locally from that event's source index and provides:
+In Replay's rail → **Data & annotations**, select a decoded feed event, then open **Author from the selected event**. The form builds the manifest locally from that event's source index and provides:
 
 - phase (`action`, `prep`, `post_plant`) and clock direction;
 - at least two source → canonical anchor pairs with provenance and an explicit uncertainty (a blank uncertainty fails local validation);

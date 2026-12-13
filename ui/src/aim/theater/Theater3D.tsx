@@ -30,7 +30,7 @@ import {
   sampleLivePose,
   encounterActorFloor,
 } from './sample';
-import type { FloorMode } from './view';
+import { activeFloor, type FloorMode } from './view';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
@@ -43,6 +43,7 @@ export interface TheaterProps {
   preset: CameraPreset;
   presetNonce: number;
   floorMode: FloorMode;
+  isolateFloor: boolean;
   showOthers: boolean;
   showInterior: boolean;
   selected: string | null;
@@ -128,24 +129,30 @@ export default function Theater3D(props: TheaterProps) {
   }, [map, detail]);
 
   // Auto keeps both fighters' floors available independently of the camera preset.
-  const [autoFloors, setAutoFloors] = useState<number[]>([]);
+  const [autoFloors, setAutoFloors] = useState<{ indices: number[]; preferred: number | null }>({ indices: [], preferred: null });
   useEffect(() => {
     if (!usableMap(map)) return undefined;
-    const fighters = [player, enemy].filter((a): a is EngagementActor => Boolean(a));
+    const fighters = (props.preset === 'enemy' ? [enemy, player] : [player, enemy])
+      .filter((a): a is EngagementActor => Boolean(a));
     const update = () => {
       const floors = fighters.map(actor => encounterActorFloor(detail, actor, map, props.clock.t).floor);
       const eventFloors = props.eventAt(props.clock.t)?.ghosts.map((ghost) => ghost.floor) ?? [];
       const next = [...floors, ...eventFloors].filter((i): i is number => i !== null);
       const indices = [...new Set(next)].sort((x, y) => x - y);
-      setAutoFloors((prev) => prev.join() === indices.join() ? prev : indices);
+      const preferred = next[0] ?? null;
+      setAutoFloors((prev) => prev.preferred === preferred && prev.indices.join() === indices.join()
+        ? prev : { indices, preferred });
     };
     update();
     return props.clock.subscribe(update);
-  }, [map, detail, player, enemy, props.clock, props.eventAt]);
+  }, [map, detail, player, enemy, props.preset, props.clock, props.eventAt]);
 
-  const isolated = usableMap(map) && typeof props.floorMode === 'number' ? props.floorMode : null;
-  const floorStates = useMemo(() => actionFloorStates(usableMap(map) ? map.floors.length : 0, props.floorMode, autoFloors),
-    [map, props.floorMode, autoFloors]);
+  const isolated = usableMap(map)
+    ? typeof props.floorMode === 'number' ? props.floorMode
+      : props.isolateFloor ? activeFloor(props.floorMode, autoFloors.preferred, null, []) : null
+    : null;
+  const floorStates = useMemo(() => actionFloorStates(usableMap(map) ? map.floors.length : 0,
+    isolated ?? props.floorMode, autoFloors.indices), [map, isolated, props.floorMode, autoFloors]);
 
   const levels = useMemo(() => {
     const bins = new Map<number, number>();
@@ -197,8 +204,8 @@ export default function Theater3D(props: TheaterProps) {
         {usableMap(map) ? (
           <group onDoubleClick={doubleClickPoint}>
             <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
-              seeThroughFloors={props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
-                : props.floorMode === 'auto' ? autoFloors.slice(1) : undefined} />
+              seeThroughFloors={isolated !== null ? undefined : props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
+                : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : undefined} />
           </group>
         ) : (
           <group onDoubleClick={doubleClickPoint}>
@@ -476,7 +483,9 @@ function Figure({
     body.current.visible = fall < 1;
     // pose.yaw is the recorded heading: a body record (b803 etc.) for most rows, a view record (b801/38xx) otherwise.
     // Whether the body quaternion equals the camera yaw is unverified, so the figure is not a gaze claim.
-    body.current.rotation.set(0, -fall * Math.PI / 2, THREE.MathUtils.degToRad(orientation ?? 0), 'ZYX');
+    // An unknown yaw (outside a held prone run) keeps the last drawn facing rather than turning the body east.
+    body.current.rotation.set(0, -fall * Math.PI / 2,
+      orientation === null ? body.current.rotation.z : THREE.MathUtils.degToRad(orientation), 'ZYX');
     body.current.position.z = fall * 0.12;
     // Candidate stance changes only the rendered figure: recorded XYZ, heading,
     // floor and death precedence stay authoritative. POV/aim eye height is unchanged.
@@ -1068,7 +1077,9 @@ function CameraRig({
     const p = livePose ?? (who && death !== null && clock.t >= death ? deathPose(who.track, death) : null);
     if (!p) {
       const anchor = poseOf(who === enemy ? player : enemy, clock.t) ?? poseOf(who, anchorT) ?? poseOf(who === enemy ? player : enemy, anchorT);
-      const x = anchor?.x ?? 0, y = anchor?.y ?? 0, z = anchor?.z ?? 0;
+      // With no recorded pose to aim at, keep the current camera instead of looking at the origin.
+      if (!anchor) return;
+      const { x, y, z } = anchor;
       void c.setLookAt(x - 6, y - 8, z + 12, x, y, z + 0.8, !reduced);
       return;
     }
