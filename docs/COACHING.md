@@ -94,6 +94,31 @@ the unverified objective report.
   **trade kill** is a kill that avenged a teammate's death inside the window.
   Team differential sums those two counts.
 
+### Posthumous kills and caught together (2026-12-12)
+
+The replay health track records HP but not down, revive or gadget events. Two
+findings use it without pretending to know more:
+
+- **`killer_already_eliminated`** - when the credited killer's trusted
+  elimination time (a kill/death event with a packet time, or a 0 HP reading with
+  no later above-0 reading) is earlier than the kill. The card says **device or
+  other (weapon not decoded)** and never names the device or trigger actor. This
+  death is not also emitted as `untraded_death`, because no gunfight happened.
+  Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's 0:34
+  death after being eliminated at 1:21, 46.9 s earlier.
+- **`caught_together`** - a spacing heuristic, not decoded utility state. When a
+  teammate's death tick is within `0.25 s` of another teammate losing at least
+  `25 HP` within `5 m` on the same floor, the coach emits one cue for both
+  players. The HP loss is measured from the previous recorded health reading,
+  because the track only samples changes; the distance is measured at the kill
+  tick on the same floor. R6: aliciadakilla lost 62 HP at the same 191.094 s tick,
+  about 4 m away on 2F from noSleep_rb6's death.
+
+Both thresholds are named constants (`CAUGHT_TOGETHER_HP_LOSS`,
+`CAUGHT_TOGETHER_DISTANCE_M`, `CAUGHT_TOGETHER_WINDOW_S`) and both findings state
+their method and limit. A cue with an empty subject is visible for either
+involved player, so reviewing as either teammate shows it.
+
 ### Multikill, clutch, man advantage
 
 - **Multikill** — cluster one player's enemy kills while each kill is within

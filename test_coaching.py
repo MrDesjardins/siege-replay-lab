@@ -555,6 +555,99 @@ class TempoAndRoamTest(unittest.TestCase):
         self.assertNotIn("Breach denial", defense["uncovered"])
 
 
+class PosthumousAndSpacingTest(unittest.TestCase):
+    """Synthetic fixture mirroring saved Coastline R6 (match 9dd756bb7b9bef72)."""
+
+    def _round(self, *, killer_alive=False, teammate_distance=4.05, teammate_drop=True):
+        players = [
+            player("A0", 0, "Attack", "Kapkan"),
+            player("D0", 1, "Defense", "Sens"),
+            player("D1", 1, "Defense", "Montagne"),
+        ]
+        tracks = {
+            "A0": static(0, 240, 0, 0, z=6.4),
+            "D0": static(0, 240, 40, 40, z=6.4),
+            "D1": static(0, 240, 40 + teammate_distance, 40, z=6.4),
+        }
+        events = []
+        if not killer_alive:
+            died = kill(144.344, "D1", "A0", clock="1:21")
+            died.update({"timestampSource": "packet", "packetBracketed": True})
+            events.append(died)
+        last = kill(191.286, "A0", "D0", clock="0:34")
+        last.update({"timestampSource": "packet", "packetBracketed": True})
+        events.append(last)
+        round_record = make_round(players, tracks, events)
+        round_record["health"] = {
+            "A0": {"scale": 110, "samples": [] if killer_alive else [
+                [118.195, 64, 0, False], [140.718, 19, 0, False], [144.553, 0, 0, False],
+            ]},
+            "D0": {"scale": 110, "samples": [
+                [46.043, 110, 0, False], [151.28, 0, 0, False],
+                [163.186, 20, 0, False], [191.094, 0, 0, False],
+            ]},
+            "D1": {"scale": 125, "samples": [
+                [46.043, 125, 0, False], [138.524, 91, 0, False],
+                [138.919, 66, 0, False],
+                [191.094, 4 if teammate_drop else 66, 0, False],
+                [202.343, 0, 0, False],
+            ]},
+        }
+        return round_record
+
+    def test_health_elimination_ignores_a_revived_zero(self):
+        self.assertEqual(coaching.health_elimination_time([(100.0, 0.0), (110.0, 50.0)]), None)
+        self.assertEqual(coaching.health_elimination_time([(90.0, 40.0), (100.0, 0.0)]), 100.0)
+
+    def test_health_only_elimination_keeps_its_basis(self):
+        round_record = self._round(killer_alive=True)
+        round_record["health"]["A0"] = {"scale": 110, "samples": [[144.553, 0, 0, False]]}
+        eliminations = coaching.trusted_elimination_times(
+            round_record, coaching.roster_of(round_record))
+        self.assertEqual(eliminations["A0"], {"t": 144.553, "basis": "health 0 (no death event)"})
+
+    def test_posthumous_kill_and_caught_together_fixture(self):
+        built = coaching.build_round(self._round(), FLOORS)
+        at_kill = [item for item in built["findings"] if item["t"] == 191.29]
+        categories = [item["category"] for item in at_kill]
+        self.assertIn("killer_already_eliminated", categories)
+        self.assertIn("caught_together", categories)
+        self.assertNotIn("untraded_death", categories)
+
+        posthumous = next(item for item in at_kill if item["category"] == "killer_already_eliminated")
+        self.assertEqual(posthumous["evidence"]["source"], "device or other (weapon not decoded)")
+        self.assertEqual(posthumous["evidence"]["killerEliminatedClock"], "1:21")
+        self.assertEqual(posthumous["evidence"]["eliminationBasis"], "death event")
+        self.assertAlmostEqual(posthumous["evidence"]["delayS"], 46.94, places=2)
+        self.assertEqual(posthumous["clock"], "0:34")
+
+        caught = next(item for item in at_kill if item["category"] == "caught_together")
+        self.assertEqual(caught["evidence"]["hpLoss"], 62.0)
+        self.assertAlmostEqual(caught["evidence"]["distanceM"], 4.05, delta=0.1)
+        self.assertEqual(caught["evidence"]["floor"], "2F")
+        self.assertTrue(caught["evidence"]["posthumous"])
+        # Empty subject keeps the cue visible for either player's "For you" scope.
+        self.assertEqual(caught["subject"], "")
+        self.assertIn("D0", caught["players"])
+        self.assertIn("D1", caught["players"])
+        self.assertIn("does not decode which device or who triggered it", caught["whyItMatters"])
+
+    def test_an_alive_killer_is_not_posthumous(self):
+        built = coaching.build_round(self._round(killer_alive=True), FLOORS)
+        categories = [item["category"] for item in built["findings"]]
+        self.assertNotIn("killer_already_eliminated", categories)
+        # With no earlier death, the kill is an ordinary opening death, not a
+        # posthumous one.
+        self.assertTrue(any(item["category"] == "opening_death" and item["t"] == 191.29
+                            for item in built["findings"]))
+
+    def test_caught_together_needs_distance_and_a_health_drop(self):
+        far = coaching.build_round(self._round(teammate_distance=10.0), FLOORS)
+        self.assertFalse(any(item["category"] == "caught_together" for item in far["findings"]))
+        no_drop = coaching.build_round(self._round(teammate_drop=False), FLOORS)
+        self.assertFalse(any(item["category"] == "caught_together" for item in no_drop["findings"]))
+
+
 class BuildCoachingTest(unittest.TestCase):
     def test_recorder_focus_uses_roles_not_shared_player_lists(self):
         players, tracks = five_v_five()

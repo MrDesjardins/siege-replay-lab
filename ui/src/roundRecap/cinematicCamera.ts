@@ -3,7 +3,8 @@ import type { RecapEvent, RecapPose } from './model';
 /** An event needs a verified anchor; a positioning chapter can use its featured track pose. */
 export function cinematicSubject(event: RecapEvent | null, featured: string, poses: readonly RecapPose[]) {
   if (!event) {
-    const pose = poses.find(({ player }) => player.name === featured);
+    // A last-known ghost is interactive aid, never a cinematic anchor.
+    const pose = poses.find(({ player, ghost }) => player.name === featured && !ghost);
     return pose ? { name: featured, point: pose.point } : null;
   }
   if (!event.result || event.time === null || !event.actor || !event.actorPosition) return null;

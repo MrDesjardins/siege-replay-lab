@@ -11,7 +11,7 @@ import { captureRecap, recapFormatLabel } from './clip';
 import { coachChapters, TEAMMATE_SECONDS, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragDelta, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, wrapRadians, ZOOM_STEP } from '../lib/cameraNav';
-import { buildRecapRound, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
+import { buildRecapRound, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { healthFill, healthText } from '../lib/health';
@@ -547,7 +547,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const detail = moment.event ? describe(moment.event) : null;
   const participantCount = moment.event ? Number(Boolean(moment.event.actorPosition)) + Number(Boolean(moment.event.targetPosition)) : null;
-  const noPoses = hasSpatial && recapPoses(model, moment.time, moment.event).length === 0;
+  const stagePoses = recapPoses(model, moment.time, moment.event);
+  const noPoses = hasSpatial && stagePoses.length === 0;
+  const poseOf = new Map(stagePoses.map(pose => [pose.player.name, pose]));
   const timedCount = model.eliminations.filter(e => e.time !== null).length;
   const stageClock = moment.time === null ? 'Time unknown' : clockLabel(moment.time, model.plantTime);
   const stageMode = exporting ? 'Recording reel'
@@ -710,10 +712,22 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           </div>
           <p className="recap-feed__note">Eliminations come from the feed. HP follows the replay playhead.</p>
           {model.players.some(player => player.health) && <details open>
-            <summary>Player health</summary>
-            <ul className="replay-health-roster">{model.players.map(player => <li key={player.name}>
-              <span>{player.name}</span><HealthBar health={recapHealth(model, player.name, moment.time)} />
-            </li>)}</ul>
+            <summary>Player health and status</summary>
+            <ul className="replay-health-roster">{model.players.map(player => {
+              const life = recapLife(model, player.name, moment.time);
+              const pose = poseOf.get(player.name);
+              return <li key={player.name}>
+                <span>{player.name}</span><HealthBar health={recapHealth(model, player.name, moment.time)} />
+                <span className={`recap-life recap-life--${life.state}`} title={life.state === 'downed' || life.state === 'revived'
+                  ? 'Inferred from the replay health track; the replay does not decode down or revive events.' : undefined}>
+                  {life.label}
+                </span>
+                {pose?.ghost && <span className="recap-life recap-life--gap">
+                  No position (gap {pose.lastSeenAge?.toFixed(1)} s)
+                </span>}
+              </li>;
+            })}</ul>
+            <p className="recap-feed__note">Downed and revived are inferred from HP; neither is a kill. A track gap shows the last observed pose only.</p>
           </details>}
           {model.players.some(player => player.stance) && <details open>
             <summary>Candidate stance</summary>

@@ -1,4 +1,4 @@
-import { healthAt } from './health.ts';
+import { healthAt, healthLife } from './health.ts';
 import type {
   DecodeEvent,
   NativeEvent,
@@ -608,7 +608,7 @@ export function isTrustedEliminationTime(event: NativeEvent): boolean {
   return Number.isFinite(event.t) && event.timestampSource === 'packet' && event.packetBracketed !== false;
 }
 
-export type NativeLifeState = 'live' | 'eliminated' | 'reported';
+export type NativeLifeState = 'live' | 'downed' | 'eliminated' | 'reported';
 
 export interface NativeLife {
   state: NativeLifeState;
@@ -616,6 +616,10 @@ export interface NativeLife {
   deathT: number | null;
   /** The feed or decoded events record an elimination for this player. */
   reported: boolean;
+  /** First HP-0 reading of the current downed run, when downed is inferred. */
+  downedSince?: number | null;
+  /** First above-0 reading after the last HP-0 run, when revived since. */
+  revivedAt?: number | null;
 }
 
 /**
@@ -626,13 +630,20 @@ export interface NativeLife {
 export function nativeLifeState(round: NativeRound, name: string, t: number): NativeLife {
   const reports = (round.events ?? []).filter((event) =>
     (event.type === 'kill' || event.type === 'death') && event.victim === name);
-  if (!reports.length) return { state: 'live', deathT: null, reported: false };
+  if (!reports.length) return { deathT: null, reported: false, ...downedLife(round, name, t) };
   const trusted = reports.filter(isTrustedEliminationTime).map((event) => event.t);
   const untrusted = reports.some((event) => !isTrustedEliminationTime(event));
   const deathT = trusted.length ? Math.min(...trusted) : null;
   if (deathT !== null && t >= deathT) return { state: 'eliminated', deathT, reported: true };
   if (untrusted) return { state: 'reported', deathT, reported: true };
-  return { state: 'live', deathT, reported: true };
+  return { deathT, reported: true, ...downedLife(round, name, t) };
+}
+
+/** A 0 HP reading with no trusted elimination at that time is inferred DBNO, not a death. */
+function downedLife(round: NativeRound, name: string, t: number): Pick<NativeLife, 'state' | 'downedSince' | 'revivedAt'> {
+  const health = healthLife(round.health?.[name], t);
+  if (health.downed) return { state: 'downed', downedSince: health.downedSince, revivedAt: null };
+  return { state: 'live', downedSince: null, revivedAt: health.revivedAt };
 }
 
 export function nativeEventHealth(round: NativeRound | null | undefined, event: NativeEvent | null | undefined, name: string | null | undefined) {

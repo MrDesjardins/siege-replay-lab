@@ -2,6 +2,26 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-12 — Infer DBNO and revive from the health track
+
+**Decision.** A 0 HP reading with no trusted elimination is treated as **Downed (inferred)**, and a later above-0 reading as **Revived (inferred) at <elapsed>**, in Team Recap, the Native 2D roster and the Coaching health evidence. The inference never changes kill or death counts, never names a reviver, and never turns DBNO into an elimination. When a living player's 5 Hz track has a real gap, Team Recap draws the last observed pose as a dimmed ghost with a dashed ring and a **last seen N.N s ago** label; it never interpolates or bridges the gap. A ghost is interactive aid only: the scripted reel, export and camera framing ignore it.
+
+**Why.** The user saw Alicia revive NoSleep_rb6 and both disappear from the Team Recap at about 164.4 s. The replay exposes HP but no down/revive events. Two real track gaps (noSleep 158.683-164.511 s, aliciadakilla 158.5-163.107 s) made `sampleAt` return null and the recap silently dropped both living players. The old death-only roster also had no way to say a 0 HP player was down rather than dead.
+
+**Verified.** Synthetic Coastline R6 fixture in `ui/scripts/test-round-recap-revive.mjs`: at 160 s both players are ghosts, noSleep is **Downed (inferred)**; at 164.41348 s noSleep is a revived ghost (last seen 5.7 s ago) and aliciadakilla is live; the ghost point equals the last sample, not the bracketing one. Full UI suite 247/247 and typecheck passed on 2026-12-12.
+
+**Would change it:** a decoded down/revive/reviver event, or footage showing HP 0 without a down state. Then use the observed event and keep the HP inference only as a fallback.
+
+## 2026-12-12 — Posthumous kills are not gunfights, and same-tick damage is a spacing cue
+
+**Decision.** A kill whose credited killer already has a trusted elimination time is reported as `killer_already_eliminated`, source **device or other (weapon not decoded)**, and is no longer counted as `untraded_death`. A teammate's death tick within 0.25 s of another teammate losing at least 25 HP within 5 m on the same floor adds a `caught_together` spacing cue. Both thresholds are named constants and heuristics. The cue never states which device killed the player or who triggered it.
+
+**Why.** On saved Coastline R6 the coach called noSleep_rb6's 0:34 death untraded to KRAKEN-ENT even though KRAKEN-ENT had been eliminated at 1:21 (46.9 s earlier). aliciadakilla lost 62 HP at the same 191.094 s health tick, 4.0-4.4 m away on 2F. The user expects the coach to connect the posthumous kill to the pair's spacing, without inventing a device or trigger actor.
+
+**Verified.** `test_coaching.PosthumousAndSpacingTest` mirrors those numbers: the posthumous finding, no `untraded_death` for that death, HP loss 62, distance about 4.05 m on 2F, the cue visible for both players, and negative cases for a living killer, a teammate over 5 m away and no HP drop. `python -m unittest test_coaching` passed 35/35; full `python -m unittest discover` is reported below.
+
+**Would change it:** decoded weapon/gadget ownership and trigger events, or player feedback that the 25 HP/5 m/0.25 s heuristic is noisy. Then use the decoded source and tune or remove the cue.
+
 ## 2026-12-12 — Live Review indexes the newest match automatically
 
 **Decision.** After Live Review publishes a new readable round, the server schedules one background Aim import of that match when its stored fingerprint is stale or absent, reusing the existing Aim import thread and map auto-build hook. The fingerprint covers only the files Live Review has verified as complete and readable (the published round's file and earlier settled files); a settling or retrying sibling is never parsed. The live response carries `aim: {state, reason?, fingerprint}` with `indexed`, `importing`, `queued`, `failed` or `unavailable`, including on a concurrent poll. `GET /api/live-review` is not blocked: scheduling reads an in-memory fingerprint snapshot and only queues work, so the Aim store's write lock never delays the poll. While an import runs, later requests for other matches coalesce into one queue entry; each queued item is rechecked against the current inventory and store before it runs, so a stale snapshot cannot replace a newer index or record an error after the files returned to the indexed revision. A failed match is not retried until its file fingerprint changes, and an automatic request (`auto: true`) for a failed fingerprint is refused while an explicit retry still runs. The deaths panel re-reads Aim facts by index fingerprint when the state turns `indexed`, and the embedded **3D & aim** view and an Aim match page start the same automatic import themselves, keeping the button as a manual retry.

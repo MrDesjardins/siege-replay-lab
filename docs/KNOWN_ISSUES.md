@@ -2,6 +2,20 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Revive and DBNO events are not decoded
+
+- **Expected:** A saved round names who downed, revived or finished a player, and the exact down/revive timing.
+- **Observed:** The replay health track records HP snapshots but no down, revive or reviver identity. Team Recap and Coaching infer **Downed (inferred)** from a 0 HP reading with no trusted elimination and **Revived (inferred)** from a later above-0 reading. The health track only samples changes, so the revive time is the first recorded above-0 reading, not the exact revive tick. Saved Coastline R6 (match `9dd756bb7b9bef72`) is the current fixture: noSleep_rb6 reads 0 HP at 151.28, 20 HP at 163.186, then 0 at 191.094.
+- **Impact:** Downed and revived are inferred, never official. No reviver is named and DBNO never increments a kill or death count. A 0 HP reading held across a sparse gap can lag the real state change.
+- **Next check:** Find a replay or labelled footage that decodes a revive actor and the down/revive ticks, then replace the inference or label it beside the observed event. See [Team Recap](ROUND_RECAP.md) and [the decision](DECISIONS.md#2026-12-12--infer-dbno-and-revive-from-the-health-track).
+
+## Gadget ownership, gadget kind and the trigger actor are not decoded
+
+- **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
+- **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
+- **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. The `caught_together` spacing cue is a heuristic from same-tick HP loss and proximity, not decoded utility state.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md).
+
 ## Live Review does not attribute off-roster victims to a team
 
 - **Expected:** A guest teammate who dies appears in the recorder's **Deaths this round** list.

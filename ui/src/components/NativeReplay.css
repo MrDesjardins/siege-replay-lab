@@ -379,6 +379,14 @@
   color: var(--warning);
 }
 
+.native-player__state.is-downed {
+  color: var(--warning);
+}
+
+.native-player__state.is-revived {
+  color: var(--success);
+}
+
 .native-player__mate {
   overflow: hidden;
   text-overflow: ellipsis;

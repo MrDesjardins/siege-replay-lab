@@ -907,6 +907,14 @@ export function NativeReplay({
         poseLabel = 'Resampled pose';
       }
     }
+    const stateLabel = life.state === 'eliminated' ? 'Eliminated'
+      : life.state === 'reported' ? 'Reported eliminated'
+        : life.state === 'downed' ? 'Downed (inferred)'
+          : life.revivedAt != null ? 'Revived (inferred)' : 'Live';
+    const stateClass = life.state === 'eliminated' ? ' is-dead'
+      : life.state === 'reported' ? ' is-reported'
+        : life.state === 'downed' ? ' is-downed'
+          : life.revivedAt != null ? ' is-revived' : '';
     let mate: { name: string; distance: number; floor: string | null; sameFloor: boolean } | null = null;
     if (alive && point) {
       for (const other of round.players) {
@@ -926,6 +934,8 @@ export function NativeReplay({
       floor: point?.floor ?? null,
       floorHeld: Boolean(point?.held),
       poseLabel,
+      stateLabel,
+      stateClass,
       alive,
       life,
       health: healthAt(round.health?.[player.name], time, life.state === 'eliminated' ? time : null),
@@ -1183,16 +1193,18 @@ export function NativeReplay({
                 className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
                 onClick={() => onFocus(row.player.name)}
                 aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.life.state === 'reported' ? 'reported eliminated, time unknown' : row.life.state}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
+                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.stateLabel}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
               >
                 <span className="native-player__index">{row.index}</span>
                 <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
                 <span className="native-player__name">{row.player.name}</span>
                 <span className="native-player__op">{row.player.operator ?? '-'}</span>
                 <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '-'}{row.floorHeld ? ' ·last' : ''}</span>
-                <span className={`native-player__state${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
-                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.' : undefined}>
-                  {row.life.state === 'eliminated' ? 'Eliminated' : row.life.state === 'reported' ? 'Reported eliminated' : 'Live'}
+                <span className={`native-player__state${row.stateClass}`}
+                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.'
+                    : row.life.state === 'downed' ? '0 HP with no trusted elimination: inferred downed from the replay health track; the replay does not decode down events.'
+                      : row.life.revivedAt != null ? `HP returned above 0 after a 0 HP reading at ${row.life.revivedAt.toFixed(1)} s: inferred revived; no reviver is decoded.` : undefined}>
+                  {row.stateLabel}
                 </span>
                 <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
                 <span className="native-player__mate">

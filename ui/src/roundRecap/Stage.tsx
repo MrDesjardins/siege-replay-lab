@@ -229,7 +229,10 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         ? { players: [event!.actor, event!.target].filter((n): n is string => Boolean(n)), points: anchors, at: event!.time }
         : { players: moment.focusPlayers ?? [], points: moment.focusPoints ?? [], at: time };
     }
-    const poses = recapPoses(model, time, event);
+    const allPoses = recapPoses(model, time, event);
+    // A scripted reel frames what the feed and tracks can prove; last-known
+    // ghosts are an interactive aid, not evidence for a cinematic shot.
+    const poses = cinematic ? allPoses.filter(pose => !pose.ghost) : allPoses;
     // Frame the event anchors; otherwise the held players' live poses (so
     // playing on after a kill tracks the survivor) together with the seeded
     // anchors while they are recent (a death anchor stays in frame at the
@@ -429,6 +432,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       const hero = subject?.name === pose.player.name;
       const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
+      const ghost = pose.ghost;
       const groupZ = cinematic ? 0.025 : padding;
       token.group.visible = true;
       token.group.position.set(pose.point[0], pose.point[1], pose.point[2] + groupZ);
@@ -438,6 +442,8 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       if (heading !== null) token.group.rotation.z = heading * Math.PI / 180;
       token.marker.visible = !cinematic;
       token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
+      token.ghostRing.visible = ghost && !cinematic;
+      token.downed.visible = !cinematic && pose.life === 'downed';
       token.victim.scale.setScalar(cinematic ? 1 : radius);
       // A prone pose needs a recorded heading; otherwise keep the neutral body
       // and let the candidate stance label carry the evidence.
@@ -461,7 +467,7 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
       token.victim.visible = !cinematic && pose.result === 'victim';
       const selfPov = Boolean(cinematic?.pov?.name === pose.player.name);
       token.body.root.visible = !selfPov && (pose.result !== 'victim' || downed);
-      token.heading.visible = !cinematic && pose.result !== 'victim' && pose.heading !== null;
+      token.heading.visible = !cinematic && !ghost && pose.result !== 'victim' && pose.heading !== null;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
       const label = recapLabelPolicy({
@@ -475,7 +481,14 @@ function Scene({ model, map, floors, frame, showInterior, onReady, onFailure, on
         token.label.scale.set(3.4, 0.71, 1);
       }
       if (!cinematic) labels.push({ token, priority: pose.result ? 2 : emphasized ? 1 : 0 });
-      token.setEmphasis(anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
+      token.setEmphasis(ghost ? 0.24 : anchors.length && !emphasized ? 1 - 0.54 * amount : 1);
+      token.setNote(cinematic ? null : ghost
+        ? `${pose.life === 'downed' ? 'Downed (inferred) · ' : pose.life === 'revived' ? 'Revived (inferred) · ' : ''}last seen ${(pose.lastSeenAge ?? 0).toFixed(1)} s ago`
+        : pose.life === 'downed' ? 'Downed (inferred)' : pose.life === 'revived' ? 'Revived (inferred)' : null);
+      if (token.note.visible) {
+        token.note.position.set(0, 0, 2.3);
+        token.note.scale.set(4.4, 0.58, 1);
+      }
     }
     if (labels.length) {
       // Pack labels in screen space, with event participants getting the spot
@@ -564,12 +577,16 @@ interface TokenParts {
   highlight: THREE.Group;
   body: HumanoidFigure;
   victim: THREE.Group;
+  ghostRing: THREE.LineLoop;
+  downed: THREE.Group;
+  note: THREE.Sprite;
   heading: THREE.Mesh;
   look: THREE.Group;
   label: THREE.Sprite;
   labelWidth: number;
   bounds: THREE.Box3;
   setEmphasis: (amount: number) => void;
+  setNote: (text: string | null) => void;
 }
 
 function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<string, TokenParts>> }) {
@@ -577,9 +594,11 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   const marker = useRef<THREE.Group>(null);
   const highlight = useRef<THREE.Group>(null);
   const victim = useRef<THREE.Group>(null);
+  const downed = useRef<THREE.Group>(null);
   const heading = useRef<THREE.Mesh>(null);
   const look = useRef<THREE.Group>(null);
   const label = useRef<THREE.Sprite>(null);
+  const note = useRef<THREE.Sprite>(null);
   const color = recapColor(player.team);
   const materials = useMemo(() => ({
     suit: new THREE.MeshStandardMaterial({ color: SUIT_COLOR, roughness: 0.89, metalness: 0.18 }),
@@ -596,6 +615,53 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
     materials.armor.emissiveIntensity = 0.16 * amount;
     materials.trim.color.copy(DIM_COLOR).lerp(TRIM_COLOR, amount);
   }, [materials, teamColor]);
+  const ghostRing = useMemo(() => {
+    const points: THREE.Vector3[] = [];
+    for (let i = 0; i < 64; i++) {
+      const angle = (i / 64) * Math.PI * 2;
+      points.push(new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0.075));
+    }
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineDashedMaterial({ color, dashSize: 0.16, gapSize: 0.12,
+      transparent: true, opacity: 0.85, depthTest: false, depthWrite: false });
+    const line = new THREE.LineLoop(geometry, material);
+    line.computeLineDistances();
+    line.renderOrder = 10;
+    return line;
+  }, [color]);
+  useEffect(() => () => { ghostRing.geometry.dispose(); ghostRing.material.dispose(); }, [ghostRing]);
+  const noteCanvas = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 64;
+    return canvas;
+  }, []);
+  const noteTexture = useMemo(() => {
+    const result = new THREE.CanvasTexture(noteCanvas);
+    result.colorSpace = THREE.SRGBColorSpace;
+    return result;
+  }, [noteCanvas]);
+  const noteDrawn = useRef<string | null>(null);
+  useEffect(() => () => noteTexture.dispose(), [noteTexture]);
+  const setNote = useCallback((text: string | null) => {
+    const sprite = note.current;
+    if (!sprite) return;
+    if (!text) { sprite.visible = false; noteDrawn.current = null; return; }
+    if (noteDrawn.current !== text) {
+      const ctx = noteCanvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, noteCanvas.width, noteCanvas.height);
+        ctx.font = '600 30px system-ui';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const width = Math.min(496, ctx.measureText(text).width + 30);
+        ctx.fillStyle = '#0d1a2b'; ctx.beginPath(); ctx.roundRect((512 - width) / 2, 8, width, 48, 8); ctx.fill();
+        ctx.strokeStyle = '#ffe16a'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#ffe16a'; ctx.fillText(text, 256, 34, 480);
+      }
+      noteTexture.needsUpdate = true;
+      noteDrawn.current = text;
+    }
+    sprite.visible = true;
+  }, [noteCanvas, noteTexture]);
   const { texture, labelWidth } = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 384;
@@ -618,12 +684,15 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
   }, [player.name, player.team, color]);
   useEffect(() => () => texture.dispose(), [texture]);
   useEffect(() => {
-    if (!group.current || !marker.current || !highlight.current || !victim.current || !heading.current || !look.current || !label.current) return;
+    if (!group.current || !marker.current || !highlight.current || !victim.current || !downed.current
+      || !heading.current || !look.current || !label.current || !note.current) return;
     const map = tokens.current;
     map?.set(player.name, { group: group.current, marker: marker.current, highlight: highlight.current, body: humanoid,
-      victim: victim.current, heading: heading.current, look: look.current, label: label.current, labelWidth, bounds: humanoidBounds(null), setEmphasis });
+      victim: victim.current, ghostRing, downed: downed.current, note: note.current,
+      heading: heading.current, look: look.current, label: label.current, labelWidth,
+      bounds: humanoidBounds(null), setEmphasis, setNote });
     return () => { map?.delete(player.name); };
-  }, [player.name, labelWidth, tokens, humanoid, setEmphasis]);
+  }, [player.name, labelWidth, tokens, humanoid, setEmphasis, setNote, ghostRing]);
   // Everything that belongs to the player cue renders on the overlay layer.
   // The map stays on layer 0 so its pointer raycasts are unchanged.
   useLayoutEffect(() => {
@@ -659,6 +728,24 @@ function Token({ player, tokens }: { player: RecapPlayer; tokens: RefObject<Map<
         <meshBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
       </mesh>)}
     </group>
+    <group ref={downed} visible={false}>
+      <mesh position={[0, 0, 0.075]} renderOrder={12}>
+        <ringGeometry args={[0.34, 0.43, 24]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, 0.085]} renderOrder={12}>
+        <boxGeometry args={[0.66, 0.1, 0.02]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, 0.085]} renderOrder={12}>
+        <boxGeometry args={[0.1, 0.66, 0.02]} />
+        <meshBasicMaterial color="#ffd76a" depthTest={false} depthWrite={false} toneMapped={false} />
+      </mesh>
+    </group>
+    <primitive object={ghostRing} visible={false} />
+    <sprite ref={note} visible={false} position={[0, 0, 2.3]} scale={[4.4, 0.58, 1]} renderOrder={14}>
+      <spriteMaterial map={noteTexture} depthTest={false} depthWrite={false} toneMapped={false} />
+    </sprite>
     <group ref={highlight} visible={false} position={[0, 0, 0.017]}>
       <mesh><circleGeometry args={[0.55, 40]} /><meshBasicMaterial color={color} transparent opacity={0.17} depthWrite={false} /></mesh>
       <mesh><ringGeometry args={[0.53, 0.56, 40]} /><meshBasicMaterial color={color} transparent opacity={0.68} depthWrite={false} /></mesh>
