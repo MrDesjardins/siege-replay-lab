@@ -167,12 +167,15 @@ From each track (5 Hz, cleaned to strictly increasing finite samples):
 - **Floor timeline** — observed runs per floor band; a gap over 1.5 s or a
   floor change closes a run.
 - **Heatmap** — 2 m cells per floor. `dwellS` is the sum of the sample-to-sample
-  intervals, an estimate from 5 Hz sampling. When the map has a registered
-  plan, the view draws that floor's sheet through the same world→sheet
-  transform as the replay map and lists every registered floor. Otherwise it
-  shows a world-coordinate grid and says so; it never invents a room name.
-  The coaching map hides preparation-footprint squares because those cells are
-  unlabelled occupancy, not rooms.
+  intervals, an estimate from 5 Hz sampling. The cells are a layer on the
+  Coaching replay map, painted below the trails and player markers, so they use
+  that canvas's world→screen projection and its pan, zoom and Fit. The playhead
+  markers stay at the current pose; the heat covers the chosen phase of the
+  whole round. A decode with no per-phase cells says so rather than drawing an
+  empty floor, and team heat sums only the members the decode tracks. Empty
+  cells mean no supported sample, never an unsecured room. The coaching map
+  hides preparation-footprint squares because those cells are unlabelled
+  occupancy, not rooms.
 
 The decoder resamples to a 5 Hz grid, so a sample between two packets is an
 interpolated pose, not an observed one. Downstream code treats samples inside a
@@ -359,16 +362,19 @@ round, `t`, clock and players, so the UI can seek and highlight.
   player with the map. The review route accepts both `workspace=coaching` and the
   legacy `workspace=deterministic`; new links emit `workspace=coaching`, and the
   old slug stays accepted so saved and Live links still resolve.
-- The heatmap draws 2 m cells per floor. **Zoom out**, **Zoom in** and **Fit**
-  are visible above the map; the mouse wheel zooms around the pointer (at a
-  zoom limit it scrolls the page); drag or use the arrow keys to pan, `+`/`-`
-  to zoom and `0` to fit. Zoom and pan are bounded to the payload extent, the registered
-  sheet corners and the full drawn extent of the visible occupied cells, so an
-  edge cell stays reachable at maximum zoom. The registered sheet image and the
-  heat cells share one group transform, and vertical touch scrolling is left to
-  the page. A floor, map or round change resets the view; phase and player/team
-  scope keep it. Empty cells still mean no supported occupancy in the selected
-  phase, not an unsecured room.
+- The heatmap is a layer on the Coaching replay map, not a second chart. The
+  map's **Heatmap** button and the on-map legend turn it on, choose **Player**
+  or **Team** and **Prep**, **Action**, **Post-plant** or **Whole round**, and
+  list floors with tracked time. The cells use the replay canvas's own
+  projection, so they pan, zoom and Fit with the registered sheet and the same
+   painted rectangles answer hover hit testing. Hover clears when the view or
+   data changes. Colour uses estimated dwell relative to the longest dwell in
+   a cell on the current floor. The legend shows the floor and cell dwell, and
+   selecting a floor there moves the map. The heat summarises the selected
+   phase of the whole round; Team counts only members with cells in that phase.
+   Empty cells mean no supported occupancy in the selected phase. If the map
+   and Coaching use different floor registrations, or a visible plan sheet
+   does not match the replay floor, the legend explains why the layer is hidden.
 
 ## API
 

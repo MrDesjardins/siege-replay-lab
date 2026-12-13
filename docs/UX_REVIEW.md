@@ -121,6 +121,7 @@ _Pre-merge observations: these checks predate merging the two coaching workspace
 - **Reported:** The Deterministic Coaching heatmap could not be zoomed with the mouse wheel. It was never wired; only the Zoom buttons, `+`/`-` and drag pan existed.
 - **Fix:** A non-passive wheel listener zooms around the pointer (`zoomHeatmapViewAt` in `ui/src/lib/heatmapView.ts`, unit-tested in `ui/scripts/test-aim-review.mjs`) within the existing 1–4× bounds. At a zoom limit the wheel is left to the page, so scrolling past the chart still works. Trackpad pinch (Ctrl+wheel) zooms faster.
 - **Verified on saved Lair R4 at 1280 px in Edge:** `node out/heatmap-wheel-smoke.cjs` zoomed to 2.23× with four wheel steps without scrolling the page; a single step at the chart center gave the transform expected for a center anchor; wheeling back returned to Fit, after which the page scrolled. No physical trackpad was used.
+- **Superseded 2026-12-13:** the rail SVG heatmap and `ui/src/lib/heatmapView.ts` were replaced by the on-map heatmap layer in `NativeReplay`; the wheel now zooms the whole replay map, so this entry records the old behavior only. See [the decision](DECISIONS.md#2026-12-13--draw-the-coaching-heatmap-on-the-replay-map).
 
 ## December 8 follow-up — One full-width Coaching workspace (2026-12-08)
 

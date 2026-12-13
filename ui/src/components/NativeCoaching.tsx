@@ -10,13 +10,8 @@ import { clockLabel, fmtSeconds, teamColor } from '../lib/nativeTracks';
 import { elapsedAxis } from '../lib/chartAxis';
 import { evidenceRows } from '../lib/findingsFormat';
 import { recorderTeam, relativeFindingTitle, teamLabel, teamRelation } from '../lib/teamLabels';
-import { getMap3D } from '../aim/data';
-import type { Map3D } from '../aim/types';
-import { registeredReplayBands, registeredReplayFloor, sheetTransform } from '../lib/replayFloorPlan';
-import {
-  clampHeatmapView, fitHeatmapView, heatmapMatrix, heatmapWorldBounds, panHeatmapView, zoomHeatmapView, zoomHeatmapViewAt,
-  HEATMAP_ZOOM_STEP, type HeatmapRect, type HeatmapView, type HeatmapViewport,
-} from '../lib/heatmapView';
+import { DEFAULT_HEATMAP, HEAT_GRADIENT, type HeatmapLayer, type HeatmapSettings } from '../lib/heatmapCells';
+import { HeatmapControls } from './HeatmapControls';
 import type { PracticeCue, PracticeCueContext, PracticeCuesStore } from '../lib/practiceCues';
 import './NativeCoaching.css';
 import './CoverageCards.css';
@@ -44,6 +39,10 @@ export interface NativeCoachingProps {
   onFloor?: (floor: string | null) => void;
   initialTab?: CoachTab;
   onTabChange?: (tab: CoachTab) => void;
+  /** Map heatmap layer settings and the layer App built from them. */
+  heatmap?: HeatmapSettings;
+  onHeatmap?: (next: HeatmapSettings) => void;
+  heatmapLayer?: HeatmapLayer | null;
 }
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, positive: 3, info: 4 };
@@ -453,69 +452,16 @@ function SpacingChart({ round, payload, time, onSeek }: { round: CoachingRound; 
   );
 }
 
-function Heatmap({ payload, round, player, registration, floor: sharedFloor, onFloor }: {
-  payload: NativePayload; round: CoachingRound; player: string; registration?: string | null;
-  floor?: string | null; onFloor?: (floor: string | null) => void;
+function HeatmapPanel({ round, player, settings, onSettings, layer, floor, onFloor }: {
+  round: CoachingRound; player: string;
+  settings: HeatmapSettings; onSettings: (next: HeatmapSettings) => void;
+  layer: HeatmapLayer | null; floor: string | null; onFloor?: (floor: string | null) => void;
 }) {
-  const [mode, setMode] = useState<'player' | 'team'>('player');
-  const [phase, setPhase] = useState<'all' | 'prep' | 'action' | 'postplant'>('all');
-  const [floorChoice, setFloorChoice] = useState<string | null>(null);
   const team = round.playerStats[player]?.team ?? null;
-  const sourceNames = useMemo(() => mode !== 'team' || team === null
-    ? [player]
-    : (round.teamStats.find((entry) => entry.team === team)?.players ?? [player]), [mode, player, round.teamStats, team]);
-  const hasPhaseData = phase === 'all' || sourceNames.some(name => round.positions[name]?.heatmapsByPhase?.[phase] !== undefined);
-  const cells = useMemo(() => {
-    const merged = new Map<string, { floor: string; cx: number; cy: number; x: number; y: number; count: number; dwellS: number }>();
-    for (const name of sourceNames) {
-      const list = phase === 'all'
-        ? (round.heatmaps[name] ?? [])
-        : (round.positions[name]?.heatmapsByPhase?.[phase] ?? []);
-      for (const cell of list) {
-        const key = `${cell.floor}:${cell.cx}:${cell.cy}`;
-        const entry = merged.get(key);
-        if (entry) {
-          entry.count += cell.count;
-          entry.dwellS += cell.dwellS;
-        } else {
-          merged.set(key, { ...cell });
-        }
-      }
-    }
-    return [...merged.values()];
-  }, [phase, round, sourceNames]);
-  const [loadedMap, setLoadedMap] = useState<{ slug: string; map: Map3D } | null>(null);
-  const slug = registration;
-  const map = loadedMap && loadedMap.slug === slug ? loadedMap.map : null;
-  useEffect(() => {
-    if (!slug) return;
-    let live = true;
-    getMap3D(slug).then(value => { if (live) setLoadedMap(value ? { slug, map: value } : null); }, () => { if (live) setLoadedMap(null); });
-    return () => { live = false; };
-  }, [slug]);
-  // Registered bands are the floor truth the replay map uses. Fall back to the
-  // decoded labels only when this map has no registration.
-  const bands = useMemo(() => registeredReplayBands(map), [map]);
-  const floors = useMemo(() => [...new Set([...bands.map(band => band.name), ...cells.map(cell => cell.floor)])], [bands, cells]);
-  const defaultFloor = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const cell of cells) {
-      counts.set(cell.floor, (counts.get(cell.floor) ?? 0) + cell.count);
-    }
-    return floors.reduce<string | null>((best, name) =>
-      best === null || (counts.get(name) ?? 0) > (counts.get(best) ?? 0) ? name : best, null);
-  }, [cells, floors]);
-  const active = sharedFloor && floors.includes(sharedFloor) ? sharedFloor
-    : floorChoice !== null && floors.includes(floorChoice) ? floorChoice : defaultFloor;
-  const floorCells = cells.filter((cell) => cell.floor === active);
-  const max = Math.max(1, ...floorCells.map((cell) => cell.count));
-  const label = mode === 'team'
-    ? `Team ${(team ?? 0) + 1} (${sourceNames.length} players)`
-    : player;
-  const phaseLabel = phase === 'all' ? 'all phases' : phase === 'postplant' ? 'post-plant' : phase;
-  const occupancyDenominator = (() => {
+  const { scope, phase } = settings;
+  const occupancy = (() => {
     if (!round.occupancy) return null;
-    if (mode === 'team') {
+    if (scope === 'team') {
       const teamOccupancy = round.occupancy.teams.find((entry) => entry.team === team);
       if (!teamOccupancy) return null;
       const phases = phase === 'all'
@@ -525,7 +471,7 @@ function Heatmap({ payload, round, player, registration, floor: sharedFloor, onF
       return {
         tracked: phases.reduce((sum, entry) => sum + entry.trackedSeconds, 0),
         denominator: phases.reduce((sum, entry) => sum + entry.denominatorS, 0),
-        basis: 'phase seconds x roster',
+        basis: 'phase seconds × roster',
       };
     }
     const playerOccupancy = round.occupancy.players[player];
@@ -540,222 +486,47 @@ function Heatmap({ payload, round, player, registration, floor: sharedFloor, onF
       basis: 'phase seconds',
     };
   })();
-  const bounds = payload.bounds;
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const svgRef = useRef<SVGSVGElement>(null);
-  const panPointer = useRef<{
-    id: number; x: number; y: number; panX: number; panY: number; zoom: number;
-    panning: boolean; captured: boolean;
-  } | null>(null);
-  // Match the viewBox to the rendered width so the floor plan reads at full
-  // width instead of shrinking to a 320 px thumbnail.
-  const [width, setWidth] = useState(640);
-  const [view, setView] = useState<HeatmapView>(fitHeatmapView);
-  // Latest layout for the native wheel listener, which outlives a render.
-  const wheelState = useRef<{ view: HeatmapView; content: HeatmapRect; viewport: HeatmapViewport; chartWidth: number } | null>(null);
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    // Native and non-passive so zooming does not also scroll the page. At the
-    // zoom limit the wheel is left alone, so the page scrolls past the map.
-    const onWheel = (event: WheelEvent) => {
-      const current = wheelState.current;
-      const rect = svg.getBoundingClientRect();
-      if (!current || !rect.width || !event.deltaY) return;
-      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
-      const factor = Math.exp(-Math.max(-120, Math.min(120, delta)) * (event.ctrlKey ? 0.01 : 0.002));
-      const unit = current.chartWidth / rect.width;
-      const anchor = { x: (event.clientX - rect.left) * unit, y: (event.clientY - rect.top) * unit };
-      const next = zoomHeatmapViewAt(current.view, factor, anchor, current.content, current.viewport);
-      if (next.zoom === current.view.zoom) return;
-      event.preventDefault();
-      current.view = next;
-      setView(next);
-    };
-    svg.addEventListener('wheel', onWheel, { passive: false });
-    return () => svg.removeEventListener('wheel', onWheel);
-  });
-  // A floor, map or round change swaps the plan and cells, so reset rather than
-  // carry a zoom made for different geometry. Phase and scope keep the view.
-  useEffect(() => { setView(fitHeatmapView()); }, [active, slug, round.number]);
-  useEffect(() => {
-    const node = wrapRef.current;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      const next = Math.round(entries[0]?.contentRect.width ?? 0);
-      if (next >= 240) setWidth(next);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const plan = registeredReplayFloor(map, bands.find(band => band.name === active));
-  const [imageState, setImageState] = useState<{ url: string; loaded: boolean } | null>(null);
-  const image = plan?.image;
-  const planCorners = image && !(imageState?.url === image && !imageState.loaded) ? plan?.imageCorners ?? null : null;
-  const world = useMemo(
-    () => heatmapWorldBounds(bounds, planCorners ?? [], floorCells),
-    [bounds, planCorners, floorCells],
-  );
-  const pad = 12;
-  const spanX = Math.max(1, world.x[1] - world.x[0]);
-  const spanY = Math.max(1, world.y[1] - world.y[0]);
-  const chartWidth = Math.max(240, width - 2);
-  const idealHeight = ((chartWidth - pad * 2) * spanY) / spanX + pad * 2;
-  const height = Math.min(620, Math.max(240, idealHeight));
-  const scale = Math.min((chartWidth - pad * 2) / spanX, (height - pad * 2) / spanY);
-  const offsetX = pad + Math.max(0, chartWidth - pad * 2 - spanX * scale) / 2;
-  const offsetY = pad + Math.max(0, height - pad * 2 - spanY * scale) / 2;
-  const project = (x: number, y: number): [number, number] =>
-    // World +y is up on screen, as on the registered blueprint sheets.
-    [offsetX + (x - world.x[0]) * scale, offsetY + (world.y[1] - y) * scale];
-  const transform = planCorners ? sheetTransform(planCorners, project) : null;
-  const planProjected = Boolean(transform && image && imageState?.url === image && imageState.loaded);
-  const viewport = { width: chartWidth, height };
-  const content = { x: offsetX, y: offsetY, width: spanX * scale, height: spanY * scale };
-  // Always render a bounded view: a resize or plan swap cannot leave content
-  // panned out of the frame.
-  const boundedView = clampHeatmapView(view, content, viewport);
-  const matrix = heatmapMatrix(boundedView, viewport);
-  const setBoundedView = (next: HeatmapView) => setView(next);
-  const zoomBy = (factor: number) => setBoundedView(zoomHeatmapView(boundedView, factor, content, viewport));
-  const resetView = () => setBoundedView(fitHeatmapView());
-  wheelState.current = { view: boundedView, content, viewport, chartWidth };
-  const panStep = 26;
+  const total = layer?.floors.reduce((sum, entry) => sum + entry.dwellS, 0) ?? 0;
   return (
-    <div className="coach-heatmap" ref={wrapRef}>
-      <div className="coach-heatmap__head">
-        <strong>{label}</strong>
-        <select value={mode} onChange={(event) => setMode(event.target.value as 'player' | 'team')} aria-label="Heatmap scope">
-          <option value="player">Selected player</option>
-          <option value="team">Team</option>
-        </select>
-        <select value={phase} onChange={(event) => setPhase(event.target.value as typeof phase)} aria-label="Heatmap phase">
-          <option value="all">All phases</option>
-          <option value="prep">Prep</option>
-          <option value="action">Action</option>
-          <option value="postplant">Post-plant</option>
-        </select>
-        {floors.length > 1 ? (
-          <select value={active ?? ''} onChange={(event) => { setFloorChoice(event.target.value); onFloor?.(event.target.value); }} aria-label="Heatmap floor">
-            {floors.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        ) : <span>{active ?? 'no floor samples'}</span>}
-        <span className="coach-heatmap__dwell">
-          {phaseLabel} · {floorCells.reduce((sum, cell) => sum + cell.dwellS, 0).toFixed(0)} s sampled
-          {occupancyDenominator
-            ? ` · ${occupancyDenominator.tracked.toFixed(0)} s tracked of ${occupancyDenominator.denominator.toFixed(0)} s possible (${occupancyDenominator.basis})`
-            : ' · occupancy denominator unavailable'}
-        </span>
-        <div className="coach-heatmap__zoom" role="group" aria-label="Heatmap zoom and pan">
-          <button type="button" disabled={!hasPhaseData} onClick={() => zoomBy(1 / HEATMAP_ZOOM_STEP)}
-            aria-label="Zoom out heatmap" title="Zoom out (−)">Zoom out</button>
-          <span className="coach-heatmap__zoom-value" aria-live="polite">{Math.round(boundedView.zoom * 100)}%</span>
-          <button type="button" disabled={!hasPhaseData} onClick={() => zoomBy(HEATMAP_ZOOM_STEP)}
-            aria-label="Zoom in heatmap" title="Zoom in (+)">Zoom in</button>
-          <button type="button" disabled={!hasPhaseData || boundedView.zoom === 1 && boundedView.panX === 0 && boundedView.panY === 0}
-            onClick={resetView} aria-label="Fit heatmap to the floor" title="Fit/reset (0)">Fit</button>
-        </div>
+    <div className="coach-heat">
+      <div className={`coach-heat__status${settings.on ? ' is-on' : ''}`}>
+        <span className="coach-heat__swatch" style={{ background: HEAT_GRADIENT }} aria-hidden="true" />
+        <p>{settings.on
+          ? <>Shown on the map above. Hotter squares mean more time in that 2 m square.</>
+          : <>The heatmap colours the main map by where this player or team spent time.</>}</p>
+        <button type="button" className={`btn ${settings.on ? 'btn--ghost' : 'btn--primary'} btn--compact`}
+          onClick={() => onSettings({ ...settings, on: !settings.on })}>
+          {settings.on ? 'Hide on map' : 'Show on map'}
+        </button>
       </div>
-      {!hasPhaseData ? <p className="coach-note">Phase coverage is unavailable for this decode.</p> : <svg
-        ref={svgRef}
-        viewBox={`0 0 ${chartWidth} ${height}`}
-        className="coach-heatmap__svg"
-        role="img"
-        tabIndex={0}
-        aria-label={`${label} heatmap on ${active ?? 'no floor'} for ${phaseLabel}. ${planProjected ? `Aligned to the registered ${plan?.name} plan.` : 'No registered plan for this floor; a world-coordinate grid is shown.'} Drag or use arrow keys to pan; mouse wheel, plus and minus keys, or the Zoom in/out and Fit controls above the map zoom. Cells and the floor image share one bounded view.`}
-        onPointerDown={event => {
-          if (event.button !== 0 || !event.isPrimary) return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          if (!rect.width) return;
-          const mouse = event.pointerType !== 'touch';
-          panPointer.current = {
-            id: event.pointerId, x: event.clientX, y: event.clientY,
-            panX: boundedView.panX, panY: boundedView.panY, zoom: boundedView.zoom,
-            panning: mouse, captured: mouse,
-          };
-          // Touch keeps the browser's vertical scroll until a horizontal drag
-          // actually starts; only then do we capture the pointer.
-          if (mouse) event.currentTarget.setPointerCapture?.(event.pointerId);
-        }}
-        onPointerMove={event => {
-          const drag = panPointer.current;
-          if (!drag || drag.id !== event.pointerId) return;
-          const dx = event.clientX - drag.x;
-          const dy = event.clientY - drag.y;
-          if (!drag.panning && Math.abs(dx) >= 8 && Math.abs(dx) > Math.abs(dy)) {
-            drag.panning = true;
-            if (!drag.captured) {
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-              drag.captured = true;
-            }
-          }
-          if (!drag.panning) return;
-          const rect = event.currentTarget.getBoundingClientRect();
-          if (!rect.width) return;
-          const unit = chartWidth / rect.width;
-          setBoundedView(panHeatmapView(
-            { zoom: drag.zoom, panX: drag.panX, panY: drag.panY },
-            dx * unit, dy * unit, content, viewport,
-          ));
-        }}
-        onPointerUp={event => {
-          const drag = panPointer.current;
-          if (!drag || drag.id !== event.pointerId) return;
-          panPointer.current = null;
-          if (drag.captured) event.currentTarget.releasePointerCapture?.(event.pointerId);
-        }}
-        onPointerCancel={() => { panPointer.current = null; }}
-        onLostPointerCapture={() => { panPointer.current = null; }}
-        onKeyDown={event => {
-          const step = event.shiftKey ? panStep * 3 : panStep;
-          if (event.key === '+' || event.key === '=') {
-            event.preventDefault(); zoomBy(HEATMAP_ZOOM_STEP);
-          } else if (event.key === '-' || event.key === '_') {
-            event.preventDefault(); zoomBy(1 / HEATMAP_ZOOM_STEP);
-          } else if (event.key === '0') {
-            event.preventDefault(); resetView();
-          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight'
-            || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-            event.preventDefault();
-            const dx = event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0;
-            const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
-            setBoundedView(panHeatmapView(boundedView, dx, dy, content, viewport));
-          }
-        }}
-      >
-        <rect x={0} y={0} width={chartWidth} height={height} className="coach-heatmap__bg" />
-        <g transform={`translate(${matrix.tx.toFixed(3)} ${matrix.ty.toFixed(3)}) scale(${matrix.scale.toFixed(4)})`}>
-          {!planProjected && <>
-            {[0.25, 0.5, 0.75].map(fraction => {
-              const [gx] = project(world.x[0] + spanX * fraction, world.y[0]);
-              const [, gy] = project(world.x[0], world.y[0] + spanY * fraction);
-              return <g key={fraction} className="coach-heatmap__grid">
-                <line x1={gx} x2={gx} y1={offsetY} y2={offsetY + spanY * scale} vectorEffect="non-scaling-stroke" />
-                <line x1={offsetX} x2={offsetX + spanX * scale} y1={gy} y2={gy} vectorEffect="non-scaling-stroke" />
-              </g>;
-            })}
-          </>}
-          {transform && image ? <image key={image} href={image} x={0} y={0} width={1} height={1}
-            onLoad={() => setImageState({ url: image, loaded: true })}
-            onError={() => setImageState({ url: image, loaded: false })}
-            transform={`matrix(${transform.map(value => value.toFixed(4)).join(' ')})`}
-            preserveAspectRatio="none" opacity={0.55} /> : null}
-          {floorCells.map((cell) => {
-            const [x, y] = project(cell.x - 1, cell.y + 1);
-            const intensity = 0.12 + 0.75 * (cell.count / max);
-            return (
-              <rect key={`${cell.cx}-${cell.cy}`} x={x} y={y}
-                width={2 * scale} height={2 * scale}
-                fill={`rgba(76,201,240,${intensity.toFixed(3)})`}
-                stroke="rgba(76,201,240,0.12)" vectorEffect="non-scaling-stroke" />
-            );
-          })}
-        </g>
-      </svg>}
-      {hasPhaseData && <p className="coach-note">{planProjected
-        ? `Floor ${active ?? '—'} is aligned to the registered ${plan?.name} plan; cells use the same world coordinates as the replay map.`
-        : `No registered plan for ${active ?? 'this floor'}; the grid is world coordinates, not rooms.`}
-        {' '}Color is relative to the most sampled cell in this view; intensity is not comparable across filters.</p>}
+      <div className="coach-heat__controls">
+        <HeatmapControls settings={settings} onChange={onSettings} idPrefix="coach-heat" />
+      </div>
+      {layer && !layer.available ? <p className="coach-note">Phase coverage is unavailable for this decode.</p> : layer ? (
+        <>
+          <h4 className="coach-heat__title">Time by floor · {layer.label}</h4>
+          {layer.floors.length ? (
+            <ul className="coach-heat__floors">
+              {layer.floors.map((entry) => (
+                <li key={entry.floor}>
+                  <button type="button" aria-pressed={entry.floor === floor}
+                    onClick={() => { onFloor?.(entry.floor); if (!settings.on) onSettings({ ...settings, on: true }); }}
+                    title={`Show ${entry.floor} on the map`}>
+                    <span className="coach-heat__floor">{entry.floor}</span>
+                    <span className="coach-heat__bar"><i style={{ width: `${total ? (entry.dwellS / total) * 100 : 0}%` }} /></span>
+                    <span className="coach-heat__secs">{Math.round(entry.dwellS)} s</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="coach-note">No supported position samples in {layer.phaseLabel.toLowerCase()}.</p>}
+          <p className="coach-note">
+            {occupancy
+              ? `${occupancy.tracked.toFixed(0)} s tracked of ${occupancy.denominator.toFixed(0)} s possible (${occupancy.basis}).`
+              : 'Occupancy denominator unavailable.'}
+          </p>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -764,6 +535,7 @@ export function NativeCoaching({
   payload, coaching, round, player, time, onSelectRound, onJump, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
   cueStore, cueContext, floor, onFloor, initialTab, onTabChange,
+  heatmap = DEFAULT_HEATMAP, onHeatmap, heatmapLayer = null,
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
   const focus = focusPlayer ?? player;
@@ -810,12 +582,14 @@ export function NativeCoaching({
       <header className="panel__head panel__head--spread">
         <div>
           <p className="eyebrow">Coaching</p>
-          <h2 id="native-coaching-title">Findings for {player}</h2>
+          <h2 id="native-coaching-title">{COACH_TABS.find(entry => entry.id === tab)?.label ?? 'Findings'} · {tab === 'heatmap' ? focus : player}</h2>
         </div>
         <span className="coach-subject">
           {forYou.length} for you · {findings.length} in R{round.number}
         </span>
       </header>
+
+      <CoachTabs tab={tab} onChange={changeTab} />
 
       <p className="coach-kost-summary">
         KOST {confirmedRounds}/{coaching.rounds.length} confirmed
@@ -823,8 +597,6 @@ export function NativeCoaching({
           ? ` · ${unverifiedRounds}/${coaching.rounds.length} with an unverified objective report`
           : ''}
       </p>
-
-      <CoachTabs tab={tab} onChange={changeTab} />
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-findings"
         aria-labelledby="coach-tab-findings" hidden={tab !== 'findings'}>
@@ -937,7 +709,7 @@ export function NativeCoaching({
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-heatmap"
         aria-labelledby="coach-tab-heatmap" hidden={tab !== 'heatmap'}>
-        <h3 className="coach-section-title">Heatmap by floor</h3>
+        <h3 className="coach-section-title">Heatmap</h3>
         <div className="coach-lineup">
           {lineup.map((entry) => (
             <button key={entry.name} type="button"
@@ -949,14 +721,18 @@ export function NativeCoaching({
             </button>
           ))}
         </div>
-        <Heatmap payload={payload} round={round} player={focus} registration={coaching.heatmapRegistration} floor={floor ?? null} onFloor={onFloor} />
-        <p className="coach-note">
-          2 m cells per floor. Floor names use the registered map bands when this map has an
-          aligned plan; otherwise they are decoded elevation bands, not room labels. Dwell is
-          estimated from the 5 Hz sample spacing, not from a continuous occupancy model. Empty
-          cells mean no supported occupancy in the selected phase and evidence, not that a room
-          was unsecured. Team cells sum only the members the decode tracks.
-        </p>
+        <HeatmapPanel round={round} player={focus} settings={heatmap}
+          onSettings={(next) => onHeatmap?.(next)} layer={heatmapLayer} floor={floor ?? null} onFloor={onFloor} />
+        <details className="coach-subsections">
+          <summary>How to read the heatmap</summary>
+          <ul className="coach-limits-list">
+            <li>Each square is 2 m on the selected floor. The colour is relative to the busiest square on that floor, so compare places within a view, not across filters.</li>
+            <li>The heat covers the chosen phase of the whole round; the player markers still show the playhead moment.</li>
+            <li>Floor names use the registered map bands when this map has an aligned plan; otherwise they are decoded elevation bands, not room labels.</li>
+            <li>Time is estimated from the 5 Hz sample spacing, not from a continuous occupancy model.</li>
+            <li>An empty square means no supported position in the selected phase, not that a room was unsecured. Team heat sums only the members the decode tracks.</li>
+          </ul>
+        </details>
       </div>
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-picks"

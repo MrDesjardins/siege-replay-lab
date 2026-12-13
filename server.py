@@ -351,7 +351,7 @@ def _display_map_name(name: str | None) -> str | None:
 def _map_title_slug(name: str | None) -> str | None:
     """Name a map from a label on an unlisted build (``TowerY11``), like the UI's ``mapKey``.
 
-    For titles only: geometry selection stays with the exact ``slug_for_native``.
+    Coaching also uses this fallback to match the replay map's floor selection.
     """
     def key(label: str) -> str:
         return re.sub(r"[^a-z]", "", re.sub(r"y\d+$", "", label.strip().lower()))
@@ -1458,6 +1458,16 @@ class ReplayLibrary:
         return {"round": round_number, "floorMap": map3d.slug_for_native(_map_name((raw,))), **payload}
 
     @staticmethod
+    def _coaching_map_slug(payload: dict) -> str | None:
+        match = payload.get("match") or {}
+        guess = match.get("map_guess") or {}
+        if guess.get("name"):
+            slug = guess.get("slug")
+            return slug if slug in map3d.MAPS else None
+        label = match.get("map")
+        return map3d.slug_for_native(label) or _map_title_slug(label)
+
+    @staticmethod
     def _registered_floor_bands(payload: dict) -> list[dict]:
         """Trusted z bands from the registered map, or [] when none fits.
 
@@ -1466,13 +1476,15 @@ class ReplayLibrary:
         replay map does, so heatmap cells and floor findings are attributed to
         the same floors the player sees.
         """
-        label = (payload.get("match") or {}).get("map")
-        slug = map3d.slug_for_native(label)
+        slug = ReplayLibrary._coaching_map_slug(payload)
         if not slug:
             return []
         try:
             geometry = map3d.load_map(slug)
         except Exception:
+            return []
+        if (not geometry or (geometry.get("registration") or {}).get("status")
+                not in {"fitted", "approximate"}):
             return []
         bands = []
         for floor in (geometry or {}).get("floors") or []:
@@ -1488,13 +1500,14 @@ class ReplayLibrary:
                 })
         return sorted(bands, key=lambda item: -item["zMin"])
 
-    def _coaching_payload(self, payload: dict) -> dict:
-        bands = self._registered_floor_bands(payload)
+    @classmethod
+    def _coaching_payload(cls, payload: dict) -> dict:
+        bands = cls._registered_floor_bands(payload)
         if bands:
             # Rebuild the preparation footprint with the same bands; do not keep
             # cells tagged by the coarse decoded clusters.
             payload = dict(payload)
-            payload["coachingFloorRegistration"] = map3d.slug_for_native((payload.get("match") or {}).get("map"))
+            payload["coachingFloorRegistration"] = cls._coaching_map_slug(payload)
             payload["bounds"] = {**(payload.get("bounds") or {}), "floors": bands}
             payload["footprint"] = native_tracks.build_footprint(
                 payload.get("rounds") or [], bands)

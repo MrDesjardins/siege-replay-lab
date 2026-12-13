@@ -97,8 +97,7 @@
   .coach-focus,
   .coach-finding button,
   .coach-round,
-  .coach-chart,
-  .coach-heatmap__bg {
+  .coach-chart {
     background: var(--panel-2);
   }
 

@@ -654,11 +654,15 @@ class NativeApiTest(ServerTestBase):
             self.assertEqual(status, 200)
 
     def test_registered_floor_bands_replace_collapsed_clusters(self):
-        bands = server.ReplayLibrary._registered_floor_bands({"match": {"map": "LairY10"}})
-        if not bands:
+        if not server.map3d.load_map("lair"):
             self.skipTest("Lair map geometry is not available")
+        payload = {"match": {"map": "LairY11"}, "bounds": {"floors": [{"name": "B", "zMin": 30, "zMax": 40}]}}
+        coaching = server.ReplayLibrary._coaching_payload(payload)
+        self.assertEqual(coaching["coachingFloorRegistration"], "lair")
+        bands = coaching["bounds"]["floors"]
         self.assertEqual([band["name"] for band in bands], ["Roof", "2F", "1F", "B"])
         self.assertLess(bands[-1]["zMin"], 28)
+        self.assertEqual(server.native_tracks.floor_for_z(36, bands), "2F")
         self.assertEqual(server.ReplayLibrary._registered_floor_bands(
             {"match": {"map": "Map(999999999999)"}}), [])
 
@@ -668,7 +672,8 @@ class NativeApiTest(ServerTestBase):
         native["match"]["map"] = "Oregon"
         native["rounds"][0]["players"] = [{"name": "Alice", "team": 0, "side": "Attack"}]
         native["rounds"][0]["tracks"] = {"Alice": [[46, 10, 10, 5], [46.2, 10, 10, 7]]}
-        geometry = {"floors": [{"name": "2F", "zBand": [3, 5.6]}, {"name": "Roof", "zBand": [9, 12]}]}
+        geometry = {"registration": {"status": "fitted"},
+                    "floors": [{"name": "2F", "zBand": [3, 5.6]}, {"name": "Roof", "zBand": [9, 12]}]}
         with mock.patch.object(server.native_tracks, "build_payload", return_value=native), \
                 mock.patch.object(server.map3d, "slug_for_native", return_value="oregon"), \
                 mock.patch.object(server.map3d, "load_map", return_value=geometry):

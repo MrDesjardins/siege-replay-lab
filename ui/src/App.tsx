@@ -64,6 +64,8 @@ import { RoundLab } from './components/RoundLab';
 import { RoundPlayback } from './components/RoundPlayback';
 import { NativeReplay } from './components/NativeReplay';
 import { NativeCoaching } from './components/NativeCoaching';
+import { HeatmapControls } from './components/HeatmapControls';
+import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
 import { ReviewHeader, type WorkspaceTab } from './components/ReviewHeader';
 import { ReviewRail, RailSection, ReviewRoster, type RosterEntry } from './components/ReviewRail';
 import {
@@ -200,6 +202,7 @@ export default function App() {
   const [aimRailHost, setAimRailHost] = useState<HTMLDivElement | null>(null);
   const [locatedEvent, setLocatedEvent] = useState<NativeEvent | null>(null);
   const [nativeFocus, setNativeFocus] = useState<string | null>(null);
+  const [heatmapSettings, setHeatmapSettings] = useState<HeatmapSettings>(DEFAULT_HEATMAP);
   const [linkedTick, setLinkedTick] = useState<{ round: DecodeResponse['rounds'][number]; tick: number } | null>(null);
   const resumeMoments = useRef(new WeakMap<DecodedRound, ReviewMoment>());
   const [recapSeed, setRecapSeed] = useState<{ round: DecodeResponse['rounds'][number]; eventIndex: number } | null>(null);
@@ -767,6 +770,7 @@ export default function App() {
       return;
     }
     if (selectedMatchId !== link.matchId) { setSelectedMatchId(link.matchId); return; }
+    if (link.coach === 'heatmap') setHeatmapSettings(previous => previous.on ? previous : { ...previous, on: true });
     if (isReviewContextLink(link) && decode && selectedMatch && verifiedReviewDecode(decode, selectedMatch, decode.files ?? [])) {
       applyReviewRouteRef.current(link, decode, roundIndex, hash);
       return;
@@ -840,6 +844,13 @@ export default function App() {
   }, [coaching?.player, coachingRound, cueRoundRevision, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
   const activeLink = parseReviewLink(hash);
+  // The heatmap is drawn on the Coaching map for the highlighted player, the
+  // same subject the Heatmap tab describes.
+  const heatmapSubject = nativeFocus ?? player ?? coaching?.player ?? null;
+  const heatmapLayer = useMemo(
+    () => coachingRound && heatmapSubject ? buildHeatmapLayer(coachingRound, heatmapSubject, heatmapSettings) : null,
+    [coachingRound, heatmapSubject, heatmapSettings],
+  );
   const showGallery = appMode === 'Review' && (!decode || hash === '#review'
     || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
   const nativeVisible = appMode === 'Review' && !showGallery && Boolean(nativeRound)
@@ -1215,8 +1226,16 @@ export default function App() {
   };
 
   const handleCoachTab = (tab: ReviewCoachTab) => {
+    if (tab === 'heatmap') setHeatmapSettings(previous => previous.on ? previous : { ...previous, on: true });
     if (!decode) return;
     replaceReviewHref(reviewScopeHref({ coach: tab === 'findings' ? null : tab }));
+  };
+
+  const handleHeatmapSettings = (next: HeatmapSettings) => {
+    // Turning the layer on from the map opens the Heatmap tab beside it, where
+    // the time per floor and the reading notes live.
+    if (next.on && !heatmapSettings.on && activeLink?.coach !== 'heatmap') handleCoachTab('heatmap');
+    setHeatmapSettings(next);
   };
 
   const handleSelectRoundTab = async (number: number) => {
@@ -2061,6 +2080,9 @@ export default function App() {
                                   floor={floor}
                                   initialTab={activeLink?.coach ?? 'findings'}
                                   onTabChange={handleCoachTab}
+                                  heatmap={heatmapSettings}
+                                  onHeatmap={handleHeatmapSettings}
+                                  heatmapLayer={heatmapLayer}
                                 /> : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
                         </RailSection>
                       )}
@@ -2231,6 +2253,11 @@ export default function App() {
                               finding={selectedFindingItem}
                               chrome={false}
                               display="Native"
+                              heatmap={heatmapSettings.on ? heatmapLayer : null}
+                              heatmapRegistration={coaching?.heatmapRegistration ?? null}
+                              heatmapOn={heatmapSettings.on}
+                              onHeatmapToggle={coachingRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
+                              heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
