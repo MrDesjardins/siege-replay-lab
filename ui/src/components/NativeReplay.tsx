@@ -256,6 +256,8 @@ export interface NativeReplayProps {
   onSpeed: (value: number) => void;
   floor: string | null;
   onFloor: (value: string | null) => void;
+  /** Seek and floor in one update, so the seek is not rejected by a stale hash. */
+  onEventBack?: (value: number, floor: string | null) => void;
   focus: string | null;
   onFocus: (value: string) => void;
   highlight: string[];
@@ -273,7 +275,7 @@ export interface NativeReplayProps {
 
 export function NativeReplay({
   round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
-  speed, onSpeed, floor, onFloor, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
+  speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
 }: NativeReplayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -961,8 +963,11 @@ export function NativeReplay({
         {nativeEventLocationLabel(locatedEvent)} · {clockLabel(locatedEvent.t, plantT)} · {eventFloor ? `Floor ${eventFloor}` : 'Floor unavailable'}
       </span>
       {eventFloor && !visibleEventPoint && <button type="button" className="map-btn native-floor-bar__event-link" onClick={() => {
-        onFloor(eventFloor);
-        onTime(locatedEvent.t);
+        if (onEventBack) onEventBack(locatedEvent.t, eventFloor);
+        else {
+          onFloor(eventFloor);
+          onTime(locatedEvent.t);
+        }
         onPlaying(false);
         setView({ k: 1, dx: 0, dy: 0 });
         canvasRef.current?.focus({ preventScroll: true });

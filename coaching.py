@@ -632,6 +632,8 @@ def kill_list(round_record: Mapping[str, Any],
             "killerPos": event.get("killerPos"),
             "victimPos": event.get("victimPos"),
             "feedIndex": event.get("feedIndex"),
+            "timestampSource": event.get("timestampSource"),
+            "packetBracketed": event.get("packetBracketed"),
             "eventId": f"kill:{round(t, 3)}:{killer}:{victim}",
         })
     # Stable sort on time only: same-tick packets keep their feed order. Sorting
@@ -734,7 +736,8 @@ def trusted_elimination_times(round_record: Mapping[str, Any],
 
     A packet-time death/kill is an elimination. A terminal 0 HP run (no later
     above-0 reading) is only *out of the fight*; the replay decodes no death
-    there, so the two bases are kept distinct.
+    there, so the two bases are kept distinct. Packet evidence is preferred
+    whenever it exists: an earlier zero-HP run cannot mask a later packet death.
     """
     event_times: dict[str, list[float]] = {}
     for event in round_record.get("events") or []:
@@ -749,7 +752,7 @@ def trusted_elimination_times(round_record: Mapping[str, Any],
     for name in roster:
         event_t = min(event_times[name]) if event_times.get(name) else None
         health_t = health_elimination_time(_health_samples(round_record, name))
-        if event_t is not None and (health_t is None or event_t <= health_t):
+        if event_t is not None:
             out[name] = {"t": event_t, "basis": "death event"}
         elif health_t is not None:
             out[name] = {"t": health_t, "basis": "health 0 (no death event)"}
@@ -759,7 +762,12 @@ def trusted_elimination_times(round_record: Mapping[str, Any],
 def posthumous_kills(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Mapping[str, Any]],
                      floors: Sequence[Mapping[str, Any]], eliminations: Mapping[str, Mapping[str, Any]],
                      plant_t: float | None = None) -> list[dict[str, Any]]:
-    """Kills landed after the killer's own trusted elimination."""
+    """Kills landed after the killer's own trusted elimination.
+
+    The credited kill's own timestamp provenance travels with the record: a
+    firm posthumous claim needs a packet-timed kill as well as a packet-timed
+    elimination. An HP-only elimination never names a damage source.
+    """
     out = []
     for kill in kills:
         killer = kill["killer"]
@@ -780,8 +788,12 @@ def posthumous_kills(kills: Sequence[Mapping[str, Any]], roster: Mapping[str, Ma
             "killerEliminatedT": round(eliminated_t, 2),
             "killerEliminatedClock": clock_label(eliminated_t, plant_t),
             "eliminationBasis": record["basis"],
+            "killTimestampSource": kill.get("timestampSource"),
+            "killPacketBracketed": kill.get("packetBracketed"),
+            "killTimeTrusted": _trusted_event_time(kill),
             "delayS": round(kill["t"] - eliminated_t, 2),
-            "source": "device or other (weapon not decoded)",
+            "source": ("device or other (weapon not decoded)"
+                       if record["basis"] == "death event" else "damage source not decoded"),
             "distance": kill.get("distance"),
             "victimFloor": floor_for_z((kill.get("victimPos") or [None, None, None])[2], floors)
             if isinstance(kill.get("victimPos"), Sequence) and len(kill["victimPos"]) >= 3 else None,
@@ -858,10 +870,12 @@ def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[st
                 continue
             out.append({
                 "t": round(kill["t"], 2),
+                "tRaw": kill["t"],
                 "clock": kill["clock"],
                 "phase": kill["phase"],
                 "tick": round(tick, 2),
                 "teammateT": round(sample[0], 2),
+                "teammateTRaw": sample[0],
                 "victim": victim,
                 "teammate": name,
                 "killer": kill["killer"],
@@ -2266,11 +2280,12 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
             trade_by_death[(death["victim"], round(death["t"], 2))] = {
                 "traded": False, "avenger": None, "tradedAt": None,
             }
-    # A packet-timed elimination makes the credited kill posthumous for certain.
-    # An HP-only terminal run is hedged wording, not proof, so it does not
-    # suppress a possible gunfight or attach a firm posthumous context.
+    # A firm posthumous claim needs both times packet-timed: the killer's
+    # elimination and the credited kill. An HP-only terminal run or a feed-clock
+    # kill is hedged wording, not proof, so it does not suppress a possible
+    # gunfight or attach a firm posthumous context.
     posthumous_by_death = {(item["victim"], round(item["t"], 2)): item for item in posthumous
-                           if item["eliminationBasis"] == "death event"}
+                           if item["eliminationBasis"] == "death event" and item.get("killTimeTrusted")}
 
     if opening is not None:
         findings.append(finding(
@@ -2328,13 +2343,21 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
         operator = item.get("killerOperator") or "operator unknown"
         basis_note = ("eliminated" if item["eliminationBasis"] == "death event"
                       else "out of the fight at 0 HP")
-        if item["eliminationBasis"] == "death event":
+        if item["eliminationBasis"] == "death event" and item.get("killTimeTrusted"):
             title_tail = "a posthumous kill, not a gunfight"
             why = (
                 f"The credited killer, {item['killer']}, has a packet-timed elimination at "
                 f"{item['killerEliminatedClock']}, {item['delayS']} s before {item['victim']} died. "
                 "No gunfight was possible. The replay decodes no damage source (possibly a trap or "
                 "device)."
+            )
+        elif item["eliminationBasis"] == "death event":
+            title_tail = "a possible posthumous kill, not a decoded gunfight"
+            why = (
+                f"The credited killer, {item['killer']}, has a packet-timed elimination at "
+                f"{item['killerEliminatedClock']}, {item['delayS']} s before {item['victim']} died. "
+                "The credited kill's own time is not packet-timed, so this is not proof of a "
+                "posthumous kill. The replay decodes no damage source (possibly a trap or device)."
             )
         else:
             title_tail = "a possible posthumous or device kill, not a decoded gunfight"
@@ -2352,7 +2375,8 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
             {"killer": item["killer"], "killerOperator": item.get("killerOperator"),
              "victim": item["victim"], "killerEliminatedT": item["killerEliminatedT"],
              "killerEliminatedClock": item["killerEliminatedClock"],
-             "eliminationBasis": item["eliminationBasis"], "delayS": item["delayS"],
+             "eliminationBasis": item["eliminationBasis"], "killTimeTrusted": item.get("killTimeTrusted", False),
+             "killTimestampSource": item.get("killTimestampSource"), "delayS": item["delayS"],
              "source": item["source"], "distance": item.get("distance"),
              "deviceKind": None, "triggerActor": None},
             why=why,
@@ -2362,7 +2386,7 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
         ))
 
     for item in caught:
-        timing = spacing_gap_phrase(item["t"], item["teammateT"])
+        timing = spacing_gap_phrase(item.get("tRaw", item["t"]), item.get("teammateTRaw", item["teammateT"]))
         context = posthumous_by_death.get((item["victim"], round(item["t"], 2)))
         if context is not None:
             basis = ("packet-timed elimination" if context.get("eliminationBasis") == "death event"

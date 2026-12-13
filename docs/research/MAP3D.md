@@ -21,7 +21,9 @@ python -m unittest test_map3d test_softwalls -v
 `out/softwalls/baseline_geometry/<slug>.json` (`--baseline` changes it). That directory is under the
 ignored `out/` tree and is empty in a fresh checkout, so copy the published artifacts you are replacing
 there (one JSON per map) before the rebuild, or point `--baseline` at another copy. Without a baseline
-file the script stops for that map.
+file the script stops for that map. Each artifact's walls are projected with **its own** registration:
+a baseline that is an older, unregistered drawing keeps its own metres-per-pixel instead of being drawn
+with the new fit's transform.
 
 `--keep-registration` re-runs sheet extraction (walls, breakables, hatches, windows) and reuses the
 published `pixelToWorld`, `zLevels`, floor `zBase`/`height`/`zBand`, image corners and footprint. It
@@ -159,9 +161,10 @@ unregistered maps have no z bands, so crossings are not applicable.
 
 Kafe is the one registration change in this pass. It had no published registration, and its cached
 2026-12-12 five-round match fits at insideRatio 0.9991 and wallHitRatio 0.0113 (0.1851 m/px, one match,
-no held-out). Its before/after coverage above uses that fitted transform with the old-style bright-only
-breakables as the baseline, so it is comparable to the other rows. The 163.7 m total is the same pixel
-geometry that reads 70.8 m on the old standalone 0.08 m/px drawing.
+no held-out). The baseline is the previous unregistered artifact, drawn at its own 0.08 m/px scale while
+the new artifact uses the fit; projecting each with its own transform leaves the old-style bright-only
+breakables at 2.7 % coverage and the new ones at 59.0 %. The 163.7 m total is the same pixel geometry
+that reads 70.8 m on the old standalone 0.08 m/px drawing.
 
 Coverage improves on every map, but many remain below 90 %. The denominator includes line-like floor
 decoration and hatch edges that are deliberately not emitted, and the fitter is conservative (0.6 m

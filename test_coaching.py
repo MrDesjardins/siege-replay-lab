@@ -639,6 +639,9 @@ class PosthumousAndSpacingTest(unittest.TestCase):
 
     def test_health_only_posthumous_claim_is_hedged_and_names_no_source(self):
         round_record = self._round(killer_alive=True)
+        # An earlier, untimed enemy kill means the 0:34 kill is not the opening
+        # kill, so this fixture can prove untraded_death stays eligible.
+        round_record["events"].insert(0, kill(60, "D1", "A0"))
         round_record["health"]["A0"] = {"scale": 110, "samples": [[144.553, 0, 0, False]]}
         built = coaching.build_round(round_record, FLOORS)
         categories = [item["category"] for item in built["findings"]]
@@ -647,9 +650,13 @@ class PosthumousAndSpacingTest(unittest.TestCase):
         # spacing cue; only a packet-timed elimination does.
         caught = next(item for item in built["findings"] if item["category"] == "caught_together")
         self.assertFalse(caught["evidence"]["posthumous"])
+        # A hedged posthumous claim is not proof, so the death is still an
+        # untraded duel rather than being suppressed.
+        self.assertIn("untraded_death", categories)
         posthumous = next(item for item in built["findings"]
                           if item["category"] == "killer_already_eliminated")
         self.assertEqual(posthumous["evidence"]["eliminationBasis"], "health 0 (no death event)")
+        self.assertEqual(posthumous["evidence"]["source"], "damage source not decoded")
         text = f"{posthumous['title']} {posthumous['whyItMatters']}"
         self.assertIn("possible posthumous or device kill", text)
         self.assertIn("not a decoded death", text)
@@ -668,6 +675,53 @@ class PosthumousAndSpacingTest(unittest.TestCase):
         self.assertEqual(caught["evidence"]["teammateT"], caught["t"])
         self.assertIn("at the same recorded tick", caught["title"])
         self.assertNotIn("within ~0.5 s", caught["title"])
+
+    def test_a_feed_clock_kill_is_not_a_firm_posthumous_claim(self):
+        # Killer packet-eliminated at 144.344 s, credited kill only feed-clock
+        # timed: the two times are not equally strong evidence.
+        round_record = self._round()
+        last = next(event for event in round_record["events"]
+                    if event.get("killer") == "A0" and event.get("victim") == "D0")
+        last["timestampSource"] = "feed_clock"
+        last["packetBracketed"] = None
+        built = coaching.build_round(round_record, FLOORS)
+        at_kill = [item for item in built["findings"] if item["t"] == 191.29]
+        categories = [item["category"] for item in at_kill]
+        self.assertIn("killer_already_eliminated", categories)
+        # A hedged claim must not suppress the untraded death.
+        self.assertIn("untraded_death", categories)
+        posthumous = next(item for item in at_kill if item["category"] == "killer_already_eliminated")
+        self.assertFalse(posthumous["evidence"]["killTimeTrusted"])
+        text = f"{posthumous['title']} {posthumous['whyItMatters']}"
+        self.assertIn("possible posthumous kill", text)
+        self.assertIn("not packet-timed", text)
+        self.assertNotIn("No gunfight was possible", text)
+        caught = next((item for item in at_kill if item["category"] == "caught_together"), None)
+        if caught is not None:
+            self.assertFalse(caught["evidence"]["posthumous"])
+
+    def test_a_packet_death_outranks_an_earlier_zero_hp_run(self):
+        round_record = self._round()
+        # A terminal zero run at 140 s, but the killer's death packet at
+        # 144.344 s is the stronger evidence and must not be masked by it.
+        round_record["health"]["A0"] = {"scale": 110, "samples": [[140.0, 0, 0, False]]}
+        eliminations = coaching.trusted_elimination_times(
+            round_record, coaching.roster_of(round_record))
+        self.assertEqual(eliminations["A0"]["basis"], "death event")
+        self.assertAlmostEqual(eliminations["A0"]["t"], 144.344, places=3)
+
+    def test_caught_together_compares_unrounded_stamps(self):
+        # 191.286 vs 191.289 round to the same two decimals but are not equal
+        # recorded ticks, so the cue must not claim a same-tick join.
+        round_record = self._round()
+        round_record["health"]["D1"]["samples"] = [
+            [46.043, 125, 0, False], [138.524, 91, 0, False],
+            [138.919, 66, 0, False], [191.289, 4, 0, False], [202.343, 0, 0, False],
+        ]
+        built = coaching.build_round(round_record, FLOORS)
+        caught = next(item for item in built["findings"] if item["category"] == "caught_together")
+        self.assertIn("within ~0.5 s", caught["title"])
+        self.assertNotIn("same recorded tick", caught["title"])
 
     def test_an_alive_killer_is_not_posthumous(self):
         built = coaching.build_round(self._round(killer_alive=True), FLOORS)

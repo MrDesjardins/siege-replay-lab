@@ -11,13 +11,13 @@ import { captureRecap, recapFormatLabel } from './clip';
 import { coachChapters, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragDelta, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, wrapRadians, ZOOM_STEP } from '../lib/cameraNav';
-import { buildRecapRound, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
+import { buildRecapRound, externalSeekPending, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { healthFill, healthText } from '../lib/health';
 import { stanceAt } from '../lib/stance';
 import { planCoachChapters, summarizeRecapSelection } from './plan';
-import { exportReelFrame, previewReelFrame } from './reelFrame';
+import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFrame';
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
 import type { RappelContext } from './rappel';
 import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
@@ -30,7 +30,8 @@ type Playback = 'round' | 'highlights' | 'reel';
 type ExportStatus = { message: string; error?: boolean };
 
 export default function TeamRecap({ decoded, native, round, mapLabel, match, matchId, recorder,
-  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry, floor: sharedFloor, onFloor }: {
+  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry, floor: sharedFloor, onFloor,
+  seekRequest }: {
   decoded: DecodeRound;
   round: NativeRound | null;
   native: NativePayload | null;
@@ -48,6 +49,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   onRetry: () => void;
   floor?: string | null;
   onFloor?: (floor: string | null) => void;
+  /** External seek (for example the header plant chip) while this recap is mounted. */
+  seekRequest?: { t: number; revision: number } | null;
 }) {
   const model = useMemo(() => buildRecapRound(decoded, round), [decoded, round]);
   const mapIdentity = useMemo(() => {
@@ -128,6 +131,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   // normal-speed bridge before the first highlight survives pause and resume.
   const highlightClock = useRef(0);
   const explicitSeek = useRef(initialTime != null);
+  const appliedSeekRevision = useRef(0);
   const highlightPlan = useRef<HighlightPlan | null>(null);
   // A validated linked event can establish a moment even without an explicit
   // elapsed seed. Default framing, map re-renders and export never write back.
@@ -395,6 +399,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (focus) { setOverview(false); reframe(); }
     update({ time: next, event: null, chapter: null, ...focus }, true, undefined, false, true);
   };
+  useEffect(() => {
+    if (!externalSeekPending(appliedSeekRevision.current, seekRequest)) return;
+    appliedSeekRevision.current = seekRequest!.revision;
+    seek(seekRequest!.t);
+  }, [seekRequest]);
   // Frame a review cue at its exact time: its players' poses, or the located
   // eliminations they took part in at that moment when no pose is available.
   const showMoment = (t: number, players: string[]) => {
@@ -681,7 +690,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           </p>}
           <div className="recap-stage__bottom">
             <div className="recap-stage__event">
-              {moment.cameraLabel && <small>{moment.cameraLabel}{moment.cameraLabel.endsWith('HEADING ONLY') ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
+              {moment.cameraLabel && <small>{moment.cameraLabel}{headingOnlyCamera(moment.cameraLabel) ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
               {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
                  <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
                 : <><strong>{moment.time === null ? 'No verified round time' : `${fmtSeconds(moment.time)} elapsed`}</strong><small>{stageFailed ? 'Event feed available' : mapLoading ? 'Checking map registration…' : geometryLabel}</small></>}
@@ -959,7 +968,7 @@ function drawHud(ctx: CanvasRenderingContext2D, width: number, height: number, m
       });
     }
   }
-  if (moment.cameraLabel?.includes('HEADING ONLY')) {
+  if (headingOnlyCamera(moment.cameraLabel)) {
     const x = width / 2, y = height / 2;
     const reticle = new Path2D();
     reticle.moveTo(x - 14, y); reticle.lineTo(x - 5, y); reticle.moveTo(x + 5, y); reticle.lineTo(x + 14, y);

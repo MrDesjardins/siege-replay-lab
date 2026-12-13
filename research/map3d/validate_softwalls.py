@@ -157,6 +157,16 @@ def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def artifact_transform(geometry):
+    """Project each artifact with its own registration.
+
+    A baseline can be an older, unregistered drawing at its own scale; projecting
+    its walls with the new fit's transform lands them in the wrong pixels.
+    """
+    registration = geometry["registration"]
+    return registration["pixelToWorld"], registration.get("metersPerPixel", 1.0)
+
+
 def track_segments(slug):
     """Consecutive samples from cached tracks, split by floor z band."""
     geometry = load_json(GEOMETRY / f"{slug}.json")
@@ -259,8 +269,8 @@ def main(argv=None) -> int:
     for slug in (args.maps or list(map3d.MAPS)):
         new = load_json(GEOMETRY / f"{slug}.json")
         old = load_json(BASELINE / f"{slug}.json")
-        M = new["registration"]["pixelToWorld"]
-        mpp = new["registration"]["metersPerPixel"]
+        M, mpp = artifact_transform(new)
+        old_M, old_mpp = artifact_transform(old)
         tot_ink = tot_before = tot_after = 0
         old_len = new_len = ink_area = skeleton_px = 0.0
         per_floor = []
@@ -271,14 +281,14 @@ def main(argv=None) -> int:
             w, h, ras, cand, thick = _line_ink(path)
             sheet = extract_sheet(path, m_per_px=mpp)
             foot = ras.to_int(sheet.footprint)
-            total, hit_before, _ = coverage(w, h, ras, foot, cand, old_floor, M, mpp)
+            total, hit_before, _ = coverage(w, h, ras, foot, cand, old_floor, old_M, old_mpp)
             _total, hit_after, after_mask = coverage(w, h, ras, foot, cand, floor, M, mpp)
             before_mask = ras.to_int(rasterize_walls(
-                w, h, _pixel_walls(old_floor, M, mpp, "breakable"), ("breakable",)))
+                w, h, _pixel_walls(old_floor, old_M, old_mpp, "breakable"), ("breakable",)))
             tot_ink += total
             tot_before += hit_before
             tot_after += hit_after
-            old_len += breakable_length(old_floor, mpp)
+            old_len += breakable_length(old_floor, old_mpp)
             new_len += breakable_length(floor, mpp)
             ink_area += total
             skeleton_px += total / max(1, thick)
@@ -288,7 +298,7 @@ def main(argv=None) -> int:
                 "before": round(hit_before / total, 4) if total else None,
                 "after": round(hit_after / total, 4) if total else None,
                 "breakableMeters": round(breakable_length(floor, mpp), 2),
-                "oldBreakableMeters": round(breakable_length(old_floor, mpp), 2),
+                "oldBreakableMeters": round(breakable_length(old_floor, old_mpp), 2),
             })
             overlays.append((slug, floor["sheet"], floor["name"], total,
                              hit_after / total if total else 0.0,

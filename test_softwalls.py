@@ -125,5 +125,29 @@ class KeepRegistrationTests(unittest.TestCase):
                 self.assertTrue(math.isfinite(wall["thickness"]) and wall["thickness"] > 0)
 
 
+class SoftWallTransformTests(unittest.TestCase):
+    def test_each_artifact_projects_with_its_own_registration(self):
+        # A new fit's metres-per-pixel must not project the old, unregistered
+        # drawing's walls: the baseline keeps its own 0.08 m/px transform.
+        from validate_softwalls import _pixel_walls, artifact_transform
+
+        floor = {"walls": [{"kind": "breakable", "a": [2.0, 4.0], "b": [6.0, 4.0],
+                            "thickness": 0.5}]}
+        new = {"registration": {"pixelToWorld": [[0.2, 0.0, 0.0], [0.0, -0.2, 0.0]],
+                                "metersPerPixel": 0.2}}
+        old = {"registration": {"status": "unregistered",
+                                "pixelToWorld": [[0.08, 0.0, 0.0], [0.0, -0.08, 0.0]],
+                                "metersPerPixel": 0.08}}
+        new_map, new_mpp = artifact_transform(new)
+        old_map, old_mpp = artifact_transform(old)
+        self.assertEqual((old_map, old_mpp), ([[0.08, 0.0, 0.0], [0.0, -0.08, 0.0]], 0.08))
+        self.assertNotEqual(new_map, old_map)
+        new_walls = _pixel_walls(floor, new_map, new_mpp, "breakable").walls
+        old_walls = _pixel_walls(floor, old_map, old_mpp, "breakable").walls
+        self.assertEqual(len(new_walls), 1)
+        self.assertEqual(len(old_walls), 1)
+        self.assertNotEqual(new_walls, old_walls)
+
+
 if __name__ == "__main__":
     unittest.main()

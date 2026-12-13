@@ -203,13 +203,8 @@ export default function App() {
   const [linkedTick, setLinkedTick] = useState<{ round: DecodeResponse['rounds'][number]; tick: number } | null>(null);
   const resumeMoments = useRef(new WeakMap<DecodedRound, ReviewMoment>());
   const [recapSeed, setRecapSeed] = useState<{ round: DecodeResponse['rounds'][number]; eventIndex: number } | null>(null);
+  const [recapSeek, setRecapSeek] = useState<{ round: DecodeResponse['rounds'][number]; t: number; revision: number } | null>(null);
 
-  const handleFocusOnMap = useCallback((name: string) => {
-    setNativeFocus(name);
-    setLocatedEvent(null);
-    setFloor(null);
-    setNativeHighlight([name]);
-  }, []);
   const [nativeHighlight, setNativeHighlight] = useState<string[]>([]);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
 
@@ -663,6 +658,18 @@ export default function App() {
     window.dispatchEvent(new Event('hashchange'));
   };
 
+  // Focusing a player on the map follows that player, so the header and the
+  // URL must drop any explicit floor together.
+  const handleFocusOnMap = (name: string) => {
+    setNativeFocus(name);
+    setLocatedEvent(null);
+    setFloor(null);
+    setNativeHighlight([name]);
+    if (decode && parseReviewLink(window.location.hash)) {
+      replaceReviewHref(reviewScopeHref({ floor: null }));
+    }
+  };
+
   /**
    * Replace the current review URL without adding a browser entry. The address
    * bar, the React hash state and the opened-link marker must move together:
@@ -709,6 +716,7 @@ export default function App() {
     }
     setReviewMode(workspace);
     if (!partial) setFloor(link.floor ?? FOLLOW_FLOOR);
+    else if (partial.floor !== undefined) setFloor(partial.floor ?? FOLLOW_FLOOR);
     setRoundIndex(index);
     if (!context || changedPlayer) {
       const position = link.eventIndex === null ? defaultEventIndex(round, nextPlayer)
@@ -935,6 +943,7 @@ export default function App() {
   useEffect(() => {
     setCursor(previous => previous?.round === decodeRound ? previous : null);
     setRecapSeed(previous => previous?.round === decodeRound ? previous : null);
+    setRecapSeek(previous => previous?.round === decodeRound ? previous : null);
     setLinkedTick(previous => previous?.round === decodeRound ? previous : null);
   }, [decodeRound]);
   useEffect(() => {
@@ -1257,8 +1266,14 @@ export default function App() {
   const handleSeekPlant = () => {
     if (plantT === null) return;
     setNativePlaying(false);
-    if (nativeRound) setNativeTime(plantT);
-    else navigateReview({ t: plantT });
+    if (nativeRound && decodeRound) {
+      setNativeTime(plantT);
+      // A mounted Team Recap reads the shared cursor only at mount, so name the
+      // seek and let it apply once per revision.
+      setRecapSeek(previous => ({
+        round: decodeRound, t: plantT, revision: (previous?.revision ?? 0) + 1,
+      }));
+    } else navigateReview({ t: plantT });
   };
 
   const handleToggleRail = () => {
@@ -1280,7 +1295,6 @@ export default function App() {
     if (targetIndex !== roundIndex) pendingNativeJump.current = { round: round.number, players, floor, event };
     else {
       setNativeHighlight(players);
-      setFloor(floor);
       setLocatedEvent(event ?? null);
     }
   };
@@ -1300,7 +1314,7 @@ export default function App() {
     const matched = nativeTarget && decoded ? nativeEventForFeed(nativeTarget, decoded) : null;
     const time = boundedCursor(eventElapsed(matched), nativeTarget ? roundDuration(nativeTarget) : null);
     navigateReview({ workspace: 'Replay', roundIndex: targetIndex, eventIndex: sourceIndex, encounter: null,
-      ...(time !== null ? { t: time } : {}) });
+      floor: null, ...(time !== null ? { t: time } : {}) });
     if (nativeTarget && matched && time !== null) {
       const players = [...new Set([matched.killer, matched.victim]
         .filter((name): name is string => Boolean(name)))];
@@ -1339,10 +1353,20 @@ export default function App() {
     setLocatedEvent({ ...event });
   };
 
+  const handleBackToEvent = useCallback((value: number, nextFloor: string | null) => {
+    setNativePlaying(false);
+    setFloor(nextFloor);
+    // recordMoment rejects a write once the address bar and React hash
+    // disagree, so record the seek before the floor route changes the hash.
+    if (nativeRound) setNativeTime(value);
+    if (decode && parseReviewLink(window.location.hash)) {
+      replaceReviewHref(reviewScopeHref({ floor: nextFloor }));
+    }
+  }, [decode, nativeRound, setNativeTime]);
+
   const showSelectedEventOnMap = () => {
     if (!selectedNativeEvent || !selectedEventFloor || boundedCursor(eventElapsed(selectedNativeEvent), nativeDuration) === null) return;
-    navigateReview({ t: selectedNativeEvent.t });
-    setFloor(null);
+    navigateReview({ t: selectedNativeEvent.t, floor: null });
     setSelectedFinding(null);
     setNativeHighlight([]);
     setLocatedEvent({ ...selectedNativeEvent });
@@ -1449,7 +1473,7 @@ export default function App() {
       ?? floorForJump(targetIndex, t, event?.victim ? [event.victim] : players.slice(0, 1));
     // No timestamp means no honest seek: keep the target round's cursor, if any.
     navigateReview({ workspace: 'Coaching', roundIndex: targetIndex, player: nextPlayer,
-      ...(t !== null ? { t } : {}) });
+      floor, ...(t !== null ? { t } : {}) });
     setSelectedFinding(item.category === 'positioning' ? null : item.id);
     placeNativeJump(targetIndex, targetRound, players, floor);
     requestAnimationFrame(() => focusNativeWorkspace());
@@ -2079,6 +2103,7 @@ export default function App() {
                               onSpeed={setNativeSpeed}
                               floor={floor}
                               onFloor={handleFloorChange}
+                              onEventBack={handleBackToEvent}
                               focus={nativeFocus ?? player}
                               onFocus={handleFocusOnMap}
                               highlight={nativeHighlight}
@@ -2163,6 +2188,7 @@ export default function App() {
                         onTime={nativeRound ? handleSharedTime : undefined}
                         story={coachingRound?.story}
                         floor={floor} onFloor={handleFloorChange}
+                        seekRequest={recapSeek?.round === decodeRound ? recapSeek : null}
                         loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode)} />
                     </Suspense>
                   ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
@@ -2187,6 +2213,7 @@ export default function App() {
                               onSpeed={setNativeSpeed}
                               floor={floor}
                               onFloor={handleFloorChange}
+                              onEventBack={handleBackToEvent}
                               focus={nativeFocus ?? player}
                               onFocus={handleFocusOnMap}
                               highlight={nativeHighlight}

@@ -101,13 +101,17 @@ findings use it without pretending to know more:
 
 - **`killer_already_eliminated`** - when the credited killer's trusted
   elimination time (a kill/death event with a packet time, or a 0 HP reading with
-  no later above-0 reading) is earlier than the kill. A packet-timed elimination
-  gives the firm wording (**a posthumous kill, not a gunfight**); a terminal 0 HP
-  run is hedged (**a possible posthumous or device kill**) because it is not a
-  decoded death. The card says the damage source is not decoded and never names
-  the device or trigger actor. A packet-timed posthumous death is not also emitted
-  as `untraded_death`, because no gunfight was possible; HP-only evidence does not
-  suppress that verdict. Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with
+  no later above-0 reading) is earlier than the kill. The firm wording
+  (**a posthumous kill, not a gunfight**) needs both times packet-timed: the
+  elimination and the credited kill, with the elimination strictly first. A
+  feed-clock kill time or a terminal 0 HP run is hedged
+  (**a possible posthumous or device kill**) because one side is not decoded
+  evidence. The card says the damage source is not decoded and never names the
+  device or trigger actor; an HP-only run's source row says
+  **damage source not decoded** rather than **device or other**. Only the firm
+  variant suppresses `untraded_death`, because only then is no gunfight possible;
+  a hedged claim leaves the death eligible as an untraded duel. Packet death
+  evidence is preferred over an earlier zero-HP run. Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with
   noSleep_rb6's 0:34 death after being eliminated at 1:21, 46.9 s earlier.
 - **`caught_together`** - a spacing heuristic, not decoded utility state. When a
   teammate's death tick is within `0.25 s` of another teammate losing at least
