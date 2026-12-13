@@ -169,8 +169,8 @@ WHY: dict[str, str] = {
     "kost": "KOST counts rounds with a kill, objective action, survival or a traded death: a compact view of "
             "round-to-round contribution.",
     "killer_already_eliminated": "The credited killer was already out of the fight when the victim died. The replay "
-                                 "does not decode the damage source, so treat this as a posthumous or device kill, "
-                                 "not a gunfight.",
+                                 "does not decode the damage source, so treat this as a possible posthumous or "
+                                 "device kill, not a decoded gunfight.",
     "caught_together": "A teammate took heavy damage within about half a second of another teammate dying, within a few "
                        "metres on the same floor. Even without line-of-sight evidence, that is a spacing question: "
                        "utility that catches one player often catches the pair.",
