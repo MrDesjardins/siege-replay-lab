@@ -146,6 +146,9 @@ _MATCH_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("map_name", "TEXT"),
     ("fingerprint", "TEXT"),
     ("meta_json", "TEXT"),
+    # Per-file name/size/mtime stamps of the files this index was built from.
+    # Older rows have NULL; they never "cover" a scope (see server._covers).
+    ("files_json", "TEXT"),
 )
 
 _ROW_COLUMNS = frozenset(ENGAGEMENT_COLUMNS)
@@ -233,9 +236,10 @@ class AimStore:
     ) -> str:
         """Replace and rewrite one match atomically.  Returns its ``match_id``.
 
-        Optional match keys: ``name``, ``map_name``, ``fingerprint`` and ``meta``
-        (any JSON-able dict).  ``round_players`` rows carry ``round_no``,
-        ``player``, ``team``, ``side``, ``operator`` and ``won``.
+        Optional match keys: ``name``, ``map_name``, ``fingerprint``, ``meta``
+        (any JSON-able dict) and ``files`` (a list of ``{name, size, mtime_ns}``
+        stamps the index was built from).  ``round_players`` rows carry
+        ``round_no``, ``player``, ``team``, ``side``, ``operator`` and ``won``.
         """
         with self._lock:
             return self._import_match(match, rounds, engagements, round_players)
@@ -270,8 +274,8 @@ class AimStore:
                 INSERT OR REPLACE INTO matches
                     (match_id, played_at, map, game_version, recording_player,
                      imported_at, extractor_unverified, name, map_name,
-                     fingerprint, meta_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     fingerprint, meta_json, files_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     match_id,
@@ -285,6 +289,7 @@ class AimStore:
                     match.get("map_name"),
                     match.get("fingerprint"),
                     _json(match.get("meta") or {}),
+                    _json(match["files"]) if match.get("files") is not None else None,
                 ),
             )
 
@@ -541,6 +546,34 @@ class AimStore:
                 "SELECT fingerprint FROM matches WHERE match_id = ?", (match_id,)
             ).fetchone()
             return row[0] if row is not None else None
+
+    def file_stamps(self, match_id: str) -> dict[str, tuple[int, int]] | None:
+        """Per-file ``name -> (size, mtime_ns)`` stamps of a stored index.
+
+        Returns ``None`` for a missing match or an index written before stamps
+        were recorded, so callers treat it as not covering any scope.
+        """
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT files_json FROM matches WHERE match_id = ?", (match_id,)
+            ).fetchone()
+        if row is None or not row[0]:
+            return None
+        try:
+            items = json.loads(row[0])
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(items, list):
+            return None
+        stamps: dict[str, tuple[int, int]] = {}
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                return None
+            size, mtime = item.get("size"), item.get("mtime_ns")
+            if type(size) is not int or type(mtime) is not int:
+                return None
+            stamps[item["name"]] = (size, mtime)
+        return stamps or None
 
     def round_players(self, match_id: str | None, player: str | None = None, *,
                       profile_id: str | None = None) -> list[dict[str, Any]]:

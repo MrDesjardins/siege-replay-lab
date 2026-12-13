@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Live Review does not attribute off-roster victims to a team
+
+- **Expected:** A guest teammate who dies appears in the recorder's **Deaths this round** list.
+- **Observed:** The team filter uses the roster's `teamIndex`. A feed name that is absent from the roster (for example a Quick Match guest) has no team, so it is shown only when the recorder's team is unknown. Its operator and team are marked unknown and it is never guessed onto a side. A guest killer is shown by name on a roster victim's row.
+- **Impact:** A team death by a guest victim can be absent from the filtered list even though it is in the decoded feed. The row still appears in the **Team unknown** view, and an off-roster killer is visible on the victim's row.
+- **Next check:** Find a saved round where a guest teammate dies and confirm the feed carries any stable team field; then join on it rather than the roster. See [Live Review](LIVE_REVIEW.md#deaths-this-round) and [the decision](DECISIONS.md#2026-12-12--deaths-are-feed-first-and-aim-facts-need-an-existing-index).
+
 ## The Windows binaries are unsigned
 
 - **Expected:** A downloaded installer and app run without a SmartScreen or antivirus warning.

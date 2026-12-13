@@ -1299,6 +1299,36 @@ def _samples_blob(ctx, player_name, enemy_name, t0, t1, contact_t, kill_t, *, ai
              **({"defensiveSetup": ctx["defensiveSetup"]} if "defensiveSetup" in ctx else {})}
 
 
+def _window_playable(samples: Mapping[str, Any]) -> bool:
+    """The Replay3D playability gate, computed from the stored sample blob.
+
+    Mirrors ``movingActors`` in ``ui/src/lib/replay3d.ts``: a finite playback
+    window plus at least one player or enemy track with two consecutive
+    observed positions inside it at most 0.5 s apart.
+    """
+    window = samples.get("window") or {}
+    t0, t1 = window.get("t0"), window.get("t1")
+    if (not isinstance(t0, (int, float)) or not isinstance(t1, (int, float))
+            or isinstance(t0, bool) or isinstance(t1, bool)
+            or not (math.isfinite(t0) and math.isfinite(t1)) or t0 >= t1):
+        return False
+    for actor in samples.get("actors") or []:
+        if actor.get("role") not in ("player", "enemy"):
+            continue
+        death = actor.get("deathT")
+        death = math.inf if death is None else float(death)
+        track = actor.get("track") or []
+        for row, nxt in zip(track, track[1:]):
+            if len(row) < 4 or len(nxt) < 4:
+                continue
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (*row[:4], *nxt[:4])):
+                continue
+            if (nxt[0] - row[0] <= 0.5 + 1e-9
+                    and min(nxt[0], t1, death) > max(row[0], t0)):
+                return True
+    return False
+
+
 def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_t, *,
                      confidence, outcome, ref_t, kill=None, contact_source=None,
                      opening=False, non_duel_reason=None) -> dict[str, Any]:
@@ -1396,6 +1426,11 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
                     health_at_anchor[role] = {"hp": hp, "scale": track["scale"], "countdownMs": countdown}
     if health_at_anchor:
         m["health_at_anchor"] = health_at_anchor
+    samples = _samples_blob(ctx, player_name, enemy_name, t0, t1, sample_contact,
+                            kill["anchor"] if kill else None,
+                            aim_series=timed_mutual or not non_duel_reason)
+    # Same gate the embedded Replay3D view applies before it will play a fight.
+    m["playable"] = _window_playable(samples)
     return {
         "round_no": rnd.get("number"),
         "player": player_name,
@@ -1426,8 +1461,7 @@ def _make_engagement(ctx, rnd, payload, player_name, enemy_name, contact_t, end_
              ctx["players"].get(kill["victim"], {}).get("profileId") or kill["victim"]]
             if kill else ["contact", einfo.get("profileId") or enemy_name, round(contact_t, 3)],
         ], separators=(",", ":")),
-        "samples": _samples_blob(ctx, player_name, enemy_name, t0, t1, sample_contact,
-                                  kill["anchor"] if kill else None, aim_series=timed_mutual or not non_duel_reason),
+        "samples": samples,
     }
 
 
@@ -1795,6 +1829,9 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
         "contactT": row.get("t_start") if m.get("contact_source") else None,
         "contactSource": _contact_source(row),
         "endT": row.get("t_end"),
+        # Additive: the same playback window + position-track gate Replay3D
+        # applies, computed at import time. Absent on older indexes.
+        "playable": m.get("playable"),
         "horizontalErrorKillDeg": m.get("horizontal_error_kill_deg"),
         "peakYawSpeedDegS": m.get("peak_yaw_speed_deg_s"),
         "overshoot": m.get("overshoot"),
@@ -2024,6 +2061,9 @@ def match_detail(store, match_id: str, player: str, *, profile_id=None) -> dict[
             unique[("profile", profile) if profile else ("name", name)] = {"name": name, "profileId": profile}
     return {
         "match": match_summary(store, match, player, profile_id),
+        # The index generation these rows belong to; Live Review sends it back
+        # to reject a response from a different reindex.
+        "fingerprint": match.get("fingerprint"),
         "player": player,
         "roster": sorted(unique.values(), key=lambda rp: (rp["name"].casefold(), rp["profileId"] or "")),
         "rounds": rounds,

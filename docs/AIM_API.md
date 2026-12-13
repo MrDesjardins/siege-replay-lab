@@ -64,11 +64,27 @@ All responses are JSON. Errors come back as `{"error": "..."}` with an HTTP stat
 { "matchesInRoot": 16, "matchesStored": 14, "importing": false,
   "progress": { "done": 14, "total": 16, "current": "Match-...", "errors": [{"match": "...", "error": "..."}] },
   "players": [ { "name": "noSleep_rb6", "matches": 14, "isRecorder": true } ],
-  "defaultPlayer": "noSleep_rb6" }
+  "defaultPlayer": "noSleep_rb6",
+  "pending": [],
+  "failed": [ { "matchId": "...", "name": "...", "reason": "...", "fingerprint": "...",
+                "files": ["...-R01.rec"] } ] }
 ```
+`failed` is in memory for this service run and carries the verified file scope a
+manual retry can repeat; `lastErrors` is the durable copy (without a scope).
 
-### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }` or `{ "all": true }`
-Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`.
+### `POST /api/aim/import`  body `{ "matches": ["<match id>"] }`, `{ "all": true }`, optional `"force": true`, `"auto": true` and `"files": ["<name>", ...]`
+Starts a background import (decode → native tracks → engagements → store) and returns `202` with the status payload. Already-stored matches whose files are unchanged are skipped unless `"force": true`. `"files"` scopes a manual import to a single match (for example, the failed job's scope from `status.failed`); omitting it keeps the full-match behaviour. An automatic client sends `"auto": true`; the server then imports only files Live Review has verified as readable. Automatic imports fail closed:
+
+- `409 {"code": "aim_auto_unverified", ...}` when no readable file has been verified yet (transient: wait for the next Live poll; it never falls back to the whole inventory).
+- `409 {"code": "aim_busy", ...}` when another import holds the slot (transient).
+- `409 {"code": "aim_auto_failed", ...}` when that exact fingerprint already failed (terminal for the revision; an explicit retry without `auto` still runs).
+
+A stored index records each source file's size and mtime stamp. Readiness and
+automatic scheduling use file coverage: a wider stored index covers a narrower
+verified Live scope only when every target file is present at the same stamp.
+An automatic job is dropped without publishing if a verified stamp changes at
+parse time or immediately before publish, and a narrower automatic job never
+replaces a wider index whose files are all still current.
 
 ### `GET /api/aim/overview?player=&since=&map=`
 ```jsonc
@@ -103,10 +119,11 @@ Starts a background import (decode → native tracks → engagements → store) 
 
 `score` is `null` when the replays record no result (0-0 or a missing team score) or the player's team is unknown. `won` is `null` then, and also when the scores are equal; a client must not render `null` as a loss.
 
-### `GET /api/aim/matches/<matchId>?player=`
+### `GET /api/aim/matches/<matchId>?player=&fingerprint=`
 ```jsonc
 {
   "match": { "matchId": "...", "name": "...", "playedAt": "...", "map": "coastline", "mapName": "Coastline", "score": {...}, "won": false, "version": "..." },
+  "fingerprint": "<sha256 of the stored index generation>",
   "player": "noSleep_rb6",
   "roster": [{ "name": "noSleep_rb6", "profileId": "..." }],  // participants in this match, independent of selected player
   "rounds": [ { "round": 1, "side": "Defense", "site": "...", "won": false, "operator": "Doc",
@@ -115,6 +132,11 @@ Starts a background import (decode → native tracks → engagements → store) 
   "feedback": [ { "tone": "good|warn|info", "text": "...", "engagementIds": [12] } ]
 }
 ```
+
+The response names the index generation the rows belong to. When the optional
+`fingerprint` query matches Live Review's expected generation it must equal the
+stored one; a mismatch returns `409 {"code": "aim_stale_index"}` so a client can
+discard the read and refetch on a later poll.
 
 `EngagementSummary`:
 ```jsonc
@@ -128,8 +150,14 @@ Starts a background import (decode → native tracks → engagements → store) 
    "pitchDeg": 5.1, "pitchKillDeg": 3.5, "verticalErrorDeg": 4.1, "verticalErrorHead": 3.7,
    "verticalErrorKillDeg": 2.6, "verticalModel": "equal_eye_height", "plotVerticalErrorHead": 3.7,
   "timeToAlignMs": 310, "facingKiller": true, "maxYawGapMs": 72,
+  "playable": true,
   "reasons": { "timeToAlignMs": "yaw gap 420 ms > 150 ms" } }
 ```
+
+`playable` is the Replay3D playback gate computed at import time: a finite
+playback window and at least one player/enemy track with two consecutive
+observed positions inside it at most 0.5 s apart. It is `null` on indexes written
+before this field; Live Review only enables **Open in 3D** on `true`.
 
 ### `GET /api/aim/engagements/<id>`
 ```jsonc
@@ -174,7 +202,8 @@ These are additive. Older fields keep their meaning.
 - **Headshots.** Headshot statistics count only known flags. Every headshot stat carries `known: n`, the count of kills with a decoded flag.
 - **KPIs.** Each `kpis[]` item adds `rolling: [{ index, playedAt, value, n }]`, an engagement-level rolling window of 20 (WP4.2), plus `minN`. The overview adds `thresholds: { kpiMinN, groupMinN, focusMinN, biasMinN }`, so the UI never hard-codes them.
 - **Pending imports.** `/api/aim/status` adds:
-  - `pending: [{ matchId, name, reason: "new"|"changed" }]`, derived from current inventory IDs and fingerprints.
+  - `pending: [{ matchId, name, reason: "new"|"changed" }]`, derived from current inventory IDs, the engine version and per-file stamps. A match whose stored index covers the verified Live scope (every target file present at the identical stamp) is not pending, even when the index is wider.
+  - `failed: [{ matchId, name, reason, fingerprint, files }]`, the in-memory failed jobs and the verified scope a manual retry can repeat.
   - `lastErrors: [{ matchId, name, error }]`, which persists after an import finishes.
 - **Stable IDs.** Engagement `id`s are stable across re-imports of an unchanged match. They are keyed on match, round, player profile ID and source event or contact identity. A replaced or missing ID returns `404 {"error": "engagement not found"}`, and the samples are read in one consistent transaction with the row.
 - **Players.** `players[]` in status adds `profileId` and `aliases: []`, so history follows renames. `?player=` accepts a name or profile ID.

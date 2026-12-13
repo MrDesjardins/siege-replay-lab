@@ -29,11 +29,14 @@ const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Server error kind (for example `aim_auto_failed`), when one was sent. */
+  readonly code: string | null;
 
-  constructor(message: string, status = 0) {
+  constructor(message: string, status = 0, code: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -71,7 +74,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
         ? body.error
         : `The service returned HTTP ${response.status}.`;
-    throw new ApiError(message, response.status);
+    const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+      ? body.code
+      : null;
+    throw new ApiError(message, response.status, code);
   }
 
   if (body === null) {
@@ -231,9 +237,11 @@ export function fetchAimStatus(): Promise<AimStatus> {
   return request<AimStatus>('/api/aim/status');
 }
 
-export function startAimImport(
-  body: { matches: string[]; force?: boolean } | { all: true; force?: boolean },
-): Promise<AimStatus> {
+export type AimImportBody =
+  | { matches: string[]; files?: string[]; force?: boolean; auto?: boolean }
+  | { all: true; force?: boolean; auto?: boolean };
+
+export function startAimImport(body: AimImportBody): Promise<AimStatus> {
   return request<AimStatus>('/api/aim/import', { method: 'POST', body: JSON.stringify(body) });
 }
 
@@ -246,9 +254,13 @@ export function fetchAimOverview(filters: OverviewFilters = {}): Promise<AimOver
   return request<AimOverview>(`/api/aim/overview${text ? `?${text}` : ''}`);
 }
 
-export function fetchAimMatch(matchId: string, player?: string | null): Promise<AimMatch> {
-  const suffix = player ? `?player=${encodeURIComponent(player)}` : '';
-  return request<AimMatch>(`/api/aim/matches/${encodeURIComponent(matchId)}${suffix}`);
+export function fetchAimMatch(matchId: string, player?: string | null,
+  fingerprint?: string | null): Promise<AimMatch> {
+  const query = new URLSearchParams();
+  if (player) query.set('player', player);
+  if (fingerprint) query.set('fingerprint', fingerprint);
+  const text = query.toString();
+  return request<AimMatch>(`/api/aim/matches/${encodeURIComponent(matchId)}${text ? `?${text}` : ''}`);
 }
 
 export function fetchAimEngagement(id: number): Promise<EngagementDetail> {

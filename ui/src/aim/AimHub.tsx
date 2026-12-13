@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './aim.css';
+import { ApiError } from '../api';
 import { ErrorBanner } from '../components/Feedback';
 import { CrosshairIcon } from '../components/Icons';
 import { FIXTURE_MODE, errorText, getStatus, importMatches, isNotFound } from './data';
@@ -68,15 +69,64 @@ export default function AimHub() {
     setImportError(null);
     try {
       const failures = status?.lastErrors?.map((e) => e.matchId);
-      const request: Parameters<typeof importMatches>[0] = route.view === 'match' ? { matches: [route.matchId], force: retry }
-        : retry && failures?.length ? { matches: failures, force: true } : { all: true };
-      const next = await importMatches(request);
-      setStatus(next);
-      if (!next.importing) setRefreshKey((k) => k + 1);
+      const failed = status?.failed ?? [];
+      if (route.view === 'match') {
+        // A Retry repeats the failed job's verified scope, not a wider match.
+        const scope = retry ? failed.find((entry) => entry.matchId === route.matchId)?.files : undefined;
+        await importMatches({ matches: [route.matchId], force: retry,
+          ...(scope?.length ? { files: scope } : {}) });
+      } else if (retry && failures?.length) {
+        // Prefer a recorded failed scope when exactly one job failed.
+        const scoped = failed.find((entry) => entry.files?.length);
+        const request = scoped?.files?.length && failures.length === 1
+          ? { matches: [scoped.matchId], files: scoped.files, force: true }
+          : { matches: failures, force: true };
+        await importMatches(request);
+      } else {
+        await importMatches({ all: true });
+      }
+      const next = await loadStatus();
+      if (next && !next.importing) setRefreshKey((k) => k + 1);
     } catch (error) {
       setImportError(errorText(error));
     }
   };
+
+  // A match page that needs an index starts the same import automatically.
+  // One automatic POST per distinct status; only a terminal `aim_auto_failed`
+  // closes the attempt for this match, and the explicit Index/Retry button
+  // remains either way.
+  const routeMatchId = route.view === 'match' ? route.matchId : null;
+  const autoAttempted = useRef<string | null>(null);
+  const autoFailed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!routeMatchId || !status || status.importing) return;
+    const pending = !status.matchesStored || status.pending?.some((entry) => entry.matchId === routeMatchId);
+    if (!pending) return;
+    const signature = JSON.stringify([
+      routeMatchId,
+      status.importing,
+      status.matchesStored,
+      status.pending?.map((entry) => `${entry.matchId}:${entry.reason}`) ?? [],
+      status.lastErrors?.map((entry) => entry.matchId) ?? [],
+    ]);
+    if (autoFailed.current.has(routeMatchId) || autoAttempted.current === signature) return;
+    autoAttempted.current = signature;
+    setImportError(null);
+    void importMatches({ matches: [routeMatchId], auto: true }).then((next) => {
+      setStatus(next);
+      if (!next.importing) setRefreshKey((k) => k + 1);
+    }).catch(async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        // Busy/unverified: the next status change re-arms. A failed
+        // fingerprint is terminal for this match until a manual retry.
+        if (error.code === 'aim_auto_failed') autoFailed.current.add(routeMatchId);
+        await loadStatus();
+        return;
+      }
+      setImportError(errorText(error));
+    });
+  }, [routeMatchId, status, loadStatus]);
 
   let body;
   const player = status?.defaultPlayer ?? status?.players[0]?.profileId ?? status?.players[0]?.name ?? null;
