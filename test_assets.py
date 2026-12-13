@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
 
+import asset_installer
 import server
 from asset_installer import AssetInstaller, blueprint_filenames
 from research import fetch_blueprints as bp
@@ -317,6 +318,41 @@ class AssetInstallerTest(unittest.TestCase):
         self.assertTrue((self.directory / 'operators' / 'ash.png').is_file())
         self.assertEqual([p.name for p in self.directory.iterdir() if p.name.startswith('.staging')], [])
 
+    def test_bundled_copy_counts_as_installed_and_is_not_downloaded_again(self):
+        bundled = Path(self._tmp.name) / 'bundle'
+        (bundled / 'blueprints').mkdir(parents=True)
+        (bundled / 'operators').mkdir(parents=True)
+        for name in self.blueprints:
+            (bundled / 'blueprints' / name).write_bytes(b'bundled')
+        (bundled / 'operators' / 'ash.png').write_bytes(b'bundled')
+        calls = []
+        installer = AssetInstaller(
+            self.directory,
+            blueprint_installer=lambda slug, output: calls.append(slug),
+            operator_installer=lambda slug, output: (calls.append(slug), self.fake_operator()(slug, output)),
+            blueprint_files=self.blueprints,
+            operator_slugs=self.operators,
+            bundled_directory=bundled,
+        )
+        status = installer.status()
+        self.assertEqual(status['blueprints'], {'have': 2, 'expected': 2})
+        self.assertEqual(status['operators'], {'have': 1, 'expected': 2})
+        installer.start()
+        self.assertTrue(wait_until(lambda: installer.status()['state'] == 'ready'))
+        self.assertEqual(calls, ['sledge'])  # only the file the bundle lacks
+        self.assertFalse((self.directory / 'blueprints').exists())
+
+    def test_fetch_all_fills_a_directory_on_its_own(self):
+        bundle = Path(self._tmp.name) / 'build-assets'
+        with mock.patch.object(asset_installer.fetch_blueprints, 'install', self.fake_blueprint()), \
+                mock.patch.object(asset_installer.fetch_operator_icons, 'install', self.fake_operator()), \
+                mock.patch.object(asset_installer, 'blueprint_filenames', lambda: tuple(self.blueprints)), \
+                mock.patch.object(asset_installer.fetch_operator_icons, 'OPERATOR_SLUGS', tuple(self.operators)):
+            status = asset_installer.fetch_all(bundle).status()
+        self.assertEqual(status['state'], 'ready')
+        self.assertTrue((bundle / 'blueprints' / 'bank-2.jpg').is_file())
+        self.assertTrue((bundle / 'operators' / 'sledge.png').is_file())
+
     def test_per_item_failure_is_recorded_and_other_items_finish(self):
         def blueprint(slug, output):
             if slug == 'bad':
@@ -461,6 +497,15 @@ class AssetRouteTest(unittest.TestCase):
                 return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
         except urllib.error.HTTPError as exc:
             return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+
+    def test_bundled_assets_are_served_after_a_downloaded_copy(self):
+        bundled = self.temp / 'bundle'
+        (bundled / 'blueprints').mkdir(parents=True)
+        (bundled / 'blueprints' / 'bank-1.jpg').write_bytes(b'bundled-copy')
+        (bundled / 'blueprints' / 'bank-2.jpg').write_bytes(b'bundled-only')
+        with mock.patch.object(server.app_paths, 'bundled_assets_dir', lambda: bundled):
+            self.assertEqual(self.request('GET', '/blueprints/bank-1.jpg')[2], b'installed-copy')
+            self.assertEqual(self.request('GET', '/blueprints/bank-2.jpg')[2], b'bundled-only')
 
     def test_installed_assets_win_and_ui_is_the_fallback(self):
         status, headers, body = self.request('GET', '/blueprints/bank-1.jpg')

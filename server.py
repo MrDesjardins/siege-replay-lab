@@ -2837,7 +2837,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         pattern, content_type = _ASSET_ROUTES[kind]
         if pattern.fullmatch(name) is None:
             raise ApiError(404, "not found")
-        candidates = [self.server.assets_dir / kind]
+        candidates = [self.server.assets_dir / kind, app_paths.bundled_assets_dir() / kind]
         ui_dir = self.server.ui_dir
         if ui_dir is not None:
             candidates.append(ui_dir / kind)
