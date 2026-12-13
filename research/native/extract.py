@@ -1355,11 +1355,20 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported
     if __package__:
-        from . import player_health
+        from . import player_health, weapon_ammo
 
         health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec)
         if health:
             result["health"] = health
+        ammo = weapon_ammo.tracks(stream, frames, round_json, time_for_tick=to_sec,
+                                  anchors=anchors)
+        if ammo["weapons"]:
+            ammo["kills"] = weapon_ammo.kill_summaries(
+                [{"feedIndex": event.get("feedIndex"), "killer": event.get("killer"),
+                  "victim": event.get("victim"), "t": event.get("t")}
+                 for event in kill_events],
+                ammo["weapons"])
+            result["ammo"] = ammo
     return result
 
 

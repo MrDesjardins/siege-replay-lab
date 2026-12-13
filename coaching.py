@@ -174,6 +174,9 @@ WHY: dict[str, str] = {
     "caught_together": "A teammate took heavy damage within about half a second of another teammate dying, within a few "
                        "metres on the same floor. Even without line-of-sight evidence, that is a spacing question: "
                        "utility that catches one player often catches the pair.",
+    "low_ammo_death": "Dying with only a few rounds left, or while a reload was completing just after the death, "
+                      "turns a winnable fight into a forced pause. Reloading behind cover before the fight is the "
+                      "habit this review targets.",
 }
 
 _POSITIVE = {"opening_pick", "multikill", "clutch_win", "trade", "man_advantage_converted"}
@@ -204,6 +207,8 @@ METHODS: dict[str, str] = {
                                  "terminal 0 HP run with no later above-0 reading.",
     "caught_together": "Health updates within 0.25 s of the victim's death: another teammate losing at least 25 HP, "
                        "5 m or less away on the same floor.",
+    "low_ammo_death": "Recorded weapon ammunition at the death: the latest magazine-style counter at or before "
+                      "the death, plus any upward jump (reload or pickup) within 2.5 s after it.",
 }
 
 LIMIT_BY_CATEGORY: dict[str, str] = {
@@ -222,6 +227,9 @@ LIMIT_BY_CATEGORY: dict[str, str] = {
                                  "terminal 0 HP run is not a decoded death.",
     "caught_together": "A heuristic, not decoded utility state: HP loss is measured from the previous health "
                        "reading, not from the exact damage packet.",
+    "low_ammo_death": "Weapon ownership is inferred from prefix refs, the exact field (magazine vs. chamber) is "
+                      "not decoded, and packets can aggregate rounds. Read the counter as recorded evidence, "
+                      "not a HUD value.",
 }
 _IMPACT = {
     "clutch_win": 96,
@@ -244,6 +252,7 @@ _IMPACT = {
     "no_coverage": 20,
     "killer_already_eliminated": 86,
     "caught_together": 88,
+    "low_ammo_death": 42,
 }
 
 
@@ -2265,6 +2274,7 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
                     operator_gaps_list: Sequence[Mapping[str, Any]],
                     posthumous: Sequence[Mapping[str, Any]] = (),
                     caught: Sequence[Mapping[str, Any]] = (),
+                    ammo_by_feed: Mapping[int, Mapping[str, Any]] | None = None,
                     plant_t: float | None = None) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     opening_victim = opening["victim"] if opening else None
@@ -2656,6 +2666,29 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
             subject="", plant_t=plant_t,
         ))
 
+    # Ammunition is only reported when the recorded counter and its inferred
+    # owner are both available for the victim. A low magazine or a reload
+    # completing just after the death is the conservative review cue.
+    for kill in kills:
+        summary = (ammo_by_feed or {}).get(kill.get("feedIndex"))
+        if not summary or not summary.get("victimKnown"):
+            continue
+        mag = summary.get("victimMagAtDeath")
+        if type(mag) is not int or mag > 3:
+            continue
+        mid = summary.get("victimMidReload")
+        findings.append(finding(
+            "low_ammo_death", round_number, kill["t"], kill["clock"], None,
+            [kill["victim"], kill["killer"]],
+            (f"{kill['victim']} died with {mag} round{'s' if mag != 1 else ''} left"
+             + (" during a likely reload" if mid else "")),
+            {"magazine": mag, "midReload": mid, "weapon": summary.get("victimWeapon"),
+             "ownerBasis": summary.get("victimOwnerBasis"),
+             "magAgeS": summary.get("victimMagAgeS")},
+            subject=kill["victim"], plant_t=plant_t,
+            thresholds={"lowMagazine": 3, "reloadWindowS": 2.5},
+        ))
+
     findings.sort(key=lambda item: (-item["impact"], item["t"] if item["t"] is not None else 0))
     return findings
 
@@ -2789,10 +2822,13 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
                     if round_record.get("winner") in (0, 1) else None),
         })
 
+    ammo_by_feed = {row["feedIndex"]: row
+                    for row in ((round_record.get("ammo") or {}).get("kills") or [])
+                    if row.get("feedIndex") is not None}
     findings = _round_findings(
         number, roster, kills, trades, multikills, opening,
         simulation["clutches"], simulation, deaths_spacing, tempo, roam, gaps,
-        posthumous, caught,
+        posthumous, caught, ammo_by_feed,
         plant_t=plant_t,
     )
     changes = spacing_changes(round_record, floors, roster, spacing, plant_t)

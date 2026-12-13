@@ -91,7 +91,7 @@ from encounter_import import (  # noqa: E402  (versioned encounter import)
     EncounterImportError,
     load_encounter,
 )
-from research.native import extract, player_health, pose_probe  # noqa: E402  (raw replay evidence)
+from research.native import extract, player_health, pose_probe, weapon_ammo  # noqa: E402  (raw replay evidence)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
@@ -887,6 +887,18 @@ class ReplayLibrary:
                 return None, "settling"
             if health:
                 review.update(health=health, moments=moments)
+        if review and str(raw.get("codeVersion")) == str(weapon_ammo.BUILD) and time.monotonic() < deadline:
+            try:
+                ammo = weapon_ammo.summaries_for_deaths(
+                    extract.load_stream(sealed.path), raw, review["deaths"])
+            except (OSError, ValueError, struct.error, native_tracks.NativeDependencyError):
+                ammo = {}
+            if self._seal(match, [item])[0] != item or _real(match.directory / item.name) != item.path:
+                return None, "settling"
+            if ammo:
+                review["deaths"] = [{**death, **({"ammo": ammo[death["index"]]}
+                                                 if death.get("index") in ammo else {})}
+                                    for death in review["deaths"]]
         return review, "ready" if review is not None else "retrying"
 
     def _live_source(self, latest: dict, matches: Sequence[Match]) -> dict:
