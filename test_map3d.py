@@ -232,6 +232,7 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(map3d.slug_for_native("Map(436375283234)"), "coastline")
         self.assertEqual(map3d.slug_for_native("Map(447445273533)"), "stadiumalpha")
         self.assertEqual(map3d.slug_for_native("Map(441825219764)"), "outback")
+        self.assertEqual(map3d.slug_for_native("Map(409325881472)"), "villa")
         self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
         self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
         self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")

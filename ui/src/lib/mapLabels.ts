@@ -40,6 +40,8 @@ export const MAP_ID_SLUGS: Record<string, string> = {
   '447445273533': 'stadiumalpha',
   // Outback on build Y11S4, named by the recording player (its sites agree).
   '441825219764': 'outback',
+  // Villa on build Y11S4, from its bomb sites (Aviator Room).
+  '409325881472': 'villa',
 };
 
 /** Ids identified by the player rather than from bomb sites. */

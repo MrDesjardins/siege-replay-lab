@@ -142,6 +142,8 @@ _MAP_ID_GUESSES = {
     # Build Y11S4: the recording player named this Outback; its sites (Laundry,
     # Piano Room, Party Room, Office, Green/Red Bedroom) agree.
     "441825219764": ("Outback", "outback", "player label"),
+    # Build Y11S4: "2F Aviator Room, 2F Games Room" (Aviator Room is Villa-only).
+    "409325881472": ("Villa", "villa", "bomb sites"),
 }
 _MAP_SITE_HINTS = (
     (re.compile(r"hookah lounge|billiards room|penthouse.*theater|service entrance", re.I),
