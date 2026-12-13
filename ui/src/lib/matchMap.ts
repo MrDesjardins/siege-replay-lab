@@ -1,5 +1,5 @@
 import type { NativePayload } from '../types';
-import { MAP_ID_SLUGS, MAP_LABELS, mapKey } from './mapLabels.ts';
+import { MAP_ID_PLAYER_LABELLED, MAP_ID_SLUGS, MAP_LABELS, mapKey } from './mapLabels.ts';
 
 export interface MatchMap {
   name: string;
@@ -22,7 +22,8 @@ export function matchMap(payload: { match: NativePayload['match']; rounds?: Pick
       name: guess.name,
       slug: guess.slug ?? null,
       inferred: true,
-      note: guess.source === 'bomb sites' ? 'inferred from bomb sites' : null,
+      note: guess.source === 'bomb sites' ? 'inferred from bomb sites'
+        : guess.source === 'player label' ? 'identified from a player-labelled match' : null,
     };
   }
   const label = meta?.map?.trim();
@@ -34,7 +35,8 @@ export function matchMap(payload: { match: NativePayload['match']; rounds?: Pick
       return { name: (slug && Object.hasOwn(MAP_LABELS, slug) ? MAP_LABELS[slug] : null) ?? label, slug, inferred: false, note: null };
     }
     const known = MAP_ID_SLUGS[id];
-    if (known) return { name: MAP_LABELS[known], slug: known, inferred: true, note: 'inferred from bomb sites' };
+    if (known) return { name: MAP_LABELS[known], slug: known, inferred: true,
+      note: MAP_ID_PLAYER_LABELLED.has(id) ? 'identified from a player-labelled match' : 'inferred from bomb sites' };
   }
   const sites = (payload?.rounds ?? []).map((round) => round.site ?? '').join(' · ');
   for (const hint of SITE_GUESSES) {
