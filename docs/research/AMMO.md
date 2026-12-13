@@ -52,25 +52,35 @@ and reported separately.
 records only. The property record is embedded in the ammo packet, so normal
 packet updates are covered; the separate TLV-only fallback was removed because
 it added no rows on the standard corpus and could mis-publish a non-magazine
-TLV as a counter. Values above 250 (including `0xffffffff`) are untimed
-unknowns, never a magazine. Per round it emits, for each weapon:
+TLV as a counter. Values above 250 (including `0xffffffff`) are unknown, never
+a magazine. Per round it emits, for each weapon:
 
 - `entity` (F0-prefix id), `owner` (player name or `null`), `ownerBasis`
-  (`"prefix-ref inferred"` or `null`), `ownerRefDistance` (20 or 27);
-- `samples` `[{t, tick, value, timeBasis, offset}]`, where `timeBasis` is
-  `"group_tick"` (same snapshot-timer join as HP) or `"clock_anchor"`, and only
-  samples with a supported time appear;
-- `shots` (decrements with `rounds`), `reloads` (upward jumps, labelled
-  "reload or pickup") and `transfers` (multi-field magazine/reserve moves).
+  (`"prefix-ref inferred"` or `null`), `ownerRefDistance` (a positive 20 or 27);
+- `samples` `[{t, tick, value, timeBasis, offset, transferState?}]`, where
+  `timeBasis` is `"group_tick"` (same snapshot-timer join as HP) or
+  `"clock_anchor"`, and only samples with a supported time appear;
+- `shots` (decrements with `rounds` and `fromT`, the previous reading's time),
+  `reloads` (upward jumps, labelled "reload or pickup") and `transfers`
+  (multi-field magazine/reserve moves).
+
+A reading produced by a transfer carries `transferState: true` until a later
+non-transfer reading. It is kept as an observation but is not a magazine value:
+a reserve move cannot be coached as a low magazine or reported as "N left at
+death". An invalid or untimed reading resets the delta baseline, so `20 ->
+invalid -> 2` is not an 18-round drop; a drop whose previous reading is outside
+the 3 s window is not counted in that window.
 
 For each feed kill it derives: the killer counter's drops strictly before the
 kill within 3 s, its magazine at the kill, whether a reload or pickup was
 recorded within 5 s after, the victim's magazine at death, and whether the
 victim was likely mid-reload. A low magazine plus an upward jump within 2.5 s
 after death is reported as a possible reload; absence of a jump stays
-`unknown`, never "not reloading". Anything without a packet-timed elimination,
-a resolved owner, or a fresh counter within 3 s stays `null` with a reason.
-Nothing is inferred from the feed clock alone.
+`unknown`, never "not reloading". `killerReloadedAfter` is `false` only when
+timed readings cover the whole window (a reading within 1 s of the end and no
+gap over 2 s); an uncovered window is `unknown`. Anything without a
+packet-timed elimination, a resolved owner, or a fresh counter within 3 s stays
+`null` with a reason. Nothing is inferred from the feed clock alone.
 
 The per-kill summary requires the same packet-bracketed elimination time in
 Live Review and the native payload, keyed by feed index; an elimination with
@@ -82,18 +92,21 @@ statistic (`correlation_drops`), never as a user-facing fired count.
 ### Timing
 
 An ammo observation uses the same timer-group / snapshot-tick join as HP
-(`group_tick`). Outside a snapshot-matched group it uses the existing clock
-anchors (`clock_anchor`) only when the byte offset is bracketed by two anchors.
-Out-of-span observations stay untimed; they are not extrapolated and they
-break carry-forward freshness, so a later summary cannot claim a magazine
-across them. On the 2026-12-12 corpus 1,162 standard-round observations were
-untimed by this rule (2,706 more in the respawn round).
+(`group_tick`), and the whole 18-byte record must sit inside the group's
+`[start, end)` bounds. Outside a snapshot-matched group it uses the existing
+clock anchors (`clock_anchor`) only when the byte offset is bracketed by two
+anchors. Out-of-span observations stay untimed; they are not extrapolated and
+they break carry-forward freshness, so a later summary cannot claim a magazine
+across them. Elapsed times outside `[0, 225]` are also unknown: the respawn
+round produced 45 negative packet times (for example -398.759 s), and a
+`packet_bracketed` label must not certify them. On the 2026-12-12 corpus 1,241
+standard-round observations were untimed (2,706 more in the respawn round).
 
 Samples and transitions are derived in source byte order. When a projected
 time runs backwards relative to the last accepted time, the value change is
 kept as a transition flagged `timeUnknown`; it is not reordered to create a
-fake reload. Across the standard corpus 153 adjacent projected-time inversions
-remain flagged in 50 of 55 rounds (154 including the respawn round).
+fake reload. Across the standard corpus 223 adjacent transitions remain flagged
+in 50 of 55 rounds (224 including the respawn round).
 
 ### Owner join (inferred)
 
@@ -102,8 +115,9 @@ persistent entity refs. Those refs recur exactly 20 or 27 bytes before that
 player's weapon-init blocks (`5F 85 CC 85`; weapon entity at `+9` for the
 `0x1A` variant and `+16` for the `0x22` variant). Only those two observed
 directional layouts name an owner: a ref that appears in exactly one player's
-prefix block at `-20` or `-27` names that weapon. Two layouts naming different
-players make the weapon unowned. Other distances exist in the corpus and are
+prefix block at `-20` or `-27` names that weapon. Two layouts naming different players, or any supported offset whose ref
+is ambiguous, make the weapon unowned: the union of implicated players
+across the supported offsets must name exactly one player. Other distances exist in the corpus and are
 kept as research counters only; they never create a join. The naive
 "weapon-init order = roster order" pairing is **wrong** on this build and is
 not used. The join is inferred; it is not checked against independent labels.
@@ -118,46 +132,56 @@ probe's broader feed-time analysis:
 |---|---|
 | Eliminations (feed Death rows) | 408 |
 | Packet-bracketed elimination times | 349 / 408 = 85.5% |
-| Killer counter resolved and fresh | **251 / 408 = 61.5%** (72% of packet-timed) |
-| Killer counter dropped strictly before the kill in 3 s | 248 / 408 = 60.8% |
-| Killer magazine at the kill | 244 / 408 = 59.8% |
-| Victim counter at death | 173 / 408 = 42.4% |
+| Killer with any evidence (a counted drop or a fresh magazine) | **250 / 408 = 61.3%** (71.6% of packet-timed) |
+| Killer magazine fresh at the kill | 244 / 408 = 59.8% |
+| Killer counter dropped strictly before the kill in 3 s | 212 / 408 = 52.0% |
+| Victim counter at death | 170 / 408 = 41.7% |
 | Victim with a possible reload/pickup at death | 0 (none met the conservative low-plus-jump rule) |
-| Timed weapon entities with an inferred owner | 942 / 1139 = 82.7% |
-| Weapon samples / timed drops / reloads / reserve transfers | 24,232 / 20,177 / 2,157 / 1,112 |
+| Timed weapon entities with an inferred owner | 940 / 1137 = 82.7% |
+| Weapon samples | 24,153 |
+| Recorded counter drops / with a supported time | 19,790 / 19,567 |
+| Reloads or pickups | 2,153 |
+| Reserve transfers | 1,112 |
 
-The stricter totals follow the fixes: a packet-bracketed elimination time is
-required, drops after the death are no longer counted as fired, only the
-resolved killer weapon contributes, and the magazine must be a fresh reading
-within 3 s with no intervening untimed observation. The earlier 86% figure
-came from the probe's feed-time `[-3, +0.5]` association and an owner-only
-resolution; that statistic is retained separately as `correlation_drops`. The
-non-standard respawn round is excluded from these numbers only: it still
-produces 49 native kill summaries, while the Live deaths list collapses to 11
-eliminated players (10 with a packet-bracketed time). Its feed labels do not
-map to a usable elapsed time, so it is not part of the standard statistic.
+The stricter totals follow the round-2 rules: a packet-bracketed
+elimination time is required, drops after the death are not counted, a drop
+must have its previous reading inside the 3 s window, only the resolved killer
+weapon contributes, transfer readings are not magazines, an ambiguous owner
+offset poisons the union, and the magazine must be a fresh non-transfer reading
+within 3 s with no intervening untimed observation. The earlier probe's 86%
+feed-time association is retained separately as `correlation_drops`. The
+non-standard respawn round is excluded from these numbers only: its Live list
+keeps 11 feed deaths and now has no packet-timed ammo time (previously 45
+negative times).
 
 ## Where it is used
 
 - **Native payload.** A `native/1` round may include `ammo: {weapons, kills,
-  coverage}`. `native_tracks/16` adds the corrected byte-order and freshness
+  coverage}`. `native_tracks/17` adds the transfer-state, gap and coverage
   semantics; older caches need a fresh decode.
 - **Aim.** Engagement actors for the followed player and the enemy may include
   `ammo: {entity, ownerBasis, samples: [[t, value]], shots, reloads}` clipped to
   the encounter. The Aim charts and scrubber draw shot and reload markers, and
   the fight brief shows one line per actor: "last recorded counter 39 at 143.6 s
-  elapsed · 6 counter drops · 1 possible reload/pickup (inferred owner)". This
-  is the recorded counter, not a per-bullet shot log.
+  elapsed, 6 counter drops, 1 possible reload/pickup (inferred owner)". An actor
+  with no recorded counter says **counter unknown** instead of being omitted.
+  This is the recorded counter, not a per-bullet shot log.
 - **Live Review and Match Review.** Each team death may carry `ammo`: the
   deaths panel and the event card name the subject, e.g. "Killer's counter
   dropped by 9 in the 3 s before · 12 left (inferred owner)" or "Your counter at
   death: 3 (inferred owner) · reload or pickup unknown". The inferred-owner
   qualifier is visible without hover, and an absence of a reload jump is
-  "unknown", never "not reloading".
+  "unknown", never "not reloading". A Live Review round carries
+  `ammoState`: `pending` while ammo is retried after the verified feed is
+  published, `ready` when ammo was joined, and `unavailable` for a
+  definitive empty decode.
 - **Coaching.** `low_ammo_death` fires only when the elimination is
   packet-timed, the victim's owner is unambiguous, the counter is fresh
-  (≤3 s, no intervening untimed sample) and the magazine is ≤3. An unknown
-  owner, stale counter or missing packet time produces no finding.
+  (at most 3 s, no intervening untimed sample) and the magazine is at most 3.
+  The finding states the recorded counter ("`name`'s weapon counter read 2 at
+  death (inferred owner)") and adds a possible reload/pickup when one followed;
+  it never asserts that the player was reloading. An unknown owner, stale
+  counter, transfer reading or missing packet time produces no finding.
 
 ## What is not established
 
@@ -177,8 +201,9 @@ map to a usable elapsed time, so it is not part of the standard statistic.
   publish a non-magazine field; whether a TLV-only observation can ever diverge
   from the property record remains open.
 - **Respawn-mode clock.** The non-standard respawn round's feed clocks do not
-  map to elapsed time here. Its native decode still emits kill summaries (49
-  kill events), but it is excluded from the standard-corpus statistic.
+  map to elapsed time here. Its Live list keeps 11 feed deaths but no
+  packet-timed ammo time (the old negative times are now unknown), so it is
+  excluded from the standard-corpus statistic.
 
 ## Reproduce
 
