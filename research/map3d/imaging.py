@@ -16,6 +16,10 @@ import re
 import subprocess
 from pathlib import Path
 
+# Build-time helpers spawn ffmpeg/ffprobe; keep the console hidden on Windows
+# so a first-run map build never flashes a shell window.
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 _RUN = re.compile(rb"\x01+")
 
 
@@ -191,11 +195,11 @@ def decode_rgb(path: Path | str) -> tuple[int, int, bytes, bytes, bytes]:
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
          "stream=width,height", "-of", "csv=p=0", str(path)],
-        check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        check=True, stdout=subprocess.PIPE, text=True, creationflags=CREATE_NO_WINDOW).stdout.strip()
     w, h = (int(v) for v in probe.split(",")[:2])
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-        check=True, stdout=subprocess.PIPE).stdout
+        check=True, stdout=subprocess.PIPE, creationflags=CREATE_NO_WINDOW).stdout
     if len(raw) != w * h * 3:
         raise ValueError(f"unexpected raw size for {path}")
     return w, h, raw[0::3], raw[1::3], raw[2::3]
@@ -209,4 +213,4 @@ def encode_png(path: Path | str, w: int, h: int, rgb: bytes | bytearray) -> None
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
          "-s", f"{w}x{h}", "-i", "-", str(path)],
-        input=bytes(rgb), check=True)
+        input=bytes(rgb), check=True, creationflags=CREATE_NO_WINDOW)
