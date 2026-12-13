@@ -21,7 +21,8 @@ test('review links carry round, player, exact file, workspace, map view, event a
   assert.ok(href.startsWith('#review?'));
   assert.deepEqual(parseReviewLink(href), {
     matchId: 'm1', round: 4, player: 'Alice', file: 'R04.rec', files: null,
-    workspace: 'coaching', mapView: 'aim', eventIndex: 12, t: 103.5, tick: null, encounter: null,
+    workspace: 'coaching', mapView: 'aim', coach: null, floor: null,
+    eventIndex: 12, t: 103.5, tick: null, encounter: null,
     encounter: null, revision, recap: false,
   });
 
