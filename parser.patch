@@ -1,4 +1,5 @@
 diff --git a/dissect/header.go b/dissect/header.go
+index 199b9c4..9aab2b0 100644
 --- a/dissect/header.go
 +++ b/dissect/header.go
 @@ -559,6 +559,9 @@ func (r *Reader) deriveTeamRoles() {
@@ -12,6 +13,7 @@ diff --git a/dissect/header.go b/dissect/header.go
  		oppositeTeamIndex := teamIndex ^ 1
  		if role == Attack {
 diff --git a/dissect/operator_roles.go b/dissect/operator_roles.go
+index 2d2f78f..b1fb519 100644
 --- a/dissect/operator_roles.go
 +++ b/dissect/operator_roles.go
 @@ -1,7 +1,6 @@
@@ -29,3 +31,45 @@ diff --git a/dissect/operator_roles.go b/dissect/operator_roles.go
 -	panic(fmt.Sprintf("role unknown for operator ID %d", i))
 +	return ""
  }
+diff --git a/dissect/time.go b/dissect/time.go
+index b182c48..c70839c 100644
+--- a/dissect/time.go
++++ b/dissect/time.go
+@@ -65,22 +65,32 @@ func (r *Reader) roundEnd() {
+ 	for _, u := range r.MatchFeedback {
+ 		switch u.Type {
+ 		case Kill:
+-			i := r.Header.Players[r.PlayerIndexByUsername(u.Target)].TeamIndex
+-			deaths[i] = deaths[i] + 1
++			// A feed name missing from the roster (e.g. a Quick Match player who
++			// left or joined mid-match) must not crash the round.
++			if idx := r.PlayerIndexByUsername(u.Target); idx >= 0 {
++				i := r.Header.Players[idx].TeamIndex
++				deaths[i] = deaths[i] + 1
++			}
+ 			// fix killer username
+ 			if len(u.usernameFromScoreboard) > 0 {
+ 				u.Username = u.usernameFromScoreboard
+ 			}
+ 			break
+ 		case Death:
+-			i := r.Header.Players[r.PlayerIndexByUsername(u.Username)].TeamIndex
+-			deaths[i] = deaths[i] + 1
++			if idx := r.PlayerIndexByUsername(u.Username); idx >= 0 {
++				i := r.Header.Players[idx].TeamIndex
++				deaths[i] = deaths[i] + 1
++			}
+ 			break
+ 		case DefuserPlantComplete:
+ 			planter = r.PlayerIndexByUsername(u.Username)
+ 			break
+ 		case DefuserDisableComplete:
+-			i := r.Header.Players[r.PlayerIndexByUsername(u.Username)].TeamIndex
++			idx := r.PlayerIndexByUsername(u.Username)
++			if idx < 0 {
++				break
++			}
++			i := r.Header.Players[idx].TeamIndex
+ 			r.Header.Teams[i].Won = true
+ 			r.Header.Teams[i].WinCondition = DisabledDefuser
+ 			return

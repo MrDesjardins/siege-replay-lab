@@ -149,7 +149,10 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "stadiumalpha": {
         "title": "Stadium Alpha",
-        "native": ["Stadium2020", "StadiumAlpha", "Stadium"],
+        # Build Y11S4_Alpha05 reports ``Map(447445273533)``; the recording
+        # player identified the 2026-12-12 Quick Match as Stadium Alpha (it
+        # names no bomb site, so there is no site check).
+        "native": ["Stadium2020", "StadiumAlpha", "Stadium", "Map(447445273533)"],
         # Sheet 1 is an annotated overview of the roof; sheet 5 is the roof
         # sheet proper and sheet 4 the tunnels below the field.
         "sheets": [(4, "B"), (2, "1F"), (3, "2F"), (5, "Roof")],

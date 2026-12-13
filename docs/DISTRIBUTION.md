@@ -32,10 +32,16 @@ in a frozen build. The helpers live in `app_paths.py`.
 
 ## First-run Ubisoft assets
 
-The public GitHub release cannot redistribute Ubisoft's blueprint sheets or
-operator badges. A source checkout and an installed build therefore start with
-no artwork; the app keeps working with the explicit "not installed" fallbacks
-(floor-plan message and operator initials).
+Since 2026-12-12 the installer **bundles** the map sheets and operator icons
+(see [the decision](DECISIONS.md#2026-12-12--bundle-ubisoft-map-sheets-and-operator-icons-in-the-installer)).
+`scripts/build-release.ps1` fetches them with `asset_installer.py --fetch
+build\assets` and the PyInstaller spec, which refuses to build without
+`SRL_ASSETS_DIR`, ships them under `assets\` next to the app. The server
+serves a downloaded copy first, then the bundled copy, then `ui/dist`, and the
+asset status counts bundled files as installed, so an installed app starts
+complete. The download described below remains for a source checkout and for
+any file the bundle lacks; without artwork the app keeps working with the
+explicit "not installed" fallbacks (floor-plan message and operator initials).
 
 - **Source.** The same Ubisoft endpoints as the research scripts:
   `ubistatic-a.ubisoft.com` blueprint archives (27 maps) and
