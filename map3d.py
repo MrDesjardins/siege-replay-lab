@@ -178,7 +178,9 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "villa": {
         "title": "Villa",
-        "native": ["Villa", "VillaY10"],
+        # Build Y11S4_Alpha05 reports ``Map(409325881472)``; its bomb sites
+        # (2F Aviator Room) identify Villa.
+        "native": ["Villa", "VillaY10", "Map(409325881472)"],
         # Sheet 2 of the archive is blank (the building is masked out).
         "sheets": [(1, "B"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },

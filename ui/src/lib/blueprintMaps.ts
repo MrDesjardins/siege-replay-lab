@@ -58,7 +58,7 @@ const MAPS: BlueprintMap[] = [
   { slug: 'stadiumbravo', title: 'Stadium Bravo', native: ['StadiumBravo', 'StadiumBravoY10'], sheets: [{ sheet: 4, floor: 'B' }, { sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 1, floor: 'Roof' }], props: false },
   { slug: 'themepark', title: 'Theme Park', native: ['ThemePark', 'ThemeParkY10'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }, { sheet: 3, floor: 'Roof' }], props: false },
   { slug: 'tower', title: 'Tower', native: ['Tower', 'TowerY10'], sheets: [{ sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 4, floor: 'Roof' }], props: false },
-  { slug: 'villa', title: 'Villa', native: ['Villa', 'VillaY10'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 3, floor: '1F' }, { sheet: 4, floor: '2F' }, { sheet: 5, floor: 'Roof' }], props: false },
+  { slug: 'villa', title: 'Villa', native: ['Villa', 'VillaY10', 'Map(409325881472)'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 3, floor: '1F' }, { sheet: 4, floor: '2F' }, { sheet: 5, floor: 'Roof' }], props: false },
   { slug: 'yacht', title: 'Yacht', native: ['Yacht', 'YachtY10'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 4, floor: '3F' }, { sheet: 5, floor: 'Roof' }], props: false },
 ];
 
