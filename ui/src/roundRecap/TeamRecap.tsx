@@ -10,7 +10,6 @@ import type { CoachingStoryItem, DecodeRound, NativePayload, NativeRound } from 
 import { captureRecap, recapFormatLabel } from './clip';
 import { coachChapters, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
-import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragDelta, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, wrapRadians, ZOOM_STEP } from '../lib/cameraNav';
 import { buildRecapRound, externalSeekPending, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
@@ -20,7 +19,7 @@ import { planCoachChapters, summarizeRecapSelection } from './plan';
 import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFrame';
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
 import { mapRappelContext, type RappelContext } from './rappel';
-import { hasRecapMap, overviewPitch, overviewYaw, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
+import { hasRecapMap, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
@@ -107,15 +106,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (requestedFloor !== floorChoice) setFloorChoice(floorChoice);
   }, [requestedFloor, floorChoice]);
   useEffect(() => {
-    if (sharedFloor !== undefined) setFloorChoice(sharedFloor ?? 'auto');
+    if (sharedFloor === undefined) return;
+    setFloorChoice(sharedFloor ?? 'auto');
+    // A floor shared from the review header is a framing request too.
+    stageFrame.current = { ...stageFrame.current, pivot: null };
+    viewKey.current += 1;
   }, [sharedFloor]);
-  const zoom = useRef(1);
-  const pan = useRef<[number, number]>([0, 0]);
-  const orbit = useRef(0);
-  const tilt = useRef(0);
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
-  const drag = useRef<{ id: number; x: number; y: number; pan: boolean } | null>(null);
-  const stageRoot = useRef<HTMLDivElement>(null);
   const [onlyEliminations, setOnlyEliminations] = useState(false);
   const [stage, setStage] = useState<StageHandle | null>(null);
   const [stageFailed, setStageFailed] = useState(false);
@@ -142,14 +139,14 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     linkedEventOnOpen.current = null;
     if (time !== null) onTime?.(time);
   }, [onTime]);
-  // Bumped when a selection resets pan and zoom (the stage continues from the
+  // Bumped when a selection requests framing (the stage continues from the
   // visible camera) and on Reset camera (the stage forgets the held framing).
   const viewKey = useRef(0);
   const viewReset = useRef(0);
   const facingKey = useRef(0);
   const reelTime = useRef(0);
+  const beforePreview = useRef<Moment | null>(null);
   const recording = useRef<AbortController | null>(null);
-  const exportHoldsPivot = useRef(false);
   const feed = useRef<HTMLOListElement>(null);
   const chapters = useMemo(() => recapChapters(model.eliminations), [model]);
   const lastChapter = chapters.at(-1);
@@ -210,18 +207,15 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const update = useCallback((next: Moment, refresh = true, cinematic?: StageFrame['cinematic'], instant = false, report = false) => {
     current.current = next;
+    // A re-render can refresh the current moment without supplying a camera.
+    // Only releaseCinematic switches the stage back to the interactive view.
+    const shot = cinematic ?? stageFrame.current.cinematic;
     stageFrame.current = {
-      ...next, overview, instant,
+      ...next, overview: !shot && overview, instant,
       floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
-      zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current,
-      orbiting: stageFrame.current.orbiting,
+      viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
-      holdPivot: exportHoldsPivot.current,
-      // Preserve the current camera by default. Pause, seek and selection clear
-      // it explicitly through releaseCinematic, so a background re-render or map
-      // load cannot flash the selected reel back to a manual view (or the
-      // reverse) between frames.
-      cinematic: cinematic ?? stageFrame.current.cinematic,
+      cinematic: shot,
     };
     stage?.paint();
     if (refresh) setMoment(next);
@@ -234,12 +228,14 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const releaseCinematic = useCallback(() => {
     if (!stageFrame.current.cinematic) return;
     stageFrame.current = { ...stageFrame.current, cinematic: undefined };
-    if (current.current.cameraLabel) {
-      current.current = { ...current.current, cameraLabel: undefined };
-      setMoment(current.current);
+    const previous = beforePreview.current;
+    beforePreview.current = null;
+    if (previous) {
+      update(previous, true, undefined, false, true);
+    } else {
+      stage?.paint();
     }
-    stage?.paint();
-  }, [stage]);
+  }, [stage, update]);
 
   useLayoutEffect(() => {
     if (reelSequence === previousReelSequence.current) return;
@@ -252,28 +248,6 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     const { time, event } = current.current;
     update({ time, event, chapter: null });
   }, [playing, playbackOrigin, reelSequence, releaseCinematic, update]);
-
-  useEffect(() => {
-    const root = stageRoot.current;
-    if (!root || !stage || stageFailed) return;
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || event.metaKey || exporting || !event.deltaY) return;
-      event.preventDefault();
-      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
-      const nextZoom = Math.max(0.25, Math.min(32, zoom.current * Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003)));
-      const ratio = nextZoom / zoom.current;
-      if (ratio === 1) return;
-      const bounds = stage.canvas.getBoundingClientRect();
-      const x = event.clientX - (bounds.left + bounds.width / 2);
-      const y = event.clientY - (bounds.top + bounds.height / 2);
-      pan.current = [x + (pan.current[0] - x) * ratio, y + (pan.current[1] - y) * ratio];
-      zoom.current = nextZoom;
-      stageFrame.current = { ...stageFrame.current, zoom: nextZoom, pan: pan.current };
-      stage.paint();
-    };
-    root.addEventListener('wheel', wheel, { passive: false });
-    return () => root.removeEventListener('wheel', wheel);
-  }, [exporting, stage, stageFailed]);
 
   useEffect(() => { update(current.current, false); }, [update, map, floors, model]);
   useEffect(() => () => recording.current?.abort(), []);
@@ -325,30 +299,24 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     else if (selected.bottom > viewport.bottom) list.scrollTop += selected.bottom - viewport.bottom + 4;
   }, [activeId, playing, exporting]);
 
-  // A new framing request drops manual pan and zoom; the stage eases from the
-  // view on screen, so the reset never jumps.
+  // A new framing request takes the camera back from manual control; the stage
+  // eases from the view on screen, so the reset never jumps.
   // A double-clicked pivot is cleared by any new framing request, matching Aim.
   const clearPivot = () => {
     if (stageFrame.current.pivot === null) return;
     stageFrame.current = { ...stageFrame.current, pivot: null };
   };
-  const reframe = () => { zoom.current = 1; pan.current = [0, 0]; viewKey.current += 1; clearPivot(); };
-  // Reset camera and entering Map overview restore the whole default view.
-  const resetView = () => { zoom.current = 1; pan.current = [0, 0]; orbit.current = 0; tilt.current = 0; clearPivot(); };
-  const currentElevation = () => clampElevation((overviewPitch + tilt.current) * RAD2DEG);
-  const setElevation = (deg: number) => { tilt.current = clampElevation(deg) * DEG2RAD - overviewPitch; };
-  const paintView = (instant = false) => {
-    stageFrame.current = {
-      ...stageFrame.current, zoom: zoom.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, instant,
-    };
-    stage?.paint();
-  };
-  const endDrag = (id: number) => {
-    if (drag.current?.id !== id) return;
-    drag.current = null;
-    if (!stageFrame.current.orbiting) return;
-    stageFrame.current = { ...stageFrame.current, orbiting: false };
-    stage?.paint();
+  const reframe = () => { viewKey.current += 1; clearPivot(); };
+  // Reset camera and entering Map overview restore the default view; the stage
+  // returns to the default orbit angle and drops manual control.
+  const resetView = clearPivot;
+  // Choosing a floor is a framing request: follow the new band and release the
+  // manual camera instead of leaving the floor swinging around a stale target.
+  const chooseFloor = (floor: string | null) => {
+    setFloorChoice(floor ?? 'auto');
+    onFloor?.(floor);
+    clearPivot();
+    viewKey.current += 1;
   };
   // Double-clicking the map re-pivots the orbit without moving the camera.
   const pivotStage = (point: Position) => {
@@ -357,29 +325,16 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     stage?.paint();
   };
   const navActions = useRef<CameraNavActions | null>(null);
-  navActions.current = {
-    rotateLeft: () => { orbit.current -= ROTATE_STEP_DEG * DEG2RAD; paintView(reducedMotion.matches); },
-    rotateRight: () => { orbit.current += ROTATE_STEP_DEG * DEG2RAD; paintView(reducedMotion.matches); },
-    tiltUp: () => { setElevation(currentElevation() + TILT_STEP_DEG); paintView(reducedMotion.matches); },
-    tiltDown: () => { setElevation(currentElevation() - TILT_STEP_DEG); paintView(reducedMotion.matches); },
-    zoomIn: () => { zoom.current = Math.min(32, zoom.current * ZOOM_STEP); paintView(reducedMotion.matches); },
-    zoomOut: () => { zoom.current = Math.max(0.25, zoom.current / ZOOM_STEP); paintView(reducedMotion.matches); },
-    topView: () => { setElevation(MAX_ELEVATION_DEG); paintView(reducedMotion.matches); },
+  navActions.current = stage ? {
+    ...stage.nav,
     fitView: () => {
       resetView();
       viewReset.current += 1;
       setOverview(false);
       update(current.current, true, undefined, reducedMotion.matches);
     },
-    northUp: () => {
-      orbit.current += wrapRadians(-Math.PI / 2 - overviewYaw - orbit.current);
-      paintView(reducedMotion.matches);
-    },
-  };
-  const compassAngle = useMemo(
-    () => () => compassAngleDeg([-Math.cos(overviewYaw + orbit.current), -Math.sin(overviewYaw + orbit.current)]),
-    [],
-  );
+  } : null;
+  const compassAngle = useCallback(() => stage?.compassAngle() ?? 0, [stage]);
   // Seeking keeps the current framing (and who it follows). It never returns to
   // the map view; use Map overview or Reset camera for that.
   const seek = (time: number, focus?: Pick<Moment, 'focusPlayers' | 'focusPoints'>) => {
@@ -460,9 +415,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setPlaying('highlights');
   };
   const toggleReel = () => {
-    if (playing === 'reel') { setPlaying(null); setMoment(current.current); releaseCinematic(); return; }
+    if (playing === 'reel') { setPlaying(null); releaseCinematic(); return; }
     if (!chosenReel.length) return;
-    setOverview(false);
+    beforePreview.current = current.current;
     if (reelTime.current >= teamDuration) reelTime.current = 0;
     // From the top, the preview starts from the same facings as the export.
     if (reelTime.current === 0) facingKey.current += 1;
@@ -511,10 +466,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     if (!stage || !duration || recording.current || stageFailed || mapLoading) return;
     const controller = new AbortController();
     recording.current = controller;
-    const previous = current.current;
+    const wasPreviewing = beforePreview.current !== null;
+    const previous = beforePreview.current ?? current.current;
     const visibleFrame = { ...firstMoment };
     const pivot = stageFrame.current.pivot;
-    exportHoldsPivot.current = true;
     facingKey.current += 1;
     let lastUi = -Infinity;
     let lastTransition: number | null = null;
@@ -536,7 +491,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             aim: next.aim, cameraLabel: next.cameraLabel, card: next.card,
             floorLabel: next.floorLabel, rappel: Boolean(next.rappel),
           });
-          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current, pivot, holdPivot: true };
+          stageFrame.current = { ...visibleFrame, overview: false, cinematic: next.cinematic, viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current, pivot };
           stage.paint({ width: 1280, height: 720 });
           if (refresh) { lastUi = elapsed; setProgress(Math.min(1, elapsed / (duration * 1000))); setMoment({ ...visibleFrame }); }
         },
@@ -554,12 +509,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       setExportStatus({ message: cancelled ? 'Recording cancelled.' : reason instanceof Error ? reason.message : 'Could not record the recap.', error: !cancelled });
     } finally {
       recording.current = null;
-      // Restore the interactive moment while the reel camera still owns the
-      // frame, so the last exported event never becomes what the camera follows.
-      if (stage.canvas.isConnected) update(previous);
-      releaseCinematic();
-      exportHoldsPivot.current = false;
-      stageFrame.current = { ...stageFrame.current, holdPivot: false };
+      beforePreview.current = null;
+      stageFrame.current = { ...stageFrame.current, cinematic: undefined, pivot };
+      // Restore the interactive moment without passing an exported event to
+      // the framing logic, including on cancel or a lost WebGL context.
+      if (stage.canvas.isConnected) update(previous, true, undefined, false, wasPreviewing);
       setExporting(false);
     }
   };
@@ -643,33 +597,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
     <div className="recap-desk">
       <div className="recap-screen">
-        <div ref={stageRoot} className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
-          onContextMenu={event => { if (stage) event.preventDefault(); }}
-          onPointerDown={event => {
-            if (!stage || exporting || !event.isPrimary || event.button < 0 || event.button > 2 || (event.target as Element).closest('button,a,input,select')) return;
-            drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY,
-              pan: event.shiftKey || event.button === 1 || event.button === 2 };
-          }}
-          onPointerMove={event => {
-            const previous = drag.current;
-            if (!stage || exporting || previous?.id !== event.pointerId) return;
-            const dx = event.clientX - previous.x, dy = event.clientY - previous.y;
-            if (!dx && !dy) return;
-            // Capture drags only; capturing clicks retargets dblclick away from the canvas.
-            if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
-            previous.x = event.clientX; previous.y = event.clientY;
-            if (previous.pan) pan.current = [pan.current[0] + dx, pan.current[1] + dy];
-            else {
-              const [azimuth, elevation] = orbitDragDelta(dx, dy, stage.canvas.getBoundingClientRect().height);
-              orbit.current += azimuth;
-              setElevation((overviewPitch + tilt.current + elevation) * RAD2DEG);
-            }
-            stageFrame.current = { ...stageFrame.current, pan: pan.current, orbit: orbit.current, tilt: tilt.current, orbiting: !previous.pan };
-            stage.paint();
-          }} onPointerUp={event => endDrag(event.pointerId)}
-          onPointerLeave={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) endDrag(event.pointerId); }}
-          onPointerCancel={event => endDrag(event.pointerId)}
-          onLostPointerCapture={event => endDrag(event.pointerId)}>
+        <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
+          onContextMenu={event => { if (stage) event.preventDefault(); }}>
           {!stageFailed && <div className="recap-stage__canvas"><RecapStage model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
             <div className="recap-plant-banner" role="status">
@@ -732,7 +661,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
               disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
             {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
-              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => { setFloorChoice(event.target.value); onFloor?.(event.target.value === 'auto' ? null : event.target.value); }}>
+              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => chooseFloor(event.target.value === 'auto' ? null : event.target.value)}>
                 <option value="auto">Auto</option><option value="all">All floors</option>
                 {floorOptions.map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
               </select>

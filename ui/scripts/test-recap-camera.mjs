@@ -1,23 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusAmount, focusFrame, MAX_STEP, MIN_FOCUS_HEIGHT, orbitPan, stepView } from '../src/roundRecap/camera.ts';
+import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT } from '../src/roundRecap/camera.ts';
+import { applyOrbitState, orbitState } from '../src/three/cameraOrbit.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
-import { Group, Mesh, MeshBasicMaterial } from 'three';
+import { Group, Mesh, MeshBasicMaterial, Vector3 } from 'three';
 import { visibleRecapHit } from '../src/roundRecap/pivot.ts';
 
-test('orbit keeps the panned center fixed through azimuth, tilt and centered zoom', () => {
-  const origin = { pixels: [0, 0], zoom: 1, world: [0, 0, 0] };
-  const panned = orbitPan(origin, [10, 0], 1, 0.5, 0, Math.PI / 4);
-  assert.deepEqual(panned.world, [0, -5, 0]);
-  const orbited = orbitPan(panned, [10, 0], 1, 0.5, Math.PI / 2, Math.PI / 3);
-  assert.deepEqual(orbited.world, panned.world);
-  const zoomed = orbitPan(orbited, [20, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
-  assert.deepEqual(zoomed.world, panned.world);
-  const pannedAgain = orbitPan(zoomed, [24, 0], 2, 0.25, Math.PI / 2, Math.PI / 3);
-  assert.ok(Math.abs(pannedAgain.world[0] - 1) < 1e-9);
-  assert.ok(Math.abs(pannedAgain.world[1] + 5) < 1e-9);
-});
+// Stand-in for camera-controls: records the commanded look-at and reports it as
+// the current state, so its resulting orbit can be read back.
+class StubControls {
+  constructor(target, position) {
+    this.target = new Vector3(...target);
+    this.position = new Vector3(...position);
+    this.calls = [];
+  }
+  getTarget(into) { return into.copy(this.target); }
+  getPosition(into) { return into.copy(this.position); }
+  setLookAt(px, py, pz, tx, ty, tz, animate) {
+    this.calls.push({ position: [px, py, pz], target: [tx, ty, tz], animate });
+    this.position.set(px, py, pz);
+    this.target.set(tx, ty, tz);
+    return Promise.resolve();
+  }
+}
+
+const near = (actual, expected, epsilon = 1e-9) =>
+  assert.ok(Math.abs(actual - expected) < epsilon, `${actual} should be within ${epsilon} of ${expected}`);
 
 test('the closest visible map floor wins over hidden ancestors, fully faded surfaces and player tokens', () => {
   const map = new Group(), hiddenFloor = new Group(), nested = new Group();
@@ -61,16 +70,6 @@ test('the shot holds a full close-up during the orbit and joins chapter boundari
   assert.ok(afterOrbit.yaw - beforeOrbit.yaw > 0.6);
 });
 
-// Simulate the stage: ease toward each target for `seconds` at 60 fps and
-// record the height of every frame.
-function run(view, targets, fps = 60) {
-  const heights = [];
-  for (const [target, seconds] of targets) {
-    for (let i = 0; i < seconds * fps; i++) { view = stepView(view, target, 1 / fps).view; heights.push(view.height); }
-  }
-  return { view, heights };
-}
-
 test('focused framing keeps room context and never exceeds the map view', () => {
   const close = focusFrame([[0, 0, 0], [1.5, 0.5, 0]], 16 / 9, 120);
   assert.ok(close.height >= MIN_FOCUS_HEIGHT, `two nearby players stay at least ${MIN_FOCUS_HEIGHT} m tall, got ${close.height}`);
@@ -81,35 +80,41 @@ test('focused framing keeps room context and never exceeds the map view', () => 
   assert.equal(focusFrame([], 16 / 9, 120), null);
 });
 
-test('the camera eases between framings without snapping or overshooting', () => {
-  const wide = { center: [0, 0, 0], height: 120 };
-  const event = { center: [30, -10, 0], height: 24 };
-  const first = stepView(null, event, 1 / 60);
-  assert.equal(first.settled, true, 'the first frame snaps to its target');
-  const { view, heights } = run(wide, [[event, 3]]);
-  assert.deepEqual(view, event, 'settles exactly on the target');
-  for (let i = 1; i < heights.length; i++) {
-    assert.ok(heights[i] <= heights[i - 1] + 1e-9, 'zooming in is monotonic');
-    assert.ok(heights[i - 1] / heights[i] < 1.05, `frame ${i} changes height by under 5%`);
-  }
-  assert.ok(heights.at(-1) >= event.height - 1e-9, 'never zooms past the target');
-  // Half a second in, the camera is visibly on its way but not there yet.
-  assert.ok(heights[29] < 80 && heights[29] > 26);
+test('automatic framing re-frames a forced selection even when it repeats the last goal', () => {
+  const goal = { center: [10, -4, 2], height: 26 };
+  assert.equal(framingMoved(null, goal, false), true, 'the first frame always places the camera');
+  assert.equal(framingMoved(goal, { ...goal }, false), false, 'an automatic seed at the same goal holds still');
+  // A new selection must take over even when its target is unchanged.
+  assert.equal(framingMoved(goal, { ...goal }, true), true);
+  assert.equal(framingMoved(goal, { center: [10.01, -4, 2], height: 26 }, false), true, 'a moved target re-frames');
+  assert.equal(framingMoved(goal, { center: [10, -4, 2], height: 27 }, false), true, 'a zoom change re-frames');
+  assert.equal(framingMoved(goal, { center: [10.001, -4, 2], height: 26.005 }, false), false, 'sub-threshold noise holds');
 });
 
-test('moving between two events never passes through the map view', () => {
-  const a = { center: [0, 0, 0], height: 24 }, b = { center: [45, 20, 3], height: 26 };
-  const { heights } = run(a, [[b, 2], [a, 2]]);
-  assert.ok(Math.max(...heights) <= 26 + 1e-9, 'height stays between the two framings');
-  assert.ok(Math.min(...heights) >= 24 - 1e-9);
+test('orbit state reads the controls target, radius, elevation and azimuth', () => {
+  const east = orbitState(new StubControls([5, 6, 7], [15, 6, 7]));
+  assert.deepEqual(east.target.toArray(), [5, 6, 7]);
+  near(east.radius, 10);
+  near(east.elevation, 0);
+  near(east.azimuth, 0);
+  const overhead = orbitState(new StubControls([5, 6, 7], [5, 6, 17]));
+  near(overhead.elevation, 90, 1e-6);
 });
 
-test('a slow or hidden frame advances by at most one bounded step', () => {
-  const from = { center: [0, 0, 0], height: 120 }, to = { center: [50, 0, 0], height: 24 };
-  const late = stepView(from, to, 5).view;
-  assert.deepEqual(late, stepView(from, to, MAX_STEP).view);
-  assert.ok(late.height > 60, 'a 5 s stall does not jump to the target');
-  assert.equal(stepView(from, to, 0).settled, true, 'export frames (dt 0) snap');
+test('applying an orbit state keeps the target and radius and clamps elevation', async () => {
+  const controls = new StubControls([0, 0, 0], [0, -10, 0]);
+  await applyOrbitState(controls, { target: new Vector3(5, 6, 7), radius: 20, elevation: 30, azimuth: Math.PI / 4 }, true);
+  const [call] = controls.calls;
+  assert.deepEqual(call.target, [5, 6, 7]);
+  assert.equal(call.animate, true);
+  near(Math.hypot(...call.position.map((v, i) => v - call.target[i])), 20);
+  const after = orbitState(controls);
+  near(after.elevation, 30, 1e-6);
+  near(after.azimuth, Math.PI / 4, 1e-6);
+  await applyOrbitState(controls, { target: new Vector3(5, 6, 7), radius: 20, elevation: 120, azimuth: 0 }, false, 10);
+  near(orbitState(controls).elevation, 89, 1e-6);
+  await applyOrbitState(controls, { target: new Vector3(5, 6, 7), radius: 20, elevation: -20, azimuth: 0 }, false, 10);
+  near(orbitState(controls).elevation, 10, 1e-6);
 });
 
 test('focus amount follows the camera height and tolerates degenerate spans', () => {
