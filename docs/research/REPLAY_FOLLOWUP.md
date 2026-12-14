@@ -30,6 +30,8 @@ The parser's all-zero output should stay unavailable. A future API should carry 
 
 **Nighthaven Labs R05** had ten baseline joins, eight kill and eight death increments matching the feed, one assist increment and 94 joined score writes. One attacker objective increment occurred between the last 82.913 s action reading and the first 44.760 s reset reading. This is a candidate interval, not exact elapsed time.
 
+**Superseded in part, 2026-12-14.** The counts above come from record heads only. The [scoreboard reader](SCOREBOARD_READER.md) also follows chained fields: score then carries 798/798, explaining all five gaps. The unjoined score writes match team scores. The fourth-field gaps remain unexplained.
+
 ### Wrong-profile control
 
 On December 14 the [scoreboard probe](../../research/replay_scoreboard.py) retested the same 112 files (109 parses) against a negative control. For every field changed since baseline, compare its final value with the next round's starting value for the same profile, then with every other profile shared across the same two rounds. Skip pairs without an alternative profile in both arms. Profiles that joined or left between rounds do not enter either arm. Rows sharing a match are correlated. These are descriptive counts, not independent trials.

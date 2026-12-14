@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Read chained scoreboard fields and key results by roster position
+
+The [scoreboard reader](research/SCOREBOARD_READER.md) follows `22`-chained fields after a record head, because reading heads alone dropped five round-end score values that the next baseline confirms. Chained writes stay marked so the two counts remain comparable. Results identify players only by their index in the caller's list, so profile IDs and entity references never reach a diagnostic payload. Kill credit comparisons stay outside the decoded values, and feed credit is not replaced. All five fields remain candidates. Revisit after a visible scoreboard confirms them, or if a new build shows another record shape in `uncapturedTagHits`.
+
 ## 2026-12-14 - Preserve separate clock origins and candidate scoreboard values
 
 The [saved-file comparison](research/REPLAY_FOLLOWUP.md) found a nearly one-second difference between countdown label and millisecond origins. Keep table seconds, feed labels and playback elapsed separate. Revisit the playback basis after synchronized phase and pause checks. Preserve scoreboard baselines and explicit writes separately from parser summaries. Require visible scoreboard and objective labels before reporting assists, score or a planter as verified. The research probes do not change production behavior.

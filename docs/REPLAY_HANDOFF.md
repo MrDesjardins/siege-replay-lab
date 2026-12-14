@@ -51,6 +51,8 @@ Replace A in the first sentence with the ID you want. Start new checkouts from t
 
 **Check** the five ordered tags and explicit updates, repeated values, lost updates, mismatched IDs and same-match adjacent profile controls. Run `python -m research.replay_scoreboard`. Investigate the five score gaps, two fourth-field gaps and 27 feed kill disagreements. Compare against deliberately wrong profiles as described in the [control study](research/REPLAY_FOLLOWUP.md#wrong-profile-control). Hand F a tested interface. Keep assists, score and the fourth field labeled as candidates.
 
+**Landed 2026-12-14.** F should call the functions documented in [the scoreboard reader page](research/SCOREBOARD_READER.md#interface).
+
 ## D — Clock and packet comparison
 
 **Implement** a bounded build-specific reader using [inspect_header](../research/replay_inventory.py), [timer groups](../research/native/player_health.py) and the [timing study](../research/replay_timing.py). Expose raw tick lookup, phase-local origins, validity and missing reasons. Compare dense group containment with the current offset interpolation. Separate the nearly one-second label offset from elapsed calibration. Reject malformed counts, invalid ticks, ambiguous phases, unmatched packets and non-monotonic data. Keep production timing unchanged.

@@ -11,15 +11,8 @@ import subprocess
 
 import app_paths
 from research.native import extract, player_health as hp
+from research.native.scoreboard import BASE, FIELDS, TAGS, UPDATE
 from research.replay_inventory import inspect_header
-
-TAGS = dict(kills='1cd2b19d', deaths='cd9c5d72', assists='4d737f9e',
-            fourth='31a3d4d2', score='ecda4f80')
-FIELDS = {bytes.fromhex(v+'04'): k for k, v in TAGS.items()}
-BASE = re.compile(rb'\x23(.{4})\x00{4}' + b'\x22'.join(
-    re.escape(tag) + rb'(.{4})' for tag in FIELDS), re.S)
-UPDATE = re.compile(rb'\x23(.{4})\x00{4}(' + b'|'.join(map(re.escape, FIELDS)) + rb')(.{4})', re.S)
-
 
 def probe(job):
     path, parser = job

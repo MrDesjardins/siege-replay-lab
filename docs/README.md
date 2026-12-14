@@ -23,6 +23,7 @@
 ## Research and reference
 
 - [Scoreboard, clock and parser validation](research/REPLAY_FOLLOWUP.md)
+- [Scoreboard reader: interface, joined fields and unexplained disagreements](research/SCOREBOARD_READER.md)
 - [Unused replay fields, tick table investigation and implementation plan](research/REPLAY_INVENTORY.md)
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
 - [Vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) — pitch coverage in match review and candidate health properties in saved rounds

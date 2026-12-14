@@ -10,6 +10,13 @@ The [inventory probe](research/REPLAY_INVENTORY.md) found three build 10050079 f
 
 The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-label and dense countdown calibration, plus substantial linear drift on some rounds. A seek should identify the same moment across phases. Compare against visible phase boundaries before changing the elapsed axis. JSON reports no positive assists or score despite 266 candidate assist increments and 8,523 joined score writes. Compare the same player's scoreboard before and after an assist. Keep the possible planter counter unavailable as a confirmed identity until a named capture verifies it.
 
+## Scoreboard candidates disagree with the feed and miss two increments (2026-12-14)
+
+- **Expected:** Candidate kill counters match feed credit, and each round's last value equals the next round's baseline.
+- **Observed:** On 109 parsed build `10050079` rounds, 27 of 1,000 player rows disagree on kills (23 show only a teammate being credited, for an unknown reason; 1 a team kill; 1 both; 2 feed names missing from the roster). Two of 798 adjacent links have a fourth-field increment with no write in the round. [Evidence](research/SCOREBOARD_READER.md#evidence).
+- **Impact:** Do not replace feed credit with the counters, and do not treat a zero fourth-field delta as proof that nothing happened.
+- **Next check:** Record a kill where one player downs and a teammate finishes, a team kill, and a completed and canceled plant, each with the visible scoreboard before and after. See [the capture checklist](CUSTOM_MATCH_CAPTURE.md). Reproduce with `python -m research.replay_scoreboard_gaps`.
+
 ## Weapon identity and ammunition field semantics are not decoded
 
 - **Expected:** An ammo line names the weapon and the exact magazine value the HUD shows.
