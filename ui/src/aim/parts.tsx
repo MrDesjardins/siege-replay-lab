@@ -202,15 +202,28 @@ export function EngagementCard({ e, pair, mutual = false, selected = false, focu
 }
 
 export function FactGrid({ facts }: { facts: { label: string; value: ReactNode; hint?: string; tone?: string }[] }) {
-  return (
-    <dl className="aim-facts">
-      {facts.map((f) => (
+  const unavailable = (fact: { value: ReactNode; tone?: string }) => fact.tone === 'na'
+    || (typeof fact.value === 'string' && /^(not measured|n\/a|unknown|unavailable|—|-)$/i.test(fact.value.trim()));
+  const measured = facts.filter((fact) => !unavailable(fact));
+  const missing = facts.filter(unavailable);
+  const grid = (list: typeof facts, className: string) => (
+    <dl className={className}>
+      {list.map((f) => (
         <div key={f.label} className={f.tone ? `is-${f.tone}` : undefined} title={f.hint}>
           <dt>{f.label}</dt>
           <dd>{f.value}</dd>
         </div>
       ))}
     </dl>
+  );
+  return (
+    <>
+      {measured.length ? grid(measured, 'aim-facts') : null}
+      {missing.length ? <details className="aim-facts-unavailable" open>
+        <summary>Unavailable measurements ({missing.length})</summary>
+        {grid(missing, 'aim-facts aim-facts--na')}
+      </details> : null}
+    </>
   );
 }
 

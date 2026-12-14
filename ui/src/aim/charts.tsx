@@ -679,7 +679,7 @@ export function SeriesChart({
   format: (v: number) => string;
 }) {
   const W = 600;
-  const H = 96;
+  const H = 160;
   // Axis labels are HTML beside the plot: SVG text in a non-uniformly scaled
   // viewBox is distorted and was clipped by the old 40-unit margin.
   const m = { l: 4, r: 4, t: 6, b: 6 };
@@ -724,6 +724,17 @@ export function SeriesChart({
     const px = ((event.clientX - box.left) / box.width) * W;
     onSeek(t0 + ((px - m.l) / (W - m.l - m.r)) * (t1 - t0));
   };
+  // Readable elapsed-time ticks. The value axis stays HTML beside the plot;
+  // this row names the horizontal scale in seconds of replay elapsed time.
+  const xTicks = useMemo(() => {
+    const count = 4;
+    const span = Math.max(0, t1 - t0);
+    const decimals = span >= 10 ? 0 : span >= 1 ? 1 : 2;
+    return Array.from({ length: count }, (_, index) => {
+      const t = t0 + (span * index) / (count - 1);
+      return { t, label: `${t.toFixed(decimals)}${index === count - 1 ? ' s elapsed' : ''}` };
+    });
+  }, [t0, t1]);
   return (
     <figure className="aim-series">
       <figcaption>
@@ -741,7 +752,7 @@ export function SeriesChart({
         preserveAspectRatio="none"
         className="aim-series__svg"
         role="img"
-        aria-label={`${title} over the engagement window, in ${unit}`}
+        aria-label={`${title} over the engagement window, in ${unit}; horizontal axis is seconds of replay elapsed time`}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           seek(e);
@@ -760,6 +771,12 @@ export function SeriesChart({
         {historyOnly && <path d={ticks} className="aim-series__line" vectorEffect="non-scaling-stroke" />}
         {time >= t0 && time <= t1 && <line x1={x(time)} x2={x(time)} y1={0} y2={H} className="aim-series__playhead" vectorEffect="non-scaling-stroke" />}
       </svg>
+      <div className="aim-series__xaxis" aria-hidden="true">
+        {xTicks.map((tick, index) => (
+          <span key={tick.t} style={{ left: `${(index / (xTicks.length - 1)) * 100}%` }}
+            className={index === 0 ? 'is-first' : index === xTicks.length - 1 ? 'is-last' : undefined}>{tick.label}</span>
+        ))}
+      </div>
       </div>
     </figure>
   );

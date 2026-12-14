@@ -1,3 +1,5 @@
+import { REEL_MAX_SECONDS } from './reelPlan.ts';
+
 const FORMATS = [
   { mimeType: 'video/mp4;codecs=avc1.42001f', extension: 'mp4' },
   { mimeType: 'video/mp4', extension: 'mp4' },
@@ -54,7 +56,7 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
   signal?.throwIfAborted();
-  if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > 120_000) throw new Error('Recap length is outside the supported recording range.');
+  if (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > REEL_MAX_SECONDS * 1000) throw new Error('Recap length is outside the supported recording range.');
   const stage = document.createElement('canvas');
   const ctx = stage.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('This browser cannot draw the recap.');

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -38,6 +39,7 @@ if str(ROOT) not in sys.path:
 import map3d  # noqa: E402
 
 SCHEMA = "map3d-stairs/1"
+AUDIT_SCHEMA = "map3d-stairs-audit/1"
 TRACKS = ROOT / "out" / "map3d" / "tracks"
 OUT_DIR = HERE / "stairs"
 
@@ -67,6 +69,10 @@ def _floors(geometry: dict) -> list[tuple[int, float]]:
 
 def _pair_for(z: float, floors: list[tuple[int, float]]) -> tuple[int, int] | None:
     for (a, za), (b, zb) in zip(floors, floors[1:]):
+        # A pair must be adjacent storeys. Labelling a climb 2F->Roof because 3F
+        # has no elevation band would claim a stair through an unbanded floor.
+        if b != a + 1:
+            continue
         if za - LEVEL_MARGIN <= z <= zb + LEVEL_MARGIN and za + 0.15 < z < zb - 0.15:
             return a, b
     return None
@@ -188,9 +194,14 @@ def mine(geometry: dict, matches: list[dict]) -> list[dict]:
         return []
     cells: dict = defaultdict(lambda: {"z": [], "climbs": set()})
     for doc in matches:
-        for rnd in doc.get("rounds") or []:
+        # Cache documents have no decoded round number (``round`` is null), so
+        # identity must come from the source document plus the round's ordinal.
+        # Otherwise the same player climbing in several rounds collapses into one
+        # climb and evidence is undercounted. This never claims the round number.
+        source = doc.get("_source") or doc.get("match")
+        for round_index, rnd in enumerate(doc.get("rounds") or []):
             for name, track in (rnd.get("tracks") or {}).items():
-                climb_base = (doc.get("match"), rnd.get("round"), name)
+                climb_base = (source, round_index, name)
                 for pair, a, b in stair_segments(track, floors):
                     _paint(cells, pair, a, b, climb_base)
     flights = []
@@ -236,14 +247,283 @@ def mine(geometry: dict, matches: list[dict]) -> list[dict]:
 def track_docs(slug: str, cache: Path = TRACKS) -> list[dict]:
     docs = []
     for path in sorted(cache.glob("*.json")):
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
         if (doc.get("slug") or map3d.slug_for_native(doc.get("map"))) == slug:
-            docs.append(doc)
+            # Filename is the stable per-document identity; decoded ``round`` is null.
+            docs.append({**doc, "_source": path.stem})
     return docs
 
 
-def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR) -> dict | None:
-    path = map3d.map_path(slug)
+def _totals(flights: list) -> dict:
+    climbs = cells = counted = 0
+    pairs: dict[str, dict] = {}
+    for flight in flights or []:
+        if not isinstance(flight, dict):
+            continue
+        raw_cells = flight.get("cells")
+        count = len(raw_cells) if isinstance(raw_cells, list) else 0
+        evidence = flight.get("evidence")
+        raw_climbs = evidence.get("climbs") if isinstance(evidence, dict) else 0
+        climb_count = raw_climbs if isinstance(raw_climbs, int) and not isinstance(raw_climbs, bool) and raw_climbs >= 0 else 0
+        counted += 1
+        climbs += climb_count
+        cells += count
+        key = f"{flight.get('from')}->{flight.get('to')}"
+        pair = pairs.setdefault(key, {"pair": key, "flights": 0, "climbs": 0, "cells": 0})
+        pair["flights"] += 1
+        pair["climbs"] += climb_count
+        pair["cells"] += count
+    return {"flights": counted, "climbs": climbs, "cells": cells,
+            "pairs": [pairs[key] for key in sorted(pairs)]}
+
+
+def _signature(flights: list):
+    """Order-independent identity of the display geometry and its evidence.
+
+    Evidence is included so a sidecar whose counts no longer match the current
+    cache is reported stale even when the painted cells are unchanged.
+    """
+    rows = []
+    for flight in flights or []:
+        if not isinstance(flight, dict):
+            return None
+        cells = flight.get("cells")
+        if not isinstance(flight.get("from"), int) or not isinstance(flight.get("to"), int) or not isinstance(cells, list):
+            return None
+        if not all(isinstance(cell, list) and len(cell) == 3 and all(_is_number(value) for value in cell)
+                   for cell in cells):
+            return None
+        evidence = flight.get("evidence") or {}
+        if not isinstance(evidence, dict):
+            return None
+        counts = []
+        for key in ("climbs", "players", "rounds", "matches"):
+            value = evidence.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                return None
+            counts.append((key, value))
+        rows.append((flight["from"], flight["to"], tuple(
+            tuple(round(float(value), 3) for value in cell) for cell in cells), tuple(counts)))
+    return tuple(sorted(rows))
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def _read_sidecar(path: Path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"sidecar is unreadable ({exc.__class__.__name__})"
+    if not isinstance(data, dict):
+        return None, "sidecar is not a JSON object"
+    flights = data.get("flights")
+    if not isinstance(flights, list):
+        return None, "sidecar has no flights list"
+    return data, None
+
+
+def _contract_problems(data: dict, floors: list) -> list[str]:
+    """The checks the runtime ``map3d.load_stairs`` applies, with reasons."""
+    problems = []
+    if data.get("schema") != map3d.STAIRS_SCHEMA:
+        problems.append(f"schema is {data.get('schema')!r}, not {map3d.STAIRS_SCHEMA!r}")
+    cell = data.get("cell")
+    if not _is_number(cell) or not math.isfinite(cell) or cell <= 0:
+        problems.append("cell is not a positive finite number")
+    names = [floor.get("name") for floor in floors]
+    flights = data.get("flights")
+    if not isinstance(flights, list):
+        problems.append("no flights list")
+        return problems
+    for index, flight in enumerate(flights):
+        label = f"flight {index}"
+        if not isinstance(flight, dict):
+            problems.append(f"{label} is not an object")
+            continue
+        start, end = flight.get("from"), flight.get("to")
+        if (not isinstance(start, int) or isinstance(start, bool)
+                or not isinstance(end, int) or isinstance(end, bool)):
+            problems.append(f"{label} has non-integer floor indices")
+            continue
+        if not 0 <= start < end < len(floors):
+            problems.append(f"{label} floor indices {start}->{end} are outside the geometry")
+            continue
+        if flight.get("floors") != [names[start], names[end]]:
+            problems.append(f"{label} floor names do not match the geometry")
+        cells = flight.get("cells")
+        if not isinstance(cells, list) or not cells:
+            problems.append(f"{label} has no cells")
+        elif not all(isinstance(cell_row, list) and len(cell_row) == 3
+                     and all(_is_number(value) and math.isfinite(value) for value in cell_row)
+                     for cell_row in cells):
+            problems.append(f"{label} has a malformed or non-finite cell")
+        evidence = flight.get("evidence")
+        if not isinstance(evidence, dict):
+            problems.append(f"{label} has no evidence object")
+            continue
+        for key in ("climbs", "players", "rounds", "matches"):
+            value = evidence.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                problems.append(f"{label} evidence.{key} is not a non-negative integer")
+    return problems
+
+
+def _inspect_sidecar(row: dict, path: Path, floors: list):
+    """Inspect runtime acceptance even when this map cannot currently be mined."""
+    if not path.is_file():
+        return None
+    data, error = _read_sidecar(path)
+    if error:
+        row["status"] = "stale"
+        row["reason"] = f"invalid sidecar: {error}"
+        return None
+    raw = data.get("flights") or []
+    row["sidecarTotals"] = _totals(raw)
+    accepted = map3d.validated_stairs(data, floors)
+    row["runtimeFlights"] = len(accepted["flights"]) if accepted else 0
+    problems = _contract_problems(data, floors)
+    row["problems"] = problems
+    if problems:
+        row["status"] = "stale"
+        row["reason"] = f"invalid sidecar: {problems[0]}"
+    return data
+
+
+def _audit_map(slug: str, cache: Path, sidecar_dir: Path,
+               geometry_path: Path | None = None) -> dict:
+    geometry_path = geometry_path if geometry_path is not None else map3d.map_path(slug)
+    sidecar_path = sidecar_dir / f"{slug}.json"
+    row = {
+        "map": slug,
+        "title": map3d.MAPS[slug].get("title"),
+        "geometry": str(geometry_path) if geometry_path else None,
+        "sidecar": str(sidecar_path),
+        "registration": None,
+        "floors": 0,
+        "floorBands": 0,
+        "cachedMatches": 0,
+        "cachedRounds": 0,
+        "runtimeFlights": 0,
+        "status": "blocked",
+        "reason": None,
+        "mine": _totals([]),
+        "sidecarTotals": _totals([]),
+        "problems": [],
+        "differences": [],
+    }
+    if geometry_path is None or not geometry_path.is_file():
+        row["reason"] = "no published map geometry"
+        return row
+    try:
+        geometry = json.loads(geometry_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        row["reason"] = f"map geometry is unreadable ({exc.__class__.__name__})"
+        return row
+    registration = (geometry.get("registration") or {}).get("status")
+    rows_floors = geometry.get("floors") or []
+    row["registration"] = registration
+    row["floors"] = len(rows_floors)
+    row["floorBands"] = len(_floors(geometry))
+    data = _inspect_sidecar(row, sidecar_path, rows_floors)
+    docs = track_docs(slug, cache)
+    row["cachedMatches"] = len(docs)
+    row["cachedRounds"] = sum(len(doc.get("rounds") or []) for doc in docs)
+    if row["status"] == "stale":
+        return row
+    if registration != "fitted":
+        if registration == "approximate":
+            row["reason"] = (f"map registration is approximate with {row['floorBands']} elevation band(s); "
+                             "slope evidence is not accepted without a fitted registration")
+        elif registration == "unregistered":
+            row["reason"] = "map registration is unregistered; no fitted geometry to mine"
+        else:
+            row["reason"] = f"map registration is {registration or 'unknown'}; stairs need a fitted registration"
+        return row
+    if not docs:
+        row["reason"] = "no cached 5 Hz track documents for this map"
+        return row
+    flights = mine(geometry, docs)
+    row["mine"] = _totals(flights)
+    if not sidecar_path.is_file():
+        if not flights:
+            row["reason"] = "no stair-like climb in the cached tracks and no sidecar"
+            return row
+        row["status"] = "missing"
+        row["reason"] = (f"{row['mine']['flights']} supported flights ({row['mine']['climbs']} climbs) "
+                         "have no sidecar")
+        return row
+    data, error = _read_sidecar(sidecar_path)
+    if error:
+        row["status"] = "stale"
+        row["reason"] = f"invalid sidecar: {error}"
+        return row
+    raw = data.get("flights") or []
+    problems = row["problems"]
+    if problems:
+        row["status"] = "stale"
+        row["reason"] = f"invalid sidecar: {problems[0]}"
+        return row
+    if not flights:
+        row["status"] = "stale"
+        row["reason"] = "sidecar has flights but the current cache mines no stair-like climb"
+        return row
+    if not math.isclose(float(data["cell"]), CELL, rel_tol=0, abs_tol=1e-9):
+        row["status"] = "stale"
+        row["reason"] = f"sidecar cell scale {data['cell']} differs from the miner scale {CELL}"
+        return row
+    if _signature(raw) != _signature(flights):
+        row["status"] = "stale"
+        row["reason"] = (f"sidecar has {row['sidecarTotals']['flights']} flights/"
+                         f"{row['sidecarTotals']['climbs']} climbs; current cache mines "
+                         f"{row['mine']['flights']}/{row['mine']['climbs']}")
+        mine_pairs = {pair["pair"]: pair for pair in row["mine"]["pairs"]}
+        side_pairs = {pair["pair"]: pair for pair in row["sidecarTotals"]["pairs"]}
+        for pair in sorted(set(mine_pairs) | set(side_pairs)):
+            a, b = mine_pairs.get(pair), side_pairs.get(pair)
+            if a != b:
+                row["differences"].append({"pair": pair, "mine": a, "sidecar": b})
+        return row
+    row["status"] = "current"
+    row["reason"] = "sidecar matches the flights and evidence mined from the current cache"
+    return row
+
+
+def audit_report(cache: Path = TRACKS, sidecar_dir: Path = OUT_DIR) -> dict:
+    rows = [_audit_map(slug, cache, sidecar_dir) for slug in sorted(map3d.MAPS)]
+    counts = {status: sum(1 for row in rows if row["status"] == status)
+              for status in ("current", "missing", "stale", "blocked")}
+    return {
+        "schema": AUDIT_SCHEMA,
+        "cache": str(cache),
+        "sidecarDir": str(sidecar_dir),
+        "summary": {
+            "maps": len(rows),
+            **counts,
+            "supported": sum(1 for row in rows if row["mine"]["flights"] > 0),
+            "flights": sum(row["mine"]["flights"] for row in rows),
+            "climbs": sum(row["mine"]["climbs"] for row in rows),
+        },
+        "maps": rows,
+    }
+
+
+def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR,
+          geometry_path: Path | None = None) -> dict | None:
+    """Mine one map and publish its sidecar atomically.
+
+    ``geometry_path`` lets a caller (the auto-builder) mine the geometry it just
+    published rather than whichever file the global ``map_path`` resolves. An
+    empty mine never removes an existing sidecar: absent evidence is not proof
+    that the old display geometry is wrong.
+    """
+    path = geometry_path if geometry_path is not None else map3d.map_path(slug)
     if path is None or not path.is_file():
         return None
     geometry = json.loads(path.read_text(encoding="utf-8"))
@@ -267,21 +547,53 @@ def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR) -> dict | No
             "Only stairs someone climbed in a saved replay are present; width and step count are schematic.",
         ],
     }
+    if not flights:
+        return doc
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{slug}.json"
-    if flights:
-        target.write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
-    elif target.is_file():
-        target.unlink()
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(doc, separators=(",", ":")) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
     return doc
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("slugs", nargs="*")
+    ap.add_argument("--check", action="store_true",
+                    help="audit every map without writing or removing sidecars")
+    ap.add_argument("--json", type=Path, dest="json_path", metavar="PATH",
+                    help="write the audit report to PATH (the only write in --check)")
+    ap.add_argument("--cache", type=Path, default=TRACKS, help=f"cached track documents (default: {TRACKS})")
+    ap.add_argument("--out", type=Path, default=OUT_DIR, help=f"sidecar directory (default: {OUT_DIR})")
+    ap.add_argument("--geometry", type=Path, metavar="PATH",
+                    help="geometry JSON to mine (default: whichever file map_path resolves for the slug)")
+    ap.add_argument("--strict", action="store_true", help="fail stale supported sidecars as well as missing ones")
     args = ap.parse_args(argv)
+    if args.check:
+        report = audit_report(args.cache, args.out)
+        for row in report["maps"]:
+            mine, side = row["mine"], row["sidecarTotals"]
+            print(f"{row['map']:<14} {row['status']:<8} mined {mine['flights']}f/{mine['climbs']}c "
+                  f"sidecar {side['flights']}f/{side['climbs']}c runtime {row['runtimeFlights']}f · {row['reason']}")
+        summary = report["summary"]
+        print(f"summary: {summary['maps']} maps · {summary['supported']} supported · "
+              f"{summary['current']} current · {summary['missing']} missing · "
+              f"{summary['stale']} stale · {summary['blocked']} blocked · "
+              f"{summary['flights']} flights / {summary['climbs']} climbs")
+        if args.json_path is not None:
+            args.json_path.parent.mkdir(parents=True, exist_ok=True)
+            args.json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        bad = [row for row in report["maps"]
+               if row["status"] == "missing" or (args.strict and row["status"] == "stale")]
+        if bad:
+            print("failed: " + ", ".join(f"{row['map']} ({row['status']})" for row in bad), file=sys.stderr)
+            return 1
+        return 0
+    if args.geometry is not None and len(args.slugs) != 1:
+        ap.error("--geometry requires exactly one slug")
     for slug in args.slugs or sorted(map3d.MAPS):
-        doc = build(slug)
+        doc = build(slug, cache=args.cache, out_dir=args.out, geometry_path=args.geometry)
         if doc is None:
             continue
         flights = doc["flights"]

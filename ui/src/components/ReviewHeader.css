@@ -301,3 +301,19 @@
   .review-floor__meta { display: inline-flex; }
   .review-header__workspaces { margin-inline-start: 0; width: 100%; max-width: 100%; }
 }
+
+/* Narrow strips scroll horizontally: keep the selected chip in view and make
+   the scroll affordance visible instead of clipping it silently. */
+.review-header__rounds,
+.review-header__workspaces {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+}
+.review-header__rounds > *,
+.review-header__workspaces > * { scroll-snap-align: center; }
+.review-header__rounds::-webkit-scrollbar,
+.review-header__workspaces::-webkit-scrollbar { height: 6px; }
+.review-header__rounds::-webkit-scrollbar-thumb,
+.review-header__workspaces::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }

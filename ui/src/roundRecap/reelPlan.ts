@@ -1,26 +1,26 @@
 // Scripted Team Recap reel plan.
 //
-// Every chapter is one camera chosen from recorded evidence, a single speed
-// ramp that puts the elimination on screen, and a floor isolation set. The
-// plan is built once and shared by the preview and the encoded export, so both
-// see the same camera, replay time, captions and floor rules.
+// Each chapter plays the same recorded window from above and again in 3D.
+// Preview and export share the timing, framing and floor evidence.
 import type { NativeFloor, NativeSample } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position, type RecapRound } from './model.ts';
 import { MAX_GAP_SECONDS, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import { inferRappelAt, type RappelContext, type RappelReading } from './rappel.ts';
 
-/** Video-time phases inside one chapter: 1 + 3.2 + 1.6 + 0.6 = 6.4 s. */
-export const REEL_PHASES = { settle: 1.0, action: 3.2, hold: 1.6, fade: 0.6 } as const;
-export const REEL_CHAPTER_SECONDS = REEL_PHASES.settle + REEL_PHASES.action + REEL_PHASES.hold + REEL_PHASES.fade;
-/** Where the elimination sits in each chapter's video timeline. */
+/** Reference ramp retained for calculating the replay coverage window. */
+export const REEL_RAMP_SECONDS = 6.4;
 export const REEL_EVENT_VIDEO_SECONDS = 2.4;
-export const REEL_TITLE_SECONDS = 0.8;
-export const REEL_OUTRO_SECONDS = 1.2;
+export const REEL_PASS_SECONDS = 8;
+export const REEL_PASS_EVENT_SECONDS = 3;
+export const REEL_PASS_HOLD_SECONDS = 1;
+export const REEL_CHAPTER_SECONDS = 2 * REEL_PASS_SECONDS;
+export const REEL_TITLE_SECONDS = 2;
+export const REEL_OUTRO_SECONDS = 2.5;
 /** Six-to-eight frames at 30 fps. */
 export const REEL_CROSSFADE_SECONDS = 0.24;
 export const REEL_MAX_CHAPTERS = 6;
-export const REEL_MAX_SECONDS = 60;
+export const REEL_MAX_SECONDS = 120;
 /** Playback rate at the elimination, and the ramp boundaries in video time. */
 export const REEL_SLOW_RATE = 0.35;
 export const REEL_SLOW_START = REEL_EVENT_VIDEO_SECONDS - 1.5;
@@ -59,13 +59,13 @@ export interface ReelShot {
   povName: string | null;
   /** The point the camera frames, recorded evidence only. */
   focus: Position | null;
+  /** Recorded points for stable top-down framing across both participants' approaches. */
+  planPoints: Position[];
   eventT: number | null;
   /** Replay times for the chapter's first frame and last frame. */
   startReplay: number;
   eventReplay: number;
   endReplay: number;
-  actionStartReplay: number;
-  actionEndReplay: number;
   /** Highest raw yaw sweep in the shot window, degrees per second. */
   rawPeakYaw: number | null;
   /** The first-person shot freezes at the elimination when the viewpoint dies. */
@@ -135,6 +135,14 @@ export function reelReplayOffset(video: number): number {
 /** Replay time shown at a chapter video time. */
 export function reelReplayAt(eventT: number, video: number): number {
   return eventT - reelReplayOffset(REEL_EVENT_VIDEO_SECONDS) + reelReplayOffset(video);
+}
+
+/** Stretch the reference ramp around a full second on the recorded moment. */
+export function reelPassRampTime(seconds: number): number {
+  if (seconds <= REEL_PASS_EVENT_SECONDS) return seconds * REEL_EVENT_VIDEO_SECONDS / REEL_PASS_EVENT_SECONDS;
+  const holdEnd = REEL_PASS_EVENT_SECONDS + REEL_PASS_HOLD_SECONDS;
+  if (seconds <= holdEnd) return REEL_EVENT_VIDEO_SECONDS;
+  return REEL_FREEZE_END + (seconds - holdEnd) * (REEL_RAMP_SECONDS - REEL_FREEZE_END) / (REEL_PASS_SECONDS - holdEnd);
 }
 
 function wrapDelta(a: number, b: number): number {
@@ -253,26 +261,24 @@ function hasSameFloor(chapter: CoachChapter, floors: NativeFloor[]): boolean {
   return Boolean(actor && target && actor === target);
 }
 
-function chooseMode(chapter: CoachChapter, eventT: number | null, model: RecapRound, floors: NativeFloor[]): {
+function chooseMode(chapter: CoachChapter, eventT: number | null, model: RecapRound, floors: NativeFloor[], headingView: boolean): {
   mode: ReelShot['mode']; povName: string | null; frozenPov: boolean; startReplay: number; eventReplay: number; endReplay: number;
-  actionStartReplay: number; actionEndReplay: number; rawPeakYaw: number | null;
+  rawPeakYaw: number | null;
 } {
   if (eventT === null) {
-    return { mode: 'orbit', povName: null, frozenPov: false, startReplay: 0, eventReplay: 0, endReplay: 0,
-      actionStartReplay: 0, actionEndReplay: 0, rawPeakYaw: null };
+    return { mode: 'orbit', povName: null, frozenPov: false, startReplay: 0, eventReplay: 0, endReplay: 0, rawPeakYaw: null };
   }
   const startReplay = reelReplayAt(eventT, 0);
-  const endReplay = reelReplayAt(eventT, REEL_CHAPTER_SECONDS);
-  const actionStartReplay = reelReplayAt(eventT, REEL_PHASES.settle);
-  const actionEndReplay = reelReplayAt(eventT, REEL_PHASES.settle + REEL_PHASES.action);
+  const endReplay = reelReplayAt(eventT, REEL_RAMP_SECONDS);
+  const room = { mode: 'orbit' as const, povName: null, frozenPov: false, startReplay, eventReplay: eventT, endReplay, rawPeakYaw: null };
+  if (!headingView || !hasSameFloor(chapter, floors)) return room;
   const event = chapter.event;
-  const sameFloor = hasSameFloor(chapter, floors);
   const candidates: { mode: 'killer' | 'victim'; name: string | null }[] = [
     { mode: 'killer', name: event?.actor ?? null },
     { mode: 'victim', name: event?.target ?? null },
   ];
   for (const candidate of candidates) {
-    if (!candidate.name || !sameFloor) continue;
+    if (!candidate.name) continue;
     const full = model.players.find((player) => player.name === candidate.name)?.track;
     if (!full?.length) continue;
     const death = model.deaths.get(candidate.name) ?? Infinity;
@@ -291,15 +297,15 @@ function chooseMode(chapter: CoachChapter, eventT: number | null, model: RecapRo
     const peak = rawPeakYaw(track, startReplay, coveredTo);
     if (peak === null || peak > REEL_MAX_RAW_YAW) continue;
     return { mode: candidate.mode, povName: candidate.name, frozenPov: victim,
-      startReplay, eventReplay: eventT, endReplay, actionStartReplay, actionEndReplay, rawPeakYaw: peak };
+      startReplay, eventReplay: eventT, endReplay, rawPeakYaw: peak };
   }
-  return { mode: 'orbit', povName: null, frozenPov: false, startReplay, eventReplay: eventT, endReplay,
-    actionStartReplay, actionEndReplay, rawPeakYaw: null };
+  return room;
 }
 
 export interface ReelPlanOptions {
   floors?: NativeFloor[];
   rappel?: RappelContext;
+  headingView?: boolean;
 }
 
 export function buildReelPlan(
@@ -308,15 +314,24 @@ export function buildReelPlan(
   const floors = options.floors ?? [];
   const shots = chapters.map((chapter, index): ReelShot => {
     const eventT = chapter.event?.time ?? chapter.positioningTime ?? null;
-    const choice = chooseMode(chapter, eventT, model, floors);
+    const choice = chooseMode(chapter, eventT, model, floors, options.headingView ?? false);
     const focus = focusPoint(chapter, eventT, model, floors);
     const featured = chapter.featured;
     const opponent = chapter.opponent ?? (chapter.event?.actor === featured ? chapter.event?.target ?? undefined : chapter.event?.actor ?? undefined);
     const player = model.players.find((player) => player.name === featured);
+    const planPoints = [focus, chapter.event?.targetPosition].filter((point): point is Position => Boolean(point));
+    const participants = new Set([featured, opponent]);
+    for (const participant of model.players) {
+      if (!participants.has(participant.name)) continue;
+      const end = Math.min(choice.endReplay, model.deaths.get(participant.name) ?? Infinity);
+      for (const [t, x, y, z] of sampleTrack(participant.track)) {
+        if (t >= choice.startReplay && t <= end) planPoints.push([x, y, z]);
+      }
+    }
     const rappel = eventT !== null && options.rappel
       ? inferRappelAt(player?.track, eventT, options.rappel, player?.side) : null;
     return {
-      index, chapter, featured, opponent, ...choice, eventT, focus,
+      index, chapter, featured, opponent, ...choice, eventT, focus, planPoints,
       floor: floorPlan(chapter, floors), rappel,
     };
   });

@@ -2,7 +2,7 @@ import { MAX_GAP_SECONDS, eventHeading, recapHeading, sampleAt, sampleAtHeld, sa
 import { stanceAt, stanceText } from '../lib/stance.ts';
 import type { CoachChapter } from './coachReel.ts';
 import type { Position, RecapRound } from './model.ts';
-import { buildReelPlan, samplesUpTo, REEL_CHAPTER_SECONDS, reelReplayAt, reelSegment, type ReelPlan, type ReelShot } from './reelPlan.ts';
+import { buildReelPlan, samplesUpTo, REEL_PASS_SECONDS, reelPassRampTime, reelReplayAt, reelSegment, type ReelPlan, type ReelShot } from './reelPlan.ts';
 import { type RappelContext, type RappelReading } from './rappel.ts';
 
 export interface ReelCamera {
@@ -11,6 +11,10 @@ export interface ReelCamera {
   opponent?: string;
   /** Scripted camera mode chosen once per chapter from recorded evidence. */
   mode?: 'killer' | 'victim' | 'orbit';
+  /** An orthographic plan pass, framed on the recorded approach. */
+  planPoints?: Position[];
+  /** An angled room view, framed on the same recorded approach. */
+  roomPoints?: Position[];
   /** Recorded point the camera frames when no participant anchor exists. */
   focus?: Position | null;
   /** Floor isolation for this chapter. */
@@ -96,13 +100,15 @@ export function buildReelFrame(plan: ReelPlan, elapsed: number, model: RecapRoun
   }
   const shot = segment.shot;
   const video = segment.local;
-  const replay = shot.eventT === null ? null : Math.max(0, Math.min(model.duration, reelReplayAt(shot.eventT, video)));
+  const topDown = video < REEL_PASS_SECONDS;
+  const passTime = topDown ? video : video - REEL_PASS_SECONDS;
+  const replay = shot.eventT === null ? null : Math.max(0, Math.min(model.duration, reelReplayAt(shot.eventT, reelPassRampTime(passTime))));
   const frozen = Boolean(shot.frozenPov && replay !== null && shot.eventT !== null && replay > shot.eventT);
-  const pov = shot.eventT === null ? undefined : povFor(shot, replay ?? shot.eventT, model, frozen);
-  const mode = shot.mode;
-  const cameraLabel = mode === 'orbit'
-    ? (shot.focus ? 'ROOM CONTEXT' : 'ROOM CONTEXT · NO RECORDED POSITION')
-    : `${mode === 'killer' ? 'KILLER' : 'VICTIM'} VIEW · ${shot.povName} · HEADING ONLY${frozen ? ' · FROZEN AT ELIMINATION' : ''}`;
+  const pov = topDown || shot.eventT === null ? undefined : povFor(shot, replay ?? shot.eventT, model, frozen);
+  const mode = pov ? shot.mode : 'orbit';
+  const cameraLabel = topDown ? '1 / 2 · TOP-DOWN PLAN'
+    : mode === 'orbit' ? '2 / 2 · 3D ROOM CONTEXT'
+    : `2 / 2 · 3D ${mode === 'killer' ? 'KILLER' : 'VICTIM'} VIEW · ${shot.povName} · HEADING ONLY${frozen ? ' · FROZEN AT ELIMINATION' : ''}`;
   const caption = stanceCaption(shot.chapter, shot.featured, shot.opponent, replay, model);
   const transition = video < plan.crossfadeSeconds && shot.index > 0
     ? { progress: Math.min(1, video / plan.crossfadeSeconds), fromChapter: shot.index - 1 }
@@ -118,10 +124,12 @@ export function buildReelFrame(plan: ReelPlan, elapsed: number, model: RecapRoun
     aim: shot.chapter.aim,
     cameraLabel,
     cinematic: {
-      progress: video / REEL_CHAPTER_SECONDS,
+      progress: passTime / REEL_PASS_SECONDS,
       featured: shot.featured,
       opponent: shot.opponent,
       mode,
+      planPoints: topDown ? shot.planPoints : undefined,
+      roomPoints: !topDown && !pov ? shot.planPoints : undefined,
       focus: shot.focus,
       floors: { subject: shot.floor.subject, other: shot.floor.other, crossFloor: shot.floor.crossFloor },
       pov,

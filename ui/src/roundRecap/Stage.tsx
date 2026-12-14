@@ -18,6 +18,7 @@ import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
 import type { RappelContext } from './rappel';
+import type { ReelCamera } from './reelFrame';
 
 export const recapColor = (team: Team) => team === 0 ? '#65ddfc' : team === 1 ? '#ffac65' : '#c4b5fd';
 const DOWN_CUE_BOUNDS = new THREE.Box3(new THREE.Vector3(-0.65, -0.65, -0.02), new THREE.Vector3(0.65, 0.65, 0.14));
@@ -46,12 +47,7 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   facingKey?: number;
   /** Double-clicked map point to orbit around without moving the camera. */
   pivot?: Position | null;
-  cinematic?: { progress: number; featured: string; opponent?: string; mode?: 'killer' | 'victim' | 'orbit';
-    /** Recorded point to frame when the actor anchor is missing. */
-    focus?: Position | null;
-    /** Floors to isolate in the scripted shot. */
-    floors?: { subject: string | null; other: string | null; crossFloor: boolean };
-    pov?: { point: Position; yaw: number; pitch: number; name: string; frozen?: boolean } } }
+  cinematic?: ReelCamera }
 interface StageViewport { width: number; height: number }
 export interface StageHandle {
   canvas: HTMLCanvasElement;
@@ -362,6 +358,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       root.gl.setDrawingBufferSize(width, height, dpr);
     }
     const { time, event, overview, cinematic } = moment;
+    const planPoints = cinematic?.planPoints;
+    const reelPoints = planPoints ?? cinematic?.roomPoints;
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
     const camera = root.camera as THREE.OrthographicCamera;
@@ -516,7 +514,28 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       if (Math.abs(goal - cam.amount) < 0.002) cam.amount = goal; else settled = false;
     }
     const amount = cinematic ? 0 : exportFrame ? goal : cam.amount;
-    if (cinematic) {
+    if (reelPoints) {
+      const plan = focusFrame(reelPoints, aspect, wideHeight);
+      const shot = points.exportCamera;
+      if (plan) to.set(...plan.center);
+      worldHeight = plan?.height ?? wideHeight;
+      shot.left = -worldHeight * aspect / 2;
+      shot.right = -shot.left;
+      shot.top = worldHeight / 2;
+      shot.bottom = -shot.top;
+      shot.near = 0.1;
+      shot.far = 1500;
+      if (planPoints) {
+        shot.up.set(0, 1, 0);
+        shot.position.copy(to).z += wideDistance;
+      } else {
+        shot.up.set(0, 0, 1);
+        shot.position.copy(cameraOffset).multiplyScalar(wideDistance).add(to);
+      }
+      shot.lookAt(to);
+      shot.updateProjectionMatrix();
+      renderCamera = shot;
+    } else if (cinematic) {
       const shot = points.camera;
       const wideFov = 2 * Math.atan(worldHeight / (2 * wideDistance));
       const fov = THREE.MathUtils.lerp(wideFov, THREE.MathUtils.degToRad(37), move.close);
@@ -601,7 +620,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     if (reelFill.current) reelFill.current.intensity = cinematic ? 2.5 : 0;
     if (background.current) background.current.set(cinematic ? '#5c748b' : '#0a1322');
     root.gl.toneMappingExposure = cinematic ? 1.3 : 1;
-    bearing.visible = Boolean(featuredPose && opposingPose && move.close > 0.65);
+    bearing.visible = Boolean(featuredPose && opposingPose && (reelPoints || move.close > 0.65));
     if (featuredPose && opposingPose && bearing.visible) {
       const points = bearing.geometry.getAttribute('position');
       points.setXYZ(0, featuredPose.point[0], featuredPose.point[1], featuredPose.point[2] + 0.24);
@@ -625,6 +644,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       const padding = 0.1;
       const radius = THREE.MathUtils.clamp(worldHeight * 0.017, 0.24, 1.55);
       const hero = subject?.name === pose.player.name;
+      const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       const heading = pose.heading;
       const stance = pose.stance?.stance ?? null;
       const orientation = bodyHeading(heading, pose.stance, time ?? Number.NaN, pose.player.track, 4, MAX_GAP_SECONDS);
@@ -639,8 +659,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       // last rotation, and the arrow and look cues are hidden. A prone body can
       // still hold the last observed facing from its track (bodyHeading).
       if (orientation !== null) token.group.rotation.z = orientation * Math.PI / 180;
-      token.marker.visible = !cinematic;
-      token.marker.scale.setScalar(cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
+      token.marker.visible = !cinematic || Boolean(planPoints && (hero || chapterPlayer));
+      token.marker.scale.setScalar(planPoints ? radius * 1.8 : cinematic ? 1 : radius * (emphasized ? 1 + 0.25 * amount : 1));
       token.ghostRing.visible = ghost && !cinematic;
       token.downed.visible = !cinematic && pose.life === 'downed';
       token.victim.scale.setScalar(cinematic ? 1 : radius);
@@ -656,19 +676,18 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       token.body.root.scale.setScalar(bodyScale);
       // The cinematic victim keeps a downed, depth-tested body as before; the
       // interactive victim shows only its death X.
-      const downed = Boolean(cinematic && pose.result === 'victim');
+      const downed = Boolean(cinematic && !planPoints && pose.result === 'victim');
       token.body.root.rotation.set(downed ? Math.PI / 2 : 0, 0, 0);
       // Cancel the cue's hover padding so the shared body's measured soles rest
       // on the recorded floor; a downed cinematic victim keeps its lifted pose.
       token.body.root.position.set(0, 0, downed ? 0.39 : -groupZ);
-      token.bounds = pose.result === 'victim' && !cinematic ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
-      token.highlight.visible = Boolean(cinematic && hero);
-      token.victim.visible = !cinematic && pose.result === 'victim';
+      token.bounds = pose.result === 'victim' && !downed ? DOWN_CUE_BOUNDS : humanoidBounds(displayStance);
+      token.highlight.visible = Boolean(cinematic && !planPoints && hero);
+      token.victim.visible = (!cinematic || Boolean(planPoints)) && pose.result === 'victim';
       const selfPov = Boolean(cinematic?.pov?.name === pose.player.name);
-      token.body.root.visible = !selfPov && (pose.result !== 'victim' || downed);
-      token.heading.visible = !cinematic && !ghost && pose.result !== 'victim' && pose.heading !== null;
-      const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
-      token.look.visible = Boolean(cinematic && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
+      token.body.root.visible = !planPoints && !selfPov && (pose.result !== 'victim' || downed);
+      token.heading.visible = (!cinematic || Boolean(planPoints && (hero || chapterPlayer))) && !ghost && pose.result !== 'victim' && pose.heading !== null;
+      token.look.visible = Boolean(cinematic && !planPoints && !cinematic.pov && heading !== null && pose.result !== 'victim' && (hero || emphasized || chapterPlayer));
       const label = recapLabelPolicy({
         cinematic: Boolean(cinematic), povSelf: cinematic?.pov?.name === pose.player.name,
         heroOrChapter: Boolean(hero || chapterPlayer),
@@ -696,8 +715,10 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
       const { anchor, screen, right, up } = labelScratch;
       right.set(1, 0, 0).applyQuaternion(projection.quaternion);
       up.set(0, 1, 0).applyQuaternion(projection.quaternion);
-      const mx = cinematic ? 0 : (ortho.right - ortho.left) / ortho.zoom / width;
-      const my = cinematic ? 0 : worldHeight / height;
+      const perspective = Boolean(cinematic && !reelPoints);
+      const parallel = reelPoints ? points.exportCamera : ortho;
+      const mx = (parallel.right - parallel.left) / parallel.zoom / width;
+      const my = worldHeight / height;
       const boxW = 122, boxH = 23;
       const occupied: { x: number; y: number; w: number }[] = [];
       labels.sort((a, b) => b.priority - a.priority);
@@ -727,11 +748,10 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
         if (py === undefined) { token.label.visible = false; continue; }
         occupied.push({ x: px, y: py, w });
         const scale = token.group.scale.x;
-        const distance = cinematic ? anchor.distanceTo(projection.position) : 0;
-        const wpp = cinematic
-          ? 2 * Math.tan(THREE.MathUtils.degToRad((projection as THREE.PerspectiveCamera).fov) / 2) * distance / height
+        const wpp = perspective
+          ? 2 * Math.tan(THREE.MathUtils.degToRad(points.camera.fov) / 2) * anchor.distanceTo(projection.position) / height
           : my;
-        anchor.addScaledVector(right, (px - x) * (cinematic ? wpp : mx)).addScaledVector(up, (y - py) * wpp);
+        anchor.addScaledVector(right, (px - x) * (perspective ? wpp : mx)).addScaledVector(up, (y - py) * wpp);
         token.group.worldToLocal(anchor);
         token.label.position.copy(anchor);
         token.label.scale.set(boxW * wpp / scale, 25 * wpp / scale, 1);
@@ -740,7 +760,8 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     // Cinematic frames and exports are one normal depth-tested pass. Interactive
     // frames draw the map, clear only depth, then draw the player overlay so the
     // figures stay visible through the map while their own parts occlude.
-    if (cinematic || exportFrame) renderSingleScene(root.gl, root.scene, renderCamera);
+    if (planPoints) renderOverlayScene(root.gl, root.scene, renderCamera);
+    else if (cinematic || exportFrame) renderSingleScene(root.gl, root.scene, renderCamera);
     else renderOverlayScene(root.gl, root.scene, camera);
     // Keep drawing until the eased camera and fades come to rest.
     cam.moving = !settled && !scripted;

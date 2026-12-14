@@ -39,6 +39,7 @@ import map3d
 
 ROOT = Path(__file__).resolve().parent
 BUILD_SCRIPT = ROOT / "research" / "map3d" / "build_map3d.py"
+STAIRS_SCRIPT = ROOT / "research" / "map3d" / "stairs.py"
 TRACK_CACHE = app_paths.track_cache_dir()
 DEBUG_DIR = app_paths.map3d_debug_dir()
 BUILD_TIMEOUT_S = 45 * 60
@@ -121,15 +122,35 @@ def run_build(slug: str, staging: Path) -> None:
         raise RuntimeError(tail[-1] if tail else f"build exited with code {proc.returncode}")
 
 
+def run_stairs(slug: str, geometry_path: Path, cache_dir: Path, out_dir: Path) -> None:
+    """Re-mine a published map's stair sidecar from the cached tracks.
+
+    ``geometry_path`` is the geometry just published, so the miner never falls
+    back to whichever file the global ``map_path`` resolves.
+    """
+    cmd = [sys.executable, str(STAIRS_SCRIPT), slug, "--cache", str(cache_dir),
+           "--out", str(out_dir), "--geometry", str(geometry_path)]
+    flags = (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=BUILD_TIMEOUT_S, creationflags=flags,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    if proc.returncode != 0:
+        tail = [line for line in (proc.stderr or proc.stdout).splitlines() if line.strip()]
+        raise RuntimeError(tail[-1] if tail else f"stairs exited with code {proc.returncode}")
+
+
 class MapAutoBuilder:
     """Queue of background map builds triggered by imports (see module doc)."""
 
     def __init__(self, *, runner: Callable[[str, Path], None] = run_build,
+                 stairs_runner: Callable[[str, Path, Path, Path], None] = run_stairs,
                  data_dir: Path | None = None, cache_dir: Path = TRACK_CACHE,
                  debug_dir: Path = DEBUG_DIR, loader: Callable[[str], dict | None] | None = None,
                  log: Callable[[str], None] | None = None, available: bool | None = None,
                  unavailable_reason: str | None = None) -> None:
         self.runner = runner
+        self.stairs_runner = stairs_runner
         default_data = app_paths.writable_map3d_dir() if app_paths.is_frozen() else map3d.DATA_DIR
         self.data_dir = Path(data_dir) if data_dir is not None else default_data
         self.cache_dir = Path(cache_dir)
@@ -238,6 +259,44 @@ class MapAutoBuilder:
                     self._state[slug] = {"state": "queued", "reason": "more matches arrived", "since": time.time()}
                     self._queue.append(slug)
 
+    def _publish_stairs(self, slug: str, staging: Path) -> str:
+        """Mine stairs into ``staging``, validate, then atomically replace the sidecar.
+
+        A missing/empty/invalid result raises or reports that the existing
+        sidecar was kept; nothing is removed on failure.
+        """
+        out = staging / "stairs"
+        geometry = self.data_dir / f"{slug}.json"
+        self.stairs_runner(slug, geometry, self.cache_dir, out)
+        source = out / f"{slug}.json"
+        try:
+            data = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"the stair miner wrote no sidecar ({exc})") from exc
+        if not isinstance(data, dict) or data.get("schema") != map3d.STAIRS_SCHEMA:
+            raise RuntimeError("the stair miner wrote an unexpected schema")
+        flights = data.get("flights")
+        if not isinstance(flights, list):
+            raise RuntimeError("the stair miner wrote no flights list")
+        if not flights:
+            return "stairs kept (the miner found no new flights)"
+        try:
+            published = json.loads(geometry.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"the published geometry is unreadable ({exc})") from exc
+        accepted = map3d.validated_stairs(data, published.get("floors") or [])
+        if accepted is None or len(accepted["flights"]) != len(flights):
+            raise RuntimeError("the stair miner wrote flights rejected by the runtime contract")
+        target = self.data_dir / "stairs" / f"{slug}.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            shutil.copyfile(source, tmp)
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return f"stairs regenerated ({len(flights)} flights)"
+
     def _build(self, slug: str) -> str:
         with tempfile.TemporaryDirectory(prefix=f"map3d-{slug}-") as tmp:
             staging = Path(tmp)
@@ -263,4 +322,9 @@ class MapAutoBuilder:
             for png in staging.glob("*.png"):
                 shutil.copyfile(png, self.debug_dir / png.name)
             self.log(f"published {slug}: {new}")
-            return f"built from your replays: {new}"
+            try:
+                stair_note = self._publish_stairs(slug, staging)
+            except Exception as exc:  # noqa: BLE001 - stairs are display-only, never fail the publish
+                self.log(f"stairs regeneration failed for {slug}: {exc}")
+                return f"built from your replays: {new}; stairs not regenerated ({exc})"
+            return f"built from your replays: {new}; {stair_note}"

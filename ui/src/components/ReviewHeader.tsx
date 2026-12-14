@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { MatchSummary } from '../types';
 import { formatSeconds } from '../lib/format';
 import { groupMatches, matchDisplay } from '../lib/matchLibrary';
@@ -77,6 +78,25 @@ export function ReviewHeader({
   siteChip, playerFloor, playerName, workspaces, workspace, onWorkspace, plantT, plantSource, onSeekPlant, carrier,
 }: ReviewHeaderProps) {
   const plantLabel = plantT !== null && Number.isFinite(plantT) ? formatSeconds(plantT) : null;
+  const roundsRef = useRef<HTMLDivElement>(null);
+  const workspacesRef = useRef<HTMLElement>(null);
+  // On a narrow phone the round and workspace strips scroll horizontally.
+  // Keep the selected chip in view instead of leaving it beyond the edge.
+  useEffect(() => {
+    const reveal = (container: HTMLElement | null, selector: string) => {
+      const el = container?.querySelector<HTMLElement>(selector);
+      if (!container || !el) return;
+      const box = el.getBoundingClientRect();
+      const view = container.getBoundingClientRect();
+      if (box.left < view.left) container.scrollBy({ left: box.left - view.left - 8, behavior: 'smooth' });
+      else if (box.right > view.right) container.scrollBy({ left: box.right - view.right + 8, behavior: 'smooth' });
+    };
+    const frame = requestAnimationFrame(() => {
+      reveal(roundsRef.current, '.is-selected');
+      reveal(workspacesRef.current, '.is-selected');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedNumber, workspace]);
   const plantBasis = plantSource === 'clock_reset' ? 'estimated from the round clock reset'
     : plantSource === 'feed_clock' ? 'estimated from the feed clock'
       : 'estimated; this payload does not name its source';
@@ -105,7 +125,7 @@ export function ReviewHeader({
             {score ? <><span aria-hidden="true">·</span><span className="review-header__score">{score}</span></> : null}
           </span>
         </div>
-        <div className="review-header__rounds" role="group" aria-label="Rounds">
+        <div className="review-header__rounds" role="group" aria-label="Rounds" ref={roundsRef}>
           {rounds.map(tab => <RoundTabButton key={`${tab.number}:${tab.file ?? ''}`} tab={tab}
             selected={tab.number === selectedNumber} pending={pendingRound === tab.number} onSelect={onSelectRound} />)}
         </div>
@@ -123,6 +143,10 @@ export function ReviewHeader({
               className={`review-segment${floor === choice.value ? ' is-selected' : ''}`}
               aria-pressed={floor === choice.value} title={choice.label === 'Follow' && playerName ? `Follow ${playerName}` : undefined}
               onClick={() => onFloor(choice.value)}>{choice.label}</button>)}
+            {floor === 'all' && !floorChoices.some(choice => choice.value === 'all')
+              ? <button type="button" className="review-segment is-selected" aria-pressed="true"
+                  title="The stage shows all floors; choose a named floor to limit it" onClick={() => onFloor('all')}>All</button>
+              : null}
           </div>
           {(siteChip || playerName) ? <span className="review-floor__meta">
             {siteChip ? <span className={`review-floor__site${siteChip.floor ? '' : ' is-unknown'}`}

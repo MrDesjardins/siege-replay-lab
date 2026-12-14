@@ -534,6 +534,162 @@ class IndexTokenInjectionTest(AppRuntimeBase):
         self.assertIn('name="srl-token"', spa.decode("utf-8"))
 
 
+class MapAutoBuildStairsTest(unittest.TestCase):
+    def _builder(self, root: Path, stairs_runner):
+        from map_autobuild import MapAutoBuilder
+
+        def runner(slug, staging):
+            doc = {"schema": "map3d/1", "map": slug,
+                   "registration": {"status": "fitted", "method": "test"},
+                   "floors": [{"name": "1F", "zBase": 0, "zBand": [0, 3]},
+                              {"name": "2F", "zBase": 3, "zBand": [3, 6]}]}
+            (staging / f"{slug}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+        data = root / "geometry"
+        return MapAutoBuilder(runner=runner, stairs_runner=stairs_runner, data_dir=data,
+                              cache_dir=root / "tracks", debug_dir=root / "debug",
+                              loader=lambda slug: None, available=True)
+
+    @staticmethod
+    def _sidecar_flights(count=1):
+        return {"schema": "map3d-stairs/1", "cell": 0.25,
+                 "flights": [{"from": 0, "to": 1, "floors": ["1F", "2F"], "cells": [[0.0, 0.0, 0.5]],
+                              "evidence": {"climbs": count, "players": 1, "rounds": 1, "matches": 1}}]}
+
+    def test_malformed_nonempty_flights_keep_the_old_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "geometry" / "stairs" / "villa.json"
+            old.parent.mkdir(parents=True)
+            old.write_text(json.dumps(self._sidecar_flights()), encoding="utf-8")
+            before = old.read_bytes()
+
+            def malformed(slug, geometry, cache, out):
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{slug}.json").write_text(json.dumps({
+                    "schema": "map3d-stairs/1", "cell": 0.25, "flights": [None],
+                }), encoding="utf-8")
+
+            builder = self._builder(root, malformed)
+            builder.enqueue("villa", "test")
+            self.assertTrue(builder.wait(5))
+            self.assertIn("stairs not regenerated", builder.status("villa")["reason"])
+            self.assertEqual(old.read_bytes(), before)
+
+    def test_successful_publish_regenerates_stairs_beside_the_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls = []
+
+            def stairs(slug, geometry, cache, out):
+                calls.append((slug, geometry, cache, out))
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{slug}.json").write_text(json.dumps(self._sidecar_flights()), encoding="utf-8")
+
+            builder = self._builder(root, stairs)
+            builder.enqueue("villa", "test")
+            self.assertTrue(builder.wait(5))
+            self.assertEqual(builder.status("villa")["state"], "ready")
+            self.assertTrue((root / "geometry" / "villa.json").is_file())
+            self.assertEqual([(slug, geometry, cache) for slug, geometry, cache, _ in calls],
+                             [("villa", root / "geometry" / "villa.json", root / "tracks")])
+            self.assertEqual(calls[0][3].name, "stairs")
+            published = json.loads((root / "geometry" / "stairs" / "villa.json").read_text(encoding="utf-8"))
+            self.assertEqual(published["schema"], "map3d-stairs/1")
+            self.assertEqual(len(published["flights"]), 1)
+
+    def test_stairs_failure_keeps_the_published_geometry_and_old_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "geometry" / "stairs" / "villa.json"
+            old.parent.mkdir(parents=True)
+            old.write_text(json.dumps({"schema": "map3d-stairs/1", "cell": 0.25, "flights": []}), encoding="utf-8")
+            before = old.read_bytes()
+
+            def fail(slug, geometry, cache, out):
+                raise RuntimeError("no cached climbs")
+
+            builder = self._builder(root, fail)
+            builder.enqueue("villa", "test")
+            self.assertTrue(builder.wait(5))
+            status = builder.status("villa")
+            self.assertEqual(status["state"], "ready")
+            self.assertIn("stairs not regenerated", status["reason"])
+            self.assertNotIn("unchanged", status["reason"])
+            self.assertTrue((root / "geometry" / "villa.json").is_file())
+            self.assertEqual(old.read_bytes(), before)
+
+    def test_empty_stair_result_keeps_the_old_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "geometry" / "stairs" / "villa.json"
+            old.parent.mkdir(parents=True)
+            old.write_text(json.dumps(self._sidecar_flights()), encoding="utf-8")
+            before = old.read_bytes()
+
+            def empty(slug, geometry, cache, out):
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{slug}.json").write_text(
+                    json.dumps({"schema": "map3d-stairs/1", "cell": 0.25, "flights": []}), encoding="utf-8")
+
+            builder = self._builder(root, empty)
+            builder.enqueue("villa", "test")
+            self.assertTrue(builder.wait(5))
+            self.assertIn("stairs kept", builder.status("villa")["reason"])
+            self.assertEqual(old.read_bytes(), before)
+
+    def test_invalid_or_partial_stair_write_keeps_the_old_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root / "geometry" / "stairs" / "villa.json"
+            old.parent.mkdir(parents=True)
+            old.write_text(json.dumps(self._sidecar_flights()), encoding="utf-8")
+            before = old.read_bytes()
+
+            def partial(slug, geometry, cache, out):
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"{slug}.json").write_text('{"schema": "map3d-stairs/1", "flights": [', encoding="utf-8")
+                raise RuntimeError("miner stopped mid-write")
+
+            builder = self._builder(root, partial)
+            builder.enqueue("villa", "test")
+            self.assertTrue(builder.wait(5))
+            self.assertIn("stairs not regenerated", builder.status("villa")["reason"])
+            self.assertEqual(old.read_bytes(), before)
+            self.assertEqual(sorted(path.name for path in old.parent.iterdir()), ["villa.json"])
+
+    def test_real_miner_uses_the_given_geometry_and_cache(self):
+        from map_autobuild import run_stairs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            square = [[100, 100], [120, 100], [120, 120], [100, 120]]
+            geometry = {"schema": "map3d/1", "map": "villa",
+                        "registration": {"status": "fitted", "method": "test"},
+                        "floors": [
+                            {"name": "1F", "zBase": 0.0, "zBand": [-1, 2], "footprint": square,
+                             "walls": [{"a": [100, 104], "b": [120, 104]}]},
+                            {"name": "2F", "zBase": 4.0, "zBand": [2, 6], "footprint": square, "walls": []},
+                        ]}
+            climb = [[round(i / 5, 2), round(102 + i * 0.24, 3), 105, round(4 * i / 25, 3)]
+                     for i in range(26)]
+            geometry_path = root / "geometry" / "villa.json"
+            geometry_path.parent.mkdir(parents=True)
+            geometry_path.write_text(json.dumps(geometry), encoding="utf-8")
+            cache = root / "tracks"
+            cache.mkdir()
+            (cache / "Match-test.json").write_text(json.dumps({
+                "match": "Match-test", "map": "Villa", "slug": "villa",
+                "rounds": [{"round": None, "tracks": {"p1": climb}}],
+            }), encoding="utf-8")
+            out = root / "stairs"
+            run_stairs("villa", geometry_path, cache, out)
+            doc = json.loads((out / "villa.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["schema"], "map3d-stairs/1")
+            self.assertEqual(len(doc["flights"]), 1)
+            self.assertEqual(doc["flights"][0]["evidence"]["climbs"], 1)
+
+
 class MapAutoBuildDisabledTest(unittest.TestCase):
     def test_disabled_builder_never_runs_and_reports_a_clear_status(self):
         from map_autobuild import MapAutoBuilder

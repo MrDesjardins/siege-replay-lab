@@ -121,21 +121,25 @@ function PlacementMoments({ clock, detail, reference, anchor, comparison }: {
 }
 
 type Snapshot = ReturnType<PlacementModel['snapshot']>;
-const EMPTY_READING: PlacementReading = { horizontal: null, vertical: null, yawEvidence: null, yawRecord: null };
 const sourcesText = (model: PlacementModel, positions: Snapshot['positions']) => positions
   ? ROLES.map((role) => `${model.actors[role]?.name ?? role}: ${POSITION_EVIDENCE_LABEL[positions[role]]}`).join(' · ')
   : '';
 
-/** Always renders both plots; without paired positions they stay empty instead of collapsing. */
+/** Plots render only for an actual paired reading; an empty window stays compact. */
 function PlacementPair({ model, time, sources = true }: { model: PlacementModel; time: number | null; sources?: boolean }) {
   const snapshot = time === null ? null : model.snapshot(time);
   const readings = snapshot?.readings ?? null;
+  if (!readings || !snapshot) {
+    return <p className="aim-placement__pair aim-placement__empty" role="status">
+      {snapshot?.reason ?? 'No paired reading at this playhead.'} Plots appear only when the recorded heading has paired positions.
+    </p>;
+  }
   return (
-    <div className={`aim-placement__pair${readings ? '' : ' is-empty'}`}>
+    <div className="aim-placement__pair">
       {ROLES.map((role) => <PlacementPlot key={role} role={role} name={model.actors[role]?.name}
         health={healthAt(model.actors[role]?.health, time, model.actors[role]?.deathT)}
-        target={model.actors[role === 'player' ? 'enemy' : 'player']?.name} reading={readings?.[role] ?? EMPTY_READING} live={Boolean(readings)} />)}
-      {sources && <small className="aim-muted">{readings ? sourcesText(model, snapshot!.positions) : snapshot?.reason ?? 'No reading at this time.'}</small>}
+        target={model.actors[role === 'player' ? 'enemy' : 'player']?.name} reading={readings[role]} />)}
+      {sources && <small className="aim-muted">{sourcesText(model, snapshot.positions)}</small>}
     </div>
   );
 }

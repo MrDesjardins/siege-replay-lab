@@ -243,28 +243,28 @@ def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
 
 
-def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
-    """Stair flights mined from saved climbs (``research/map3d/stairs.py``).
+def stairs_path(slug: str) -> Path | None:
+    """Sidecar beside whichever geometry ``map_path`` resolves (bundled or local)."""
+    path = map_path(slug)
+    if path is None:
+        return None
+    return path.parent / "stairs" / f"{slug}.json"
 
-    The sidecar lives next to the fitted geometry so a refit never drops it.
-    Display only: malformed flights are skipped, never repaired. With ``floors``,
-    a flight whose recorded floor names no longer match those indices is dropped.
-    """
-    if map_path(slug) is None:
-        return None
-    path = DATA_DIR / "stairs" / f"{slug}.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+
+def validated_stairs(data: Any, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+    """Apply the runtime sidecar contract without resolving a filesystem path."""
     if not isinstance(data, dict) or data.get("schema") != STAIRS_SCHEMA or not _number(data.get("cell")):
         return None
+    raw = data.get("flights")
+    if not isinstance(raw, list):
+        return None
     flights = []
-    for flight in data.get("flights") or []:
+    for flight in raw:
         if not isinstance(flight, dict):
             continue
         cells = flight.get("cells")
-        if (not isinstance(flight.get("from"), int) or not isinstance(flight.get("to"), int)
+        if (not isinstance(flight.get("from"), int) or isinstance(flight.get("from"), bool)
+                or not isinstance(flight.get("to"), int) or isinstance(flight.get("to"), bool)
                 or not isinstance(cells, list) or not cells
                 or not all(isinstance(c, list) and len(c) == 3 and all(_number(v) for v in c) for c in cells)):
             continue
@@ -279,6 +279,22 @@ def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) ->
         return None
     return {"schema": STAIRS_SCHEMA, "cell": float(data["cell"]), "method": data.get("method"),
             "sources": data.get("sources") or [], "caveats": data.get("caveats") or [], "flights": flights}
+
+
+def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+    """Load display-only stair flights beside the selected geometry.
+
+    Malformed flights are skipped, never repaired. With ``floors``, a flight
+    whose recorded floor names no longer match those indices is dropped.
+    """
+    path = stairs_path(slug)
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return validated_stairs(data, floors)
 
 
 Matrix = Sequence[Sequence[float]]

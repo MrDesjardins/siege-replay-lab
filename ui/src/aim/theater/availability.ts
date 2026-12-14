@@ -208,15 +208,15 @@ export function followCoverage(detail: PlayableEngagement, role: 'player' | 'ene
 }
 
 /** One compact sentence for an actor that has no live pose at `t`. */
-export function availabilityText(availability: ActorAvailability): string {
+export function availabilityDetail(availability: ActorAvailability): string {
   if (availability.eliminated) {
     const at = availability.deathT === null ? '' : ` at ${availability.deathT.toFixed(3)} s`;
-    return `${availability.name} was eliminated${at}.${availability.health ? '' : ` ${HEALTH_UNAVAILABLE}.`}`;
+    return `was eliminated${at}.`;
   }
   if (availability.state === 'reported') {
-    return `${availability.name} has an elimination recorded, but no supported replay time places it; life state at this time is unknown.${availability.health ? '' : ` ${HEALTH_UNAVAILABLE}.`}`;
+    return 'has an elimination recorded, but no supported replay time places it; life state at this time is unknown.';
   }
-  if (availability.state === 'tracked') return `${availability.name} has a supported position at this time.`;
+  if (availability.state === 'tracked') return 'has a supported position at this time.';
   const pieces: string[] = [];
   if (availability.lastObservedT !== null) {
     pieces.push(`last observed ${availability.lastObservedT.toFixed(3)} s (${availability.lastObservedAge!.toFixed(3)} s earlier)`);
@@ -230,5 +230,16 @@ export function availabilityText(availability: ActorAvailability): string {
   } else {
     pieces.push('no later observed position identified in this payload');
   }
-  return `${availability.name}: no live pose here — ${pieces.join('; ')}.`;
+  return `no live pose here — ${pieces.join('; ')}.`;
+}
+
+/** Name plus the state sentence, without the HP note (HP renders as its own bar). */
+export function availabilitySentence(availability: ActorAvailability): string {
+  const detail = availabilityDetail(availability);
+  return /^[a-z]/.test(detail) ? `${availability.name}: ${detail}` : `${availability.name} ${detail}`;
+}
+
+/** Name, state and the HP-unavailable note in one string (tooltips and prose). */
+export function availabilityText(availability: ActorAvailability): string {
+  return `${availabilitySentence(availability)}${availability.health ? '' : ` ${HEALTH_UNAVAILABLE}.`}`;
 }
