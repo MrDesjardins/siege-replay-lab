@@ -1,6 +1,8 @@
 ﻿# Replay work handoff
 
-Pick **one ID per model**. Start A, B, C and D independently. With one model, start A. With two, start A and B. These are assignments to give out, not work already in progress.
+**Status 2026-12-14:** A–H landed in this branch and I completed the local integration and release review. The table below stays as the original assignment record; do not hand out these IDs again without a new decision. See [current status](STATUS.md) for what shipped and what remains diagnostic.
+
+Pick **one ID per model**. Start A, B, C and D independently. With one model, start A. With two, start A and B. These were assignments to give out, not work already in progress.
 
 ## Copy this prompt
 

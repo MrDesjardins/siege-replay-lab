@@ -267,7 +267,7 @@ export function eliminationComputed(coverage: AimPlotCoverage | null | undefined
     && (!coverage.total || coverage.killNotComputed !== coverage.total);
 }
 
-export const ELIMINATION_NOT_COMPUTED = 'Elimination point not computed. Re-import to tierA/7 to check these fights.';
+export const ELIMINATION_NOT_COMPUTED = 'Elimination point not computed. Re-import to tierA/8 to check these fights.';
 
 export function plotCoverageText(coverage: AimPlotCoverage | null | undefined, filtered: number, minN: number,
   inside = filtered, elimination?: PhaseClip): string {
@@ -280,7 +280,7 @@ export function plotCoverageText(coverage: AimPlotCoverage | null | undefined, f
   if (!eliminationComputed(coverage)) parts.push(ELIMINATION_NOT_COMPUTED);
   else {
     parts.push(`${coverage.killPlotted} of ${coverage.total - (coverage.killNotComputed ?? 0)} checked duels have a paired heading at the elimination anchor.`);
-    if (coverage.killNotComputed) parts.push(`Elimination points were not computed for ${coverage.killNotComputed} duels. Re-import to tierA/7 to check them.`);
+    if (coverage.killNotComputed) parts.push(`Elimination points were not computed for ${coverage.killNotComputed} duels. Re-import to tierA/8 to check them.`);
     if (elimination) parts.push(`Elimination markers: ${elimination.inside} inside the chart bounds${elimination.outside ? `, ${elimination.outside} outside` : ''}.`);
   }
   if (coverage.missingHorizontal) parts.push(`${coverage.missingHorizontal} had no usable horizontal projection.`);

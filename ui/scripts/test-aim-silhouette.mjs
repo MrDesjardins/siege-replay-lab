@@ -119,7 +119,7 @@ test('dartboard requires a gap-checked same-tick point on both axes modes', () =
 
 test('elimination coverage distinguishes legacy rows from checked rows with zero pairs', () => {
   const coverage = { total: 2, plotted: 1, missingHorizontal: 1, missingPaired: 0, killPlotted: 0 };
-  assert.match(plotCoverageText({ ...coverage, killNotComputed: 2 }, 1, 1), /Elimination point not computed.*Re-import to tierA\/7/);
+  assert.match(plotCoverageText({ ...coverage, killNotComputed: 2 }, 1, 1), /Elimination point not computed.*Re-import to tierA\/8/);
   assert.match(plotCoverageText({ ...coverage, killPlotted: undefined }, 1, 1), /Elimination point not computed/);
   assert.match(plotCoverageText({ ...coverage, killNotComputed: 0 }, 1, 1), /0 of 2 checked duels/);
   assert.match(plotCoverageText({ ...coverage, killNotComputed: 1 }, 1, 1), /0 of 1 checked duels.*not computed for 1 duel/);
