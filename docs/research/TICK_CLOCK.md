@@ -76,9 +76,9 @@ Clock reasons: `unsupported_build`, `table_unavailable`, `stream_too_large`, `fi
 
 ## Proposed use by E and F
 
-Neither is wired up. Both would need `research.native.tick_clock` added to `hiddenimports` in [the packaging spec](../../packaging/siege-replay-lab.spec) if the app imports it, plus `clock_sync` if packaging does not already follow that import.
+E landed without it and F is not wired up. An app import of the clock would need `research.native.tick_clock` added to `hiddenimports` in [the packaging spec](../../packaging/siege-replay-lab.spec) if the app imports it, plus `clock_sync` if packaging does not already follow that import.
 
-**E (orientation-only rows).** Keep the raw tick as the row key and call `at_tick(tick)`. Store `tableS`, `phase`, `roundElapsedS`, `status` and `reason` as their own fields with basis `dense_ms`. Do not place these rows on the production `t` axis through `roundElapsedS`: that axis is label-fitted and about a second apart, with a long tail. To overlay them on existing tracks, project the tick with the same fit the tracks use.
+**E (orientation-only rows).** Landed 2026-12-14 as [`rotationOnly`](../AIM_API.md#10-rotation-only-rows-rotation-only1). It does **not** call this reader: rows use the same fit as `tracks` and keep the raw tick. A consumer that wants `tableS`, `phase` or `roundElapsedS` can call `at_tick(tick)` and keep them in fields of their own, never on the `t` axis (the two are about a second apart, with a long tail).
 
 **F (diagnostics).** `at_offset` places a record that lies inside a timer group; an `unmatched_packet` stays untimed. Sparse clock packets sit in non-timer groups whose header declares their tick, so walking the whole tail group chain might time other packets too. That is untested and would be F's to verify. For the objective counter, show the write offset's result beside, and separately from, the first later segment with `phase` `reset` (`firstTick`, `firstTableS`, `countdownStartMs`). On the 34013 case that segment begins at table 142.31 s, right after the action countdown reads 82.913 s.
 

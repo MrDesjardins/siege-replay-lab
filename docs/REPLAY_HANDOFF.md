@@ -69,6 +69,8 @@ Replace A in the first sentence with the ID you want. Start new checkouts from t
 
 Add optional raw rotation rows for observed yaw/pitch outside position support. Retain tick, field, sampling basis and gaps. Do not extend a position track, shift a death cutoff or invent an eye location. Preserve existing full-rate rows. Check empty XYZ, large gaps, turns past a position endpoint and legacy payloads. Recount omitted samples against the recorded cohort of 876 pawn-rounds. Coordinate extractor versioning with I. Keep Aim metrics unchanged unless separately validated.
 
+**Landed 2026-12-14.** Full-rate rounds carry [`rotationOnly`](AIM_API.md#10-rotation-only-rows-rotation-only1); [counts](research/REPLAY_FOLLOWUP.md#rotation-only-rows). `EXTRACTOR` is unchanged: the schema name is in the full-rate cache key only ([decision](DECISIONS.md#2026-12-14---keep-rotation-without-a-position-outside-tracks)).
+
 ## F — Evidence diagnostics
 
 Integrate C and D behind optional local Decode diagnostics with A's partial roster handling. Display disagreements and missing reasons. Separate a possible objective counter change from the next timer reset. Check 32498, 17222 and 22548 without a feed plant, 19090 and 40916 without a later group, and 34013 with conflicting actors. Test no subsequent group, interruption and disable controls. Do not assert planter, carrier, start, assist victim or KOST. No new coaching or Live dependencies. Verify old cached payloads and private-ID redaction. Flag or suppress counter/feed comparisons on [match type 13](research/SCOREBOARD_READER.md#patched-parser-rerun), and never call [`open_clock`](research/TICK_CLOCK.md#read_header) on a request path.

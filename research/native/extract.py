@@ -70,6 +70,11 @@ ROUND_SECONDS = PREP_SECONDS + ACTION_SECONDS
 # trails, interpolation and coaching all use this same threshold.
 MAX_GAP_SECONDS = 1.5
 MAX_AIM_POSITION_GAP_SECONDS = 0.5
+# Full-rate side channel for yaw/pitch ticks that have no position support.
+ROTATION_ONLY_SCHEMA = "rotation-only/1"
+ROTATION_ONLY_COLUMNS = ("tick", "t", "yaw", "yawType", "yawField", "pitch", "reason")
+# The same bound as ``aim_engine.ANCHOR_MAX_S``.
+DEATH_ANCHOR_MAX_SECONDS = 2.0
 # Bomb, Secure Area and Hostage are played 5v5: ten players are expected.
 FIVE_V_FIVE_MODES = frozenset({"bomb", "securearea", "hostage"})
 
@@ -817,6 +822,89 @@ def full_rate(track, yaw, pitch=None):
     return out
 
 
+def death_cutoffs(tracks, events):
+    """Per-victim limit for rotation-only rows, matching the Aim death anchor.
+
+    ``tracks`` are full-rate rows. The death event is the victim's first named
+    kill in feed order, else the first death; an untimed one borrows a timed
+    duplicate. The limit is the last observed pose at or before that time and
+    at most ``DEATH_ANCHOR_MAX_SECONDS`` earlier, else the event time itself.
+    ``None`` means the victim's death has no time.
+    """
+    deaths = collections.defaultdict(list)
+    for event in events:
+        if event.get("type") in ("kill", "death") and event.get("victim"):
+            deaths[event["victim"]].append(event)
+    result = {}
+    for name, found in deaths.items():
+        found.sort(key=lambda e: e.get("feedIndex", 0))
+        chosen = next((e for e in found if e["type"] == "kill" and e.get("killer")), found[0])
+        at = chosen.get("t")
+        if at is None:
+            at = next((e["t"] for e in found if e.get("t") is not None), None)
+        if at is not None:
+            observed = [row[0] for row in tracks.get(name) or [] if row[6]]
+            k = bisect.bisect_right(observed, at) - 1
+            if k >= 0 and at - observed[k] <= DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+                at = observed[k]
+        result[name] = at
+    return result
+
+
+def rotation_only(poses, yaws, pitches, to_sec, *, died=False, cutoff=None):
+    """Observed yaw/pitch ticks that ``full_rate`` leaves out for lack of a position.
+
+    ``poses`` is the merged ``(tick, x, y, z)`` track, ``yaws`` maps tick to
+    ``(radians, record type, field)`` and ``pitches`` maps tick to degrees.
+    Rows follow ``ROTATION_ONLY_COLUMNS``. Nothing is held or interpolated and
+    no position is attached. Rows later than a victim's ``cutoff`` are only
+    counted. With ``died`` and no ``cutoff`` (untimed death) rows that have no
+    later observed pose are counted the same way. Returns ``None`` if nothing
+    was left out.
+    """
+    track = [(to_sec(tick), x, y, z) for tick, x, y, z in poses]
+    times = [row[0] for row in track]
+    observed = set(times)
+    rows, gaps, after_death = [], [], 0
+    for tick in sorted(yaws.keys() | pitches.keys()):
+        t = to_sec(tick)
+        if t < 0.0 or t in observed:
+            continue
+        if not track:
+            reason = "no_pose_track"
+        elif t < times[0]:
+            reason = "before_first_pose"
+        elif t > times[-1]:
+            reason = "after_last_pose"
+        elif interp_pos(track, t, times, max_gap=MAX_AIM_POSITION_GAP_SECONDS) is None:
+            reason = "pose_gap"
+        else:
+            continue
+        if died and (round(t, 3) > cutoff + 1e-9 if cutoff is not None
+                     else reason in ("after_last_pose", "no_pose_track")):
+            after_death += 1
+            continue
+        if reason == "pose_gap":
+            k = bisect.bisect_right(times, t)
+            gap = [poses[k - 1][0], poses[k][0]]
+            if not gaps or gaps[-1] != gap:
+                gaps.append(gap)
+        angle, typ, field = yaws.get(tick, (None, None, None))
+        tilt = pitches.get(tick)
+        rows.append([int(tick), round(t, 3),
+                     signed_deg(angle, 2) if angle is not None else None, typ, field,
+                     round(tilt, 2) if tilt is not None else None, reason])
+    if not rows and not after_death:
+        return None
+    return {
+        "rows": rows,
+        "poseTicks": [poses[0][0], poses[-1][0]] if poses else None,
+        "poseGapTicks": gaps,
+        "deathCutoffT": cutoff,
+        "omittedAfterDeath": after_death,
+    }
+
+
 def prep_poses(tracks, yaws, ammo):
     """Keep original heading timestamps near timed prep updates for 5 Hz clients.
 
@@ -1042,7 +1130,8 @@ def cluster_floors(zs):
 
 def process_round(rec_path, round_json, round_number, caveats, full=False):
     """Decode one round.  ``full=True`` keeps every pose sample (see ``full_rate``)
-    instead of the default 5 Hz resample; everything else is identical."""
+    instead of the default 5 Hz resample and adds ``rotationOnly`` (see
+    ``rotation_only``); everything else is identical."""
     stream = load_stream(rec_path)
     anchors = parse_anchors(stream)
     if has_extended_custom_clock(stream, round_json, anchors):
@@ -1079,10 +1168,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
 
     # merge pose tracks and convert ticks to seconds
     tracks = {}
+    pose_ticks = {}
     yaws = {}
     end_t = {}
     for h, name in h2n.items():
         track = merge_poses(pawn_samples.get(h, []), PAWN_PREF)
+        pose_ticks[name] = track
         track = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
         yaw = [(to_sec(t), *heading) for t, heading in sorted(pawn_yaws.get(h, {}).items())]
         tracks[name] = track
@@ -1387,6 +1478,23 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported
+        # A separate key: null positions inside ``tracks`` would read as gaps.
+        cutoffs = death_cutoffs(out_tracks, kill_events)
+        rotation = {}
+        for name in out_tracks:
+            h = n2h[name]
+            entry = rotation_only(pose_ticks[name], pawn_yaws.get(h, {}), pawn_pitches.get(h, {}),
+                                  to_sec, died=name in cutoffs, cutoff=cutoffs.get(name))
+            if entry:
+                rotation[name] = entry
+        result["rotationOnly"] = {
+            "schema": ROTATION_ONLY_SCHEMA,
+            "columns": list(ROTATION_ONLY_COLUMNS),
+            "timeBasis": "same tick-to-elapsed fit as tracks",
+            "samplingBasis": "observed record ticks; no hold, interpolation or position",
+            "recordingGapTicks": _frame_gap_ticks(frame_ticks),
+            "players": rotation,
+        }
     if __package__:
         from . import player_health, weapon_ammo
 

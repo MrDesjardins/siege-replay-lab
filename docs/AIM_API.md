@@ -291,3 +291,29 @@ These fields are additive; older indexes stay readable and show explicit unavail
 - **Live deaths.** A Live Review death may include the matching `ammo` row. Live and native use the same packet-bracketed elimination time keyed by feed index. The UI names the subject, e.g. `Killer's counter dropped by 9 in the 3 s before · 12 left (inferred owner)` or `Your counter at death: 3 (inferred owner) · reload or pickup unknown`; the inferred-owner qualifier is visible without hover. The round carries `ammoState`: `pending` while ammo is retried after the verified feed is published, `ready` when ammo was joined, and `unavailable` for a definitive empty decode. It never claims the HUD value.
 - **Preparation evidence in version 18.** A 5 Hz native round may include `prepPoses`, a mapping from player name to rows of `[elapsedSeconds, x, y, z, headingDegrees]`. Each row pairs a recorded position and heading at the same source time within 150 ms before or at a timed prep update. Full-rate consumers recover these from the original track using its observed-position flag. Omitted rows carry no directional evidence. See [preparation activity](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation).
 - **Re-import.** `EXTRACTOR` is now `native_tracks/18`. The cache key changes on re-decode. Older Aim indexes may need re-import to pick up the counter semantics introduced in version 17. See [ammo research](research/AMMO.md).
+
+## 10. Rotation-only rows (`rotation-only/1`)
+
+Added 2026-12-14 (handoff E). This is part of the **full-rate native payload** from `native_tracks.build_payload(..., rate="full")`, not an HTTP response: `/native` serves 5 Hz and Aim stores none of it. No consumer reads it yet.
+
+`tracks` rows need a position, so a yaw or pitch record outside position support is not in them. Each full-rate round now also carries `rotationOnly`:
+
+```json
+{"schema": "rotation-only/1",
+ "columns": ["tick", "t", "yaw", "yawType", "yawField", "pitch", "reason"],
+ "timeBasis": "same tick-to-elapsed fit as tracks",
+ "samplingBasis": "observed record ticks; no hold, interpolation or position",
+ "recordingGapTicks": [123],
+ "players": {"name": {"rows": [[4100, 68.2, -91.25, "b803", "body", 3.4, "pose_gap"]],
+                      "poseTicks": [200, 9000], "poseGapTicks": [[4000, 4400]],
+                      "deathCutoffT": null, "omittedAfterDeath": 0}}}
+```
+
+- **Rows** are every tick at `t >= 0` with an observed yaw or pitch for which `tracks` has no row. `t` is rounded to milliseconds, on the same axis as `tracks`. It is **not** the [dense clock's](research/TICK_CLOCK.md) elapsed time; keep `tick` to derive that. `yaw` is degrees on the track convention, `yawType` the record type and `yawField` `body` or `view`. `pitch` is null off build `10050079`.
+- **`reason`** is `before_first_pose`, `after_last_pose`, `pose_gap` (the surrounding poses are more than 0.5 s apart) or `no_pose_track`. There is no position or eye location. Do not merge these rows into `tracks` with null XYZ: Aim reads that as a position gap.
+- **Gaps.** `poseGapTicks` lists the position gaps that hold rows. `recordingGapTicks` gives the first missing tick of each large break in snapshot coverage. Do not interpolate or hold a direction across either, or across a jump in `tick`.
+- **Death rule.** No row is later than the victim's `deathCutoffT`: the last observed pose at or before the feed death, up to 2.0 s earlier, else the death time. This is the anchor Aim clips `tracks` at. For a death with no time, rows that have no later pose are left out. `omittedAfterDeath` counts both. `tracks` is not clipped by the extractor, so it can run past this limit on a lingering body. A respawned player is cut at the first death.
+- **Absent versus empty.** A player is listed only if a row was kept or counted. An empty `players` means nothing was left out. A payload or round without `rotationOnly` (5 Hz, or older) says nothing either way.
+- Pawns that are not mapped to a player are not included.
+
+**Caching.** The schema name is part of the full-rate cache key only, so `EXTRACTOR` stays `native_tracks/18`. See the [decision](DECISIONS.md#2026-12-14---keep-rotation-without-a-position-outside-tracks) and [saved-file counts](research/REPLAY_FOLLOWUP.md#rotation-only-rows).

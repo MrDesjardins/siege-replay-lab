@@ -106,6 +106,19 @@ Of 742 kills, 738 matched a feed packet, 639 were bracketed by sparse anchors, a
 - In that same cohort 6,766/6,769 tail HP properties had owners and 6,424 also joined a snapshot. Of 2,069 ammunition counter entities, 1,690 had inferred owners. Neither check validates HUD agreement, attribution or individual impacts.
 - Across 109 parses, 2,001 non-pawn handles had candidate positions and 908 had at least ten rows with a horizontal range of at least 1.5 m on either axis. This loose screen precedes ownership, quality and downsampling gates. It is not a device count. [World-state controls](../WALL_STATE_RESEARCH.md), camera identity, visibility, exact lean, audio and utility effects still need independent labels.
 
+## Rotation-only rows
+
+2026-12-14, handoff E. Build `10050079`, the source-tree parser (SHA-256 starting `98f0e4da29f3fa92`), 112 files attempted and 109 parsed. The cohort above was rebuilt with the same definition and gave the same 876 pawn-rounds in 100 rounds, the same totals and the same omissions. An omitted sample is a yaw or pitch tick at fitted `t >= 0`, on a uniquely joined pawn, that has no full-rate row. Pitch is read ungated here (all 100 rounds are on the supported build). It counts as covered when the production [`rotationOnly`](../AIM_API.md#10-rotation-only-rows-rotation-only1) rows for that player and tick hold the value.
+
+| Field | Observed | Omitted from `tracks` | Now in `rotationOnly` | Left out by the death rule |
+|---|---:|---:|---:|---:|
+| Pitch | 1,087,986 | 247,074 | 246,857 | 217 |
+| Yaw | 1,627,637 | 289,771 | 289,377 | 394 |
+
+Across all 102 rounds that production could decode (21 matches), there are 301,824 rows for 953 player-rounds, all with yaw and 256,683 with pitch: 298,268 `pose_gap`, 1,970 `before_first_pose` and 1,586 `after_last_pose`. None had an empty position track, so that case and the untimed death are covered by synthetic tests only. The death rule left out 440 rows on 60 player-rounds, and all 715 listed victims had the same cutoff as Aim's anchor.
+
+Compared with the previous commit on the same parser output, every 5 Hz payload, every full-rate payload apart from `rotationOnly` (964 tracks, 2,121,209 rows) and every Aim build (11,384 engagements) were identical after removing the cache key and build time. Full-rate cache files grew from 120.6 to 136.8 MB (13.4%). Seven files with an extended Custom countdown and three parse failures were not decoded. This says nothing about whether a direction matches what the player saw.
+
 ## Reproduce
 
 Run from the repo root in Windows PowerShell. Keep the derived JSON lines under ignored out/. Use the original local executable for comparable denominators.

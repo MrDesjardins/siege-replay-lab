@@ -533,6 +533,8 @@ def build_payload(
     ``rate="full"`` keeps every native pose and yaw sample with 3-decimal times.
     Each row adds yaw record type, a flag for observed (rather than interpolated)
     position, and observed tagged view pitch in degrees or null after the five standard fields.
+    Extracted rounds also carry ``rotationOnly``: yaw/pitch ticks without
+    position support, kept outside ``tracks``.
     A custom ``decode_rounds`` is called with
     ``full=True`` in that mode.
     """
@@ -559,7 +561,11 @@ def build_payload(
     rounds_json = [raw for _, raw in round_pairs]
 
     fingerprints = _fingerprints(recs)
-    key = cache_key(fingerprints, _rounds_stamp(rounds_json), f"{EXTRACTOR}|{rate}")
+    # Only full-rate payloads carry ``rotationOnly``. Revising its schema here
+    # rebuilds them without changing EXTRACTOR, which would also rebuild every
+    # 5 Hz cache and mark every Aim match for re-import.
+    variant = f"{EXTRACTOR}|{rate}|{_extract.ROTATION_ONLY_SCHEMA}" if full else f"{EXTRACTOR}|{rate}"
+    key = cache_key(fingerprints, _rounds_stamp(rounds_json), variant)
     cache_root = Path(cache_dir) if cache_dir is not None else DEFAULT_CACHE_DIR
     cache_root.mkdir(parents=True, exist_ok=True)
     slug = match_id or key[:16]

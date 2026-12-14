@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Keep rotation without a position outside `tracks`
+
+Full-rate rounds carry [`rotationOnly`](AIM_API.md#10-rotation-only-rows-rotation-only1) instead of null-position rows in `tracks`, which Aim would read as gaps. Rows use the playback fit of `tracks` and keep the raw tick; the dense clock is about a second earlier and is not mixed in. A victim's rows stop at the anchor Aim already clips at.
+
+The rotation schema name is part of the full-rate cache key, and `EXTRACTOR` stays `native_tracks/18`. Bumping it would also rebuild every 5 Hz cache for identical output, leave the old 5 Hz files behind (they are never pruned) and mark every Aim-indexed match for re-import with identical metrics. On the development machine that was 122 other cache files (335 MB) and 37 indexed matches. The cost of this choice: an already indexed match gets the new rows only when it is next imported (or forced) or its full-rate payload is built directly, and `extractor` alone does not say whether rows exist. Revisit when Aim stores or measures anything from these rows, or when integration bumps `EXTRACTOR` for another change.
+
 ## 2026-12-14 - Require positive support for prep and for round elapsed
 
 The [tick clock](research/TICK_CLOCK.md) calls a 45 s countdown prep only when it starts within 1.0 s of table zero and no earlier segment has 30 or more groups, and offers round elapsed only for match types checked on saved rounds (1, 2, 7, 22). Before, a defuser reset in a partly classified recording could receive a preparation round time. An unknown answer is preferable to that. Revisit the tolerance if a real prep is reported as `unanchored_prep_window`, and add a match type after its saved rounds are compared.
