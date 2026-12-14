@@ -45,6 +45,7 @@ directly through CORS for convenience.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import html
 import ipaddress
@@ -114,6 +115,9 @@ SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
 MAX_HEADER_CACHE_ENTRIES = 4096
 MAX_HASH_CACHE_ENTRIES = 4096
+# New bytes one match list may hash to compare duplicate copies. The rest stay
+# "not compared" until a later list; cached digests cost nothing.
+MAX_HASH_BYTES_PER_LIST = 256 * 1024 * 1024
 LIVE_SETTLE_SECONDS = 5
 LIVE_RETRY_SECONDS = 10
 LIVE_CHECK_BUDGET_SECONDS = 5
@@ -571,7 +575,9 @@ class ReplayLibrary:
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
         # Header metadata and duplicate content hashes, keyed by the same file
         # fingerprint the rest of the service treats as a revision. Bounded so a
-        # large rotating library cannot grow them without limit.
+        # large rotating library cannot grow them without limit. They have their
+        # own lock because ``_lock`` is held for the length of a decode.
+        self._metadata_lock = threading.Lock()
         self._metadata: OrderedDict[tuple, dict] = OrderedDict()
         self._hashes: OrderedDict[tuple, str] = OrderedDict()
         self._live_spatial_story: tuple[object, list] | None = None
@@ -625,8 +631,9 @@ class ReplayLibrary:
             self._cache.clear()
             self._last.clear()
             self._native.clear()
-            self._metadata.clear()
-            self._hashes.clear()
+            with self._metadata_lock:
+                self._metadata.clear()
+                self._hashes.clear()
             self._diagnostics.clear()
             self._live_cache.clear()
             self._live_result = {"state": "checking", "round": None}
@@ -701,38 +708,52 @@ class ReplayLibrary:
         return matches
 
     def _file_metadata(self, item: ReplayFile) -> dict:
-        """Header metadata for one file, cached by the library's revision."""
+        """Header metadata for one file, cached by the library's revision.
+
+        The record holds private keys; only ``match_metadata``'s views of it may
+        be returned to a client.
+        """
         key = (str(item.path), item.size, item.mtime_ns)
-        with self._lock:
+        with self._metadata_lock:
             info = self._metadata.get(key)
             if info is not None:
                 self._metadata.move_to_end(key)
                 return info
         info = match_metadata.file_info(item.path)
         info["name"] = item.name
-        with self._lock:
-            self._metadata[key] = info
-            while len(self._metadata) > MAX_HEADER_CACHE_ENTRIES:
-                self._metadata.popitem(last=False)
+        # A failed open (a file still being written or locked) may succeed later
+        # without the size or time changing, so it is not cached.
+        if info["reason"] != "unreadable":
+            with self._metadata_lock:
+                self._metadata[key] = info
+                while len(self._metadata) > MAX_HEADER_CACHE_ENTRIES:
+                    self._metadata.popitem(last=False)
         return info
 
-    def _content_hash(self, path) -> str | None:
-        """Full-content hash, cached by the same fingerprint as the decode."""
+    def _content_hash(self, path, budget: list[int]) -> str | None:
+        """Full-content hash, cached by the same fingerprint as the decode.
+
+        ``budget`` holds the bytes this request may still read; a file that does
+        not fit returns None.
+        """
         try:
             size, mtime_ns = _file_stamp(Path(path))
         except OSError:
             return None
         key = (str(path), size, mtime_ns)
-        with self._lock:
+        with self._metadata_lock:
             digest = self._hashes.get(key)
             if digest is not None:
                 self._hashes.move_to_end(key)
                 return digest
+        if size > budget[0]:
+            return None
+        budget[0] -= size
         try:
             digest = match_metadata.content_hash(path)
         except OSError:
             return None
-        with self._lock:
+        with self._metadata_lock:
             self._hashes[key] = digest
             while len(self._hashes) > MAX_HASH_CACHE_ENTRIES:
                 self._hashes.popitem(last=False)
@@ -741,15 +762,19 @@ class ReplayLibrary:
     def list_matches(self) -> list[dict]:
         self._require_root()
         matches = self._scan()
+        infos = {match.id: [self._file_metadata(item) for item in match.files] for match in matches}
+        labels = match_metadata.perspective_labels(info for found in infos.values() for info in found)
         contexts: dict[str, dict] = {}
         records = []
         for match in matches:
-            infos = [self._file_metadata(item) for item in match.files]
-            contexts[match.id] = match_metadata.match_context(infos, folder=match.name)
-            for item, info in zip(match.files, infos, strict=True):
+            contexts[match.id] = match_metadata.match_context(
+                infos[match.id], folder=match.name, labels=labels)
+            for item, info in zip(match.files, infos[match.id], strict=True):
                 records.append({"match": match.id, "file": item.name,
                                 "path": item.path, "info": info})
-        duplicates = match_metadata.duplicates(records, hasher=self._content_hash)
+        duplicates = match_metadata.duplicates(
+            records, labels=labels,
+            hasher=functools.partial(self._content_hash, budget=[MAX_HASH_BYTES_PER_LIST]))
         result = []
         for match in matches:
             context = contexts[match.id]
@@ -769,9 +794,9 @@ class ReplayLibrary:
                 "fileRevisions": {item.name: _inspection_revision(item) for item in match.files},
                 "changedFiles": [item.name for item in match.files if item.name in stale],
                 "playedAt": played_at,
-                # These come only from the in-memory decode snapshot. Without a
-                # decode they stay null and the library says "unknown" rather
-                # than inferring a mode or roster from the folder name.
+                # Map and roster come only from the in-memory decode snapshot and
+                # stay null without one. Mode falls back to the header match
+                # type. Nothing is inferred from the folder name.
                 "mapName": _display_map_name(_map_name(raw_rounds)) if raw_rounds else None,
                 "mode": _mode_label(raw_rounds) if raw_rounds else context["mode"],
                 "players": _roster_names(raw_rounds) if raw_rounds else None,

@@ -20,7 +20,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import server
-from research.native import extract, pose_probe
+from research.native import extract, match_metadata, pose_probe, tick_clock
 import test_match_metadata as native
 
 FAKE_PARSER = '''
@@ -533,6 +533,91 @@ class NativeMetadataTest(ServerTestBase):
 
         # A second scan is served from the revision caches with the same shape.
         self.assertEqual(self._matches()[folder], match)
+
+    def test_header_hashes_never_reach_the_client(self):
+        data = native.replay_bytes()
+        self._write_native("Copy-A", {"R01.rec": data})
+        self._write_native("Copy-B", {"R01.rec": data})
+        private = match_metadata.file_info(self.root / "Copy-A" / "R01.rec")
+
+        status, _, body = self._request("GET", "/api/matches")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        for value in ("native-match-1", "profile-secret", private["matchKey"],
+                      private["perspectiveKey"], "matchKey", "perspectiveKey"):
+            self.assertNotIn(value, text)
+        self.assertIn('"perspective": "P1"', json.dumps(json.loads(text)))
+
+    def test_one_bad_header_does_not_fail_the_list(self):
+        good = native.replay_bytes()
+        self._write_native("Mixed", {
+            "R01.rec": good,
+            "R02.rec": good[:60],
+            "R03.rec": good.replace(match_metadata.BUILD.encode(), b"10050080"),
+            "R04.rec": b"not a replay",
+            "R05.rec": native.replay_bytes(starttime="1" + "0" * 400, roundnumber="9" * 4300),
+        })
+
+        context = self._matches()["Mixed"]["context"]
+        self.assertEqual(context["status"], "partial")
+        self.assertEqual([entry["reason"] for entry in context["files"]],
+                         [None, "truncated_header", "unsupported_build", "bad_signature", None])
+        self.assertIsNone(context["files"][2]["formatLabel"])
+
+    def test_listing_does_not_wait_for_a_running_decode(self):
+        self._write_native("Copy-A", {"R01.rec": native.replay_bytes()})
+        self._write_native("Copy-B", {"R01.rec": native.replay_bytes()})
+        library = self.srv.library
+        held, release = threading.Event(), threading.Event()
+
+        def decoding():  # decode parses every file while holding this lock
+            with library._lock:
+                held.set()
+                release.wait(30)
+
+        holder = threading.Thread(target=decoding, daemon=True)
+        holder.start()
+        self.addCleanup(holder.join, 5)
+        self.addCleanup(release.set)
+        self.assertTrue(held.wait(5))
+        result = []
+        listing = threading.Thread(target=lambda: result.append(library.list_matches()), daemon=True)
+        listing.start()
+        listing.join(10)
+        self.assertFalse(listing.is_alive(), "list_matches waited for the decode lock")
+        self.assertEqual(len(result), 1)
+
+    def test_changed_file_is_reread_and_a_failed_open_is_not_cached(self):
+        folder = self._write_native("Copy-A", {"R01.rec": native.replay_bytes()})
+
+        def locked(path):
+            info = tick_clock._blank_info()
+            info["reason"] = "unreadable"
+            return info
+
+        with mock.patch.object(tick_clock, "read_metadata", locked):
+            self.assertEqual(self._matches()["Copy-A"]["context"]["status"], "unknown")
+        # Same size and time: the next scan must try again.
+        self.assertEqual(self._matches()["Copy-A"]["context"]["status"], "ok")
+
+        (folder / "R01.rec").write_bytes(native.replay_bytes(roundspermatch=4,
+                                                             seconds=[0, 0.05, 0.1, 0.15]))
+        self.assertEqual(self._matches()["Copy-A"]["context"]["label"], "4 rounds + 3 overtime")
+
+    def test_duplicate_comparison_reads_a_bounded_number_of_bytes(self):
+        data = native.replay_bytes()
+        self._write_native("Copy-A", {"R01.rec": data})
+        self._write_native("Copy-B", {"R01.rec": data})
+
+        def group():
+            return self._matches()["Copy-A"]["duplicates"]["groups"][0]
+
+        with mock.patch.object(server, "MAX_HASH_BYTES_PER_LIST", len(data)):
+            first = group()
+            self.assertEqual((first["identical"], first["changed"]), (False, False))
+            # The first digest is cached, so the next list can afford the second.
+            second = group()
+            self.assertEqual((second["identical"], second["changed"]), (True, False))
 
     def test_copied_folders_are_flagged_and_distinct_perspectives_are_not(self):
         original = native.replay_bytes()

@@ -132,7 +132,7 @@ export function MatchPicker({
           Clear filters
         </button> : null}
         <p className="library-filters__note" role="status">
-          {filtered.length} of {matches.length} matches. Map and mode come from a current decode or the Aim index;
+          {filtered.length} of {matches.length} matches. Map comes from a current decode or the Aim index, and mode can also come from the replay header;
           {' '}dates and coverage missing from this checkout stay unknown, not guessed.
         </p>
       </div> : null}

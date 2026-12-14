@@ -111,6 +111,32 @@ class FileInfoTests(unittest.TestCase):
                                        starttime=start), "west.rec")
         self.assertEqual(match_metadata.file_info(west)["utcOffsetMinutes"], -300)
 
+    def test_out_of_range_header_numbers_are_unknown(self):
+        huge = self.write(replay_bytes(starttime="1" + "0" * 400, roundnumber="9" * 4300,
+                                       roundspermatch=2 ** 60, matchtype=-1), "huge.rec")
+        result = match_metadata.file_info(huge)
+        self.assertEqual(result["status"], "ok")
+        for field in ("startedAt", "utcOffsetMinutes", "round", "roundsPerMatch",
+                      "matchType", "mode", "roundLabel", "formatLabel"):
+            self.assertIsNone(result[field], field)
+        json.dumps(result)
+
+        # A start time days away from the wall text is not a time zone.
+        wrong = self.write(replay_bytes(starttime=epoch_ms("2026-12-01T00:00:00+00:00")),
+                           "wrong.rec")
+        result = match_metadata.file_info(wrong)
+        self.assertIsNone(result["utcOffsetMinutes"])
+        self.assertEqual(result["startedAt"], "2026-12-01T00:00:00+00:00")
+
+    def test_damaged_headers_never_raise(self):
+        good = replay_bytes(("gmsetting", "9"))
+        path = self.dir / "damaged.rec"
+        cases = [good[:length] for length in range(len(good))]
+        cases += [good[:at] + bytes([good[at] ^ 0xFF]) + good[at + 1:] for at in range(len(good))]
+        for data in cases:
+            path.write_bytes(data)
+            json.dumps(match_metadata.file_info(path))
+
     def test_conflict_and_invalid_header_stay_unknown(self):
         conflict = self.write(replay_bytes(("matchtype", "3")), "conflict.rec")
         result = match_metadata.file_info(conflict)
@@ -185,7 +211,6 @@ class MatchContextTests(unittest.TestCase):
         other = self.record("R03.rec", replay_bytes(id="native-match-2", roundnumber=1))
         context = match_metadata.match_context([first, other], folder=FOLDER)
         self.assertIn("match_id", context["reasons"])
-        self.assertIsNone(context["matchKey"])
 
         context = match_metadata.match_context([broken], folder=FOLDER)
         self.assertEqual((context["status"], context["reasons"]), ("unknown", ["bad_signature"]))
@@ -204,6 +229,31 @@ class MatchContextTests(unittest.TestCase):
         context = match_metadata.match_context([first, different], folder=FOLDER)
         self.assertIn("round_format", context["reasons"])
         self.assertIsNone(context["label"])
+
+
+class PublicViewTests(unittest.TestCase):
+    def test_context_and_duplicates_carry_labels_instead_of_keys(self):
+        records = [{"name": name, **info(matchKey="native-hash", perspectiveKey=key,
+                                         headerDateTime=None, startedAt=None, matchType=2,
+                                         roundsPerMatch=6, overtimeRounds=3, overtimeRound=0,
+                                         utcOffsetMinutes=None, build=BUILD)}
+                   for name, key in (("a", "hash-one"), ("b", "hash-two"), ("c", "hash-one"))]
+        labels = match_metadata.perspective_labels(records)
+        context = match_metadata.match_context(records, labels=labels)
+        found = match_metadata.duplicates(
+            [{"match": "m", "file": record["name"], "path": record["name"], "info": record}
+             for record in records], hasher=lambda path: "0" * 64, labels=labels)
+
+        self.assertEqual([entry["perspective"] for entry in context["files"]], ["P1", "P2", "P1"])
+        self.assertEqual(context["perspectives"], 2)
+        self.assertEqual([entry["perspective"] for entry in found["groups"][0]["perspectives"]],
+                         ["P1", "P2"])
+        self.assertEqual(found["groups"][0]["group"], "D1")
+        text = json.dumps([context, found])
+        for private in ("native-hash", "hash-one", "hash-two", "matchKey", "perspectiveKey"):
+            self.assertNotIn(private, text)
+        # The server's cached records are left alone for the next scan.
+        self.assertEqual(records[0]["perspectiveKey"], "hash-one")
 
 
 class DuplicateTests(unittest.TestCase):
@@ -312,8 +362,16 @@ class DuplicateTests(unittest.TestCase):
         result = match_metadata.duplicates([self.rec("folder-A", "a1"),
                                             self.rec("folder-B", "a2")],
                                            hasher=Unreadable())
-        self.assertTrue(result["groups"][0]["changed"])
+        self.assertFalse(result["groups"][0]["changed"])
+        self.assertFalse(result["groups"][0]["identical"])
         self.assertIsNone(result["groups"][0]["perspectives"][0]["files"][0]["revision"])
+
+    def test_one_unknown_copy_is_never_reported_identical(self):
+        result = match_metadata.duplicates(
+            [self.rec("folder-A", "a1"), self.rec("folder-B", "a2")],
+            hasher=lambda path: self.hashes["a1"] if path == "a1" else None)
+        group = result["groups"][0]
+        self.assertEqual((group["identical"], group["changed"]), (False, False))
 
     def test_content_hash_reads_the_whole_file(self):
         path = Path(self._tmp.name) / "whole.rec"

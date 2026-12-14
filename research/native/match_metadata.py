@@ -4,7 +4,10 @@ Uses ``tick_clock.read_metadata`` so a library scan reads only each file's
 header, never the tick table. Nothing here changes decode, review, coaching,
 Live Review, Aim or timing.
 
-The native match ID is hashed into ``matchKey`` before it leaves this module.
+``file_info`` records carry ``matchKey`` and ``perspectiveKey``, unsalted hashes
+of the native match and recording profile IDs. They are for grouping inside the
+server only: ``match_context`` and ``duplicates`` drop them and return labels
+such as ``P1`` and ``D1`` that mean something within one response.
 Repeated ``gmsetting`` and ``additionaltags`` tokens keep file order. Round
 format and overtime come from header fields verbatim: ``roundsPerMatch``
 (regulation), ``roundsPerMatchOvertime`` and ``overtimeRoundNumber``. The
@@ -39,6 +42,11 @@ HEADER_TIME = "%Y-%m-%d-%H-%M-%S"
 # A larger gap is a renamed, copied or mismatched folder time, never a timezone.
 TIME_TOLERANCE_S = 120
 HASH_BYTES = 1024 * 1024
+PRIVATE_FIELDS = frozenset({"matchKey", "perspectiveKey"})
+# A damaged header can hold any digit string. Larger integers would not survive
+# JSON in the browser, and offsets outside real time zones are not offsets.
+MAX_HEADER_INTEGER = 2 ** 53 - 1
+MIN_OFFSET_MINUTES, MAX_OFFSET_MINUTES = -12 * 60, 14 * 60
 
 
 def folder_datetime(name: str | None) -> datetime | None:
@@ -50,6 +58,10 @@ def folder_datetime(name: str | None) -> datetime | None:
         return datetime(*(int(part) for part in match.groups()))
     except ValueError:
         return None
+
+
+def _bounded(value):
+    return value if value is not None and 0 <= value <= MAX_HEADER_INTEGER else None
 
 
 def _iso_utc(milliseconds):
@@ -78,7 +90,8 @@ def _offset_minutes(wall, start_ms):
         wall_ms = wall.replace(tzinfo=timezone.utc).timestamp() * 1000
     except (OSError, OverflowError, ValueError):
         return None
-    return round((wall_ms - start_ms) / 60000)
+    minutes = round((wall_ms - start_ms) / 60000)
+    return minutes if MIN_OFFSET_MINUTES <= minutes <= MAX_OFFSET_MINUTES else None
 
 
 def _plural(count, word):
@@ -107,16 +120,21 @@ def round_label(round_number, rounds_per_match, overtime_rounds) -> str | None:
 
 
 def file_info(path) -> dict:
-    """One readable file's metadata; no path or player identity is returned."""
+    """One file's metadata for server-side use; no path or player name is returned.
+
+    ``matchKey`` and ``perspectiveKey`` must not leave the server (see the module
+    docstring). Out-of-range header integers are null.
+    """
     info = tick_clock.read_metadata(path)
     values = info["metadata"]
     match_id = values.get("matchId")
-    match_type = values.get("matchType")
-    rounds_per_match = values.get("roundsPerMatch")
-    overtime_rounds = values.get("roundsPerMatchOvertime")
-    round_number = values.get("roundNumber")
+    match_type = _bounded(values.get("matchType"))
+    rounds_per_match = _bounded(values.get("roundsPerMatch"))
+    overtime_rounds = _bounded(values.get("roundsPerMatchOvertime"))
+    round_number = _bounded(values.get("roundNumber"))
+    start_ms = _bounded(values.get("startTimeMs"))
     wall = _header_datetime(values.get("datetime"))
-    started = _iso_utc(values.get("startTimeMs"))
+    started = _iso_utc(start_ms)
     result = {
         "status": info["status"],
         "reason": info["reason"],
@@ -127,14 +145,14 @@ def file_info(path) -> dict:
         "mode": (("custom" if match_type in CUSTOM_MATCH_TYPES else "standard")
                  if match_type is not None else None),
         "round": round_number,
-        "overtimeRound": values.get("overtimeRoundNumber"),
+        "overtimeRound": _bounded(values.get("overtimeRoundNumber")),
         "roundsPerMatch": rounds_per_match,
         "overtimeRounds": overtime_rounds,
         "roundLabel": round_label(round_number, rounds_per_match, overtime_rounds),
         "formatLabel": format_label(rounds_per_match, overtime_rounds),
         "startedAt": started,
         "headerDateTime": values.get("datetime"),
-        "utcOffsetMinutes": _offset_minutes(wall, values.get("startTimeMs")),
+        "utcOffsetMinutes": _offset_minutes(wall, start_ms),
         "perspectiveKey": values.get("perspectiveKey"),
         "gmSettings": list(values.get("gmSettings") or ()),
         "additionalTags": list(values.get("additionalTags") or ()),
@@ -149,8 +167,29 @@ def _agree(records, field):
     return found.pop() if len(found) == 1 else None
 
 
-def match_context(records, *, folder: str | None = None) -> dict:
-    """Summarise one folder's files. ``records`` carry a ``name`` per file."""
+def perspective_labels(records) -> dict:
+    """``{perspectiveKey: "P1"}`` in first-seen order, one mapping per response."""
+    labels = {}
+    for record in records:
+        key = record.get("perspectiveKey")
+        if key is not None and key not in labels:
+            labels[key] = f"P{len(labels) + 1}"
+    return labels
+
+
+def _public(record, labels) -> dict:
+    view = {key: value for key, value in record.items() if key not in PRIVATE_FIELDS}
+    view["perspective"] = labels.get(record.get("perspectiveKey"))
+    return view
+
+
+def match_context(records, *, folder: str | None = None, labels: dict | None = None) -> dict:
+    """Summarise one folder's files. ``records`` carry a ``name`` per file.
+
+    Safe to send to the browser. Pass the response-wide ``labels`` so that
+    perspective labels agree across folders and with ``duplicates``.
+    """
+    labels = perspective_labels(records) if labels is None else labels
     readable = [record for record in records if record["status"] == "ok"]
     reasons = []
     if not readable:
@@ -196,7 +235,6 @@ def match_context(records, *, folder: str | None = None) -> dict:
         "status": status,
         "reasons": reasons,
         "build": _agree(readable, "build"),
-        "matchKey": _agree(readable, "matchKey"),
         "matchType": match_type,
         "mode": (("custom" if match_type in CUSTOM_MATCH_TYPES else "standard")
                  if match_type is not None else None),
@@ -210,7 +248,7 @@ def match_context(records, *, folder: str | None = None) -> dict:
         "playedAt": starts[0] if starts else None,
         "utcOffsets": offsets,
         "timeConflict": time_conflict,
-        "files": list(records),
+        "files": [_public(record, labels) for record in records],
     }
 
 
@@ -222,7 +260,7 @@ def content_hash(path) -> str:
     return digest.hexdigest()
 
 
-def duplicates(records, *, hasher=content_hash) -> dict:
+def duplicates(records, *, hasher=content_hash, labels: dict | None = None) -> dict:
     """Group duplicate copies across a library.
 
     ``records`` are dicts with ``match`` (folder id), ``file`` (name), ``path``
@@ -230,9 +268,12 @@ def duplicates(records, *, hasher=content_hash) -> dict:
     perspective has two or more files: two people recording the same round are
     distinct evidence, not a duplicate. Content hashes are computed only inside
     a (match, round) group with more than one readable file, so a normal library
-    reads no extra bytes. A hasher returning None marks the copy's bytes unknown
-    instead of guessing.
+    reads no extra bytes. A hasher returning None (or raising OSError) marks the
+    copy's bytes not compared: its perspective is neither ``identical`` nor
+    ``changed`` unless two other copies already differ. The result is safe to send
+    to the browser.
     """
+    labels = perspective_labels(record["info"] for record in records) if labels is None else labels
     grouped = {}
     unidentified = 0
     for record in records:
@@ -244,15 +285,14 @@ def duplicates(records, *, hasher=content_hash) -> dict:
         grouped.setdefault((info["matchKey"], info["round"]), []).append(record)
 
     groups = []
-    suspects = 0
-    for (match_key, round_number), members in sorted(grouped.items(), key=lambda item: (item[0][1], item[0][0])):
+    ordered = sorted(grouped.items(),
+                     key=lambda item: (item[0][1], item[1][0]["match"], item[1][0]["file"]))
+    for (_, round_number), members in ordered:
         by_perspective = {}
         for record in members:
             by_perspective.setdefault(record["info"]["perspectiveKey"], []).append(record)
         perspectives = []
-        changed = False
-        for perspective, copies in sorted(by_perspective.items(),
-                                          key=lambda item: (item[0] is None, item[0] or "")):
+        for perspective, copies in by_perspective.items():
             duplicate = len(copies) > 1
             hashed = []
             for record in copies:
@@ -263,34 +303,31 @@ def duplicates(records, *, hasher=content_hash) -> dict:
                     except OSError:
                         digest = None
                 hashed.append((record, digest))
-            digests = {digest for _, digest in hashed if digest is not None}
-            identical = duplicate and len(digests) == 1
-            if duplicate and not identical:
-                changed = True
+            known = {digest for _, digest in hashed if digest is not None}
+            identical = duplicate and len(known) == 1 and all(digest for _, digest in hashed)
             perspectives.append({
-                "perspectiveKey": perspective,
+                "perspective": labels.get(perspective),
                 "duplicate": duplicate,
                 "identical": identical,
-                "changed": duplicate and not identical,
+                "changed": len(known) > 1,
                 "files": [{"match": record["match"], "file": record["file"],
                            "revision": digest[:16] if digest else None}
                           for record, digest in hashed],
             })
-        duplicate_count = sum(1 for entry in perspectives if entry["duplicate"])
-        if not duplicate_count:
+        repeated = [entry for entry in perspectives if entry["duplicate"]]
+        if not repeated:
             continue
         groups.append({
-            "matchKey": match_key,
+            "group": f"D{len(groups) + 1}",
             "round": round_number,
-            "identical": not changed,
-            "changed": changed,
-            "duplicatePerspectives": duplicate_count,
+            "identical": all(entry["identical"] for entry in repeated),
+            "changed": any(entry["changed"] for entry in repeated),
+            "duplicatePerspectives": len(repeated),
             "perspectives": perspectives,
             "matches": sorted({record["match"] for record in members}),
         })
-        suspects += 1
     return {
-        "suspected": suspects > 0,
+        "suspected": bool(groups),
         "unidentified": unidentified,
         "groups": groups,
     }

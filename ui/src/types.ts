@@ -20,7 +20,6 @@ export interface MatchContextFile {
   status: string;
   reason?: string | null;
   build?: string | null;
-  matchKey?: string | null;
   matchType?: number | null;
   mode?: 'custom' | 'standard' | null;
   round?: number | null;
@@ -32,7 +31,8 @@ export interface MatchContextFile {
   startedAt?: string | null;
   headerDateTime?: string | null;
   utcOffsetMinutes?: number | null;
-  perspectiveKey?: string | null;
+  /** Label such as P1, meaningful within one response only. */
+  perspective?: string | null;
   gmSettings?: string[];
   additionalTags?: string[];
   metadataConflicts?: string[];
@@ -43,7 +43,6 @@ export interface MatchContext {
   status: string;
   reasons: string[];
   build?: string | null;
-  matchKey?: string | null;
   matchType?: number | null;
   mode?: 'custom' | 'standard' | null;
   rounds: number;
@@ -66,7 +65,7 @@ export interface DuplicateFile {
 }
 
 export interface DuplicatePerspective {
-  perspectiveKey?: string | null;
+  perspective?: string | null;
   duplicate: boolean;
   identical: boolean;
   changed: boolean;
@@ -74,7 +73,8 @@ export interface DuplicatePerspective {
 }
 
 export interface DuplicateGroup {
-  matchKey: string;
+  /** Label such as D1, meaningful within one response only. */
+  group: string;
   round: number;
   identical: boolean;
   changed: boolean;

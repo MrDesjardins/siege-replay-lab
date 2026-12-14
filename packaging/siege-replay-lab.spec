@@ -56,6 +56,7 @@ a = Analysis(
         "map_autobuild",
         "research.native",
         "research.native.extract",
+        "research.native.match_metadata",
         "research.native.player_health",
         "research.native.pose_probe",
         "research.native.scoreboard",

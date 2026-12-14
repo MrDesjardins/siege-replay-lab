@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Send response-local labels instead of header hashes
+
+[Match metadata](research/MATCH_METADATA.md) keeps the hashed match ID and recording profile ID inside the server. Both hashes are unsalted, so anyone with a candidate ID can confirm it, and they are stable across sessions. The match list sends `P1` perspective labels and `D1` group labels that hold within one response. Metadata and hash caches use their own lock because the library lock is held for a whole decode. A list hashes at most 256 MiB of new duplicate copies and reports the rest as not compared, so a backup of the replay folder inside the root cannot make one request read everything. Revisit if a client needs to recognize a perspective across responses; that would need a per-install secret, not these hashes.
+
 ## 2026-12-14 - Keep Round Lab post-plant elapsed as a feed estimate
 
 [Round Lab](../round_lab.py) runs on parser output alone, and the raw plant event on build `10050079` has only a feed label and `timeInSeconds`, not a duration or native tick. The native extractor's `clock_reset` plant time (`125.94 s` on the audited round) is not available at decode time; extended Custom rounds also reject native playback. The saved audit showed the feed estimate (`139 s`) propagates up to `36.16 s` into post-plant elapsed, so Round Lab now documents that `t` is an estimate while its displayed countdown label stays the observed feed value. Native tracks, Aim, Live enrichment and Recap keep the clock-reset axis, and evidence seek matches the native event and clamps to round duration. Revisit when a labelled plant capture calibrates the feed value, or when decode can pass native plant time without rejecting supported Custom rounds; then move the conversion into one shared function and compare post-plant moments again.
