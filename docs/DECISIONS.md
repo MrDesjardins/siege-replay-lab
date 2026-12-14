@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Do not wire entity candidates or the plant marker into the app
+
+The [entity probe](research/ENTITY_WORLD_STATE.md) verified no class, owner or wall state. Its `c003` marker before a plant was picked from the same data it is counted on, misses some feed plants and occurs in rounds with none, so it stays research and the planting band stays a labelled rule assumption. Revisit after labelled completed and canceled plants show the marker starting with the on-screen prompt.
+
 ## 2026-12-14 - Keep rotation without a position outside `tracks`
 
 Full-rate rounds carry [`rotationOnly`](AIM_API.md#10-rotation-only-rows-rotation-only1) instead of null-position rows in `tracks`, which Aim would read as gaps. Rows use the playback fit of `tracks` and keep the raw tick; the dense clock is about a second earlier and is not mixed in. A victim's rows stop at the anchor Aim already clips at.

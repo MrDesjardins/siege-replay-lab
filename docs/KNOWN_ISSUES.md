@@ -60,7 +60,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
-- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md).
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
 
 ## Live Review does not attribute off-roster victims to a team
 
@@ -152,7 +152,7 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 
 - **Saved-match check:** [Chalet R6 engagement 2607](WALL_STATE_RESEARCH.md#chalet-r6-engagement-2607) has a strong Azami barrier candidate in the native snapshots. Aim omits the deployed shape, and its state at elimination remains unresolved. The nearby panels have candidate interaction records, with no decoded R6 cutout.
 - **Impact:** Static plans and tracked player positions cannot establish what someone saw or when a wall changed.
-- **Next check:** Time-align the [received wall and gadget controls](CUSTOM_MATCH_CAPTURE.md) against labeled observations. The [drone control](research/LAIR_MOVEMENT_CONTROL.md#follow-up-drone-and-operator-separation) supports separate pawn and gadget motion in one recording; class and ownership still need independent verification.
+- **Next check:** Time-align the [received wall and gadget controls](CUSTOM_MATCH_CAPTURE.md) against labeled observations. The [drone control](research/LAIR_MOVEMENT_CONTROL.md#follow-up-drone-and-operator-separation) supports separate pawn and gadget motion in one recording; class and ownership still need independent verification. The [entity probe](research/ENTITY_WORLD_STATE.md) lists the [captures that would settle each question](CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14).
 
 ## Recap dense labels and cross-floor picking need broader coverage
 
@@ -165,7 +165,7 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 - **Expected:** Show who carried and planted the defuser, and the planting duration.
 - **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The older parser's planter was always a defender because it [defaulted to the first roster entry](research/PARSER_RELIABILITY.md#what-was-wrong); the patched parser leaves the name empty. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
 - **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
-- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage.
+- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage. A [post-hoc position marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker) precedes 10 of 18 feed plants by about 7 s but also occurs without a plant; capture completed and canceled plants before using it.
 
 ## Objective attribution and elapsed-time accuracy need controls
 

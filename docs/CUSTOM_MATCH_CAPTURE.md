@@ -61,6 +61,19 @@ The Azami and Tachanka damage rounds were received and checked. Their player-rep
 - **Health field validation:** Use normal prep and action countdowns. Record the affected player's POV with health and the round clock visible. Hold full HP for 10 seconds, then take two or more distinct non-lethal HP changes at least five seconds apart. In-game self-damage is fine if it leaves a clear HP change. With a second player, keep both still between changes. Include an elimination if possible and let the round finish so the file saves. Save the original replay and video, and note the affected player, the HUD clock and visible HP before and after each change. This is enough for a first pass. A separate no-damage round with the same operator and a second damage round make stronger controls. The [tail probe](research/AIM_PITCH_AND_HEALTH.md#health-candidate-exists-in-the-tail) uses these anchors to test ownership, time and HP scale.
 - **Live Review smoke check:** If you have the app open on a second monitor, note whether the saved round appeared automatically and whether **Open Round N in Match Review** opened that exact round. Time it from the file save if you can see it; the game may delay the save. See [Live Review](LIVE_REVIEW.md) for expected behavior.
 
+## 4. Entity and world-state controls (wanted 2026-12-14)
+
+None received. These settle the open questions in the [entity probe report](research/ENTITY_WORLD_STATE.md). Use a standard-clock recording, keep the HUD clock in the video, and note the video time and map landmark of every action.
+
+- **Plant start and cancel:** one completed plant, one plant released partway, and one round with no plant attempt where an attacker still interacts with things (rappel, breach, barricade). Note when **Planting…** appears and disappears and who planted. Repeat the completed and canceled pair for a defender disable. This tests the [plant marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker): the same record about 7 s before completion, also on a cancel, and never in the quiet round.
+- **Death-time object:** one elimination with the body and anything it drops in view, one death without a killer (a fall), and one down followed by a revive. Say what appears on screen.
+- **Static gadget and ownership:** two defenders each place a different named gadget at a named spot, at least 10 s apart, and one is destroyed later. Keep a matching round where nothing is placed.
+- **Drones:** two attackers drive their own drones at different noted times while a defender does nothing.
+- **Deployed shape:** a Kiba barrier (or similar) thrown at a named spot and left until it ends. The earlier Chalet source round is no longer in the local library; if a copy exists, keeping the original file also works.
+- **Smoke:** one named smoke deployed at a named spot and noted HUD time, held in view until it clears, plus a matching round with none.
+
+Wall, hatch and barricade state still use [section 1](#1-wall-control-and-action--do-this-first), with an untouched reference panel. Other game builds need the same pairs recorded on that build.
+
 ## Send back
 
 - The original `MatchReplay` **folder names or local paths** for both matches; leave the `.rec` files and filenames intact. Copy the original folders somewhere safe if they may rotate out. If available, include the game build and exact usernames. State which checks were skipped or are missing a replay file.

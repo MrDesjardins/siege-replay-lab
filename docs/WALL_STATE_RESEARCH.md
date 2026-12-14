@@ -129,6 +129,10 @@ $files = 3,5,6,9 | ForEach-Object { Join-Path $root ("$match\$match-R{0:00}.rec"
 python -m research.native.scene_probe @files --handle f02811d6 --handle f0281191 --handle f0281718 --handle f0281583 --handle e4630250 --handle e4630916 --handle e462fae4 --handle e462fae5 > out/chalet-scene-probe.json
 ```
 
+## Library-wide positioned candidates
+
+**2026-12-14 · build `10050079`.** The [entity probe](research/ENTITY_WORLD_STATE.md) ran the four wall captures among seven labelled controls. No positioned non-pawn class separates the openings from the intact round, and `3801` is again the only family new in both openings while also present in the hard-wall capture. Across 112 files the 36-point shape layout sits on 64 handle-rounds that a position-span screen does not classify as moving or stationary. The Chalet R6 round is no longer in the local library, so the barrier candidate was not rechecked.
+
 ## Ground truth needed to promote a candidate
 
 **First pair received; no wall signal verified yet.** Use the [player-facing wall control and action checklist](CUSTOM_MATCH_CAPTURE.md#1-wall-control-and-action--do-this-first) for follow-up. Keep the original `.rec` files, live HUD footage and in-game replay footage distinguishable.

@@ -1,0 +1,143 @@
+# Entity and world-state candidates
+
+2026-12-14 · handoff H · `Y11S4_Alpha05` build `10050079` · research only, no app wiring and no production change.
+
+**Short answer**
+
+- **No entity class, gadget kind, owner or wall state is verified.** Position spans and record families do not identify objects.
+- **Kills:** a new `8003` position appears within 1.5 m of the victim in 579 of 692 timed kills, against 4 of 685 windows 15 s earlier. It is unidentified.
+- **Plant start:** a one-off `c003` position beside an attacker precedes the timer reset by 6.93–6.97 s in 10 of 18 feed plants. The family was picked after seeing the data, and the same record type appears in rounds without a plant. A lead for a capture, not a decoded field.
+- **Plant completion and disable:** no signal.
+- **Walls:** the earlier negative result stands. No positioned candidate separates the opening captures from the intact one.
+
+## Method
+
+[`research/native/entity_probe.py`](../../research/native/entity_probe.py) walks the declared snapshot envelopes of each round and keeps one entry per handle. Handles are local to a round, so every count below is **handle-rounds**, not objects. Handles that pass the existing pawn screen (over 50 pose records) are excluded. A position is three floats at byte 6 of the record, read only for `e003`, `c001`, `8003`, `e007`, `c003`, `c00b`, `c01f` and the pawn layouts. Near-zero triples are ignored.
+
+| Class | Rule |
+|---|---|
+| Moving | 10 or more positions and at least 1.5 m horizontal range |
+| Stationary | 2 or more positions, range under 0.1 m on every axis |
+| Single observation | Exactly 1 position |
+| Other positioned | Any other positioned handle |
+| Unpositioned, changing or constant | No readable position |
+
+"Inside the play area" means all positions lie within the box of observed pawn positions plus 10 m horizontally and 3 m vertically. Time is the header tick table. A countdown phase comes from the [candidate tick clock](TICK_CLOCK.md). Feed events come from the [patched parser](PARSER_RELIABILITY.md) (SHA-256 prefix `109902167f64a869`). Plant completion is the start of the 45 s reset segment; a kill is the timer group holding its feed packet.
+
+**Run.** All 112 saved files parsed, 110 clocks calibrated (two type-13 files did not), 26–27 s with three workers. 100 standard rounds (types 1, 2, 7 and 22), 10 local Custom, 2 type 13. The walk covered 17,710,005 envelopes in 572,344 snapshots, skipping 181,897 with another tag, nonzero flags or under 18 bytes.
+
+## Inventory
+
+43,991 non-pawn handle-rounds and 1,253 pawn handle-rounds.
+
+| Class | Handle-rounds | Inside play area | Calibrated first time | First record after 5 s |
+|---|---:|---:|---:|---:|
+| Moving | 2,172 | 1,640 | 1,554 | 1,248 |
+| Stationary | 88 | 66 | 53 | 46 |
+| Single observation | 13,832 | 5,142 | 9,407 | 9,262 |
+| Other positioned | 4,299 | 3,005 | 2,526 | 2,690 |
+| Unpositioned, changing | 4,833 | — | 3,115 | 2,590 |
+| Unpositioned, constant | 18,767 | — | 11,663 | 10,815 |
+
+- Every handle has a table time. A first record is not a spawn and a last record is not a removal: 1,919 of 2,172 moving handles write nothing in the last snapshot.
+- 1,152 moving handles carry `e003` or `c001`, the only families the current gadget export reads, and 9 carry pawn layouts. This screen is wider than the one behind the earlier count of 908, so the two are not comparable.
+- A single position outside the play area is common (8,690 handle-rounds). Some are probably misread bytes.
+
+## Ownership
+
+Two weak signals: a roster ID inside the descriptor records, and a roster ID in the last 8 bytes of records of 200 bytes or more.
+
+| Inside play area | Handle-rounds | One descriptor owner | No descriptor owner |
+|---|---:|---:|---:|
+| Moving | 1,640 | 567 | 1,073 |
+| Stationary | 66 | 16 | 50 |
+| Single observation | 5,142 | 17 | 5,125 |
+| Other positioned | 3,005 | 7 | 2,998 |
+
+- No ties or split votes occurred. That is not proof of correctness.
+- **There is no independent cross-check.** The suffix signal named an owner for 11 of these 9,853 handles, and never gave a comparable pair.
+- 100 moving handles stay within 1.5 m of one pawn for 80% of their positions (carried or attached, not a separate device). None had a descriptor owner.
+- Of 613 moving handles whose motion starts in prep, 326 name an attacker, 0 a defender and 287 nobody. That fits attacker drones; it is not a label.
+
+## Known events against no-event windows
+
+Windows were fixed before the first run: plant completion −2 to +2 s, plant start −9 to −5 s, disable −2 to +2 s, kill −0.5 to +2 s. "Shifted" is the same window in the same round, 20 s earlier (15 s for kills). "No plant" applies the same action-phase offset to every round with neither a feed plant nor a reset; those trials reuse rounds and are correlated. "Beside" means within 1.5 m horizontally and 2 m vertically of a named player's recorded position.
+
+| Measure | Event | Shifted | No plant |
+|---|---:|---:|---:|
+| Kill: new position beside the victim | 579/692 | 14/685 | — |
+| Kill: the same, `8003` only | 579/692 | 4/685 | — |
+| Kill: new position beside another player only | 183/692 | 174/685 | — |
+| Kill: moving candidate beside the victim | 29/692 | 8/685 | — |
+| Plant completion: new position beside an attacker | 6/18 | 5/18 | 117/778 |
+| Plant start: new position beside an attacker | 13/18 | 3/18 | 158/884 |
+| Plant start: single observation beside an attacker | 12/18 | 0/18 | 11/884 |
+| Plant start: `c003`-only position beside an attacker | 10/18 | 0/18 | 6/884 |
+| Disable: new position beside a defender | 2/4 | 1/4 | — |
+
+**Kill candidate.** The first qualifying record is a median 0.04 s after the packet's timer group (range −0.45 to +0.78 s). 113 timed kills have none, and 58 of 750 feed kills could not be timed. The handles often exist before the window (only 114 kills have any new handle) but get their first position at the death. A body, dropped item or marker would all fit; no capture says which.
+
+**Plant completion.** Nothing here stands out from the controls, so no planted-defuser entity is identified. Four disables are too few to say anything.
+
+### Post-hoc plant marker
+
+After the first run the `c003` family stood out in the plant-start window, so the probe now counts it everywhere in standard rounds. **These counts chose their own hypothesis and do not test it.** A marker is a single-observation handle whose only position is `c003`, inside the play area and beside an attacker.
+
+| Rounds | Rounds | With a marker in the window | With a marker at any time |
+|---|---:|---:|---:|
+| Feed plant with a reset | 18 | 10 | 11 |
+| Reset without a feed plant | 3 | 1 | 1 |
+| Neither | 79 | no anchor | 14 (22 markers) |
+
+- The 10 feed-plant offsets run from −6.97 to −6.93 s (median −6.955). The nominal plant takes 7 s, a game rule that no capture here has checked.
+- Without the attacker requirement, 12 of 18 plants have a new `c003`-only position in the window, against 12 of 884 no-plant windows. Six have none, so this would miss a third of plants even if the reading is right.
+- A second post-hoc split: all 11 in-window markers also write `e001`; of 24 outside the window, 5 do and 19 do not. Canceled plants, which the feed does not report, would look like those 5. So would an unrelated interaction.
+
+Nothing establishes planter, carrier, canceled attempts or duration. Do not show a planting start from this.
+
+## Labelled controls
+
+Player labels from saved Lair captures; no footage.
+
+| Capture | Label | Moving candidates | Result |
+|---|---|---:|---|
+| Drone | Drone driven while the operator stayed | 1 | **Hit.** 11.14 m horizontal range, moving 18.23–21.89 s, inside the operator's 18.33 s position gap |
+| Movement | Walking and stairs | 0 | Matches: no device reported |
+| Pitch | Standing view sweeps | 1 | **Unexplained.** 2.16 m at 1.25–4.21 s with no device reported |
+| Wall, intact | No action | 1 | **Likely false positive:** pawn layouts, and no handle passed the pawn screen |
+| Wall, opening | One shotgun opening | 1 | **Likely false positive**, as above |
+| Wall and floor hatch | Three shots | 0 | No candidate to compare |
+| Hard wall and paper | Three shots, no break | 0 | No candidate to compare |
+
+- The drone is **outside the play-area box**: one pawn does not cover where it drove. The box does not change the classes, but it gates the ownership counts, follows-pawn and prep-owner checks, event windows, marker counts and place recurrence. It can drop real objects from all of them.
+- The motion interval is the middle 90% of path length. That rule replaced a distance-from-endpoint rule after the first smoke run, where a 0.13 m settle at spawn stretched the drone's start to 0.18 s.
+- **Walls.** The only record family new against the intact capture in both opening captures is `3801`, which the hard-wall capture also has. This repeats the [earlier control](../WALL_STATE_RESEARCH.md#hard-wall-and-paper-control--record-presence-is-not-destruction). The comparison is asymmetric: the intact and opening captures count the player's own records as non-pawn and the other two screen them out, so a family the player writes (such as `3806` or `3807`) can drop from the shared list for that reason alone.
+- **Chalet Azami barrier: not run.** The source round has rotated out of the local library. Across the library, the 36-point shape layout occurs on 64 handle-rounds, none classed moving or stationary (63 have one position). A position-span screen does not see this kind of object.
+
+## Static reference against observed change
+
+The probe reads no floor plan, mesh or other reference geometry, and reports **no geometry change**. It only asks whether a resting position repeats, to 5 cm, in another round on the same map.
+
+| Single observation | Within 5 s: repeats | Later: repeats |
+|---|---:|---:|
+| `c01f` | 434/1,304 | 677/2,203 |
+| `c003` | 34/209 | 490/733 |
+| `e003` | 4/196 | 0/66 |
+| `8003` | 0/105 | 0/129 |
+
+Repeating `c01f` and `c003` places are consistent with fixed scene or interaction points (the [Chalet probe](../WALL_STATE_RESEARCH.md#the-adjacent-wall-and-the-possible-rotate) saw the same handles and positions across rounds). `8003` places never repeat, so they behave like round-specific observations. Stationary `8003` handles repeated 0 of 40 times. Repeats can only be found on maps played more than once, so these are lower bounds. None of this says what changed, when, or what a player saw.
+
+## Not established
+
+Entity class or gadget kind; ownership; spawn, removal or destruction; wall, hatch, barricade or smoke state; planter, carrier, plant start, canceled plants or disable progress; anything visible on screen; other builds. The corpus had already been inventoried, so this is exploratory. The [capture list](../CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14) names what would settle each question.
+
+## Reproduce
+
+Run from the repo root in PowerShell. Build the [patched parser](../../README.md#rebuild-the-parser) under ignored `out/` first. The control list is optional: a JSON object in ignored `out/` that maps any of `lair_wall_intact`, `lair_wall_open`, `lair_wall_hatch`, `lair_hardwall_paper`, `lair_movement`, `lair_pitch`, `lair_drone` and `chalet_barrier` to a local `.rec` path. Other labels are rejected, and output holds no paths, names, IDs or handles.
+
+```powershell
+python -m research.native.entity_probe --parser out/parser-fix/r6d.exe --controls out/h-controls.json > out/h-entity.json
+python -m unittest test_entity_probe
+```
+
+Verification on 2026-12-14: the full scan above with seven of eight controls, and eight synthetic tests. No app build, live save or footage check.

@@ -83,6 +83,8 @@ Use D's bounded header access. Preserve repeated settings in order, display roun
 
 Start with [recording coverage](RECORDING_COVERAGE.md), [Custom inspection](CUSTOM_3D.md) and the existing structure probe. Inventory stationary and moving candidates separately. Compare labeled controls against no-action cases and report ownership ambiguity, false positives, misses and timing coverage. Separate static reference geometry from observed changes. Deliver a reproducible probe and evidence report. Leave unsupported fields unknown when independent captures are missing.
 
+**Landed 2026-12-14.** See [the evidence report](research/ENTITY_WORLD_STATE.md). Nothing is ready to wire: no class, owner or wall state is verified, and the [plant marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker) needs a labelled capture.
+
 ## I — Integration
 
 Merge in dependency order. Check native extractor cache keys, Aim metric/index revisions and old links before changing any published time or sample basis. Run Python and UI suites, production build and local Markdown checks. Verify Decode, Review, Aim, Live and Recap use a consistent elapsed axis on supported saved rounds, and check empty, partial and Custom cases. Reconcile status, known issues, decisions and capture checklist. Report what shipped, what remains diagnostic, missing footage and exact checks. Publishing is a separate decision.
