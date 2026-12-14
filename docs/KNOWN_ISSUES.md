@@ -109,6 +109,8 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 ## Camera, gadget and world state are incomplete
 
 - **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](RECORDING_COVERAGE.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
+- In [3D Team Recap](ROUND_RECAP.md#rotations-and-destruction), inspect the automatic estimates on Lair round 2 from Dec 5 at 23:11. Two suggestions appear. Actual destruction should follow the instant and shape of a breach. Estimates can appear late, miss unused openings or cut a misaligned wall. Unstable or truncated landings now leave hatches covered. A confirmed drop cannot establish whether a hatch was originally open. The [solid-wall diagnostic](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks) still found 219 apparent crossings in 138 rounds when testing the same rules against solid labels. Nearby parallel faces may share a count. In the [prep comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation), the same 81 rounds yielded 75 full-rate passages and 78 at 5 Hz, with unequal totals in three rounds. After checking the exit margin and cue radius, both rates agreed on the 12 violet cues and which five were followed by a qualifying crossing. Review the remaining differences against independently timed footage. Unused holes and openings away from eligible panels remain unknown. Compare against independently timed footage and intact controls before using them as evidence of damage.
+
 - **Saved-match check:** [Chalet R6 engagement 2607](WALL_STATE_RESEARCH.md#chalet-r6-engagement-2607) has a strong Azami barrier candidate in the native snapshots. Aim omits the deployed shape, and its state at elimination remains unresolved. The nearby panels have candidate interaction records, with no decoded R6 cutout.
 - **Impact:** Static plans and tracked player positions cannot establish what someone saw or when a wall changed.
 - **Next check:** Time-align the [received wall and gadget controls](CUSTOM_MATCH_CAPTURE.md) against labeled observations. The [drone control](research/LAIR_MOVEMENT_CONTROL.md#follow-up-drone-and-operator-separation) supports separate pawn and gadget motion in one recording; class and ownership still need independent verification.
@@ -163,6 +165,13 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 - **Observed:** The installed (frozen) launcher constructs `MapAutoBuilder` with `available=False` and never spawns `sys.executable` build scripts. Imported tracks are still cached under the user data folder, bundled `research/map3d` geometry is read, and the API reports `{"state": "unavailable"}` with a clear reason instead of queuing a build.
 - **Impact:** Maps without bundled or previously published geometry stay on the schematic/unregistered fallback in the installed app, and a second match cannot trigger a re-fit. Development behaviour is unchanged. No PyInstaller bundle or installer was exercised in this step.
 - **Next check:** Package the build scripts as a frozen helper or ship prebuilt geometry for every supported map, then run an import on a map with no bundled registration to confirm the build path and status copy.
+
+## Hereford roof legend produces geometry
+
+- **Expected:** Printed map keys contribute no wall spans or hatch symbols to the building.
+- Project the Hereford Roof wall endpoints and hatch center with `map3d.world_to_pixel`. All six solid spans, one breakable span and the hatch fall inside the printed key. All five Hereford sheets, Fortress 2F and Roof, and Nighthaven Roof now have [display masks](BLUEPRINT_PROPS.md#display-only-suppression-and-rails). The published source still includes these records.
+- **Impact:** The unregistered standalone drawing has false roof geometry away from the building in the published data; the viewer no longer draws it. No fitted replay effect was established.
+- Run [pilot X1](research/MAP_DETAIL_PLAN.md#x1--hereford-printed-key) before changing extraction. Compare registration and nearby genuine features on all eight sheets, keeping Close Quarter as an unmasked control.
 
 ## Lair refit overlaps mined stairs
 

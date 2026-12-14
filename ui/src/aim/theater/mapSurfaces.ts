@@ -35,6 +35,35 @@ function sheetPoint([tl, tr, , bl]: NonNullable<Map3DFloor['imageCorners']>, [x,
 
 const cellKey = (i: number, j: number) => `${i},${j}`;
 
+/** Join identical treads, never spanning a gap, a change in elevation or another flight. */
+export function stairBlocks({ columns, cell }: BlueprintStair) {
+  type Block = BlueprintStair['columns'][number] & { width: number; depth: number };
+  const rows: Block[] = [];
+  const adjacent = (distance: number) => Math.abs(distance) < 1e-6;
+  for (const column of [...columns].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const last = rows.at(-1);
+    if (last && last.y === column.y && last.step === column.step &&
+        adjacent(column.x - last.x - (last.width + cell) / 2)) {
+      last.width += cell;
+      last.x += cell / 2;
+    } else rows.push({ ...column, width: cell, depth: cell });
+  }
+  const blocks: Block[] = [];
+  const previous = new Map<string, Block>();
+  for (const row of rows) {
+    const key = [row.x.toFixed(6), row.width, row.step].join(',');
+    const last = previous.get(key);
+    if (last && adjacent(row.y - last.y - (last.depth + cell) / 2)) {
+      last.depth += cell;
+      last.y += cell / 2;
+    } else {
+      previous.set(key, row);
+      blocks.push(row);
+    }
+  }
+  return blocks;
+}
+
 function hull(points: Vec2[]): Vec2[] {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (sorted.length < 3) return sorted;

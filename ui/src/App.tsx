@@ -2202,6 +2202,7 @@ export default function App() {
                           <Suspense fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
                             <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
                               matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
+                              decoded={decodeRound} nativeRound={nativeRound} mapSlug={floorMapSlug}
                               file={decode.files?.[roundIndex] ?? null} fileRevision={decodeRound?.fileRevision ?? null}
                               time={reviewCursor} onTime={handleSharedTime}
                               selectedEncounter={aimEncounter}

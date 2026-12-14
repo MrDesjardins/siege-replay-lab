@@ -2,6 +2,19 @@
 
 Open **Match Review**, select a saved round, and switch to **Team Recap**. From Live Review, **Open Round N in Match Review** takes you to the round first. Team Recap uses the saved round's roster, event feed, and native positions; it does not require an Aim index for either team.
 
+## Rotations and destruction
+
+Open **3D Team Recap → Rotations & destruction** below the playback controls on a fitted map. A rotation here means an opening through a soft wall. Player facing still uses the heading and stance samples available to the replay.
+
+1. Pause or scrub to an elapsed time. Select a floor if another slab is in front of the wall. Choose **Rotate hole**, **Wide breach** or **Remove panel** and click an amber panel. Picking a tool pauses playback. Dragging the camera does not place a mark.
+2. A pink strip shows your cut across the top of the wall, or on the slab after a panel removal. Each entry jumps to its floor, location and elapsed time. Rewind before the entry to restore the wall. **Undo mark** removes the last mark you added, even if you entered them out of time order.
+3. **Show automatic estimates** starts enabled on fitted maps. Violet marks repeated defender activity facing the same soft panel during preparation. Select **Prep · possible damage** to jump to its location and evidence time. The cue leaves the wall intact. A later crossing close to it can turn the cue into a cyan rotation estimate. Without this signal, two distinct players must cross the same area. The passage count excludes unconfirmed prep cues. Older caches without fresh observations keep the two-player rule. See [preparation evidence](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation). A second nearby pair can widen the opening. A cyan hatch rim waits for a continuous drop through the marked rectangle and a stable landing on the floor below. The counter groups nearby parallel faces of a partition as one estimate. Each face keeps its own jump button and confirmation time. Jump buttons use round elapsed seconds. Turn estimates off for the original plan with your marks. A misaligned plan or pre-existing passage can trigger an estimate. See [method and limits](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks).
+4. Enabled changes follow the playhead in the 3D scene and use the same frame time in the reel renderer. Marks stay in session storage for this tab, match, round, map and recording revision. With storage unavailable the view warns that they are temporary. They are absent from shared review URLs, source files and analytical metrics.
+
+Match Review’s **3D & Aim** also shows automatic estimates for an indexed encounter when the file revision, round, native tracks and fitted map match. Clear **Estimated openings** under **Stage & cameras** to hide them. Manual marks stay in Team Recap. Standalone Aim without the matching full round keeps static geometry.
+
+The plan makes no claim about initial wall state. A passage does not establish when or how damage occurred. Full panel removal is manual. Unused breaches, reinforcements, movable barriers, arbitrary impact holes and destruction outside marked hatches or soft panels are unresolved.
+
 ## What to look for
 
 - **One Play/Pause (2026-12-11).** The transport has a single **Play**/**Pause** button and a **Full round** / **Highlights** switch that chooses what it plays (full round by default). Space does the same. Switching modes while playing continues in the new mode. Clicking or dragging the timeline during full-round playback keeps playing from the new time; it pauses highlights and the reel preview, which leave their sequence. While the reel preview plays, the main button pauses it. **Preview reel** moves to **Export chapters**, next to the chapters it previews.

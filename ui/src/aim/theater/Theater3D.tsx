@@ -17,6 +17,7 @@ import { clampElevation, compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, orbitDragD
 import type { EngagementActor, EngagementDetail, Map3D, PlayableEngagement } from '../types';
 import { actionFloorStates, blueprintStairs, visualFootZ } from './mapSurfaces';
 import { useClock, type PlaybackClock } from './clock';
+import type { Opening } from '../../roundRecap/destruction';
 import type { EventContext } from './events';
 import { FloorGrids, MapModel, mapBounds, type FloorState } from './MapModel';
 import {
@@ -39,6 +40,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 export type CameraPreset = 'orbit' | 'overhead' | 'pov' | 'enemy' | 'chase';
 
 export interface TheaterProps {
+  openings?: Opening[];
   detail: PlayableEngagement;
   map: Map3D | null;
   clock: PlaybackClock;
@@ -77,6 +79,10 @@ export function usableMap(map: Map3D | null): map is Map3D {
 
 export default function Theater3D(props: TheaterProps) {
   const { detail, map, preset } = props;
+  const { clock, openings } = props;
+  const timeline = useMemo(() => openings && ({
+    changes: openings, frame: { current: { get time() { return clock.t; } } },
+  }), [clock, openings]);
   const mapGeometry = useRef<THREE.Group>(null);
   const controls = useRef<CameraControls>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -207,7 +213,7 @@ export default function Theater3D(props: TheaterProps) {
 
         {usableMap(map) ? (
           <group onDoubleClick={doubleClickPoint}>
-            <MapModel map={map} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
+            <MapModel map={map} timeline={timeline} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
               seeThroughFloors={isolated !== null ? undefined : props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
                 : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : undefined} />
           </group>

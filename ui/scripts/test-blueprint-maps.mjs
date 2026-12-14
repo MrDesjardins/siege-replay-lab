@@ -35,7 +35,7 @@ test('catalogue is complete, indexed and source-linked without inventing maps', 
     assert.ok(map.native.some((label) => resolveBlueprintMap(label)?.map.slug === map.slug));
   }
   const props = BLUEPRINT_MAPS.filter((map) => map.props).map((map) => map.slug);
-  assert.deepEqual(props, ['lair', 'calypso']);
+  assert.equal(props.length, BLUEPRINT_MAPS.length);
 });
 
 test('source links use the official page slug from fetch_blueprints.py', () => {

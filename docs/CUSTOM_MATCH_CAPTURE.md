@@ -8,6 +8,8 @@
 
 For new wall captures, follow the matched-run steps below. Add the movement, view and drone checks in a separate round if you have time. There is no need to recreate a full 5v5; invite one friend if Custom Match requires it or if you want to do the optional two-player checks.
 
+**Preparation evidence, 2026-12-14.** The [saved comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation) found five prep-supported passages at full rate. Existing extended Custom rounds lack a calibrated prep clock for this test. For an independent check, prefer a standard-clock recording with the same panel visible before and after the suspected change. Label unchanged, partial damage and passable opening separately, with the phase and elapsed time of the first visible change and first traversal. Keep the footage labels separate from the replay-derived suggestions.
+
 ## Set up once
 
 1. Enable **Match Replay** in Siege and use a Custom lobby that saves replay files. Check that Match A saved before investing time in Match B. Start a screen recording with the HUD clock visible before the relevant rounds. Use a map and bomb site you can select twice; **Lair** is useful because the app already has reference plans there, but any familiar map works.

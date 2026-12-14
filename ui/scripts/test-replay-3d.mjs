@@ -134,7 +134,8 @@ test('walkable Lair marks and API objects without explicit inference cannot prod
   const fromApi = { ...floor, image: null, referenceObjects: [record, { ...record, confidence: 'ambiguous' },
     { ...record, confidence: 'inferred' }, { ...record, confidence: 'inferred', source: '' }] };
   assert.deepEqual(interiorReference(map.map, fromApi).map(ref => ref.heightM), [0, 0, 0.9]);
-  assert.equal(interiorCoverage(map).floors, 3);
+  assert.equal(interiorCoverage(map).floors, 4);
+  assert.ok(interiorReference(map.map, map.floors.find(f => f.name === 'Roof')).some(r => r.id === 'east-plant'));
 });
 
 test('a theater preview requires multiple finite positions inside the playback window', () => {

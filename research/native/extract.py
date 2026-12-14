@@ -817,6 +817,39 @@ def full_rate(track, yaw, pitch=None):
     return out
 
 
+def prep_poses(tracks, yaws, ammo):
+    """Keep original heading timestamps near timed prep updates for 5 Hz clients.
+
+    The display grid can hold a heading for two seconds. Never use it as
+    evidence of direction at an update. Keep only simultaneous observed XYZ.
+    """
+    times = collections.defaultdict(list)
+    for entity in ammo.get("weapons", []):
+        name = entity.get("owner")
+        if not name or not entity.get("ownerBasis"):
+            continue
+        for update in entity.get("shots", []):
+            t = update.get("t")
+            if (t is not None and 0 <= t < PREP_SECONDS and not update.get("timeUnknown")
+                    and update.get("timeBasis") == "group_tick"):
+                times[name].append(t)
+    result = {}
+    for name, updates in times.items():
+        updates.sort()
+        positions = {t: (x, y, z) for t, x, y, z in tracks.get(name, []) if 0 <= t < PREP_SECONDS}
+        rows = []
+        for t, angle, *_ in yaws.get(name, []):
+            if t not in positions:
+                continue
+            at = round(t, 3)
+            i = bisect.bisect_left(updates, at)
+            if i < len(updates) and updates[i] - at <= .15:
+                rows.append([at, *(round(v, 3) for v in positions[t]), signed_deg(angle, 2)])
+        if rows:
+            result[name] = rows
+    return result
+
+
 def death_feed(feedback, feed):
     """Join a packet only to its exact JSON pair; retain the JSON feed order."""
     packets = collections.defaultdict(collections.deque)
@@ -1376,6 +1409,10 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                  for event in kill_events],
                 ammo["weapons"])
             result["ammo"] = ammo
+            if not full:
+                poses = prep_poses(tracks, yaws, ammo)
+                if poses:
+                    result["prepPoses"] = poses
     return result
 
 

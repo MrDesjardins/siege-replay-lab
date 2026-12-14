@@ -225,3 +225,8 @@
   background: #0b1626f5;
   font-weight: 650;
 }
+.recap-damage { border-top: 1px solid var(--recap-border); padding: 9px 13px; background: var(--recap-panel); font-size: var(--text-sm); }
+.recap-damage summary { cursor: pointer; font-weight: 650; color: var(--recap-accent); }
+.recap-damage p { color: var(--recap-muted); margin: 8px 0; }
+.recap-damage .recap-button[aria-pressed=true] { background: #79dbf5; color: #081825; }
+.recap-damage label { display: inline-flex; gap: 6px; align-items: center; }

@@ -6,15 +6,20 @@ import { Theater } from '../aim/EngagementView';
 import { aimHref } from '../aim/route';
 import type { AimMatch, AimStatus, Map3D, PlayableEngagement } from '../aim/types';
 import { movingActors, replay3DChoices, resolveReplay3DChoice, samePlayer, type Replay3DChoice, type TeammateEncounter } from '../lib/replay3d';
-import type { DecodeEvent } from '../types';
+import type { DecodeEvent, DecodeRound, NativeRound } from '../types';
+import { buildRecapRound, type RecapRound } from '../roundRecap/model';
 import { RailSection } from './ReviewRail';
 import '../aim/aim.css';
 
 type Index = { status: AimStatus; match?: AimMatch; needsUpdate?: boolean; missing?: boolean };
 
 export default function Replay3D({ matchId, round, player, event, file, fileRevision, time, onTime, selectedEncounter, onEncounter,
+  decoded, nativeRound, mapSlug,
   railHost = null, floor = null, onFloor, railCollapsed = false }: {
   matchId: string;
+  decoded?: DecodeRound | null;
+  nativeRound?: NativeRound | null;
+  mapSlug?: string | null;
   round: number;
   player: string | null;
   event: DecodeEvent | undefined;
@@ -33,6 +38,9 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
   railCollapsed?: boolean;
 }) {
   const [index, setIndex] = useState<Index | null>(null);
+  const replay = useMemo(() => decoded && nativeRound && nativeRound.number === round && decoded.number === round &&
+    file && fileRevision && mapSlug ? { slug: mapSlug, model: buildRecapRound(decoded, nativeRound) } : null,
+    [decoded, nativeRound, round, file, fileRevision, mapSlug]);
   const [error, setError] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -194,14 +202,15 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
         railHost,
       ) : railCollapsed ? null : encounterBody}
       {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
-        player={player} players={index.status.players} match={match} onRefresh={refresh}
+        replay={replay} player={player} players={index.status.players} match={match} onRefresh={refresh}
         sharedTime={file && fileRevision ? time ?? null : null} onSharedTime={file && fileRevision ? onTime : undefined}
         floor={floor} onFloor={onFloor} railHost={railHost} railInline={!railCollapsed} />}
     </section>
   );
 }
 
-function IndexedEncounter({ choice, player, players, match, onRefresh, sharedTime, onSharedTime, floor, onFloor, railHost, railInline = true }: {
+function IndexedEncounter({ choice, replay, player, players, match, onRefresh, sharedTime, onSharedTime, floor, onFloor, railHost, railInline = true }: {
+  replay: { slug: string; model: RecapRound } | null;
   choice: Replay3DChoice; player: string; players: AimStatus['players']; match: AimMatch; onRefresh: () => void;
   sharedTime: number | null; onSharedTime?: (t: number) => void;
   floor: string | null; onFloor?: (floor: string | null) => void; railHost?: HTMLElement | null; railInline?: boolean;
@@ -249,6 +258,8 @@ function IndexedEncounter({ choice, player, players, match, onRefresh, sharedTim
         at: target.detail.engagement.t })}>Open teammate encounter in Aim</a>
     </div>}
     <Theater key={`${teammates.length}:${target?.detail.engagement.id ?? row.id}`} detail={target?.detail ?? detail} match={target?.match ?? match}
+      replay={replay && map?.map === replay.slug && (!target || (target.detail.engagement.round === row.round &&
+        target.detail.engagement.matchId === row.matchId && target.detail.map === replay.slug)) ? replay.model : null}
       map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded
       initialEvent={Boolean(target) || choice.reason === 'selected event'} source={target ? { id: source, chosen: target.chosen } : undefined}
       sharedTime={sharedTime} onSharedTime={onSharedTime}

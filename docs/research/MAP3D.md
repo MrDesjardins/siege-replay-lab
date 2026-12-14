@@ -399,11 +399,15 @@ available cache. The full audit against `main` timed out. All three published ar
 The separate `local/test-build` experimental fits remain in Git; they regress expected Kafe, Kanal
 and Oregon fit metrics, and changing Kanal or Oregon requires rechecking the stair sidecars.
 
+## Detail inventory (2026-12-13)
+
+The [map assignments and packet helper](map-detail/README.md) index 206 areas and all 238 published stair fragments. The [floor queue](MAP_DETAIL_QUEUE.md) records source counts before filtering. The [second display review](../BLUEPRINT_PROPS.md#display-only-suppression-and-rails) found repeated key graphics on five Hereford sheets, two Fortress sheets and Nighthaven Roof by inverse projection and local JPEG comparison. The viewer hides 70 spans and eight hatch samples from the keys, plus eight false Chalet dining spans. These are sheet-level findings with no associated build. The [published extraction issue](../KNOWN_ISSUES.md#hereford-roof-legend-produces-geometry) remains open. The [implementation plan](MAP_DETAIL_PLAN.md) records remaining work.
+
 ## Known caveats
 
 - The walls are a stylized plan traced from the blueprint. Window detection covers recognizable
   symbols on axis-aligned walls, and window heights are approximate. Stairs come only from saved
-  climbs (see the 2026-12-13 section); ramps, props and half-walls are not modelled.
+  climbs (see the 2026-12-13 section); the base extractor does not generate ramps, props or half-walls. The UI adds [selected props](../BLUEPRINT_PROPS.md) and a low Coastline deck edge separately.
 - Breakable and solid walls come from blueprint colours. Players walking through opened breakable walls
   or hatches are expected and are not counted as wall hits; only solid walls count.
 - Gold line ink also appears in floor decoration and roof markings. The dot-chain and hatch rules

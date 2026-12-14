@@ -378,6 +378,18 @@ def fake_round(rec_path, round_json, number, caveats):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_prep_poses_keep_only_observed_pairs_near_usable_updates(self):
+        positions = {"a": [(t, 2, 3, 4) for t in (1, 2, 3, 4, 5, 45)]}
+        yaws = {"a": [(t, 0.0, "b803", "body") for t in (1, 2.02, 3, 4, 5, 45)]}
+        shots = [{"t": t, "timeBasis": "group_tick"} for t in (1.05, 2.04, 3.2, 4.02, 5.03, 45)]
+        shots[3]["timeUnknown"] = True
+        shots[4]["timeBasis"] = "clock_anchor"
+        entity = {"owner": "a", "ownerBasis": "prefix-ref inferred", "shots": shots}
+        self.assertEqual(native_extract.prep_poses(positions, yaws, {"weapons": [entity]}),
+                         {"a": [[1, 2, 3, 4, 0]]})
+        entity["ownerBasis"] = None
+        self.assertEqual(native_extract.prep_poses(positions, yaws, {"weapons": [entity]}), {})
+
     def test_cache_key_changes_with_bytes_or_metadata(self):
         files = [{"name": "R01.rec", "sha256": "a" * 64}]
         first = native_tracks.cache_key(files, "meta")

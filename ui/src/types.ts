@@ -764,6 +764,8 @@ export interface NativeRoundValidation {
 }
 
 export interface NativeRound {
+  trackRate?: 'full' | '5hz';
+  prepPoses?: Record<string, NativeSample[]>;
   number: number;
   site?: string | null;
   winner?: number | null;

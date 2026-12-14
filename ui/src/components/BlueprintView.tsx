@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useMapNavigation } from '../lib/useMapNavigation';
 import type { SpatialRoundData } from '../types';
 import { buildFloorRuns } from '../lib/spatial';
@@ -15,6 +15,8 @@ import { OperatorIcon } from './OperatorIcon';
 import { StanceGlyph } from './StanceGlyph';
 import { stanceFromValue, stanceText } from '../lib/stance';
 import './BlueprintView.css';
+
+const BlueprintModel = lazy(() => import('./BlueprintModel'));
 
 export function BlueprintView({ map, site, build, spatial, time, player, frozen = false }: {
   map?: string | null; site?: string | null; build?: string | null;
@@ -47,6 +49,7 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
 }) {
   const [sheet, setSheet] = useState(entry.sheets[0]?.sheet ?? 1);
   const [planTexture, setPlanTexture] = useState(false);
+  const [inspect, setInspect] = useState(false);
   const canvas = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [registrations, setRegistrations] = useState<Record<number, Registration>>({});
@@ -110,6 +113,12 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
         </button>
       </li>)}
     </ul>}
+    <details onToggle={e => setInspect(e.currentTarget.open)}>
+      <summary>Inspect 3D furniture and floors</summary>
+      {inspect && <Suspense fallback={<p>Loading 3D reference…</p>}>
+        <BlueprintModel slug={entry.slug} sheet={sheet} onSheet={setSheet} />
+      </Suspense>}
+    </details>
     {eligible && <details className="blueprint__register">
       <summary>Register tracks to blueprint</summary>
       <label>Landmark registration JSON <input type="file" accept=".json,application/json" onChange={async event => {
@@ -133,7 +142,7 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
     </details>}
     <p className="blueprint__credit"><a href={source} target="_blank" rel="noreferrer">Official Ubisoft blueprint</a>
       {` · Sheet ${sheet}${floor ? ` · ${floor}` : ''} · local sheet image`}
-      {entry.props ? ' · 3D props available in Team Recap for selected floors' : ''}
+      {entry.props ? ' · 3D reference available on selected floors' : ''}
       {registration ? ` · User-registered floor ${registration.floor} · landmark error ${(registration.residual * 100).toFixed(2)}% · ${markers.length} players at this time. Dashed = interpolated.` :
         ` · Reference only; blueprint revision is not verified against ${build || 'this game build'}. No player overlay.`}</p>
   </>;

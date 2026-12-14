@@ -4,7 +4,8 @@ import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
 import { blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
-import type { Map3D } from '../aim/types';
+import type { Opening } from './destruction';
+import type { Map3D, Map3DWall, Vec2 } from '../aim/types';
 import type { NativeFloor } from '../types';
 import { compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, MIN_ELEVATION_DEG, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
 import type { CameraNavActions } from '../components/CameraNavPad';
@@ -65,11 +66,13 @@ class StageBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function RecapStage({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: {
+export function RecapStage({ model, map, floors, frame, changes, markWall, showInterior, rappel, onReady, onFailure, onPivot }: {
   model: RecapRound;
   map: Map3D | null;
   floors: NativeFloor[];
   frame: RefObject<StageFrame>;
+  changes: Opening[];
+  markWall?: (wall: Map3DWall, point: Vec2) => void;
   showInterior: boolean;
   /** Recorded-motion context for inferred rappel poses. */
   rappel?: RappelContext;
@@ -82,7 +85,7 @@ export function RecapStage({ model, map, floors, frame, showInterior, rappel, on
     <Canvas orthographic frameloop="demand" dpr={[1, 1.75]}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: false }}
       camera={{ up: [0, 0, 1], near: 0.1, far: 1500 }}>
-      <Scene model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
+      <Scene changes={changes} markWall={markWall} model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
     </Canvas>
   </StageBoundary>;
 }
@@ -144,7 +147,8 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
 
 type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrite'>;
 
-function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+function Scene({ model, map, floors, frame, changes, markWall, showInterior, rappel, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+  const timeline = useMemo(() => ({ frame, changes }), [frame, changes]);
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
   const reelAmbient = useRef<THREE.AmbientLight>(null);
@@ -346,7 +350,7 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     return () => { canvas.removeEventListener('webglcontextlost', onLost); onReady(null); };
   }, [state, onReady, onFailure, camera, kick, reducedMotion, compassDirection]);
 
-  useEffect(() => { if (size.width && size.height) state().advance(performance.now() / 1000, false); }, [size.width, size.height, state, map, floors]);
+  useEffect(() => { if (size.width && size.height) state().advance(performance.now() / 1000, false); }, [size.width, size.height, state, map, floors, timeline, showInterior]);
 
   useFrame((root: RootState) => {
     const moment = frame.current;
@@ -778,13 +782,22 @@ function Scene({ model, map, floors, frame, showInterior, rappel, onReady, onFai
     <directionalLight ref={rim} visible={false} position={[28, 52, 36]} intensity={0.9} color="#fac9a2" />
     <gridHelper args={[mapInfo.span * 2.1, divisions, '#3c556d', '#213448']} rotation={[Math.PI / 2, 0, 0]}
       position={[mapInfo.center.x, mapInfo.center.y, mapInfo.ground]} />
-    <group onDoubleClick={onPivot ? (event: ThreeEvent<MouseEvent>) => {
+    <group onClick={markWall ? (event: ThreeEvent<MouseEvent>) => {
+      if (event.delta > 4 || event.button !== 0) return;
+      const hit = visibleRecapHit(event.intersections, geometry.current);
+      if (!hit?.object.userData.breakable || hit.instanceId === undefined) return;
+      const wall = hit.object.userData.panels?.[hit.instanceId];
+      if (wall) {
+        event.stopPropagation();
+        markWall(wall, [hit.point.x, hit.point.y]);
+      }
+    } : undefined} onDoubleClick={onPivot && !markWall ? (event: ThreeEvent<MouseEvent>) => {
       const hit = visibleRecapHit(event.intersections, geometry.current);
       if (!hit) return;
       event.stopPropagation();
       onPivot([hit.point.x, hit.point.y, hit.point.z]);
     } : undefined}>
-      {map ? <MapModel map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} />
+      {map ? <MapModel timeline={timeline} map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} />
         : <group ref={geometry}>{[...new Set(levels)].filter(z => z > mapInfo.ground + 0.4).map(z =>
           <gridHelper key={z} args={[mapInfo.span * 1.06, Math.max(8, Math.round(divisions / 2)), '#354b62', '#23374d']}
             rotation={[Math.PI / 2, 0, 0]} position={[mapInfo.center.x, mapInfo.center.y, z]} />)}</group>}

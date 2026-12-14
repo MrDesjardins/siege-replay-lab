@@ -1,5 +1,7 @@
 ﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
+import { automaticOpenings } from '../roundRecap/destruction';
+import type { RecapRound } from '../roundRecap/model';
 import { createPortal } from 'react-dom';
 import { ErrorBanner } from '../components/Feedback';
 import { RailSection } from '../components/ReviewRail';
@@ -163,7 +165,8 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
 }
 
 export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false,
-  sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true }: {
+  sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true, replay }: {
+  replay?: RecapRound | null;
   detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null;
   roundScope?: number; players: AimStatus['players']; embedded?: boolean; initialEvent?: boolean; source?: { id: number; chosen: boolean; returnTo?: string };
   returnTo?: string; onOpenTeammate?: (target: TeammateEncounter, chosen: boolean) => void;
@@ -347,6 +350,9 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const mapUsable = map && (map.registration.status === 'fitted' || map.registration.status === 'approximate') && map.floors.length > 0;
   const stageMap = mapUsable ? map : null;
   const interior = useMemo(() => interiorCoverage(stageMap), [stageMap]);
+  const [showEstimates, setShowEstimates] = useState(true);
+  const openings = useMemo(() => replay ? automaticOpenings(stageMap, replay).filter(c => c.time <= t1) : [],
+    [stageMap, replay, t1]);
   const events = useMemo(() => replayEvents(detail), [detail]);
   const contexts = useMemo(() => new Map(events.map((ev) => [ev.id, eventContext(detail, ev, stageMap)])), [detail, events, stageMap]);
   const eventAt = useCallback((t: number) => {
@@ -599,6 +605,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               isolateFloor={isolateFloor}
               showOthers={showOthers}
               showInterior={showInterior}
+              openings={showEstimates && openings.length ? openings : undefined}
               selected={selected}
               eventAt={eventAt}
               onSelect={selectActor}
@@ -855,6 +862,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <input type="checkbox" checked={showOthers} onChange={(ev) => setShowOthers(ev.target.checked)} />
               <span>Show other players</span>
             </label>
+            {stageView === '3d' && openings.length > 0 && <label className="aim-toggle"
+              title="Violet shows possible prep damage. Cyan indicates estimated passages from crossings and hatch drops. Creation time and shape are unknown.">
+              <input type="checkbox" checked={showEstimates} onChange={ev => setShowEstimates(ev.target.checked)} />
+              <span>Estimated openings</span>
+            </label>}
             {stageView === '3d' && interior.floors > 0 && <label className="aim-toggle" title={INTERIOR_REFERENCE_HINT}>
               <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
               <span>Show blueprint props</span>
@@ -973,6 +985,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
                 <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
               ) : null}
               {stageView === '3d' && <span className="aim-stage-chip" title="Eye height is assumed 1.6 m; a candidate stance may differ and is not applied to aim eye height">Eye 1.6 m · assumed standing</span>}
+              {stageView === '3d' && showEstimates && openings.length > 0 &&
+                <span className="aim-stage-chip">Cyan · estimated openings{openings.some(c => c.kind === 'activity') && ' · Violet · prep activity'}</span>}
               {stageView === '3d' && showInterior && interior.floors > 0 && <span className="aim-stage-chip" title={INTERIOR_REFERENCE_HINT}>
                 {interior.volumes > 0 ? 'Approx. blueprint props' : 'Blueprint outlines'} · partial coverage
               </span>}

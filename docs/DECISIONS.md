@@ -2,6 +2,28 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Keep possible prep damage separate from rotation estimates
+
+Repeated timed activity aimed toward a panel during preparation can precede a traversal by many seconds. A reversed-heading control still produced seven matches. Show a violet cue without removing any geometry and require a subsequent crossing to promote it. Keep original simultaneous pose samples because the 5 Hz display track can hold older headings. The [saved comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation) shows earlier estimates on Chalet. Limit the exit-margin exception to crossings with a cue within 40 cm. Extending it to all crossings increased solid-wall control triggers. Both rates agree on prep support, while overall passage counts still differ in three rounds. Revisit if synchronized intact and damaged panel labels reveal false matches, or a verified native surface-change record becomes available.
+
+## 2026-12-13 - Require a sampled traversal and a settled landing
+
+A center-line hit can be a turn near an edge, and the first sample close to a lower floor can still be falling. Check the path through the panel and confirm a stable landing before drawing the hatch cut. Count parallel faces together while keeping separate cut times. Revisit after comparing independently labeled turns, paired walls, drop-throughs and wide openings with the [replay audit](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks).
+
+Keep [sheet cues](BLUEPRINT_PROPS.md#current-coverage-by-map) for every floor, including the two where only a landing or a roof ridge could be identified. Raise those only when a source supports a volume. Recheck masks and projected clearances when the artwork, registration or stair sidecars change.
+
+## 2026-12-13 - Show automatic passage estimates by default on fitted replays
+
+The request for automatic detection supersedes the earlier opt-in default. Use the same full-round evidence for Team Recap and the matching embedded 3D encounter. Distinguish passage estimates with cyan and manual marks with pink. Keep the original geometry available with a switch. Require corroboration along a soft panel or a tracked descent between slabs inside a printed hatch. Do not infer an entire missing panel or damage time. The [saved check](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks) tests rendering and trigger frequency. Revisit the thresholds after independently labeled positive and negative cases. A verified native damage event should supersede the estimate.
+
+Expose unfitted furniture in a separate floor reference. Drawing coordinates are sufficient for orbiting a sheet. Replay overlays require registration and stay separate until a fit is available.
+
+## 2026-12-13 - Keep 3D wall changes in a review layer
+
+A fitted plan can disagree with player positions. A crossing gives no creation time or hole shape, and the [native comparison](WALL_STATE_RESEARCH.md) has no validated destruction field. Require two distinct continuous crossings for an opt-in suggestion and show it only after the second clearance. Distinguish it from a reviewer mark in color, labels and storage. Never feed the cuts into collision, visibility or coaching. Revisit automatic playback when independently timed damage and intact controls validate the same native field on held-out rounds.
+
+Keep print corrections scoped to reviewed sheets. A repeated key on one set of sheets occupies the same coordinates as outdoor scenery on another. Require both endpoints inside a reviewed rectangular mask for walls and windows. Keep original geometry for research until the extraction and registration differences have been checked.
+
 ## 2026-12-13 - Pair a top-down plan with a 3D room view in the coaching reel
 
 - **Decision.** Replay each moment twice, first from a fixed top-down plan and then from an angled 3D room view. Allocate eight seconds per view with a one-second hold on the recorded moment. Keep reconstructed heading as an opt-in for the second pass.

@@ -44,7 +44,7 @@ if str(_HERE) not in sys.path:
 from research.native import extract as _extract  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/17"  # 17: transfer-state, gap and coverage rules for ammo
+EXTRACTOR = "native_tracks/18"  # 18: observed prep poses alongside the 5 Hz display grid
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS

@@ -29,6 +29,10 @@ export interface RecapEvent {
 }
 
 export interface RecapRound {
+  /** Retain the native timing basis and ownership for preparation evidence. */
+  prepSeconds?: number;
+  prepPoses?: NativeRound['prepPoses'];
+  ammo?: NativeRound['ammo'];
   duration: number;
   plantTime: number | null;
   players: RecapPlayer[];
@@ -180,7 +184,11 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
       order: Math.min(...list.map(e => e.order)) });
   }
   events.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.order - b.order);
-  return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths };
+  return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths,
+    ...(native?.ammo ? { ammo: native.ammo, prepSeconds: native.prepSeconds,
+      prepPoses: native.trackRate === 'full' ? Object.fromEntries([...players.values()].map(p =>
+        [p.name, p.track.filter(row => row[0] < PREP_SECONDS && (row as unknown[])[6] === true && row[4] != null)]))
+        : native.prepPoses } : {}) };
 }
 
 export function recapHealth(model: RecapRound, name: string, at: number | null) {

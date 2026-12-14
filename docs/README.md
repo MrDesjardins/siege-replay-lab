@@ -27,6 +27,7 @@
 - [Rappel and vertical descent](research/RAPPEL.md) — the Kafe descent, the inferred-rappel rule, and what is not decoded
 - [Replay improvement backlog](REPLAY_OPPORTUNITIES.md) — what can be built from existing evidence, and what still needs validation
 - [Container audit](research/native_audit.md), [earlier raw-byte findings](research/FINDINGS.md), and [earlier corpus audit](research/CORPUS.md)
+- [3D detail implementation plan](research/MAP_DETAIL_PLAN.md), [floor queue](research/MAP_DETAIL_QUEUE.md) and [206 inspection tasks for all 27 maps](research/map-detail/README.md)
 - [3D map generation](research/MAP3D.md), [blueprint prop evidence](BLUEPRINT_PROPS.md), and [wall-state experiments](WALL_STATE_RESEARCH.md)
 
 ## Historical context
