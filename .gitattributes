@@ -1,1 +1,2 @@
-*.patch -whitespace
+# parser.patch applies to LF upstream sources, so it must stay LF on checkout.
+*.patch -whitespace text eol=lf

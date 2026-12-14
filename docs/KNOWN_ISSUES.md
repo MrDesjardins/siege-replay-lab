@@ -9,9 +9,19 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** A few leading characters are hidden until the page is scrolled further.
 - **Next check:** Reserve a left gutter or move the handle below 900 px (`ui/src/components/ReviewRail.css`), then repeat the hit test.
 
-## Parser crashes and inconsistent outcome fields (2026-12-14)
+## Partial rosters still get app-derived alive counts (2026-12-14)
 
-The [inventory probe](research/REPLAY_INVENTORY.md) found three build 10050079 files with readable headers where the bundled parser should return JSON or a handled error. Direct per-file retries on match types 13 (74,450 and 68,985 table rows) and 1 (32,761 rows) panicked with index -1. Feed review is unavailable for these files. [Diagnostic rebuilds](research/REPLAY_FOLLOWUP.md#import-and-roster-findings) isolated an unknown victim lookup, then a 12-player roster with only ten scoreboard slots. The complete patch recovered two rounds. Omitting mismatched stats recovered the third feed. Guard all name/index joins, rebuild the distributed parser and regression-test partial imports before treating these cases as resolved. Separately, both teams have won=true in 16 parsed rounds including Nighthaven R05. Keep score progression authoritative where supported. Check parser result handling against labeled final screens before using winCondition or raw matchresult.
+- **Expected:** Alive counts, 1vX clutches and man-advantage findings are held unknown when the roster does not describe who played.
+- **Observed:** The [patched parser](research/PARSER_RELIABILITY.md) keeps the recorded roster and marks what it withholds, but Round Lab, player review and Coaching still count alive players from that roster. Five saved rounds have kill or death names the roster does not list, and one of them also lists five players against seven. Three of the five could not be opened before the parser fix.
+- **Impact:** Player counts and the findings built on them can be wrong for these rounds.
+- **Next check:** Have F show `partial.offRosterNames` and uneven team sizes, then decide in integration whether to suppress the count-based findings.
+
+## Win conditions and objective actors are not available (2026-12-14)
+
+- **Expected:** A round names why it was won and who planted or disabled.
+- **Observed:** On build `10050079` the defuser timer's player ID matches no roster player, so the patched parser leaves the actor empty and writes no `winCondition`. Earlier output named the first roster entry in all 22 completions. Winners come from the score header and have not been compared with a final screen. A source checkout keeps its old `r6d.exe`, with the old values and the three crashes, until [rebuilt](../README.md#rebuild-the-parser).
+- **Impact:** Do not use `winCondition`, `matchresult` or an objective `username` as observed evidence.
+- **Next check:** Record a completed plant and a completed disable with both usernames and the final screen, then find the field that identifies the actor. See [Custom match capture](CUSTOM_MATCH_CAPTURE.md).
 
 ## Clock origin and scoreboard coverage (2026-12-14)
 
@@ -146,7 +156,7 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 ## Defuser plant start and carrier are undecoded
 
 - **Expected:** Show who carried and planted the defuser, and the planting duration.
-- **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The reported planter is always a defender, so it cannot be the attacker carrier. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
+- **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The older parser's planter was always a defender because it [defaulted to the first roster entry](research/PARSER_RELIABILITY.md#what-was-wrong); the patched parser leaves the name empty. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
 - **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
 - **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage.
 

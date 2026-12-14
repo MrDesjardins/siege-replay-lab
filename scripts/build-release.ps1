@@ -128,6 +128,9 @@ try {
         }
         & git -C $upstream checkout -f $ParserCommit
         Assert-Exit "git checkout $ParserCommit"
+        # checkout -f keeps files an earlier apply added, which would block the next one.
+        & git -C $upstream clean -fdq
+        Assert-Exit "git clean upstream"
         & git -C $upstream apply (Join-Path $Root "parser.patch")
         Assert-Exit "git apply parser.patch"
         Push-Location $upstream

@@ -119,7 +119,7 @@ The default player is the recording player. Use `--player 'ExactUsername'` to ch
 
 - `review.md`: a POV watchlist with round clocks, sites, operators, attack spawns, opening picks, and the live player counts inferred from the kill feed. Open the match in Siege, switch to your POV, and start roughly 15–20 seconds before the cue. For deaths, note your route, last confirmed intel, cover, and who could see the same fight. Use a free camera or teammate POV to check spacing.
 - `review.json`: the same underlying personal event and round context for future tooling.
-- `match.json`: full parser output. Match results in the watchlist use changes in the score rather than the parser's winner flags. Defuser attribution is unreliable in the sample build.
+- `match.json`: full parser output. Match results in the watchlist use changes in the score rather than the parser's winner flags. The patched parser does not name a planter or disabler on build 10050079.
 - `probe.json` and `raw/` (`--probe`): raw byte-pattern evidence, including roster IDs, candidate vector offsets and counts. This option writes one decompressed binary per round (390 MiB total for the sample match).
 
 ## Movement research
@@ -150,4 +150,4 @@ Push-Location upstream
 try { go build -o ../r6d.exe . } finally { Pop-Location }
 ```
 
-The patch skips role inference for operators the upstream list doesn't recognize. The parser is distributed under its upstream license in `upstream/LICENSE` when cloned.
+The patch skips role inference for operators the upstream list doesn't recognize, survives missing feed names and short scoreboards, and leaves unsupported winners, actors and stats empty. See [parser reliability](docs/research/PARSER_RELIABILITY.md). Run `go test ./dissect` inside `upstream` to check its regressions. Before applying a newer patch to an existing clone, run `git -C upstream checkout -f e6c2ca80f7f895e320ca0f8ded0f30136888ffac` and `git -C upstream clean -fd`. The parser is distributed under its upstream license in `upstream/LICENSE` when cloned.

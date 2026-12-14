@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Leave parser outcomes and actors unresolved instead of defaulting
+
+The [patched parser](research/PARSER_RELIABILITY.md) names a winner only when one team gained exactly one point, and a win condition only when a completed objective's actor is on that team with the matching role. An unknown name or actor is left empty rather than joined to the first roster entry, and stats are null when scoreboard slots do not match the roster by ID. This removes every win condition on build `10050079`, which is better than keeping values that rested on a default. Revisit the actor rule when a capture identifies the planter field, and the winner rule if a final screen disagrees with the score or a points-scored mode needs its own result.
+
 ## 2026-12-14 - Keep the dense clock beside the playback clock and calibrate it by segment
 
 The [tick clock](research/TICK_CLOCK.md) takes each countdown segment's origin from millisecond readings and splits wherever a reading moves more than 0.5 s from it, so a reset or pause starts a new segment while a run of missing groups does not. Round elapsed is returned only for prep and action of non-Custom rounds. Packets outside a timer group stay untimed. The playback axis is not switched: it is label-fitted, about 981 ms later than millisecond elapsed, and neither has been checked on screen. Revisit after synchronized phase-boundary, pause and Custom checks.

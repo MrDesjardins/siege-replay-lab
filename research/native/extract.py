@@ -1419,6 +1419,22 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
 # ---------------------------------------------------------------- main
 
 
+def score_winner(round_json, previous):
+    """The team with the only one-point gain, or None.
+
+    ``previous`` is the last round's score, for output without startingScore.
+    """
+    teams = (round_json.get("teams") or [])[:2]
+    current = [team.get("score") for team in teams]
+    start = [team.get("startingScore") for team in teams]
+    if None in start:
+        start = previous
+    if len(current) != 2 or len(start) != 2 or None in current or None in start:
+        return None
+    gains = [after - before for after, before in zip(current, start)]
+    return gains.index(1) if sorted(gains) == [0, 1] else None
+
+
 def main():
     if len(sys.argv) < 4:
         raise SystemExit("usage: extract.py <match folder> <r6dissect.json> <out.json>")
@@ -1470,16 +1486,11 @@ def main():
         rj = rounds_json[idx]
         rounds.append(process_round(rec_path, rj, idx + 1, caveats))
 
-    # winners from cumulative score deltas
+    # winners from score deltas; an ambiguous round stays unresolved
     prev = [0, 0]
-    for idx, (r, rj) in enumerate(zip(rounds, rounds_json)):
-        cur = [int(t.get("score", 0)) for t in rj["teams"]][:2]
-        while len(cur) < 2:
-            cur.append(0)
-        delta = [cur[0] - prev[0], cur[1] - prev[1]]
-        winner = 0 if delta[0] > delta[1] else 1
-        r["winner"] = winner
-        prev = cur
+    for r, rj in zip(rounds, rounds_json):
+        r["winner"] = score_winner(rj, prev)
+        prev = [t.get("score") for t in rj["teams"]][:2]
 
     # match-level data
     last = rounds_json[-1]

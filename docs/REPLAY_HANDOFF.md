@@ -39,6 +39,8 @@ Replace A in the first sentence with the ID you want. Start new checkouts from t
 2. Reconcile winner flags with a unique supported score gain. An objective actor cannot override it. Leave ambiguous outcomes unresolved in the app and suppress unsupported win reasons. Check existing consumers of won, stats and 1vX.
 3. Add patch-level Go regressions and Python consumer tests. Verify a clean patch apply and compile. Exercise 32761, 74450 and 68985. Earlier diagnostic builds returned 8, 49 and 55 feed records respectively. Check 31731 and 17088 for miscredited stats and 34013 for contradictory winners. Compare unchanged files against the original parser and report differences. Pass partial-data behavior to F. No binary in Git.
 
+**Landed 2026-12-14.** F should follow the [partial-data contract](research/PARSER_RELIABILITY.md#contract-for-consumers-f) and needs a rebuilt parser. No win condition or objective actor is available on build 10050079.
+
 ## B — Attacker spawn groups
 
 **Implement** an optional nullable attack spawn label per Round Lab player. Read the existing [review](../review.py) extraction, extend [types](../ui/src/types.ts) and render compact groups in RoundLab with existing player-focus behavior. A known Attack role and nonempty text are required. The parser substitutes site for defenders. Keep unknowns visible and avoid location markers or fabricated jumps. Leave the other server roster projection alone unless needed.

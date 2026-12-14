@@ -24,6 +24,7 @@
 
 - [Scoreboard, clock and parser validation](research/REPLAY_FOLLOWUP.md)
 - [Scoreboard reader: interface, joined fields and unexplained disagreements](research/SCOREBOARD_READER.md)
+- [Parser reliability: partial rounds, winners, objective actors and the consumer contract](research/PARSER_RELIABILITY.md)
 - [Candidate tick clock: interface and comparison with the current clock](research/TICK_CLOCK.md)
 - [Unused replay fields, tick table investigation and implementation plan](research/REPLAY_INVENTORY.md)
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
