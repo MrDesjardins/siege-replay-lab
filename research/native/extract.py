@@ -1423,11 +1423,13 @@ def score_winner(round_json, previous):
     """The team with the only one-point gain, or None.
 
     ``previous`` is the last round's score, for output without startingScore.
+    Parser output for builds before Y9S4 writes startingScore as 0 instead of
+    leaving it out, so 0-0 after a scored round also uses ``previous``.
     """
     teams = (round_json.get("teams") or [])[:2]
     current = [team.get("score") for team in teams]
     start = [team.get("startingScore") for team in teams]
-    if None in start:
+    if None in start or (start == [0, 0] and previous and previous != [0, 0]):
         start = previous
     if len(current) != 2 or len(start) != 2 or None in current or None in start:
         return None

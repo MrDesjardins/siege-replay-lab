@@ -42,7 +42,7 @@ Returns `(info, table)`. `table` is None when `info['status']` is `unknown`.
 - `matchId` and `perspectiveKey` (a truncated SHA-256 of the recording profile ID) identify a match and a recorder. Keep them out of logs and tracked files. The key supports equality checks only and is not anonymisation.
 - Rejection reasons: `unreadable`, `bad_signature`, `truncated_header`, `field_count`, `token_too_large`, `header_too_large`, `bad_text`, `unsupported_build`, `row_count`, `truncated_table`, `row_order`, `table_bounds`.
 
-Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens together, 2,000,000 table rows, and the table must fit in the remaining file before it is read. `open_clock` also refuses files over 256 MiB. Decompression reuses `extract.load_stream`, which has no output limit; `build_clock` rejects a stream over 512 MiB only after it exists.
+Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens together, 2,000,000 table rows, and the table must fit in the remaining file before it is read. A round is rejected past 256 segments (the saved library has at most three). `open_clock` also refuses files over 256 MiB. It decompresses the whole file through `extract.load_stream`, which has **no output limit**; `build_clock` rejects a stream over 512 MiB only after it exists. **F must not call `open_clock` on a request path.**
 
 ### `at_tick` and `at_offset`
 
@@ -55,7 +55,8 @@ Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens toget
 - `tick` and `tableS` are filled for any tick inside the table, even when the clock is unknown.
 - `countdownMs` is **observed** and present only when a timer group declares that exact tick. `remainingS` is **derived** from the segment origin.
 - `phaseElapsedS` is null for `custom_extended`, whose starting length is not established.
-- `roundElapsedS` is returned only for `prep` and `action`. For `prep` it is the prep countdown's elapsed time. For `action` it is a **nominal** 45 s plus the action countdown's elapsed time, not a measurement from this file's prep origin: the two origins were 179.98 to 180.07 s apart (102 files), so it can differ from time since prep began by about 70 ms. `roundElapsedReason` is `unanchored_phase` (the restarted 45 s countdown), `custom_unvalidated` (match types 3 and 4) or `unknown_match_type` (no `match_type` given).
+- `roundElapsedS` is returned only for `prep` and `action`. For `prep` it is the prep countdown's elapsed time. For `action` it is a **nominal** 45 s plus the action countdown's elapsed time, not a measurement from this file's prep origin: the two origins were 179.98 to 180.07 s apart (102 files), so it can differ from time since prep began by about 70 ms. Round elapsed is offered only for match types **1, 2, 7 and 22**, the ones with calibrated prep and action rounds in the tables below. `roundElapsedReason` is `unanchored_phase` (the restarted 45 s countdown), `custom_unvalidated` (match types 3 and 4), `unknown_match_type` (no `match_type` given) or `unverified_match_type` (any other type, including 13).
+- For `prep`, `action` and `reset`, `remainingS` and `phaseElapsedS` are clamped to the phase length, so neither goes below zero when the median origin sits slightly off a phase boundary.
 - `at_offset` answers only when one timer group holds the whole packet, with `basis` `containing_group`. There is no nearest-group or interpolated fallback.
 - `reason`: `invalid_tick`, `invalid_offset`, `unmatched_packet`, `outside_groups`, `between_segments`, `group_gap` (more than 1.5 s without a group), `countdown_zero`, a segment reason, or the clock reason.
 
@@ -63,11 +64,15 @@ Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens toget
 
 A segment is a run of groups with one origin. A group further than 0.5 s from it starts a new segment, so missing groups stay in the same segment while a reset or pause does not. Zero countdown readings are never used for calibration.
 
-`startReason` is `start`, `countdown_jump` or `countdown_drift`. `phase` comes only from a segment's first countdown: `prep` (44–45 s), `action` (179–180 s), `reset` (44–45 s after action; the cause is not decoded, so this is not a plant claim) and `custom_extended` (1,700–1,800 s). Segment reasons: `too_few_groups` (under 30), `countdown_drift`, `short_segment` (starts at 1.5 s or less), `unknown_phase`, `ambiguous_phase` (two preps or two actions).
+`startReason` is `start`, `countdown_jump` or `countdown_drift`. `phase` comes from a segment's first countdown: `prep` (44–45 s), `action` (179–180 s), `reset` (44–45 s after action; the cause is not decoded, so this is not a plant claim) and `custom_extended` (1,700–1,800 s).
+
+A 44–45 s window with no earlier `action` is `prep` only with positive support: no earlier segment of 30 or more groups (whatever its phase or status), and a phase start (`originTableS − 45`) within 1.0 s of table zero. Otherwise it is unknown with `unanchored_prep_window`, so a defuser reset in a late or partly unclassified recording gets no round elapsed. On 2026-12-14 all 103 calibrated preps in the saved library had no earlier segment and started between -0.496 and +0.066 s; segment and phase counts were unchanged by the rule.
+
+Segment reasons: `too_few_groups` (under 30), `countdown_drift`, `short_segment` (starts at 1.5 s or less), `unknown_phase`, `unanchored_prep_window`, `ambiguous_phase` (two actions).
 
 A pause shorter than 0.5 s, and the first 0.5 s of a longer one, stays inside the preceding segment. `countdownMs` then disagrees with `remainingS` by up to that much.
 
-Clock reasons: `unsupported_build`, `table_unavailable`, `stream_too_large`, `file_too_large`, `stream_unreadable`, `no_snapshot_frames`, `malformed_stream`, `no_timer_groups`, `ambiguous_timer` (more than one timer object), `overlapping_groups`, `invalid_group_tick`, `non_monotonic_groups`, `no_calibrated_segment`. A group whose tick has no snapshot at that tick or the next one is not read at all.
+Clock reasons: `unsupported_build`, `table_unavailable`, `stream_too_large`, `file_too_large`, `stream_unreadable`, `no_snapshot_frames`, `malformed_stream`, `no_timer_groups`, `ambiguous_timer` (more than one timer object), `overlapping_groups`, `invalid_group_tick`, `non_monotonic_groups`, `too_many_segments`, `no_calibrated_segment`. A group whose tick has no snapshot at that tick or the next one is not read at all.
 
 ## Proposed use by E and F
 
@@ -179,7 +184,7 @@ Counts also match: 572,344 snapshots, 12,060 sparse packets, 526,069 timer group
 - Nothing was compared with video, a visible HUD or a labeled pause. Which of the two elapsed axes matches the screen is not established.
 - Residuals use values from the same file. They show internal consistency and method disagreement.
 - One game build and one local library. Match types 1 and 22 have five rounds each; Custom has two usable prep or action rows per comparison.
-- Phase windows were chosen from this library. A recording that starts mid-phase gets `unknown_phase`.
+- Phase windows were chosen from this library. A recording that starts mid-phase gets `unknown_phase`, and a 45 s window that follows it gets `unanchored_prep_window`. A recording that begins within about a second of a defuser reset would still be labelled `prep`; no saved file shows this.
 
 ## Reproduce
 

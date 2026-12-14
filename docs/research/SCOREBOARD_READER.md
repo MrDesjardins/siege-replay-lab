@@ -32,7 +32,7 @@ A row with `writeCount` 0 means no write was seen. It does not prove the value s
 
 Round reasons, with no player rows: `unsupported_build`, `stream_too_large` (over 512 MiB), `empty_roster`, `no_snapshot_frames`. `no_joined_players` keeps the rows and their reasons. A missing zstandard dependency still raises from `extract.load_stream`, and the reader does not catch errors from malformed parser JSON.
 
-Player reasons: `no_profile`, `ambiguous_profile`, `ambiguous_name`, `no_identity_block` (no unique HP prefix join), `missing_baseline`, `incomplete_baseline`, `multiple_baselines`, `duplicate_reference`. A player with a profile but an empty name can still join. The roster may be shorter than the match. Records belonging to unlisted players then stay unjoined.
+Player reasons: `no_profile` (missing, empty or not a string), `ambiguous_profile`, `ambiguous_name`, `no_identity_block` (no unique HP prefix join), `missing_baseline`, `incomplete_baseline`, `multiple_baselines`, `duplicate_reference`. A player with a profile but an empty name can still join. The roster may be shorter than the match. Records belonging to unlisted players then stay unjoined.
 
 Stored writes are capped at 4,096 per player and field and unjoined writes at 512 per round. Counts and last values stay exact beyond the caps.
 
@@ -46,11 +46,13 @@ Stored writes are capped at 4,096 per player and field and unjoined writes at 51
 
 A baseline is `23`, a four-byte reference, four zero bytes, then the five fields separated by `22`, each a four-byte tag, width `04` and a little-endian uint32. A tail write is `23`, reference, zeros and one field. **Further fields of the same record follow `22`.** The reader follows these chains and marks them `chained`. It never infers a reference from a neighbouring one.
 
-On this corpus the tail held 10,406 head writes and 73 chained writes, with no scoreboard tag bytes left over. Of the chained writes, 21 changed a score. The rest repeat the current value, including ten joined players' full five-field blocks re-emitted in the tail.
+On the 109 files the older parser read, the tail held 10,406 head writes and 73 chained writes, with no scoreboard tag bytes left over. Of the chained writes, 21 changed a score. The rest repeat the current value, including ten joined players' full five-field blocks re-emitted in the tail.
 
 ## Evidence
 
-Parser: source-tree `r6d.exe`, SHA-256 `98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb`. 112 files attempted, 109 parsed, 3 parser failures (not read). All 109 rounds returned `ok`: 1,000/1,000 listed player rows joined, none rejected. 80 consecutive round pairs gave 798 player links.
+The report was run with two parsers, because the reader takes its roster and feed from parser JSON. The table and the case sections below use the older parser. [The patched rerun](#patched-parser-rerun) adds the three files it could not read.
+
+Older parser: source-tree `r6d.exe`, SHA-256 `98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb`. 112 files attempted, 109 parsed, 3 parser failures (not read). All 109 rounds returned `ok`: 1,000/1,000 listed player rows joined, none rejected. 80 consecutive round pairs gave 798 player links.
 
 | Field | Equals next baseline | Wrong profile coincidences |
 |---|---:|---:|
@@ -60,7 +62,30 @@ Parser: source-tree `r6d.exe`, SHA-256 `98f0e4da29f3fa9268b64e123ffdf8add1fe8177
 | Deaths | 798/798 (595/595 changed) | 2,588/5,343 |
 | Fourth | 796/798 (21/21 changed) | 6/189 |
 
-The changed-value and wrong-profile columns use the [control method](REPLAY_FOLLOWUP.md#wrong-profile-control). This corpus has no partial roster, duplicate reference or incomplete block among its parsed rounds, so those paths are covered by synthetic tests only.
+The changed-value and wrong-profile columns use the [control method](REPLAY_FOLLOWUP.md#wrong-profile-control). These 109 rounds have no partial roster, duplicate reference or incomplete block. The patched rerun has one partial result; duplicate references and incomplete blocks are covered by synthetic tests only.
+
+### Patched parser rerun
+
+2026-12-14. Parser: the pin plus [parser.patch](../../parser.patch), built with Go 1.23.4, SHA-256 `109902167f64a86960633e3ceb1c69a958493ca4912f9c016374104e53619f86`. Command: `python -m research.replay_scoreboard_gaps --parser <that r6d.exe>`.
+
+| Measure | Older parser | Patched parser |
+|---|---:|---:|
+| Files parsed / rejected | 109 / 3 | 112 / 0 |
+| Rounds `ok` / `partial` | 109 / 0 | 111 / 1 |
+| Player rows joined | 1,000 of 1,000 | 1,030 of 1,032 |
+| Head / chained writes | 10,406 / 73 | 11,602 / 148 |
+| Round pairs / player links | 80 / 798 | 82 / 817 |
+| Score, assists, kills, deaths equal next baseline | 798/798 each | 817/817 each |
+| Fourth equals next baseline | 796/798 | 815/817 |
+| Wrong profile: score / assists | 24/7,166 ; 380/1,713 | 24/7,328 ; 393/1,748 |
+| Wrong profile: kills / deaths / fourth | 519/3,464 ; 2,588/5,343 ; 6/189 | 526/3,534 ; 2,618/5,431 ; 6/189 |
+| Kill / death rows that disagree with the feed | 27 / 0 | 46 / 20 |
+| Unjoined nonzero score writes / equal to the gaining team | 99 / 99 | 358 / 100 |
+| Largest decompressed stream | 86 MB | 196 MB |
+
+The partial round lists 12 players. Ten join and two are rejected with `no_identity_block`. No scoreboard tag bytes are left uncaptured, the two fourth-field gaps and the five chained score gaps are unchanged, and the 109 files both parsers read also give 27 kill rows and 1,000 joined rows with the patched one.
+
+**Do not compare counters with the feed on points-scored rounds (match type 13).** The two recovered type-13 files hold 19 of the 19 new kill rows and 19 of the 20 death rows. Their counters rise by 226 kills and 219 deaths while the feed lists 102 kills. Of those 102, the actor's counter moved for 49, a teammate's for 34, an opponent's for 3, an opponent's under an unlisted actor name for 1, and 15 have no paired death write. Why the two sources differ there is not known. Assignment F must flag or suppress counter and feed comparisons for match type 13. The other new death row is in the recovered type-1 file. The three recovered files hold 259 unjoined nonzero score writes, 258 of them in the type-13 files; what they record is not identified.
 
 ### Five score gaps: explained by the bytes
 
@@ -72,7 +97,7 @@ In both, a player's next baseline is one higher, and neither file holds a fourth
 
 ### 27 kill disagreements: which counter moved is visible, why is not
 
-Deaths agree with the feed for all 1,000 rows. For each feed kill, the script pairs the victim's death write with the nearest unused kill write within 5,000 bytes. This is file adjacency, not a recorded link between the two.
+These are the older parser's 109 files. Deaths agree with the feed for all 1,000 rows. For each feed kill, the script pairs the victim's death write with the nearest unused kill write within 5,000 bytes. This is file adjacency, not a recorded link between the two.
 
 | Feed kills (742) | Count |
 |---|---:|
@@ -104,12 +129,13 @@ The pairing window matters little: 11 teammate credits at 500 or 2,000 bytes, 12
 
 ~~~powershell
 python -m research.replay_scoreboard_gaps   # reader, gaps and controls; aggregate output only
+python -m research.replay_scoreboard_gaps --parser out\parser\r6d.exe   # a rebuilt, patched parser
 python -m research.replay_scoreboard        # the original head-only probe
 python -m unittest test_scoreboard test_replay_probes
 ~~~
 
-Both scripts accept `--root` and `--parser`. The credit pairing lives in the gap script, not in the reader.
+Both scripts accept `--root` and `--parser`. The credit pairing lives in the gap script, not in the reader. A parser call over 90 s is counted as `parserTimeouts` without its path; neither run had one. The match-type breakdown above came from an untracked local script.
 
 ## Not verified
 
-Field meanings against a visible scoreboard; who the game credits after a down; the fourth field as an objective counter; record shapes on other builds or in match types absent from this corpus; behavior on real partial rosters, such as output from assignment A's patched parser.
+Field meanings against a visible scoreboard; who the game credits after a down; the fourth field as an objective counter; record shapes on other builds or in match types absent from this corpus. Partial rosters have one saved example, the 12-player round above.

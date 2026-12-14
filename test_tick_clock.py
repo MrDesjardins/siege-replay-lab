@@ -184,16 +184,113 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(clock.at_tick(PREP[60][0])["status"], "ok")
 
     def test_pause_is_not_calibrated(self):
-        frozen = [(400 + i * 4, PREP[97][1]) for i in range(80)]  # countdown flat for 16 s
-        resumed = run(720, PREP[97][1] - 200, 60)
-        clock, _ = build(PREP[:97] + frozen + resumed)
+        # Custom extended has a 100 s window, so the resumed countdown is still inside
+        # it and only the drift guard can reject it.
+        before = run(10, 1_799_900, 97)
+        frozen = [(400 + i * 4, before[-1][1]) for i in range(80)]  # countdown flat for 16 s
+        resumed = run(720, before[-1][1] - 200, 60)
+        clock, _ = build(before + frozen + resumed, match_type=3)
         first, *rest = clock.segments
-        self.assertEqual((first["phase"], first["status"]), ("prep", "ok"))
+        self.assertEqual((first["phase"], first["status"]), ("custom_extended", "ok"))
         self.assertTrue(rest)
         self.assertTrue(all(s["status"] == "unknown" for s in rest))
         self.assertEqual({s["startReason"] for s in rest}, {"countdown_drift"})
+        self.assertEqual(rest[-1]["reason"], "countdown_drift")
+        self.assertGreaterEqual(rest[-1]["groups"], tick_clock.MIN_SEGMENT_GROUPS)
+        low, high = tick_clock.CUSTOM_START_MS
+        self.assertTrue(low <= rest[-1]["countdownStartMs"] <= high)
         self.assertEqual(clock.at_tick(frozen[50][0])["status"], "unknown")
         self.assertEqual(clock.at_tick(resumed[30][0])["status"], "unknown")
+
+    def test_prep_needs_positive_support(self):
+        # A late recording: the action countdown is first seen mid-phase, then resets.
+        late_action = run(10, 120_000, 200)
+        clock, _ = build(late_action + run(900, 44_800, 60))
+        self.assertEqual([s["reason"] for s in clock.segments],
+                         ["unknown_phase", "unanchored_prep_window"])
+        self.assertEqual((clock.status, clock.reason), ("unknown", "no_calibrated_segment"))
+        at = clock.at_tick(900)
+        self.assertEqual((at["status"], at["reason"], at["phase"], at["roundElapsedS"]),
+                         ("unknown", "unanchored_prep_window", None, None))
+        # A lone 45 s window far from the table start is not prep either.
+        alone, _ = build(run(1800, 44_800, 60))
+        self.assertEqual([s["reason"] for s in alone.segments], ["unanchored_prep_window"])
+        # An earlier segment with countdown evidence blocks prep even near the start.
+        early, _ = build(run(0, 120_000, 30, step=1) + run(30, 44_000, 60, step=1))
+        self.assertEqual([s["reason"] for s in early.segments],
+                         ["unknown_phase", "unanchored_prep_window"])
+        # A lead-in too small to be evidence does not.
+        short, _ = build(run(0, 900, 4, step=1) + run(10, 44_500, 100))
+        self.assertEqual([s["phase"] for s in short.segments], [None, "prep"])
+        # The tolerance around the table start.
+        for millis, phase in ((44_990, "prep"), (44_100, "prep")):
+            self.assertEqual(build(run(10, millis, 60))[0].segments[0]["phase"], phase, millis)
+        self.assertIsNone(build(run(40, 45_000, 60))[0].segments[0]["phase"])
+
+    def test_elapsed_stays_inside_the_phase(self):
+        # A countdown that reads past the window leaves the origin after the table start.
+        early, _ = build([(0, 45_000)] + run(4, 45_000, 60))
+        at = early.at_tick(0)
+        self.assertEqual((at["status"], at["remainingS"], at["phaseElapsedS"], at["roundElapsedS"]),
+                         ("ok", 45.0, 0.0, 0.0))
+        over, _ = build(PREP + ACTION + [(1900, 44_800)] + run(1904, 44_800, 60))
+        action = over.segments[1]
+        action["originTableS"] += 1.0  # as if the median origin sat late
+        first = over.at_tick(action["firstTick"])
+        self.assertEqual((first["remainingS"], first["phaseElapsedS"], first["roundElapsedS"]),
+                         (180.0, 0.0, 45.0))
+
+    def test_round_elapsed_only_for_verified_match_types(self):
+        for match_type in (1, 2, 7, 22):
+            at = build(PREP, match_type=match_type)[0].at_tick(10)
+            self.assertIsNotNone(at["roundElapsedS"], match_type)
+        for match_type in (0, 8, 13):
+            at = build(PREP, match_type=match_type)[0].at_tick(10)
+            self.assertEqual((at["status"], at["roundElapsedS"], at["roundElapsedReason"]),
+                             ("ok", None, "unverified_match_type"), match_type)
+            self.assertIsNotNone(at["phaseElapsedS"])
+
+    def test_segment_count_is_capped(self):
+        jumps = [(10 + i * 4, 10_000 + (i % 2) * 5_000) for i in range(40)]
+        with patch.object(tick_clock, "MAX_SEGMENTS", 8):
+            clock, _ = build(jumps)
+        self.assertEqual((clock.status, clock.reason, clock.segments), ("unknown", "too_many_segments", []))
+        at = clock.at_tick(10)
+        self.assertEqual((at["status"], at["reason"], at["tableS"]), ("unknown", "too_many_segments", .5))
+        self.assertEqual(clock.at_offset(0)["reason"], "too_many_segments")
+        with patch.object(tick_clock, "MAX_SEGMENTS", 40):
+            self.assertEqual(build(jumps)[0].reason, "no_calibrated_segment")
+
+    def test_origin_reference_freezes_after_the_window(self):
+        # The origin creeps 20 ms per group. A frozen reference catches it, a running one lags.
+        creeping = [(10 + i * 4, 44_500 - i * 180) for i in range(100)]
+        frozen, _ = build(creeping)
+        self.assertEqual(frozen.segments[0]["groups"], 40)
+        self.assertEqual(frozen.segments[1]["startReason"], "countdown_drift")
+        with patch.object(tick_clock, "ORIGIN_WINDOW", 10_000):
+            running, _ = build(creeping)
+        self.assertGreater(running.segments[0]["groups"], 45)
+
+    def test_overlapping_groups_are_rejected(self):
+        outer = group(10, 44_500, extra=group(14, 44_300))
+        clock, _ = build([outer] + run(18, 44_100, 40))
+        self.assertEqual((clock.status, clock.reason), ("unknown", "overlapping_groups"))
+        self.assertEqual(clock.at_tick(10)["reason"], "overlapping_groups")
+
+    def test_size_guards(self):
+        with patch.object(tick_clock, "MAX_STREAM_BYTES", 10):
+            clock, _ = build(PREP)
+        self.assertEqual((clock.status, clock.reason), ("unknown", "stream_too_large"))
+        self.assertEqual(clock.at_tick(10)["tableS"], .5)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.rec"
+            path.write_bytes(header(PAIRS, [0, .05]))
+            with patch.object(tick_clock, "MAX_FILE_BYTES", 10), \
+                    patch.object(extract, "load_stream") as load:
+                info, clock = tick_clock.open_clock(path)
+            load.assert_not_called()
+        self.assertEqual((info["status"], clock.status, clock.reason), ("ok", "unknown", "file_too_large"))
+        self.assertEqual(clock.at_tick(1)["tableS"], .05)
 
     def test_repeated_labels_stay_in_one_segment(self):
         repeated = [(tick, ms // 100 * 100) for tick, ms in run(10, 44_500, 200, step=1)]
@@ -223,8 +320,11 @@ class ClockTests(unittest.TestCase):
         odd, _ = build(run(10, 449_000, 100))
         self.assertEqual((odd.status, odd.reason), ("unknown", "no_calibrated_segment"))
         self.assertEqual(odd.at_tick(10)["reason"], "unknown_phase")
-        twice, _ = build(run(10, 44_500, 100) + run(900, 44_500, 100))
+        twice, _ = build(run(10, 179_900, 100) + run(900, 179_900, 100))
         self.assertEqual({s["reason"] for s in twice.segments}, {"ambiguous_phase"})
+        # A second 45 s window without an action is neither prep nor reset.
+        again, _ = build(run(10, 44_500, 100) + run(900, 44_500, 100))
+        self.assertEqual([s["reason"] for s in again.segments], [None, "unanchored_prep_window"])
 
     def test_custom_and_unknown_modes_get_no_round_elapsed(self):
         for match_type, reason in [(3, "custom_unvalidated"), (4, "custom_unvalidated"),

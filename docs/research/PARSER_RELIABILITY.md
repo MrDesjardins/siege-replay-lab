@@ -95,6 +95,8 @@ Round Lab, player review, match statistics, team briefing and the Decode round b
 - `go test ./...` in a clean clone with the patch applied: package `dissect` (11 new tests) passed. In `dissect/test`, `Test_operatorsMissing` and `Test_operatorsRedundant` failed because they could not fetch Ubisoft's operator list, as they also do with the previous patch; the other tests there passed. `go vet ./dissect` passed.
 - `git apply` succeeded on a fresh clone of the pin, again after `git checkout -f` plus `git clean -fd`, and with a `core.autocrlf=true` checkout of the patch. Without the new `eol=lf` attribute that checkout is CRLF and the apply fails.
 - `python -m unittest discover`: 773 tests, six skips, no failures. [test_parser_partial.py](../../test_parser_partial.py) covers the consumers with synthetic rounds.
+- Later on 2026-12-14, six more `dissect` tests (17 new in all) covered an off-roster victim, the scoreboard slot ID refresh, a missing headshot flag, the first named disabler, the win-condition gap reset and the Excel sheet without a winner. Each failed when its guard was removed. Parser behaviour is unchanged. [The release script](../../scripts/build-release.ps1) now runs `go test ./dissect` before building `r6d.exe` and stops on a failure; the script was parsed, not run.
+- The standalone `research/native/extract.py` now also uses the previous round's score when the parser writes a 0–0 starting score after a scored round, as it does for builds before Y9S4.
 
 ## Not verified
 

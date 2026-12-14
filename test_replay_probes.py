@@ -1,14 +1,19 @@
 """Synthetic controls for the read-only replay research probes."""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 import struct
+import subprocess
 import tempfile
 import unittest
 
 from research.replay_cases import locate
 from research.replay_inventory import inspect_header
 from research.replay_scoreboard import BASE, FIELDS, UPDATE, TAGS, compare_adjacent
+from research import replay_scoreboard_gaps as gaps
 from research.replay_timing import phases
 
 
@@ -34,6 +39,24 @@ class ReplayProbeTests(unittest.TestCase):
                 path.write_bytes(bad)
                 with self.assertRaises((ValueError, struct.error)):
                     inspect_header(path)
+
+    def test_scoreboard_gap_parser_timeout_is_counted_without_the_path(self):
+        def slow(command, **_):
+            raise subprocess.TimeoutExpired(command, 90)
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'private-match.rec').write_bytes(b'')
+            out = StringIO()
+            argv = ['gaps', '--root', folder, '--parser', 'r6d.exe']
+            # The argument defaults must not probe this machine for a replay library.
+            with patch.object(gaps.subprocess, 'run', side_effect=slow), \
+                    patch.object(gaps.app_paths, 'resolve_replay_root', return_value=(None, None)), \
+                    patch.object(gaps, 'ProcessPoolExecutor', ThreadPoolExecutor), \
+                    patch('sys.argv', argv), redirect_stdout(out):
+                gaps.main()
+        self.assertIn('parserTimeouts 1', out.getvalue())
+        self.assertNotIn('parserFailures', out.getvalue())
+        self.assertNotIn('private-match', out.getvalue())
 
     def test_case_locator_keeps_duplicates_and_skips_bad_headers(self):
         good = ({'matchtype': ['2'], 'roundnumber': ['4']}, range(34013))

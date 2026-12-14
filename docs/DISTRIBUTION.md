@@ -188,7 +188,8 @@ keep their previous behaviour.
 
 ## Packaging and the installer
 
-`scripts/build-release.ps1` is the only supported release build. It builds the
+`scripts/build-release.ps1` is the only supported release build. After applying
+`parser.patch` it runs `go test ./dissect` and stops on a failure. It builds the
 parser, UI and bundle under the gitignored `build/` and writes the installer and
 checksums to `dist/release/`. `version.py` is stamped from `-Version` only for
 the build and is restored afterwards; `python scripts/stamp_version.py` is the

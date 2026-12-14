@@ -224,17 +224,21 @@ index 0000000..8adc9a7
 +}
 diff --git a/dissect/partial_test.go b/dissect/partial_test.go
 new file mode 100644
-index 0000000..5323629
+index 0000000..6878170
 --- /dev/null
 +++ b/dissect/partial_test.go
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,527 @@
 +package dissect
 +
 +import (
++	"bytes"
 +	"encoding/binary"
 +	"encoding/json"
++	"fmt"
 +	"reflect"
 +	"testing"
++
++	"github.com/xuri/excelize/v2"
 +)
 +
 +// Synthetic rounds only. Team 0 attacks with A and B, team 1 defends with X
@@ -596,6 +600,159 @@ index 0000000..5323629
 +	}
 +	if string(out.Rounds[1]["stats"]) != "null" || string(out.Rounds[1]["partial"]) != `{"stats":"scoreboard_roster_mismatch"}` {
 +		t.Fatalf("short round = stats %s partial %s", out.Rounds[1]["stats"], out.Rounds[1]["partial"])
++	}
++}
++
++func TestOffRosterVictimAloneWithholdsOneVx(t *testing.T) {
++	// The only stranger is a kill target. A would otherwise have a 1v2.
++	r := partialFixture(kill("X", "B"), kill("A", "X"), kill("A", "Y"), kill("A", "Stranger"))
++	r.roundEnd()
++	for _, s := range r.PlayerStats() {
++		if s.OneVx != 0 {
++			t.Fatalf("1vX with an unknown victim: %+v", s)
++		}
++	}
++	want := &PartialData{OneVx: "feed_name_off_roster", OffRosterNames: 1}
++	if got := r.PartialData(); !reflect.DeepEqual(got, want) {
++		t.Fatalf("partial = %+v, want %+v", got, want)
++	}
++}
++
++// playerPacket lays out the fields readPlayer reads on Y9S4 without a
++// recording profile ID, plus one trailing byte.
++func playerPacket(username string, id []byte) []byte {
++	sized := func(b []byte) []byte { return append([]byte{byte(len(b))}, b...) }
++	uint64Field := func(v uint64) []byte {
++		b := make([]byte, 9)
++		b[0] = 8
++		binary.LittleEndian.PutUint64(b[1:], v)
++		return b
++	}
++	return bytes.Join([][]byte{
++		sized([]byte(username)),
++		{0x40, 0xF2, 0x15, 0x04}, make([]byte, 8), {0},
++		uint64Field(1), {0x22},
++		{0x33, 0xD8, 0x3D, 0x4F, 0x23}, id,
++		{0xAF, 0x98, 0x99, 0xCA}, sized([]byte("spawn")),
++		{0x38, 0xDF, 0xEE, 0x88}, make([]byte, 13), uint64Field(2),
++		{0},
++	}, nil)
++}
++
++func TestRepeatedPlayerRecordRefreshesTheScoreboardSlot(t *testing.T) {
++	r := partialFixture(kill("A", "X"))
++	id := []byte{9, 0, 0, 0}
++	r.b, r.offset = playerPacket("A", id), 0
++	if err := readPlayer(r); err != nil {
++		t.Fatal(err)
++	}
++	if len(r.Header.Players) != 4 || !bytes.Equal(r.Header.Players[0].DissectID, id) {
++		t.Fatalf("player record was not applied: %+v", r.Header.Players)
++	}
++	if !bytes.Equal(r.Scoreboard.Players[0].ID, id) {
++		t.Fatalf("scoreboard slot kept ID %v, want %v", r.Scoreboard.Players[0].ID, id)
++	}
++	if stats := statsByName(r.PlayerStats()); stats["A"].Kills != 1 {
++		t.Fatalf("stats withheld after an ID change: %+v", stats)
++	}
++}
++
++func TestKillWithoutHeadshotFlagStillCounts(t *testing.T) {
++	r := partialFixture(MatchUpdate{Type: Kill, Username: "A", Target: "X"})
++	r.roundEnd()
++	stats := statsByName(r.PlayerStats())
++	if stats["A"].Kills != 1 || stats["A"].Headshots != 0 || !stats["X"].Died {
++		t.Fatalf("stats = %+v", stats)
++	}
++}
++
++func TestFirstNamedDisablerDecides(t *testing.T) {
++	disable := func(actor string) MatchUpdate { return objective(DefuserDisableComplete, actor) }
++	cases := []struct {
++		name string
++		feed []MatchUpdate
++		want WinCondition
++		gap  string
++	}{
++		{"defender first", []MatchUpdate{disable("Y"), disable("A")}, DisabledDefuser, ""},
++		{"attacker first", []MatchUpdate{disable("A"), disable("Y")}, "", "objective_actor_conflict"},
++		{"unknown then defender", []MatchUpdate{disable(""), disable("Y")}, DisabledDefuser, ""},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			r := partialFixture(c.feed...)
++			r.Header.Teams[0].Score, r.Header.Teams[1].Score = 0, 1
++			r.roundEnd()
++			if got := r.Header.Teams[1].WinCondition; got != c.want {
++				t.Fatalf("winCondition = %q, want %q", got, c.want)
++			}
++			if r.winConditionGap != c.gap {
++				t.Fatalf("gap = %q, want %q", r.winConditionGap, c.gap)
++			}
++		})
++	}
++}
++
++func TestWinConditionGapDoesNotSurviveASecondRoundEnd(t *testing.T) {
++	r := partialFixture(objective(DefuserPlantComplete, ""))
++	r.roundEnd()
++	if p := r.PartialData(); p == nil || p.WinCondition != "objective_actor_unknown" {
++		t.Fatalf("control partial = %+v", p)
++	}
++	r.MatchFeedback = nil
++	r.roundEnd()
++	if p := r.PartialData(); p != nil {
++		t.Fatalf("stale gap after a second roundEnd: %+v", p)
++	}
++}
++
++// labelledValue is the cell to the right of the first cell holding label.
++func labelledValue(t *testing.T, f *excelize.File, sheet, label string) string {
++	t.Helper()
++	rows, err := f.GetRows(sheet)
++	if err != nil {
++		t.Fatal(err)
++	}
++	for _, row := range rows {
++		for i, cell := range row {
++			if cell != label {
++				continue
++			}
++			if i+1 < len(row) {
++				return row[i+1]
++			}
++			return ""
++		}
++	}
++	t.Fatalf("no %q cell in %s", label, sheet)
++	return ""
++}
++
++func TestExcelLeavesAnUnresolvedWinnerBlank(t *testing.T) {
++	round := func(score int) *Reader {
++		r := partialFixture(kill("A", "X"))
++		r.Header.Teams[0].Name, r.Header.Teams[1].Name = "Blue", "Orange"
++		r.Header.Teams[0].Score = score
++		r.roundEnd()
++		// A leftover win condition must not be shown without a winner.
++		r.Header.Teams[0].WinCondition = DefusedBomb
++		return r
++	}
++	var out bytes.Buffer
++	if err := (&MatchReader{rounds: []*Reader{round(1), round(0)}}).WriteExcel(&out); err != nil {
++		t.Fatal(err)
++	}
++	f, err := excelize.OpenReader(&out)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	for i, want := range [][2]string{{"Blue [0]", string(DefusedBomb)}, {"", ""}} {
++		sheet := fmt.Sprintf("Round %d", i+1)
++		got := [2]string{labelledValue(t, f, sheet, "Winning team"), labelledValue(t, f, sheet, "Win condition")}
++		if got != want {
++			t.Fatalf("%s = %q, want %q", sheet, got, want)
++		}
 +	}
 +}
 diff --git a/dissect/player.go b/dissect/player.go

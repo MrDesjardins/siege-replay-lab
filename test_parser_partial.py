@@ -63,6 +63,21 @@ class PartialParserOutputTest(unittest.TestCase):
         self.assertIsNone(score_winner(raw, [2, 3]))
         self.assertIsNone(score_winner(raw, [1, 2]))
 
+    def test_extractor_winner_ignores_a_zero_starting_score_after_round_one(self):
+        # Parser output before Y9S4: startingScore is 0, not missing.
+        def scored(first, second):
+            return {'teams': [{'score': first, 'startingScore': 0},
+                              {'score': second, 'startingScore': 0}]}
+
+        self.assertEqual(score_winner(scored(1, 0), [0, 0]), 0)
+        self.assertEqual(score_winner(scored(3, 1), [2, 1]), 0)
+        self.assertEqual(score_winner(scored(2, 3), [2, 2]), 1)
+        self.assertIsNone(score_winner(scored(3, 2), [2, 1]))
+        self.assertIsNone(score_winner(scored(3, 1), [None, None]))
+        # A recorded non-zero starting score still wins over the previous round.
+        raw = {'teams': [{'score': 3, 'startingScore': 2}, {'score': 1, 'startingScore': 1}]}
+        self.assertEqual(score_winner(raw, [0, 0]), 0)
+
     def test_anonymous_objective_and_strangers_keep_the_feed(self):
         raw = round_fixture([
             objective('DefuserPlantComplete'),

@@ -28,7 +28,8 @@ runs on the tag as two jobs:
    directory to `GITHUB_PATH` (a candidate path is not automatically a command);
 4. validates the semver first, then runs
    `scripts/build-release.ps1 -Version <tag without v>`, which builds `r6d.exe`
-   from the pinned r6-dissect commit and `parser.patch`, builds the UI, stamps
+   from the pinned r6-dissect commit and `parser.patch` (stopping if
+   `go test ./dissect` fails), builds the UI, stamps
    `version.py`, runs PyInstaller, runs Inno Setup, and writes
    `SHA256SUMS.txt`;
 5. checks that the stamped version and installer name match the tag;

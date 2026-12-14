@@ -13,9 +13,16 @@ from research.native import extract, scoreboard
 from research.replay_scoreboard import compare_adjacent
 
 
+TIMEOUT = "timeout"
+
+
 def read(job):
     path, parser = job
-    completed = subprocess.run([parser, path], capture_output=True, timeout=90)
+    try:
+        completed = subprocess.run([parser, path], capture_output=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        # The exception text holds the command line, so the replay path: report a count only.
+        return TIMEOUT
     if completed.returncode:
         return None
     raw = json.loads(completed.stdout)
@@ -140,8 +147,8 @@ def main():
     slowest, largest = 0, 0
     with ProcessPoolExecutor(3) as pool:
         for item in pool.map(read, [(p, args.parser.resolve()) for p in paths]):
-            if item is None:
-                counts["parserFailures"] += 1
+            if item is None or item == TIMEOUT:
+                counts["parserTimeouts" if item == TIMEOUT else "parserFailures"] += 1
                 continue
             raw, result, feed, seconds, size, stray = item
             slowest, largest = max(slowest, seconds), max(largest, size)

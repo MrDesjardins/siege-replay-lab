@@ -9,7 +9,8 @@ from research.native import scoreboard as sb
 
 
 NAMES = ("kills", "deaths", "assists", "fourth", "score")
-PROFILES = ["00000000-0000-4000-8000-%012d" % n for n in range(1, 5)]
+# Hex letters, so case-insensitive matching is really exercised.
+PROFILES = ["abcdef00-0000-4000-8000-%012d" % n for n in range(1, 5)]
 SNAPSHOT = bytes(40)
 
 
@@ -138,6 +139,24 @@ class ScoreboardReaderTests(unittest.TestCase):
             players[1][key] = players[0][key].upper() if key == "profileID" else players[0][key]
             result = decode(block(0) + block(1) + block(2), players=players)
             self.assertEqual([r["reason"] for r in result["players"]], [reason, reason, None])
+
+    def test_non_string_profile_is_no_profile(self):
+        players = roster(2) + [{"profileID": 12345, "username": "fixture-x"},
+                               {"profileID": ["a"], "username": "fixture-y"}]
+        first = decode(block(0) + block(1), players=players)
+
+        self.assertEqual(first["status"], "partial")
+        self.assertEqual([r["reason"] for r in first["players"]],
+                         [None, None, "no_profile", "no_profile"])
+        raw = {"matchID": "m", "roundNumber": 1, "players": players}
+        out = sb.adjacent_gaps(first, raw, first, {**raw, "roundNumber": 2})
+        self.assertEqual(out["linkedPlayers"], 2)
+
+    def test_profile_case_does_not_block_a_join(self):
+        players = roster(2)
+        players[0]["profileID"] = players[0]["profileID"].upper()
+        self.assertNotEqual(players[0]["profileID"], PROFILES[0])
+        self.assertEqual(decode(block(0) + block(1), players=players)["status"], "ok")
 
     def test_baseline_rejections(self):
         intact = block(1)

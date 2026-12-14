@@ -135,6 +135,9 @@ try {
         Assert-Exit "git apply parser.patch"
         Push-Location $upstream
         try {
+            # parser.patch carries its own tests. Only package dissect: dissect/test needs network.
+            & go test ./dissect
+            Assert-Exit "go test ./dissect"
             & go build -o $parserExe .
             Assert-Exit "go build r6d.exe"
         }

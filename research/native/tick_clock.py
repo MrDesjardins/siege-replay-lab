@@ -28,6 +28,8 @@ BUILD = "10050079"
 SIGNATURE = b"dissect\0"
 FIELD_COUNT_OFFSET = 35  # observed on this build only
 CUSTOM_MATCH_TYPES = frozenset({3, 4})
+# Match types whose calibrated prep and action were checked in TICK_CLOCK.md.
+ROUND_ELAPSED_MATCH_TYPES = frozenset({1, 2, 7, 22})
 
 # Bounds for hostile or damaged input.
 MAX_FILE_BYTES = 256 * 1024 * 1024
@@ -36,11 +38,15 @@ MAX_HEADER_BYTES = 1024 * 1024  # the key/value section, all tokens together
 MAX_TOKEN_BYTES = 65536
 MAX_FIELDS = 4096
 MAX_ROWS = 2_000_000
+MAX_SEGMENTS = 256  # the saved library has at most three per round
 
 # Segment rules.
 MAX_ORIGIN_DRIFT_S = 0.5  # further than this from the segment origin starts a new one
 ORIGIN_WINDOW = 30  # groups that fix a segment's reference origin
 MIN_SEGMENT_GROUPS = 30
+# A first 45 s window is prep only if it began this close to the start of the table.
+# Saved preps began between -0.50 and +0.07 table seconds.
+PREP_ORIGIN_TOLERANCE_S = 1.0
 MAX_GROUP_GAP_S = extract.MAX_GAP_SECONDS  # ticks inside a longer hole stay unknown
 
 # First observed countdown of a segment, in milliseconds.
@@ -238,6 +244,7 @@ class RoundClock:
                 return result
             index = group[4]
         else:
+            # MAX_SEGMENTS bounds this scan.
             index = next((s["index"] for s in self.segments
                           if s["firstTick"] <= tick <= s["lastTick"]), None)
             if index is None:
@@ -275,12 +282,17 @@ class RoundClock:
             return result
         remaining = max(0.0, segment["originTableS"] - seconds)
         duration = PHASE_SECONDS.get(segment["phase"])
+        if duration is not None:
+            # The origin is a median, so the ends of a phase can overshoot slightly.
+            remaining = min(float(duration), remaining)
         result.update(status=OK, remainingS=remaining,
                       phaseElapsedS=None if duration is None else duration - remaining)
         if segment["phase"] == "custom_extended" or self.match_type in CUSTOM_MATCH_TYPES:
             result["roundElapsedReason"] = "custom_unvalidated"
         elif self.match_type is None:
             result["roundElapsedReason"] = "unknown_match_type"
+        elif self.match_type not in ROUND_ELAPSED_MATCH_TYPES:
+            result["roundElapsedReason"] = "unverified_match_type"
         elif segment["phase"] == "prep":
             result["roundElapsedS"] = result["phaseElapsedS"]
         elif segment["phase"] == "action":
@@ -303,8 +315,8 @@ def build_clock(stream, table, *, build, frames=None, match_type=None):
     table      -- read_header(path)[1] for the same file
     build      -- header or parser codeVersion; anything but 10050079 is rejected
     frames     -- optional extract.find_frames(stream), to avoid finding them twice
-    match_type -- header matchtype integer. Without it, or for Custom, no lookup
-                  returns a round-elapsed estimate.
+    match_type -- header matchtype integer. Only ROUND_ELAPSED_MATCH_TYPES get a
+                  round-elapsed estimate; without one, or for Custom, none does.
     """
     clock = RoundClock(build=build, match_type=match_type)
 
@@ -345,6 +357,9 @@ def build_clock(stream, table, *, build, frames=None, match_type=None):
         previous_end, previous_tick = stop, tick
 
     drafts = _segments(found, table, clock)
+    if drafts is None:
+        clock._groups = []
+        return reject("too_many_segments")
     clock.segments = [_describe(index, draft, table) for index, draft in enumerate(drafts)]
     _classify(clock.segments)
     clock._starts = [row[0] for row in clock._groups]
@@ -362,6 +377,7 @@ def _segments(found, table, clock):
 
     A missing run of groups keeps the same origin and stays in one segment. A
     reset, a pause or any other clock change moves the origin and starts another.
+    Returns None past MAX_SEGMENTS.
     """
     drafts = []
     for start, stop, _, tick, _, millis in found:
@@ -374,6 +390,8 @@ def _segments(found, table, clock):
         if draft is None or abs(origin - draft["reference"]) > MAX_ORIGIN_DRIFT_S:
             reason = "start" if draft is None else (
                 "countdown_jump" if abs(millis - draft["millis"][-1]) > 1000 else "countdown_drift")
+            if len(drafts) >= MAX_SEGMENTS:
+                return None
             draft = {"startReason": reason, "ticks": [], "millis": [], "origins": [], "reference": origin}
             drafts.append(draft)
         draft["ticks"].append(tick)
@@ -405,12 +423,18 @@ def percentile(ordered, share):
 
 
 def _classify(segments):
-    """Name phases from each segment's first countdown. Never inferred from order alone."""
+    """Name phases from each segment's first countdown. Never inferred from order alone.
+
+    Prep and the later reset share a window. Prep needs positive support: no earlier
+    segment with enough groups to be countdown evidence, and a start at the table start.
+    """
     seen = set()
+    evidence = False  # an earlier segment had enough groups, whatever its phase
     for segment in segments:
         if segment["groups"] < MIN_SEGMENT_GROUPS:
             segment["reason"] = "too_few_groups"
             continue
+        earlier, evidence = evidence, True
         if segment["startReason"] == "countdown_drift":
             segment["reason"] = "countdown_drift"
             continue
@@ -418,7 +442,13 @@ def _classify(segments):
         phase = None
         if PREP_START_MS[0] <= first <= PREP_START_MS[1]:
             # The same window restarts after action; its cause is not decoded.
-            phase = "reset" if "action" in seen else "prep"
+            if "action" in seen:
+                phase = "reset"
+            elif not earlier and abs(segment["originTableS"] - extract.PREP_SECONDS) <= PREP_ORIGIN_TOLERANCE_S:
+                phase = "prep"
+            else:
+                segment["reason"] = "unanchored_prep_window"
+                continue
         elif ACTION_START_MS[0] <= first <= ACTION_START_MS[1]:
             phase = "action"
         elif CUSTOM_START_MS[0] <= first <= CUSTOM_START_MS[1]:
@@ -430,11 +460,11 @@ def _classify(segments):
         segment.update(phase=phase, status=OK)
         if phase in PHASE_SECONDS:
             segment["phaseStartTableS"] = segment["originTableS"] - PHASE_SECONDS[phase]
-    for name in ("prep", "action"):
-        same = [segment for segment in segments if segment["phase"] == name]
-        if len(same) > 1:
-            for segment in same:
-                segment.update(status=UNKNOWN, reason="ambiguous_phase", phaseStartTableS=None)
+    # The prep rule admits one prep at most; action has no such anchor.
+    actions = [segment for segment in segments if segment["phase"] == "action"]
+    if len(actions) > 1:
+        for segment in actions:
+            segment.update(status=UNKNOWN, reason="ambiguous_phase", phaseStartTableS=None)
 
 
 def open_clock(path):

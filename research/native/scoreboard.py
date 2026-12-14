@@ -34,8 +34,12 @@ MAX_UNJOINED = 512  # stored per round; per-field counts stay exact
 
 
 def _roster(players):
-    """Per index: casefolded profile, username, and why it cannot be joined."""
-    profiles = [str(p.get("profileID") or "").casefold() for p in players]
+    """Per index: casefolded profile, username, and why it cannot be joined.
+
+    A profile that is not a string counts as missing.
+    """
+    profiles = [value.casefold() if isinstance(value := p.get("profileID"), str) else ""
+                for p in players]
     names = [p.get("username") or "" for p in players]
     profile_count, name_count = Counter(profiles), Counter(names)
     reasons = {}
