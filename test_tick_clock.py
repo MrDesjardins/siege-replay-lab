@@ -130,6 +130,18 @@ class HeaderTests(unittest.TestCase):
         huge = good[:-28] + struct.pack("<I", tick_clock.MAX_ROWS) + good[-24:]
         self.assertEqual(self.read(huge)[0]["reason"], "truncated_table")
 
+    def test_bracket_is_file_order_around_a_record(self):
+        clock, stream = build([(10, 44_500), (14, 44_300), (18, 44_100)])
+        starts = [row[0] for row in clock._groups]
+        end = clock._groups[-1][1]
+        self.assertEqual(clock.bracket(0), (None, 10))
+        self.assertEqual(clock.bracket(starts[1], 1), (10, 18))  # held by the second group
+        self.assertEqual(clock.bracket(starts[1] - 1, 4), (None, 18))  # overlaps two groups
+        self.assertEqual(clock.bracket(end), (18, None))
+        for bad in ((-1, 1), (0, 0), ("0", 1)):
+            self.assertEqual(clock.bracket(*bad), (None, None))
+        self.assertEqual(tick_clock.RoundClock().bracket(5), (None, None))
+
     def test_missing_file_and_open_clock(self):
         info, clock = tick_clock.open_clock(Path("does-not-exist.rec"))
         self.assertEqual((info["reason"], clock.status, clock.reason), ("unreadable", "unknown", "unreadable"))

@@ -1,0 +1,16 @@
+.decode-diagnostics { min-width: 0; margin-top: var(--space-4); text-align: start; }
+.decode-diagnostics h2 { font-size: var(--text-lg); }
+.decode-diagnostics h3 { margin-top: var(--space-4); font-size: var(--text-md); }
+.decode-diagnostics__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.decode-diagnostics__controls label { display: inline-flex; align-items: center; gap: var(--space-2); }
+.decode-diagnostics__controls select { background: var(--panel-2); color: inherit; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: .4rem .6rem; }
+.decode-diagnostics__error { color: var(--danger); }
+.decode-diagnostics__report { font-size: var(--text-sm); overflow-wrap: anywhere; }
+.decode-diagnostics__report ul { padding-inline-start: 1.2rem; }
+.decode-diagnostics__report dl { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: .2rem .75rem; margin-block: .35rem; }
+.decode-diagnostics__report dt { color: var(--muted); }
+.decode-diagnostics__report dd { margin: 0; }
+.decode-diagnostics__scroll { max-width: 100%; overflow-x: auto; }
+.decode-diagnostics__scroll table { border-collapse: collapse; min-width: 34rem; width: 100%; }
+.decode-diagnostics__scroll :is(th, td) { padding: .3rem .5rem; border-bottom: 1px solid var(--line); text-align: start; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+@media (max-width: 520px) { .decode-diagnostics__report dl { grid-template-columns: minmax(0, 1fr); } }

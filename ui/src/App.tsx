@@ -50,6 +50,7 @@ import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, revi
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { MatchPicker } from './components/MatchPicker';
 import { MatchGallery } from './components/MatchGallery';
+import { DecodeDiagnostics } from './components/DecodeDiagnostics';
 import { groupMatches } from './lib/matchLibrary';
 import { nextFileSelection } from './lib/fileSelection';
 import { EventTimeline } from './components/EventTimeline';
@@ -1865,6 +1866,9 @@ export default function App() {
               </div>
 
               {matchPicker}
+
+              {appMode === 'Decode' && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
+                ? <DecodeDiagnostics decode={decode} /> : null}
 
               {decoding ? (
                 <div className="welcome__phase" role="status">

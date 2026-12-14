@@ -13,3 +13,9 @@ export function readSrlToken(doc?: MetaDocument | null): string | null {
   const value = meta?.getAttribute('content')?.trim();
   return value || null;
 }
+
+/** The service requires the token on app mutations and on on-request diagnostics. */
+export function needsSrlToken(path: string, method = 'GET'): boolean {
+  return method.toUpperCase() === 'POST'
+    && (path.startsWith('/api/app/') || /^\/api\/matches\/[^/]+\/diagnostics$/.test(path));
+}

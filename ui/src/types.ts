@@ -101,6 +101,8 @@ export interface AppStatus {
   logFile: string | null;
   assets?: AssetStatus;
   update?: UpdateSummary;
+  /** False when the service was started with diagnostics turned off. */
+  diagnosticsEnabled?: boolean;
 }
 
 export interface ApiErrorBody {
@@ -346,6 +348,111 @@ export interface DecodeResponse {
   coverage: Coverage;
   map?: string | null;
   build?: string | null;
+}
+
+/** Optional per-round evidence from `POST /matches/{id}/diagnostics`. All candidates. */
+export interface DecodeDiagnostics {
+  version: number;
+  evidence: string;
+  round: number | null;
+  fileRevision: string;
+  cached: boolean;
+  build: string | null;
+  matchType: number | null;
+  parser: {
+    partialReported: boolean;
+    partial: { winner?: string; winCondition?: string; stats?: string; oneVx?: string; offRosterNames?: number };
+    winnerFlags: number;
+    winConditions: string[];
+  };
+  stream: { status: string; reason: string | null; skippedChunks: number };
+  scoreboard: {
+    status: 'ok' | 'partial' | 'rejected';
+    reason: string | null;
+    players: DiagnosticPlayer[];
+    rosterPlayers: number | null;
+    joinedPlayers: number | null;
+    unjoinedWrites: Record<string, number>;
+    uncapturedTagHits: number | null;
+  };
+  feedComparison: {
+    status: 'compared' | 'suppressed' | 'unavailable';
+    reason: string | null;
+    comparedPlayers: number;
+    uncomparedPlayers: number;
+    unrosteredFeedKills: number;
+    differences: (DiagnosticRow & { field: string; scoreboard: number; feed: number; teamKills: number })[];
+  };
+  clock: { status: string; reason: string | null; segments: DiagnosticSegment[] };
+  objective: {
+    counter: {
+      status: 'ok' | 'unavailable';
+      reason: string | null;
+      changes: (DiagnosticRow & DiagnosticPlacement & { from: number; to: number; chained: boolean })[];
+      changesTotal: number;
+      rejectedPlayers: number;
+      unjoined: (DiagnosticPlacement & { value: number; chained: boolean })[];
+      unjoinedTotal: number;
+    };
+    timerResets: DiagnosticWindow[];
+    unclassifiedWindows: DiagnosticWindow[];
+    feedEvents: { kind: string; clock: string | null; actorReported: boolean;
+      actorSide: string | null; actorSideConflicts: boolean }[];
+  };
+}
+
+export interface DiagnosticRow {
+  playerIndex: number;
+  name: string | null;
+  side: string | null;
+}
+
+export interface DiagnosticPlayer extends DiagnosticRow {
+  status: string;
+  reason: string | null;
+  fields: Record<'kills' | 'deaths' | 'assists' | 'fourth' | 'score', {
+    baseline: number; last: number; delta: number;
+    writeCount: number; decreases: number; chainedWrites: number;
+  }> | null;
+}
+
+export interface DiagnosticPoint {
+  tick: number;
+  tableS: number | null;
+  countdownMs: number | null;
+  segment: number | null;
+  phase: string | null;
+  status: string;
+  reason: string | null;
+}
+
+export interface DiagnosticPlacement {
+  write: { status: string; reason: string | null; tableS: number | null; phase: string | null; segment: number | null };
+  previousGroup: DiagnosticPoint | null;
+  nextGroup: DiagnosticPoint | null;
+  nextResetSegment: number | null;
+  nextResetReason: string | null;
+}
+
+export interface DiagnosticWindow {
+  segment: number;
+  firstTick: number;
+  firstTableS: number;
+  countdownStartMs: number;
+  status: string;
+  reason: string | null;
+}
+
+export interface DiagnosticSegment {
+  index: number;
+  phase: string | null;
+  status: string;
+  reason: string | null;
+  firstTableS: number;
+  lastTableS: number;
+  countdownStartMs: number;
+  countdownEndMs: number;
+  groups: number;
 }
 
 export interface PersonalEvent {

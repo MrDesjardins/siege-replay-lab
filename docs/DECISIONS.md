@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Keep decode diagnostics a separate, on-request endpoint
+
+[Decode diagnostics](DECODE_DIAGNOSTICS.md) is its own token-guarded POST for one decoded file, not part of decode or review. It reads the replay again with its own bounded loader because `extract.load_stream` has no output limit, runs one at a time without the library lock, and returns reason codes. It runs in the server process: a child process would need a second entry point in the frozen app, byte and tag limits bound the linear steps, and `extract.find_frames` gained an optional `check` so a repeated frame walk can be stopped. Counter changes and timer resets are reported apart, with file order as the only relation between them. Feed comparisons are suppressed on match type 13 and whenever the type is unknown. The unused `profileId` was removed from decode-response players. Revisit the process boundary if a real file stalls a run past its time budget, and the separation when a labelled capture shows what the counter and reset mean.
+
 ## 2026-12-14 - Do not wire entity candidates or the plant marker into the app
 
 The [entity probe](research/ENTITY_WORLD_STATE.md) verified no class, owner or wall state. Its `c003` marker before a plant was picked from the same data it is counted on, misses some feed plants and occurs in rounds with none, so it stays research and the planting band stays a labelled rule assumption. Revisit after labelled completed and canceled plants show the marker starting with the on-screen prompt.

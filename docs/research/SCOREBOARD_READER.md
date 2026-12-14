@@ -1,6 +1,6 @@
 # Scoreboard reader and discrepancy report
 
-2026-12-14 · handoff assignment C · build `10050079` only. [research/native/scoreboard.py](../../research/native/scoreboard.py) is implemented and tested on synthetic bytes and saved files. Nothing in the app calls it yet. All five fields (kills, deaths, assists, fourth, score) stay **candidates**: no value has been compared with a visible scoreboard.
+2026-12-14 · handoff assignment C · build `10050079` only. [research/native/scoreboard.py](../../research/native/scoreboard.py) is implemented and tested on synthetic bytes and saved files. Only the optional [decode diagnostics](../DECODE_DIAGNOSTICS.md) calls it. All five fields (kills, deaths, assists, fourth, score) stay **candidates**: no value has been compared with a visible scoreboard.
 
 It extends the probe in the [follow-up](REPLAY_FOLLOWUP.md#recovered-scoreboard-fields), which read only the first field of each tail record. Its counts still reproduce unchanged.
 

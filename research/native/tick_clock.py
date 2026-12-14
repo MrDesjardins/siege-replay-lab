@@ -275,6 +275,24 @@ class RoundClock:
         found["basis"] = "containing_group"
         return found
 
+    def bracket(self, offset, length=1):
+        """Ticks of the timer groups around a record, as ``(before, after)``.
+
+        ``before`` is the last group that ends at or before the record and ``after``
+        the first that starts at or after its end. This is file order only: it says
+        which countdowns surround the bytes, not when they were written. A group
+        that holds or overlaps the record is neither (see ``at_offset``). A side
+        with no group is None.
+        """
+        if type(offset) is not int or type(length) is not int or offset < 0 or length < 1:
+            return None, None
+        before = bisect_right(self._starts, offset) - 1
+        if before >= 0 and self._groups[before][1] > offset:
+            before -= 1
+        after = bisect_left(self._starts, offset + length)
+        return (self._groups[before][2] if before >= 0 else None,
+                self._groups[after][2] if after < len(self._groups) else None)
+
     def _calibrate(self, result, segment, seconds):
         result.update(segment=segment["index"], phase=segment["phase"])
         if segment["status"] != OK:

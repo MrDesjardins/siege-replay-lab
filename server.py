@@ -7,6 +7,7 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches
     GET  /api/live-review          latest readable saved round
     POST /api/matches/{id}/decode   {"files": [...]?}
+    POST /api/matches/{id}/diagnostics  {"file", "revision"} (session token; on request only)
     GET  /api/matches/{id}/review?player=NAME
     GET  /api/matches/{id}/native?round=N
     GET  /api/matches/{id}/custom-inspect?round=N
@@ -83,6 +84,7 @@ from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
 import native_tracks  # noqa: E402  (verified native track decode)
 import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
+import decode_diagnostics  # noqa: E402  (optional per-round evidence, on request only)
 import map3d  # noqa: E402  (map slug registry)
 from aim_store import AimStore  # noqa: E402
 from coaching import build_coaching  # noqa: E402  (deterministic coaching core)
@@ -95,6 +97,8 @@ from research.native import extract, player_health, pose_probe, weapon_ammo  # n
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
+# Results that a later attempt could change, so they are not cached.
+DIAGNOSTICS_RETRY_REASONS = frozenset({"time_budget_exceeded", "out_of_memory", "unreadable"})
 PARSER_TIMEOUT_SECONDS = 180
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
 # r6d.exe is a console program. The installed app has no console of its own,
@@ -417,7 +421,6 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
             players.append(
                 {
                     "name": player.get("username"),
-                    "profileId": player.get("profileID") or None,
                     "side": side(player.get("teamIndex")),
                     "teamIndex": player.get("teamIndex"),
                     "operator": operator.get("name") if isinstance(operator, dict) else None,
@@ -570,6 +573,10 @@ class ReplayLibrary:
         # Fingerprint of the file that produced the displayed round, kept
         # separately from the retry cache (which records the latest attempt).
         self._live_source_file: ReplayFile | None = None
+        # Decode diagnostics: on request only, one run at a time.
+        self.diagnostics_enabled = True
+        self._diagnostics: OrderedDict[tuple[str, str], dict] = OrderedDict()
+        self._diagnostics_slot = threading.Semaphore(1)
         # Optional Aim hook: given a published Match and round, schedules a
         # background index and returns its state for the response. Wired to
         # AimService by create_server; absent when no Aim store is configured.
@@ -609,6 +616,7 @@ class ReplayLibrary:
             self._cache.clear()
             self._last.clear()
             self._native.clear()
+            self._diagnostics.clear()
             self._live_cache.clear()
             self._live_result = {"state": "checking", "round": None}
             self._live_order = None
@@ -1456,6 +1464,57 @@ class ReplayLibrary:
         except OSError as exc:
             raise ApiError(409, "the replay file is unavailable for inspection; decode again") from exc
         return {"round": round_number, "floorMap": map3d.slug_for_native(_map_name((raw,))), **payload}
+
+    def diagnostics(self, match_id: str, file: object, revision: object) -> dict:
+        """Scoreboard, clock and objective evidence for one decoded file.
+
+        Uses the parser JSON of the last decode and never runs the parser. The
+        replay is read without the library lock, so other requests keep going.
+        """
+        if not self.diagnostics_enabled:
+            raise ApiError(409, "decode diagnostics are turned off", {"code": "diagnostics_disabled"})
+        if not isinstance(file, str) or not isinstance(revision, str):
+            raise ApiError(400, "file and revision are required")
+        with self._lock:
+            match = self._find(self._scan(), match_id)
+            snapshot = self._require_snapshot(match)
+            selected = next(((item, raw) for item, raw in zip(snapshot.files, snapshot.raw_rounds, strict=True)
+                             if item.name == file), None)
+            if selected is None:
+                raise ApiError(404, "that replay file is not in the last decode; decode it first")
+            item, raw = selected
+            if revision != _inspection_revision(item):
+                raise ApiError(409, "this tab's replay revision is no longer decoded; decode again")
+            current = next(entry for entry in match.files if entry.name == item.name)
+            sealed, = self._seal(match, [current])
+            if sealed != item:
+                raise ApiError(409, "the replay file changed since the last decode; decode again")
+            key = (match.id, revision)
+            if key in self._diagnostics:
+                self._diagnostics.move_to_end(key)
+                return {**self._diagnostics[key], "cached": True}
+
+        if not self._diagnostics_slot.acquire(blocking=False):
+            raise ApiError(429, "diagnostics are already running for another round; try again shortly",
+                           {"code": "diagnostics_busy"})
+        try:
+            body = decode_diagnostics.build(sealed.path, raw)
+        finally:
+            self._diagnostics_slot.release()
+        try:
+            unchanged = _file_stamp(sealed.path) == (sealed.size, sealed.mtime_ns)
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            raise ApiError(409, "the replay file changed during diagnostics; decode again")
+        result = {**body, "round": _round_number(raw), "fileRevision": revision}
+        if not any(body[part]["reason"] in DIAGNOSTICS_RETRY_REASONS for part in ("stream", "scoreboard", "clock")):
+            with self._lock:
+                self._diagnostics[key] = result
+                self._diagnostics.move_to_end(key)
+                while len(self._diagnostics) > MAX_CACHE_ENTRIES:
+                    self._diagnostics.popitem(last=False)
+        return {**result, "cached": False}
 
     @staticmethod
     def _coaching_map_slug(payload: dict) -> str | None:
@@ -2403,6 +2462,7 @@ class AppRuntime:
             "replayRootSource": self.replay_root_source,
             "replayRootOk": self.library.root_ok,
             "parserOk": self.library.parser_ok,
+            "diagnosticsEnabled": self.library.diagnostics_enabled,
             "candidates": self.candidates(),
             "dataDir": str(self.data_dir),
             "logFile": str(self.log_file) if self.log_file is not None else None,
@@ -2841,6 +2901,12 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 revision_file=body.get("revisionFile"), current_only=body.get("currentOnly") is True,
             )
             self._send_json(200, result)
+        elif action == "diagnostics":
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            body = self._read_json(4096)
+            self._send_json(200, self.server.library.diagnostics(match_id, body.get("file"), body.get("revision")))
         elif action == "encounters":
             if method != "POST":
                 raise ApiError(405, "method not allowed")
@@ -3131,6 +3197,8 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Aim store SQLite path (default: <cache-dir>/aim.sqlite)",
     )
+    parser.add_argument("--no-diagnostics", action="store_true",
+                        help="Turn off the optional decode diagnostics endpoint and its button")
     parser.add_argument("--no-browser", action="store_true",
                         help="Do not open the browser (default: off when installed)")
     parser.add_argument("--open-browser", action="store_true",
@@ -3191,6 +3259,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         library = ReplayLibrary(root, parser=args.parser, cache_dir=args.cache_dir)
+        library.diagnostics_enabled = not args.no_diagnostics
         from map_autobuild import MapAutoBuilder
         aim = AimService(
             library,

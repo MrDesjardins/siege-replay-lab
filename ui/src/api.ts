@@ -3,6 +3,7 @@ import type {
   AssetStatus,
   BlueprintCalibration,
   CoachingResponse,
+  DecodeDiagnostics,
   DecodeResponse,
   EncounterResponse,
   LiveReviewResponse,
@@ -11,7 +12,7 @@ import type {
   ReviewResponse,
   UpdateStatus,
 } from './types';
-import { readSrlToken } from './lib/appToken';
+import { needsSrlToken, readSrlToken } from './lib/appToken';
 import type {
   AimMatch,
   AimOverview,
@@ -45,7 +46,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (path.startsWith('/api/app/') && (init?.method ?? 'GET').toUpperCase() === 'POST') {
+  if (needsSrlToken(path, init?.method)) {
     const token = readSrlToken();
     if (token) headers.set('X-SRL-Token', token);
   }
@@ -163,6 +164,14 @@ export function decodeMatch(id: string, files?: string[], revision?: string | nu
   return request<DecodeResponse>(`/api/matches/${encodeURIComponent(id)}/decode`, {
     method: 'POST',
     body,
+  });
+}
+
+/** On request only. The service reads the replay again and never re-runs the parser. */
+export function fetchDiagnostics(id: string, file: string, revision: string): Promise<DecodeDiagnostics> {
+  return request<DecodeDiagnostics>(`/api/matches/${encodeURIComponent(id)}/diagnostics`, {
+    method: 'POST',
+    body: JSON.stringify({ file, revision }),
   });
 }
 

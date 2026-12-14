@@ -2,6 +2,27 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Decode diagnostics limits (2026-12-14)
+
+- **Expected:** A diagnostics run is stopped at its time budget and uses little memory.
+- **Observed:** It runs in the server process. The 60 s budget is checked between steps and inside the frame walk only, and crafted files inside the limits peaked at about 914 MiB ([measurements](DECODE_DIAGNOSTICS.md#limits-on-damaged-or-hostile-files)). The slowest of 112 saved files took 1.5 s.
+- **Impact:** A crafted file could hold that memory and one busy thread for about a minute. Other requests are still served and a second run is refused. Native decode and Custom inspection call the same frame walk without a deadline or these limits; that predates diagnostics and was not tested here.
+- **Next check:** Move the run into a child process if a real file approaches the budget. Decide in integration whether the other frame-walk callers need a limit.
+
+## The native payload still carries profile IDs (2026-12-14)
+
+- **Expected:** Browser responses carry player identity only where the page uses it.
+- **Observed:** `rounds[].players[].profileId` was removed from decode responses, which nothing read. `native_tracks` still puts `profileId` on players in `/native`; its consumers were not audited here. Aim responses use profile IDs on purpose.
+- **Impact:** None off the machine; the service is loopback only.
+- **Next check:** In integration, trace `/native` consumers before removing it, and check the native cache revision.
+
+## A bare `--parser r6d.exe` is accepted and then cannot start (2026-12-14)
+
+- **Expected:** A parser path that passes the startup check can be run.
+- **Observed:** `python server.py --parser r6d.exe` reports the parser present, and decode answered 500. The full path works. Seen once while testing the older parser from Git Bash on Windows; the cause was not traced. The default path is absolute.
+- **Impact:** Affects only that hand-typed option.
+- **Next check:** Resolve the `--parser` argument to an absolute path at startup.
+
 ## Collapsed rail handle covers content on narrow screens (2026-12-14)
 
 - **Expected:** The collapsed Match Review rail leaves the main column readable.
@@ -14,7 +35,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Expected:** Alive counts, 1vX clutches and man-advantage findings are held unknown when the roster does not describe who played.
 - **Observed:** The [patched parser](research/PARSER_RELIABILITY.md) keeps the recorded roster and marks what it withholds, but Round Lab, player review and Coaching still count alive players from that roster. Five saved rounds have kill or death names the roster does not list, and one of them also lists five players against seven. Three of the five could not be opened before the parser fix.
 - **Impact:** Player counts and the findings built on them can be wrong for these rounds.
-- **Next check:** Have F show `partial.offRosterNames` and uneven team sizes, then decide in integration whether to suppress the count-based findings.
+- **Next check:** [Decode diagnostics](DECODE_DIAGNOSTICS.md) now shows `partial.offRosterNames` and each listed player's side. Decide in integration whether to suppress the count-based findings.
 
 ## Win conditions and objective actors are not available (2026-12-14)
 

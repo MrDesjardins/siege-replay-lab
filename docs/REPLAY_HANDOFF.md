@@ -75,6 +75,8 @@ Add optional raw rotation rows for observed yaw/pitch outside position support. 
 
 Integrate C and D behind optional local Decode diagnostics with A's partial roster handling. Display disagreements and missing reasons. Separate a possible objective counter change from the next timer reset. Check 32498, 17222 and 22548 without a feed plant, 19090 and 40916 without a later group, and 34013 with conflicting actors. Test no subsequent group, interruption and disable controls. Do not assert planter, carrier, start, assist victim or KOST. No new coaching or Live dependencies. Verify old cached payloads and private-ID redaction. Flag or suppress counter/feed comparisons on [match type 13](research/SCOREBOARD_READER.md#patched-parser-rerun), and never call [`open_clock`](research/TICK_CLOCK.md#read_header) on a request path.
 
+**Landed 2026-12-14.** See [Decode diagnostics](DECODE_DIAGNOSTICS.md). G can reuse `read_header` there; I should read the [open items](KNOWN_ISSUES.md#decode-diagnostics-limits-2026-12-14).
+
 ## G — Match metadata
 
 Use D's bounded header access. Preserve repeated settings in order, display round format and overtime context and flag possible duplicates by native match, round, perspective and file revision. Preserve distinct perspectives and never merge or delete automatically. Test copied folders, renamed files, changed bytes, missing IDs, DST and local time conflicts. Do not apply a fixed eight-hour adjustment or infer roster size from capacity.

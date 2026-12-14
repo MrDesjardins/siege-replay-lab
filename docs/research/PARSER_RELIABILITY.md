@@ -32,7 +32,7 @@ Not changed: `usernameFromScoreboard` in `roundEnd` is assigned to a copy of the
 
 ## Contract for consumers (F)
 
-Read these from the raw parser JSON of each round. `server._build_rounds` does not copy `partial` or `stats` into app payloads, so F has to pass on what it shows. `partial` holds codes and a count, never names.
+Read these from the raw parser JSON of each round. `server._build_rounds` does not copy `partial` or `stats` into app payloads; [decode diagnostics](../DECODE_DIAGNOSTICS.md) passes on the `partial` codes it shows. `partial` holds codes and a count, never names.
 
 `partial` is omitted when none of its fields apply.
 

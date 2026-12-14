@@ -22,6 +22,7 @@ FRAME_HEADER = struct.Struct("<IIIH")
 RECORD_HEADER = struct.Struct("<III")
 FRAME_START_MAX_SIZE = 200_000
 FRAME_CONFIRMATION_WINDOW = 8
+CHECK_EVERY_FRAMES = 4096
 CLOCK_MAGIC = bytes.fromhex("1f07efc904")
 ANCHOR_MAGIC = bytes.fromhex("b6f474a304")
 FEED_MAGIC = bytes.fromhex("5934e58b04")
@@ -122,12 +123,14 @@ def load_stream(path):
     return bytes(out)
 
 
-def _snapshot_chain(stream, start):
+def _snapshot_chain(stream, start, check=None):
     frames = []
     p = start
     previous_tick = -1
     supporting_frames = []
     while p + 30 <= len(stream):
+        if check is not None and not len(frames) % CHECK_EVERY_FRAMES:
+            check()
         tick, size, zero, count = FRAME_HEADER.unpack_from(stream, p)
         end = p + 12 + size
         if zero or size < 18 or end > len(stream) or tick <= previous_tick or not count:
@@ -153,6 +156,8 @@ def _snapshot_chain(stream, start):
     # The final frame determines where tail event parsing starts. Do not let a
     # plausible first envelope absorb a tail packet masquerading as a later record.
     while frames and not _complete_frame_records(stream, frames[-1]):
+        if check is not None and not len(frames) % CHECK_EVERY_FRAMES:
+            check()
         frames.pop()
     return frames if sum(index < len(frames) for index in supporting_frames) >= 2 else []
 
@@ -171,8 +176,12 @@ def _complete_frame_records(stream, frame):
     return p == end
 
 
-def find_frames(stream):
-    """Locate one contiguous, record-supported snapshot frame chain."""
+def find_frames(stream, *, check=None):
+    """Locate one contiguous, record-supported snapshot frame chain.
+
+    ``check`` is called now and then and may raise to stop a long walk. Damaged
+    input can make several start points walk one chain again.
+    """
     magic = stream.find(REC_MAGIC)
     if magic == -1:
         return []
@@ -186,7 +195,7 @@ def find_frames(stream):
         if p >= 0:
             tick, size, _, _ = FRAME_HEADER.unpack_from(stream, p)
             if tick < 50 and size < FRAME_START_MAX_SIZE:
-                frames = _snapshot_chain(stream, p)
+                frames = _snapshot_chain(stream, p, check)
                 if frames:
                     skip_until = frame_end(stream, frames)
                     if len(frames) > len(best):

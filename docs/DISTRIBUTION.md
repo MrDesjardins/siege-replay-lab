@@ -148,7 +148,7 @@ games installed.
 
 - `GET /api/app/status` returns the version, frozen state, replay root and its
   source (`cli`/`env`/`config`/`auto`), root/parser health, detected candidates,
-  data directory, log file and the asset-state summary.
+  data directory, log file, the asset-state summary and `diagnosticsEnabled`.
 - `GET /api/app/assets` returns the first-run asset state; see
   [First-run Ubisoft assets](#first-run-ubisoft-assets).
 - `POST /api/app/assets/install` starts (or joins) the background asset
@@ -175,7 +175,9 @@ connection is closed before routing. The served `index.html` gets
 `<meta name="srl-token" content="...">` injected at response time (the file on
 disk is unchanged).
 
-Every `POST /api/app/*` mutation additionally requires a per-process token
+Every `POST /api/app/*` mutation, and the on-request
+[`POST /api/matches/{id}/diagnostics`](DECODE_DIAGNOSTICS.md#endpoint),
+additionally requires a per-process token
 generated with `secrets.token_urlsafe`, the exact `127.0.0.1:<port>` or
 `localhost:<port>` Host, and, when an `Origin` is present, the exact loopback
 origin for that port. Token-bearing HTML is sent with `Cache-Control: no-store`;
@@ -183,8 +185,9 @@ HTML responses carry `X-Frame-Options: DENY` and
 `Content-Security-Policy: frame-ancestors 'none'`. CORS
 (`Access-Control-Allow-Origin`) is emitted only for `/api` responses, never for
 the HTML shell or static files. `/api/health` identifies the app with
-`{"app": "siege-replay-lab"}` for the single-instance check. Existing routes
-keep their previous behaviour.
+`{"app": "siege-replay-lab"}` for the single-instance check. Other routes keep
+their previous behaviour. `--no-diagnostics` turns the diagnostics route and
+its panel off.
 
 ## Packaging and the installer
 
