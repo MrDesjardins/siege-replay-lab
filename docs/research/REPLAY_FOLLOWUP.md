@@ -58,6 +58,8 @@ Two further increments occurred after the last timer group, in Kafe R3 (19,090 r
 
 ## Clock calibration
 
+**Superseded in part, 2026-12-14.** The [tick clock comparison](TICK_CLOCK.md) reran this study and adds a reader, held-out packet timing and results by match type and phase.
+
 The 112 files contained 572,344 snapshots, 12,060 sparse anchors and 526,069 bounded millisecond timer groups via the existing health probe. Of those groups, 45,860 directly match a snapshot tick and the rest match at tick + 1. Use the original group tick for the table lookup. Split when countdown values jump by over one second or ticks stop increasing. This can split gaps as well as real resets. It does not label the cause.
 
 ### Sparse anchor test
@@ -80,6 +82,8 @@ Use the first third of each timer segment with at least 30 groups to estimate th
 All ten local Custom files had dense groups. Seven show a short initial countdown followed by about 1,800 s, two show a standard transition and one ends in prep. Five test files supplied 2,794 later observations with median / p95 / max 1.53 / 3.73 / 5.97 ms. The other five supplied 8,029 with 1.96 / 4.47 / 143.52 ms. Short initial segments are underrepresented. Pauses, exact phase boundaries, drift against video, other builds and selection bias from missing groups remain untested. Keep Custom on raw ticks.
 
 ### Feed packets
+
+The [tick clock comparison](TICK_CLOCK.md#kill-feed-packets) splits these counts by phase.
 
 Of 742 kills, 738 matched a feed packet, 639 were bracketed by sparse anchors, and 685 matched inside a timer group. All 685 group countdowns floored to the JSON feed second. For the 610 with both methods, mapping byte-interpolated ticks through the table differed from the enclosing group time by 85 ms median, 431 ms p95 and 2.27 s maximum. This estimates disagreement, not shot timing. A future decoder should preserve packet time, last observed pose, feed label and elapsed estimate independently. Keep a missing group unknown.
 

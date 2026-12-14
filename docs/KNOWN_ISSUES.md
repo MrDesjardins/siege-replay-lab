@@ -8,7 +8,7 @@ The [inventory probe](research/REPLAY_INVENTORY.md) found three build 10050079 f
 
 ## Clock origin and scoreboard coverage (2026-12-14)
 
-The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-label and dense countdown calibration, plus substantial linear drift on some rounds. A seek should identify the same moment across phases. Compare against visible phase boundaries before changing the elapsed axis. JSON reports no positive assists or score despite 266 candidate assist increments and 8,523 joined score writes. Compare the same player's scoreboard before and after an assist. Keep the possible planter counter unavailable as a confirmed identity until a named capture verifies it.
+The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-label and dense countdown calibration, plus substantial linear drift on some rounds. A seek should identify the same moment across phases. Compare against visible phase boundaries before changing the elapsed axis. The [candidate tick clock](research/TICK_CLOCK.md) measures the gap between the two on held-out packets but does not change playback; its pause handling has no saved-match example. JSON reports no positive assists or score despite 266 candidate assist increments and 8,523 joined score writes. Compare the same player's scoreboard before and after an assist. Keep the possible planter counter unavailable as a confirmed identity until a named capture verifies it.
 
 ## Scoreboard candidates disagree with the feed and miss two increments (2026-12-14)
 

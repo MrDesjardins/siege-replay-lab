@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Keep the dense clock beside the playback clock and calibrate it by segment
+
+The [tick clock](research/TICK_CLOCK.md) takes each countdown segment's origin from millisecond readings and splits wherever a reading moves more than 0.5 s from it, so a reset or pause starts a new segment while a run of missing groups does not. Round elapsed is returned only for prep and action of non-Custom rounds. Packets outside a timer group stay untimed. The playback axis is not switched: it is label-fitted, about 981 ms later than millisecond elapsed, and neither has been checked on screen. Revisit after synchronized phase-boundary, pause and Custom checks.
+
 ## 2026-12-14 - Read chained scoreboard fields and key results by roster position
 
 The [scoreboard reader](research/SCOREBOARD_READER.md) follows `22`-chained fields after a record head, because reading heads alone dropped five round-end score values that the next baseline confirms. Chained writes stay marked so the two counts remain comparable. Results identify players only by their index in the caller's list, so profile IDs and entity references never reach a diagnostic payload. Kill credit comparisons stay outside the decoded values, and feed credit is not replaced. All five fields remain candidates. Revisit after a visible scoreboard confirms them, or if a new build shows another record shape in `uncapturedTagHits`.

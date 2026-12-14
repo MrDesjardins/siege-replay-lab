@@ -59,6 +59,8 @@ Replace A in the first sentence with the ID you want. Start new checkouts from t
 
 **Check** the [reproduction commands](research/REPLAY_FOLLOWUP.md#reproduce). Report median, p95, maximum and retained counts by mode and phase against the same held-out anchors. Test 36067, 34013, 6517, 10233 and 17737. Include repeated labels, resets to zero, missing groups, pauses and truncation. Return a proposed interface to E and F. No Custom playback promotion without synchronized validation.
 
+**Landed 2026-12-14.** E and F should start from the [proposed use](research/TICK_CLOCK.md#proposed-use-by-e-and-f); G can use [`read_header`](research/TICK_CLOCK.md#read_header). Production timing is unchanged.
+
 ## E — Orientation independence
 
 Add optional raw rotation rows for observed yaw/pitch outside position support. Retain tick, field, sampling basis and gaps. Do not extend a position track, shift a death cutoff or invent an eye location. Preserve existing full-rate rows. Check empty XYZ, large gaps, turns past a position endpoint and legacy payloads. Recount omitted samples against the recorded cohort of 876 pawn-rounds. Coordinate extractor versioning with I. Keep Aim metrics unchanged unless separately validated.
