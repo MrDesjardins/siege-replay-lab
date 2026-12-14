@@ -30,9 +30,16 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 ## Scoreboard candidates disagree with the feed and miss two increments (2026-12-14)
 
 - **Expected:** Candidate kill counters match feed credit, and each round's last value equals the next round's baseline.
-- **Observed:** On 109 parsed build `10050079` rounds, 27 of 1,000 player rows disagree on kills (23 show only a teammate being credited, for an unknown reason; 1 a team kill; 1 both; 2 feed names missing from the roster). Two of 798 adjacent links have a fourth-field increment with no write in the round. [Evidence](research/SCOREBOARD_READER.md#evidence). The patched parser also reads the two points-scored (match type 13) rounds, where counters and feed differ far more: 19 kill and 19 death rows of 20, with counters rising by 226 kills against 102 in the feed. See [the rerun](research/SCOREBOARD_READER.md#patched-parser-rerun).
+- **Observed:** On 109 parsed build `10050079` rounds, 27 of 1,000 player rows disagree on kills (23 show only a teammate being credited, for an unknown reason; 1 a team kill; 1 both; 2 feed names missing from the roster). Two of 798 adjacent links have a fourth-field increment with no write in the round. [Evidence](research/SCOREBOARD_READER.md#evidence). The patched parser also reads the two match type 13 rounds, where counters and feed differ far more: 19 of the 19 new kill rows and 19 of the 20 new death rows, with counters rising by 226 kills against 102 in the feed. See [the rerun](research/SCOREBOARD_READER.md#patched-parser-rerun).
 - **Impact:** Do not replace feed credit with the counters, and do not treat a zero fourth-field delta as proof that nothing happened. F must flag or suppress counter and feed comparisons for match type 13.
 - **Next check:** Record a kill where one player downs and a teammate finishes, a team kill, and a completed and canceled plant, each with the visible scoreboard before and after. See [the capture checklist](CUSTOM_MATCH_CAPTURE.md). Reproduce with `python -m research.replay_scoreboard_gaps`.
+
+## Older-build replays get no winner after round 1 in the app (2026-12-14)
+
+- **Expected:** Each decoded round names the team that gained the point.
+- **Observed:** Output for builds before Y9S4 carries a starting score of 0-0 and a cumulative score. `native_tracks._assign_winners` and the Live summary in `server.py` compare against that 0-0, so later rounds have no unique gain. Found by code review; predates the replay handoff and was not reproduced on an old replay.
+- **Impact:** The winner is left unknown, never wrong. Only the standalone extractor has the previous-score fallback.
+- **Next check:** Decode a pre-Y9S4 match and apply the extractor's `score_winner` rule in both places if it reproduces.
 
 ## Weapon identity and ammunition field semantics are not decoded
 

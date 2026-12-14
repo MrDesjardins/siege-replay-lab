@@ -58,6 +58,12 @@ class ReplayProbeTests(unittest.TestCase):
         self.assertNotIn('parserFailures', out.getvalue())
         self.assertNotIn('private-match', out.getvalue())
 
+    def test_scoreboard_gap_unreadable_stream_is_counted_without_the_path(self):
+        parsed = subprocess.CompletedProcess([], 0, b'{"players": [], "codeVersion": 1}')
+        with patch.object(gaps.subprocess, 'run', return_value=parsed), \
+                patch.object(gaps.extract, 'load_stream', side_effect=PermissionError('private-match.rec')):
+            self.assertEqual(gaps.read(('private-match.rec', 'r6d.exe')), gaps.UNREADABLE)
+
     def test_case_locator_keeps_duplicates_and_skips_bad_headers(self):
         good = ({'matchtype': ['2'], 'roundnumber': ['4']}, range(34013))
         wrong = ({'matchtype': ['2'], 'roundnumber': ['3']}, range(34013))

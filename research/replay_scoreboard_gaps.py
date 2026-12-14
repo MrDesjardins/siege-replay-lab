@@ -14,6 +14,7 @@ from research.replay_scoreboard import compare_adjacent
 
 
 TIMEOUT = "timeout"
+UNREADABLE = "unreadable"
 
 
 def read(job):
@@ -26,7 +27,11 @@ def read(job):
     if completed.returncode:
         return None
     raw = json.loads(completed.stdout)
-    stream = extract.load_stream(path)
+    try:
+        stream = extract.load_stream(path)
+    except OSError:
+        # The traceback would show the replay path: report a count only.
+        return UNREADABLE
     started = time.perf_counter()
     result = scoreboard.read_scoreboard(stream, raw["players"], build=raw["codeVersion"])
     seconds = time.perf_counter() - started
@@ -147,8 +152,9 @@ def main():
     slowest, largest = 0, 0
     with ProcessPoolExecutor(3) as pool:
         for item in pool.map(read, [(p, args.parser.resolve()) for p in paths]):
-            if item is None or item == TIMEOUT:
-                counts["parserTimeouts" if item == TIMEOUT else "parserFailures"] += 1
+            if item in (None, TIMEOUT, UNREADABLE):
+                counts[{None: "parserFailures", TIMEOUT: "parserTimeouts",
+                        UNREADABLE: "unreadableStreams"}[item]] += 1
                 continue
             raw, result, feed, seconds, size, stray = item
             slowest, largest = max(slowest, seconds), max(largest, size)

@@ -158,6 +158,10 @@ class ScoreboardReaderTests(unittest.TestCase):
         self.assertNotEqual(players[0]["profileID"], PROFILES[0])
         self.assertEqual(decode(block(0) + block(1), players=players)["status"], "ok")
 
+    def test_profile_case_in_the_stream_does_not_block_a_join(self):
+        upper = identity(0x100, PROFILES[0].upper()) + baseline(0x200)
+        self.assertEqual(decode(upper + block(1))["status"], "ok")
+
     def test_baseline_rejections(self):
         intact = block(1)
         cases = {
