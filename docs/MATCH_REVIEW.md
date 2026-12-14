@@ -12,6 +12,17 @@ See [current status](STATUS.md) for what is implemented and which checks are sti
 - Defender context lists supported floor transitions and the nearest living defender support at a site checkpoint. A sampled floor change is a position fact, not a route or intent claim.
 - Trade cards link a death to the exact recorded reply and name the rule: the Coaching window is `5 s` from the kill feed, while Aim reconciles duels within `3 s`. A 3–5 s reply is a Coaching trade but not an Aim trade. Untimed results stay in feed order and are never given an elapsed time.
 
+## Attacker spawn groups
+
+The Round story panel in **Replay** lists attackers under the spawn name recorded in the replay (the parser's player list), for the selected round. Attackers with the same name share a group; attackers with no name sit under **Spawn unknown**. Choosing a player does the same as the round roster: it selects their feedback and focuses them on the map.
+
+- The data is `roundLab.players[].attackSpawn`, a string or `null`. It needs a team role of exactly `Attack` and nonblank text. Defenders are always `null`, because the parser writes the site name into their spawn field. Live Review rounds carry the same field through `players` but do not show it.
+- The name is a label only. It places no marker, route or jump, and says nothing about where the player was at any time. Linking a group to the first supported track position is not implemented.
+- With no recorded Attack team the panel says the attacking side is unknown. A payload without the field says the round carries no spawn labels. The attacking team is read per round, so a side swap lists the other team.
+- No cache revision is involved: decode and Live Review payloads are built by `round_lab.py` and held only in the service's memory, so restarting the service rebuilds them.
+
+Checked 2026-12-14 on build `10050079` with the local `r6d.exe` (SHA-256 prefix `98f0e4da29f3`): of 112 saved files, 109 parsed and three were rejected by the parser. All 498 attack rows had a label, none of the 502 other rows did, and 88 of 102 labeled rounds had more than one group (99 had a shared label). Regression case `34013` (R05) gave five attackers in groups of four and one and no label for its five defenders, whose raw text equals the site. Headless Edge on that saved match at 1440 and 390 px showed both groups inside the panel with no horizontal page scroll; with each scrolled to mid-screen, nothing covered a group heading or button. At 390 px the existing [rail handle covers the left edge](KNOWN_ISSUES.md#collapsed-rail-handle-covers-content-on-narrow-screens-2026-12-14) of whatever scrolls under it, group headings included. Selecting a grouped player also selected them in the round roster and feedback; each of its five rounds listed exactly that round's attackers, across a side swap. The old-payload, unknown-side, missing-label and long-label states were rendered at 390 px by editing the decode response in the browser. The map's focus highlight, a physical phone and independent footage of spawn names were not checked. Automated coverage is in `test_round_lab.py` and `ui/scripts/test-spawn-groups.mjs`.
+
 ## Match context and views
 
 - The replay library groups matches by the browser’s local day, newest first. Start times come from Siege’s match folder timestamp interpreted in the replay host’s timezone. Indexed replay metadata supplies map names; unknown dates and maps stay labeled. Select a match to expand its round file controls.

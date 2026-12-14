@@ -267,7 +267,9 @@ export interface RoundLabData {
     stanceT?: number | null }[];
   /** Every elimination in the feed, including untagged and off-roster deaths. */
   deaths: RoundDeath[];
-  players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[] }[];
+  players: { name: string; operator: string; kills: number; deaths: number; insights: Insight[];
+    /** Recorded spawn name of a known attacker; never a position. Absent on older payloads. */
+    attackSpawn?: string | null }[];
 }
 
 export interface LiveReviewRound {

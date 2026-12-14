@@ -115,6 +115,51 @@ class RoundLabTest(unittest.TestCase):
         other = next(row for row in lab['deaths'] if row['victim'] == 'B')
         self.assertEqual((other['before'], other['after']), ([1, 2], [0, 2]))
 
+    @staticmethod
+    def spawns(raw):
+        return {p['name']: p['attackSpawn'] for p in build_round_lab(raw)['players']}
+
+    @staticmethod
+    def with_spawns(labels, roles=('Attack', 'Defense')):
+        raw = round_fixture([])
+        for team, role in zip(raw['teams'], roles):
+            team['role'] = role
+        for player in raw['players']:
+            if player['username'] in labels:
+                player['spawn'] = labels[player['username']]
+        return raw
+
+    def test_attackers_can_share_a_spawn_label_and_defender_text_is_dropped(self):
+        # The parser puts the site in a defender's spawn field. Other defender
+        # text is dropped too: only a known Attack role makes it a spawn choice.
+        raw = self.with_spawns({'A': 'North Gate', 'B': 'North Gate', 'X': 'Site', 'Y': 'South Yard'})
+        self.assertEqual(self.spawns(raw), {'A': 'North Gate', 'B': 'North Gate', 'X': None, 'Y': None})
+
+    def test_attackers_keep_separate_spawn_labels(self):
+        raw = self.with_spawns({'A': 'North Gate', 'B': '  South Yard  '})
+        self.assertEqual(self.spawns(raw), {'A': 'North Gate', 'B': 'South Yard', 'X': None, 'Y': None})
+
+    def test_unknown_side_has_no_spawn_label(self):
+        labels = {'A': 'North Gate', 'X': 'South Yard'}
+        self.assertEqual(set(self.spawns(self.with_spawns(labels, (None, None))).values()), {None})
+        raw = self.with_spawns(labels)
+        del raw['teams'][0]['role']
+        self.assertEqual(set(self.spawns(raw).values()), {None})
+
+    def test_missing_or_empty_spawn_text_is_null(self):
+        for label in (None, '', '   ', 7):
+            raw = self.with_spawns({'A': label})
+            self.assertIsNone(self.spawns(raw)['A'], repr(label))
+        # No spawn key at all: the field is still present and null.
+        self.assertEqual(set(self.spawns(round_fixture([])).values()), {None})
+
+    def test_spawn_labels_follow_the_attack_role_across_a_side_swap(self):
+        labels = {'A': 'North Gate', 'B': 'South Yard', 'X': 'East Dock', 'Y': 'East Dock'}
+        first = self.spawns(self.with_spawns(labels, ('Attack', 'Defense')))
+        self.assertEqual(first, {'A': 'North Gate', 'B': 'South Yard', 'X': None, 'Y': None})
+        swapped = self.spawns(self.with_spawns(labels, ('Defense', 'Attack')))
+        self.assertEqual(swapped, {'A': None, 'B': None, 'X': 'East Dock', 'Y': 'East Dock'})
+
     def test_untimed_death_keeps_a_null_elapsed_value(self):
         raw = round_fixture([{'type': {'name': 'Kill'}, 'username': 'A', 'target': 'X', 'time': '2:00'}])
         death = build_round_lab(raw)['deaths'][0]

@@ -45,6 +45,8 @@ Replace A in the first sentence with the ID you want. Start new checkouts from t
 
 **Check** multiple players sharing a label, multiple groups, unknown side, missing labels, old payloads and a side swap. Verify narrow and desktop layout when possible. In the original set 498/498 attack rows had text, 88/102 labeled rounds had multiple groups. Confirm R05 case 34013. Document in [Match Review](MATCH_REVIEW.md).
 
+**Landed 2026-12-14.** See [attacker spawn groups](MATCH_REVIEW.md#attacker-spawn-groups) for the field, the checks and what remains.
+
 ## C — Scoreboard reader
 
 **Implement** a pure build-gated reader using [the probe](../research/replay_scoreboard.py) and [prefix identity logic](../research/native/player_health.py). Return per-player per-field baseline, last observed value, signed change, explicit writes in file order, coverage and rejection reasons. Keep identity keys internal. Reject duplicate references, ambiguous names/profiles, truncated blocks, missing baseline and unsupported builds. Do not derive a reference by subtracting one. Preserve decreases and unknown writes. No app wiring yet.

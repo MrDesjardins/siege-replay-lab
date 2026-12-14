@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Collapsed rail handle covers content on narrow screens (2026-12-14)
+
+- **Expected:** The collapsed Match Review rail leaves the main column readable.
+- **Observed:** In headless Edge at 390×844, the floating **Details** handle (x 4–44 px) covered the left edge of Round Lab moment buttons, support summaries and attacker spawn group headings when they were scrolled under it. Main-column content starts at x 27–37 px.
+- **Impact:** A few leading characters are hidden until the page is scrolled further.
+- **Next check:** Reserve a left gutter or move the handle below 900 px (`ui/src/components/ReviewRail.css`), then repeat the hit test.
+
 ## Parser crashes and inconsistent outcome fields (2026-12-14)
 
 The [inventory probe](research/REPLAY_INVENTORY.md) found three build 10050079 files with readable headers where the bundled parser should return JSON or a handled error. Direct per-file retries on match types 13 (74,450 and 68,985 table rows) and 1 (32,761 rows) panicked with index -1. Feed review is unavailable for these files. [Diagnostic rebuilds](research/REPLAY_FOLLOWUP.md#import-and-roster-findings) isolated an unknown victim lookup, then a 12-player roster with only ten scoreboard slots. The complete patch recovered two rounds. Omitting mismatched stats recovered the third feed. Guard all name/index joins, rebuild the distributed parser and regression-test partial imports before treating these cases as resolved. Separately, both teams have won=true in 16 parsed rounds including Nighthaven R05. Keep score progression authoritative where supported. Check parser result handling against labeled final screens before using winCondition or raw matchresult.

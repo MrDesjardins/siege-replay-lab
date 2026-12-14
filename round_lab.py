@@ -33,6 +33,18 @@ def review_round(raw, name):
     return round_review(dict(raw, teams=teams), name)
 
 
+def _attack_spawn(player, team):
+    """The recorded spawn name of a known attacker, or None. Never a position.
+
+    The parser writes the site name into a recognized defender's spawn field, so
+    the text is a spawn choice only when the team's role is Attack.
+    """
+    label = player.get('spawn')
+    if team.get('role') != 'Attack' or not isinstance(label, str):
+        return None
+    return label.strip() or None
+
+
 def build_round_lab(raw):
     roster = {p['username']: p for p in raw['players']}
     alive = set(roster)
@@ -133,5 +145,6 @@ def build_round_lab(raw):
                       for i, t in enumerate(teams)],
             'moments': moments,
             'deaths': deaths,
-            'players': [{'name': name, **{key: reports[name][key] for key in ('operator', 'kills', 'deaths', 'insights')}}
-                        for name in roster]}
+            'players': [{'name': name, **{key: reports[name][key] for key in ('operator', 'kills', 'deaths', 'insights')},
+                         'attackSpawn': _attack_spawn(player, teams[player['teamIndex']])}
+                        for name, player in roster.items()]}

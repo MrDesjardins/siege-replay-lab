@@ -11,6 +11,10 @@
 .round-lab button[aria-pressed="true"] { border-color: var(--accent); }
 .round-lab__teams button { margin-bottom: .25rem; }
 .round-lab__moments { list-style: none; padding: 0; display: grid; gap: .35rem; }
+.round-lab__spawns { margin-block: .75rem; }
+.round-lab__spawns ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .5rem; }
+.round-lab__spawns li { display: flex; flex-wrap: wrap; align-content: flex-start; gap: .25rem; min-width: 0; padding: .45rem .55rem; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.round-lab__spawns h4 { width: 100%; margin: 0; overflow-wrap: anywhere; }
 .round-lab__feedback article { border-top: 1px solid var(--line-strong); padding: .55rem 0; }
 @media (max-width: 570px) { .round-lab__teams { grid-template-columns: 1fr; } }
 .round-lab__moments .round-lab__moment { display: grid; grid-template-columns: minmax(3rem, auto) minmax(0, 1fr) minmax(8rem, auto); align-items: start; gap: .75rem; padding: .7rem; }

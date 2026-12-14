@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CoachingFinding, CoachingStoryItem, RoundLabData, SpatialRoundData } from '../types';
 import { findingFromStory } from '../lib/storyFinding';
+import { attackSpawnGroups } from '../lib/spawnGroups';
 import './RoundLab.css';
 import { OperatorIcon } from './OperatorIcon';
 import { CoachingPanel } from './CoachingPanel';
@@ -22,6 +23,8 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
   const points = all ? data.moments : data.moments.filter(m => highlights.has(m.index));
   const sides = data.teams.map((team, i) => team.side ?? `Team ${i + 1}`);
   const score = (values: number[]) => values.map((value, i) => `${sides[i]} ${value}`).join(' · ');
+  const spawns = attackSpawnGroups(data);
+  const focus = (name: string) => { setSubject(name); onFocus(name); };
   return <section className="panel round-lab" aria-label="Full round analysis">
     <p className="eyebrow">Round story</p><h2>Turning points</h2>
     {highlights.size > 0 && <p>{data.moments.filter(m => highlights.has(m.index)).map(m => `${m.tags[0]}${m.clock ? ` at ${m.clock}` : ''}`).join(' · ')}</p>}
@@ -50,6 +53,20 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
       </li>)}</ol>
     </section> : null}
     {data.moments.length > 0 && <button type="button" aria-expanded={all} onClick={() => setAll(v => !v)}>{all ? 'Show only key moments' : `Show all ${data.moments.length} recorded events`}</button>}
+    <section className="round-lab__spawns" aria-labelledby="round-lab-spawns-title">
+      <h3 id="round-lab-spawns-title">Attacker spawn groups</h3>
+      {spawns.state === 'not_in_data' ? <p className="round-lab__legend">This decoded round carries no spawn labels.</p>
+        : spawns.state === 'side_unknown' ? <p className="round-lab__legend">Attacking side unknown, so spawns are not grouped.</p>
+        : <>
+          <p className="round-lab__legend">Spawn names recorded in the replay. They are not map positions or routes.</p>
+          <ul>{spawns.groups.map(group => <li key={group.label ?? ''}>
+            <h4>{group.label ?? 'Spawn unknown'}</h4>
+            {group.players.map(name => <button type="button" key={name} aria-pressed={name === player?.name} onClick={() => focus(name)}>
+              <span className="operator-lockup"><OperatorIcon operator={data.players.find(p => p.name === name)?.operator} size={20} />{name}</span>
+            </button>)}
+          </li>)}</ul>
+        </>}
+    </section>
     <details className="round-lab__support"><summary>Player counts by event</summary>
     <svg viewBox={`0 0 ${Math.max(2, data.moments.length + 1) * 36} 83`} role="img"
       aria-label="Player count by recorded event. Horizontal spacing is feed order, not time; untimed events are included in feed order." className="round-lab__counts">
@@ -74,7 +91,7 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
       <h3>{team.side ?? `Team ${i + 1}`} · {team.won === null ? 'Result unknown' : team.won ? 'Won' : 'Lost'}</h3>
       {team.players.map(name => {
         const entry = data.players.find(p => p.name === name);
-        return <button type="button" key={name} aria-pressed={name === player?.name} onClick={() => { setSubject(name); onFocus(name); }}>
+        return <button type="button" key={name} aria-pressed={name === player?.name} onClick={() => focus(name)}>
           <span className="operator-lockup"><OperatorIcon operator={entry?.operator} size={25} />{name}</span>
           <span>{entry?.operator} · {entry?.kills ?? 0}K / {entry?.deaths ?? 0}D</span>
         </button>;
