@@ -93,7 +93,9 @@ from encounter_import import (  # noqa: E402  (versioned encounter import)
     EncounterImportError,
     load_encounter,
 )
-from research.native import extract, player_health, pose_probe, weapon_ammo  # noqa: E402  (raw replay evidence)
+from research.native import (  # noqa: E402  (raw replay evidence)
+    extract, match_metadata, player_health, pose_probe, weapon_ammo,
+)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
@@ -110,6 +112,8 @@ NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FALLBACK_PORT_COUNT = 10
 SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
+MAX_HEADER_CACHE_ENTRIES = 4096
+MAX_HASH_CACHE_ENTRIES = 4096
 LIVE_SETTLE_SECONDS = 5
 LIVE_RETRY_SECONDS = 10
 LIVE_CHECK_BUDGET_SECONDS = 5
@@ -565,6 +569,11 @@ class ReplayLibrary:
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
+        # Header metadata and duplicate content hashes, keyed by the same file
+        # fingerprint the rest of the service treats as a revision. Bounded so a
+        # large rotating library cannot grow them without limit.
+        self._metadata: OrderedDict[tuple, dict] = OrderedDict()
+        self._hashes: OrderedDict[tuple, str] = OrderedDict()
         self._live_spatial_story: tuple[object, list] | None = None
         self._live_lock = threading.Lock()
         self._live_cache: dict[tuple[str, str], _LiveEntry] = {}
@@ -616,6 +625,8 @@ class ReplayLibrary:
             self._cache.clear()
             self._last.clear()
             self._native.clear()
+            self._metadata.clear()
+            self._hashes.clear()
             self._diagnostics.clear()
             self._live_cache.clear()
             self._live_result = {"state": "checking", "round": None}
@@ -689,15 +700,67 @@ class ReplayLibrary:
         matches.sort(key=lambda item: (item.name.casefold(), item.id))
         return matches
 
+    def _file_metadata(self, item: ReplayFile) -> dict:
+        """Header metadata for one file, cached by the library's revision."""
+        key = (str(item.path), item.size, item.mtime_ns)
+        with self._lock:
+            info = self._metadata.get(key)
+            if info is not None:
+                self._metadata.move_to_end(key)
+                return info
+        info = match_metadata.file_info(item.path)
+        info["name"] = item.name
+        with self._lock:
+            self._metadata[key] = info
+            while len(self._metadata) > MAX_HEADER_CACHE_ENTRIES:
+                self._metadata.popitem(last=False)
+        return info
+
+    def _content_hash(self, path) -> str | None:
+        """Full-content hash, cached by the same fingerprint as the decode."""
+        try:
+            size, mtime_ns = _file_stamp(Path(path))
+        except OSError:
+            return None
+        key = (str(path), size, mtime_ns)
+        with self._lock:
+            digest = self._hashes.get(key)
+            if digest is not None:
+                self._hashes.move_to_end(key)
+                return digest
+        try:
+            digest = match_metadata.content_hash(path)
+        except OSError:
+            return None
+        with self._lock:
+            self._hashes[key] = digest
+            while len(self._hashes) > MAX_HASH_CACHE_ENTRIES:
+                self._hashes.popitem(last=False)
+        return digest
+
     def list_matches(self) -> list[dict]:
         self._require_root()
+        matches = self._scan()
+        contexts: dict[str, dict] = {}
+        records = []
+        for match in matches:
+            infos = [self._file_metadata(item) for item in match.files]
+            contexts[match.id] = match_metadata.match_context(infos, folder=match.name)
+            for item, info in zip(match.files, infos, strict=True):
+                records.append({"match": match.id, "file": item.name,
+                                "path": item.path, "info": info})
+        duplicates = match_metadata.duplicates(records, hasher=self._content_hash)
         result = []
-        for match in self._scan():
+        for match in matches:
+            context = contexts[match.id]
             played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
             snapshot = self._last.get(match.id)
             stale = set(self._stale_files(match, snapshot)) if snapshot else set()
             decoded = [item.name for item in snapshot.files if item.name not in stale] if snapshot else []
             raw_rounds = tuple(raw for item, raw in zip(snapshot.files, snapshot.raw_rounds, strict=True) if item.name not in stale) if snapshot else ()
+            played_at = context["playedAt"]
+            if played_at is None and played:
+                played_at = datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat()
             result.append({
                 "id": match.id,
                 "name": match.name,
@@ -705,14 +768,18 @@ class ReplayLibrary:
                 "decodedFiles": decoded,
                 "fileRevisions": {item.name: _inspection_revision(item) for item in match.files},
                 "changedFiles": [item.name for item in match.files if item.name in stale],
-                "playedAt": datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat() if played else None,
+                "playedAt": played_at,
                 # These come only from the in-memory decode snapshot. Without a
                 # decode they stay null and the library says "unknown" rather
                 # than inferring a mode or roster from the folder name.
                 "mapName": _display_map_name(_map_name(raw_rounds)) if raw_rounds else None,
-                "mode": _mode_label(raw_rounds) if raw_rounds else None,
+                "mode": _mode_label(raw_rounds) if raw_rounds else context["mode"],
                 "players": _roster_names(raw_rounds) if raw_rounds else None,
                 "reviewRounds": len(decoded),
+                # Read-only header evidence: round format, the recording start,
+                # ordered settings, inferred UTC offset, folder-time conflict.
+                "context": context,
+                "duplicates": match_metadata.for_match(duplicates, match.id),
             })
         return result
 

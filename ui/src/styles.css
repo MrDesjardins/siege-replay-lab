@@ -3529,6 +3529,7 @@ kbd {
 .review-match-card__body { display: grid; gap: .3rem; padding: .7rem .85rem; }
 .review-match-card__body strong { font-size: var(--text-lg); }
 .review-match-card__body > span { color: var(--muted); font-size: var(--text-md); }
+.review-match-card__body .review-match-card__facts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-match-card__body .review-match-card__cta { color: var(--cyan); margin-top: .2rem; font-weight: 650; display: flex; justify-content: space-between; }
 @media (max-width: 540px) {
   .review-gallery__cards { grid-template-columns: repeat(2,minmax(0,1fr)); }

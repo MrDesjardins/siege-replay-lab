@@ -15,6 +15,80 @@ export interface AimValidationSummary {
   unverified: boolean;
 }
 
+export interface MatchContextFile {
+  name?: string;
+  status: string;
+  reason?: string | null;
+  build?: string | null;
+  matchKey?: string | null;
+  matchType?: number | null;
+  mode?: 'custom' | 'standard' | null;
+  round?: number | null;
+  overtimeRound?: number | null;
+  roundsPerMatch?: number | null;
+  overtimeRounds?: number | null;
+  roundLabel?: string | null;
+  formatLabel?: string | null;
+  startedAt?: string | null;
+  headerDateTime?: string | null;
+  utcOffsetMinutes?: number | null;
+  perspectiveKey?: string | null;
+  gmSettings?: string[];
+  additionalTags?: string[];
+  metadataConflicts?: string[];
+  metadataInvalid?: string[];
+}
+
+export interface MatchContext {
+  status: string;
+  reasons: string[];
+  build?: string | null;
+  matchKey?: string | null;
+  matchType?: number | null;
+  mode?: 'custom' | 'standard' | null;
+  rounds: number;
+  overtimeRoundsSeen: number;
+  roundsPerMatch?: number | null;
+  overtimeRounds?: number | null;
+  label?: string | null;
+  overtime: boolean;
+  perspectives: number;
+  playedAt?: string | null;
+  utcOffsets: number[];
+  timeConflict: boolean;
+  files: MatchContextFile[];
+}
+
+export interface DuplicateFile {
+  match: string;
+  file: string;
+  revision?: string | null;
+}
+
+export interface DuplicatePerspective {
+  perspectiveKey?: string | null;
+  duplicate: boolean;
+  identical: boolean;
+  changed: boolean;
+  files: DuplicateFile[];
+}
+
+export interface DuplicateGroup {
+  matchKey: string;
+  round: number;
+  identical: boolean;
+  changed: boolean;
+  duplicatePerspectives: number;
+  perspectives: DuplicatePerspective[];
+  matches: string[];
+}
+
+export interface MatchDuplicates {
+  suspected: boolean;
+  files?: string[];
+  groups: DuplicateGroup[];
+}
+
 export interface MatchSummary {
   id: string;
   name: string;
@@ -33,6 +107,10 @@ export interface MatchSummary {
   reviewRounds?: number;
   aimIndexed?: boolean;
   aimValidation?: AimValidationSummary | null;
+  /** Header-only evidence read for the library list; never a live estimate. */
+  context?: MatchContext | null;
+  /** Possible duplicate copies or changed revisions for this folder. */
+  duplicates?: MatchDuplicates | null;
 }
 
 export interface MatchesResponse {

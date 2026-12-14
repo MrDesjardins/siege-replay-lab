@@ -27,6 +27,7 @@
 - [Scoreboard reader: interface, joined fields and unexplained disagreements](research/SCOREBOARD_READER.md)
 - [Parser reliability: partial rounds, winners, objective actors and the consumer contract](research/PARSER_RELIABILITY.md)
 - [Candidate tick clock: interface and comparison with the current clock](research/TICK_CLOCK.md)
+- [Match metadata and duplicate flags: header facts, inferred time and copy candidates](research/MATCH_METADATA.md)
 - [Entity and world-state candidates: inventory, event windows, labelled controls and what is not established](research/ENTITY_WORLD_STATE.md)
 - [Unused replay fields, tick table investigation and implementation plan](research/REPLAY_INVENTORY.md)
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)

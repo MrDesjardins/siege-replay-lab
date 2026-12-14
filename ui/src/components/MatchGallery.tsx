@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { MatchSummary } from '../types';
-import { groupMatches } from '../lib/matchLibrary';
+import { groupMatches, matchHeaderFacts } from '../lib/matchLibrary';
 import { matchMap } from '../lib/matchMap';
 import { blueprintMap } from '../lib/blueprintMaps';
 import { EMPTY_LIBRARY_FILTERS, filterMatches, libraryFacets, matchedPeople, peopleTerms, type LibraryFilters } from '../lib/matchFilters';
@@ -110,12 +110,14 @@ export function MatchGallery({ matches, loading, pending, error }: {
         const stamp = match.playedAt ? new Date(match.playedAt) : null;
         const time = stamp && Number.isFinite(stamp.valueOf()) ? stamp.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'Time unknown';
         const people = matchedPeople(match, filters.people) ?? [];
+        const facts = matchHeaderFacts(match);
         return <li key={match.id}><a className="review-match-card" href={`#review?${new URLSearchParams({ match: match.id })}`}
-          title={[match.name, match.players?.length ? `Players: ${match.players.join(', ')}` : 'Player list not decoded yet'].join('\n')}>
+          title={[match.name, match.players?.length ? `Players: ${match.players.join(', ')}` : 'Player list not decoded yet', ...facts].join('\n')}>
           <MatchBanner key={match.mapName ?? ''} match={match} />
           <span className="review-match-card__body">
             <strong>{match.mapName ?? 'Map unknown'}</strong>
             <span>{time} · {match.files.length} {match.files.length === 1 ? 'round' : 'rounds'}</span>
+            {facts.length > 0 && <span className="review-match-card__facts" title={facts.join(' · ')}>{facts.join(' · ')}</span>}
             {people.length > 0 && <span className="review-match-card__people">With {people.join(', ')}</span>}
             <span className="review-match-card__cta">Review match</span>
           </span>

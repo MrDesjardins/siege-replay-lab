@@ -81,6 +81,8 @@ Integrate C and D behind optional local Decode diagnostics with A's partial rost
 
 Use D's bounded header access. Preserve repeated settings in order, display round format and overtime context and flag possible duplicates by native match, round, perspective and file revision. Preserve distinct perspectives and never merge or delete automatically. Test copied folders, renamed files, changed bytes, missing IDs, DST and local time conflicts. Do not apply a fixed eight-hour adjustment or infer roster size from capacity.
 
+**Landed 2026-12-14.** See [match metadata](research/MATCH_METADATA.md). Library scans use `read_metadata`; `context` carries format, overtime, ordered settings, inferred offset and a folder-time conflict; `duplicates` flags a repeated match, round and perspective. Nothing is merged or deleted. I should keep capacity out of roster counts and read the [metadata limits](KNOWN_ISSUES.md#library-metadata-is-header-evidence-only-2026-12-14).
+
 ## H — Native research
 
 Start with [recording coverage](RECORDING_COVERAGE.md), [Custom inspection](CUSTOM_3D.md) and the existing structure probe. Inventory stationary and moving candidates separately. Compare labeled controls against no-action cases and report ownership ambiguity, false positives, misses and timing coverage. Separate static reference geometry from observed changes. Deliver a reproducible probe and evidence report. Leave unsupported fields unknown when independent captures are missing.

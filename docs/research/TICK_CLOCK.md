@@ -21,6 +21,7 @@ from research.native import extract, tick_clock
 
 info, clock = tick_clock.open_clock(path)      # header and stream in one call
 info, table = tick_clock.read_header(path)     # header only
+info = tick_clock.read_metadata(path)          # header only, tick table untouched
 clock = tick_clock.build_clock(stream, table, build=info['build'], frames=frames,
                                match_type=info['metadata']['matchType'])
 clock.at_tick(tick)
@@ -44,6 +45,10 @@ Returns `(info, table)`. `table` is None when `info['status']` is `unknown`.
 - Rejection reasons: `unreadable`, `bad_signature`, `truncated_header`, `field_count`, `token_too_large`, `header_too_large`, `bad_text`, `unsupported_build`, `row_count`, `truncated_table`, `row_order`, `table_bounds`.
 
 Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens together, 2,000,000 table rows, and the table must fit in the remaining file before it is read. A round is rejected past 256 segments (the saved library has at most three). `open_clock` also refuses files over 256 MiB. It decompresses the whole file through `extract.load_stream`, which has **no output limit**; `build_clock` rejects a stream over 512 MiB only after it exists. **F must not call `open_clock` on a request path.**
+
+### `read_metadata`
+
+Returns `info` only. It applies the same allowlist, build check, row count and table-length bound as `read_header`, but reads just the first table row and never the rest. `info['rows']` is the header's row count and `info['durationS']` is null. A missing first row, or one that is not tick 0 with a finite seconds value, is rejected as `table_bounds`. Later rows are not read, so later `row_order` damage and the last table second are not established; use `read_header` when a consumer needs them. All other rejection reasons are the same. The library scan uses this so a normal match list does not read 3.28 million table rows.
 
 ### `at_tick` and `at_offset`
 
@@ -83,7 +88,7 @@ E landed without it. F landed as [decode diagnostics](../DECODE_DIAGNOSTICS.md),
 
 **F (diagnostics).** Landed. It places a record that lies inside a timer group with `at_offset` and leaves others untimed, showing the groups around them from `bracket`. Walking the whole tail group chain to time other packets was not tried. No saved fourth-counter change sits inside a timer group.
 
-**G (metadata).** Use `read_header` alone. It does not hash the file; duplicate detection still needs its own file revision.
+**G (metadata).** Landed 2026-12-14 as [match metadata](MATCH_METADATA.md). It uses `read_metadata`, hashes a file only when the same match, round and perspective appears more than once, and never merges or deletes a recording.
 
 ## Comparison on saved rounds
 

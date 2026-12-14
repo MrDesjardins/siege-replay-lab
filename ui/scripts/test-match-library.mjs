@@ -10,6 +10,7 @@ import {
 import { nextFileSelection } from '../src/lib/fileSelection.ts';
 import { readFileSync } from 'node:fs';
 import { knownMapName, knownMapSlug, MAP_LABELS } from '../src/lib/mapLabels.ts';
+import { matchHeaderFacts } from '../src/lib/matchLibrary.ts';
 import { matchMap } from '../src/lib/matchMap.ts';
 
 const matches = [
@@ -107,6 +108,26 @@ test('an explicit empty file selection survives an asynchronous match refresh', 
   const grown = { ...previous, files: ['R1.rec', 'R2.rec', 'R3.rec'] };
   assert.deepEqual([...nextFileSelection(all, previous, grown)], ['R1.rec', 'R2.rec', 'R3.rec']);
   assert.deepEqual([...nextFileSelection(all, previous, { id: 'b', name: 'B', files: ['R1.rec'] })], ['R1.rec']);
+});
+
+test('match cards show header format, overtime, perspectives and duplicate flags', () => {
+  const base = { id: 'x', name: 'X', files: ['R01.rec'] };
+  assert.deepEqual(matchHeaderFacts(base), []);
+  const context = {
+    status: 'ok', reasons: [], rounds: 9, overtimeRoundsSeen: 1,
+    label: '6 rounds + 3 overtime', overtime: true, perspectives: 2,
+    playedAt: null, utcOffsets: [480], timeConflict: false, files: [],
+  };
+  assert.deepEqual(matchHeaderFacts({ ...base, context }),
+    ['6 rounds + 3 overtime', 'Includes overtime', '2 perspectives']);
+  assert.deepEqual(matchHeaderFacts({
+    ...base, context: { ...context, overtime: false, perspectives: 1, timeConflict: true },
+    duplicates: { suspected: true, files: ['R01.rec'], groups: [] },
+  }), ['6 rounds + 3 overtime', 'Folder time disagrees', 'Possible duplicate copy']);
+  assert.deepEqual(matchHeaderFacts({
+    ...base, context: { ...context, label: null, overtime: false, perspectives: 0 },
+    duplicates: { suspected: false, groups: [] },
+  }), []);
 });
 
 test('every parser label resolves to the map3d title, so no build suffix reaches the screen', () => {

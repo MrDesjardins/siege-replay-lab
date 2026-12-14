@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import server
 from research.native import extract, pose_probe
+import test_match_metadata as native
 
 FAKE_PARSER = '''
 import json
@@ -493,6 +494,73 @@ class ApiTest(ServerTestBase):
         )
         self.assertEqual(status, 400)
         self.assertIn("error", payload)
+
+
+class NativeMetadataTest(ServerTestBase):
+    def _write_native(self, folder, files):
+        directory = self.root / folder
+        directory.mkdir()
+        for name, data in files.items():
+            (directory / name).write_bytes(data)
+        return directory
+
+    def test_list_matches_exposes_bounded_header_context(self):
+        folder = "Match-2026-12-05_21-39-48-9000"
+        name = "Match-2026-12-05_21-39-48-9000-R08.rec"
+        data = native.replay_bytes(("gmsetting", "9"), ("gmsetting", "4"),
+                                   roundnumber=7, overtimeroundnumber=1)
+        self._write_native(folder, {name: data})
+
+        match = self._matches()[folder]
+        context = match["context"]
+        self.assertEqual((context["status"], context["mode"], context["label"]),
+                         ("ok", "standard", "6 rounds + 3 overtime"))
+        self.assertEqual((context["perspectives"], context["overtime"],
+                          context["overtimeRoundsSeen"]), (1, True, 1))
+        self.assertFalse(context["timeConflict"])
+        self.assertEqual(context["playedAt"], "2026-12-05T13:40:53+00:00")
+        entry = context["files"][0]
+        self.assertEqual(entry["name"], name)
+        self.assertEqual(entry["roundLabel"], "Round 8 of 9")
+        self.assertEqual(entry["gmSettings"], ["9", "4"])
+        self.assertEqual(entry["utcOffsetMinutes"], 480)
+        self.assertEqual(match["playedAt"], "2026-12-05T13:40:53+00:00")
+        self.assertEqual(match["mode"], "standard")
+        self.assertFalse(match["duplicates"]["suspected"])
+        text = json.dumps(match)
+        for private in ("native-match-1", "profile-secret"):
+            self.assertNotIn(private, text)
+
+        # A second scan is served from the revision caches with the same shape.
+        self.assertEqual(self._matches()[folder], match)
+
+    def test_copied_folders_are_flagged_and_distinct_perspectives_are_not(self):
+        original = native.replay_bytes()
+        self._write_native("Copy-A", {"RoundOne.rec": original})
+        self._write_native("Copy-B", {"Renamed.rec": original})
+        self._write_native("Copy-C", {"RoundOne.rec": native.replay_bytes(
+            recordingprofileid="profile-other")})
+
+        matches = self._matches()
+        self.assertTrue(matches["Copy-A"]["duplicates"]["suspected"])
+        self.assertEqual(matches["Copy-A"]["duplicates"]["files"], ["RoundOne.rec"])
+        self.assertTrue(matches["Copy-B"]["duplicates"]["suspected"])
+        self.assertEqual(matches["Copy-B"]["duplicates"]["files"], ["Renamed.rec"])
+        group = matches["Copy-A"]["duplicates"]["groups"][0]
+        self.assertEqual((group["identical"], group["changed"]), (True, False))
+        self.assertEqual(group["duplicatePerspectives"], 1)
+        self.assertEqual(len(group["perspectives"]), 2)
+        self.assertFalse(matches["Copy-C"]["duplicates"]["suspected"])
+
+    def test_changed_bytes_for_the_same_perspective_are_not_reported_identical(self):
+        self._write_native("Copy-A", {"R01.rec": native.replay_bytes()})
+        self._write_native("Copy-B", {"R01.rec": native.replay_bytes(seconds=[0, 0.06, 0.1])})
+
+        matches = self._matches()
+        group = matches["Copy-A"]["duplicates"]["groups"][0]
+        self.assertEqual((group["identical"], group["changed"]), (False, True))
+        self.assertTrue(matches["Copy-A"]["duplicates"]["suspected"])
+        self.assertTrue(matches["Copy-B"]["duplicates"]["suspected"])
 
 
 class StaticAndCorsTest(ServerTestBase):

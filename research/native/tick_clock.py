@@ -92,8 +92,7 @@ def read_header(path):
     included. ``info['metadata']['matchId']`` and ``perspectiveKey`` identify a
     match and a recording player: keep them out of logs and tracked files.
     """
-    info = {"version": VERSION, "status": UNKNOWN, "reason": None, "build": None,
-            "rows": 0, "durationS": None, "metadata": {}, "fields": []}
+    info = _blank_info()
     try:
         with open(path, "rb") as replay:
             table = _parse_header(replay, os.fstat(replay.fileno()).st_size, info)
@@ -107,7 +106,34 @@ def read_header(path):
     return info, None
 
 
-def _parse_header(replay, size, info):
+def read_metadata(path):
+    """Return header metadata without reading the tick table.
+
+    The same allowlist, build check, row count and table-length bound as
+    ``read_header``, but only the first row is read. ``info['rows']`` is the
+    header's row count and ``info['durationS']`` stays None, so row order and
+    the last table second are not established. Use ``read_header`` when the
+    table is needed; this is for cheap scans of a whole library.
+    """
+    info = _blank_info()
+    try:
+        with open(path, "rb") as replay:
+            _parse_header(replay, os.fstat(replay.fileno()).st_size, info, with_table=False)
+    except _Rejected as error:
+        info["reason"] = str(error)
+    except OSError:
+        info["reason"] = "unreadable"
+    else:
+        info["status"] = OK
+    return info
+
+
+def _blank_info():
+    return {"version": VERSION, "status": UNKNOWN, "reason": None, "build": None,
+            "rows": 0, "durationS": None, "metadata": {}, "fields": []}
+
+
+def _parse_header(replay, size, info, *, with_table=True):
     def take(length, reason="truncated_header"):
         value = replay.read(length)
         if len(value) != length:
@@ -151,6 +177,12 @@ def _parse_header(replay, size, info):
         raise _Rejected("row_count")
     if rows * 12 > size - replay.tell():
         raise _Rejected("truncated_table")
+    if not with_table:
+        tick, seconds = struct.unpack("<Id", take(12, "truncated_table"))
+        if tick != 0 or not math.isfinite(seconds) or seconds != 0:
+            raise _Rejected("table_bounds")
+        info["rows"] = rows
+        return None
     table = []
     for index, (tick, seconds) in enumerate(struct.iter_unpack("<Id", take(rows * 12, "truncated_table"))):
         if tick != index or not math.isfinite(seconds) or (table and table[-1] >= seconds):

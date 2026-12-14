@@ -106,6 +106,12 @@ class HeaderTests(unittest.TestCase):
         self.assertIsNone(info["metadata"]["matchType"])
         self.assertEqual(info["metadata"]["conflicts"], ["matchtype"])
 
+    def read_metadata(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.rec"
+            path.write_bytes(data)
+            return tick_clock.read_metadata(path)
+
     def test_rejections(self):
         good = header(PAIRS, [0, .05])
         nan = good[:-8] + struct.pack("<d", float("nan"))
@@ -153,6 +159,64 @@ class HeaderTests(unittest.TestCase):
         self.assertEqual((info["status"], clock.status), ("ok", "unknown"))
         self.assertEqual(clock.reason, "no_snapshot_frames")
         self.assertEqual(clock.at_tick(1)["tableS"], .05)
+
+
+class MetadataReadTests(unittest.TestCase):
+    """read_metadata has the header's checks but skips the tick table."""
+
+    def read(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.rec"
+            path.write_bytes(data)
+            return tick_clock.read_header(path)
+
+    def read_metadata(self, data):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.rec"
+            path.write_bytes(data)
+            return tick_clock.read_metadata(path)
+
+    def test_metadata_matches_header_without_duration(self):
+        pairs = PAIRS + [("gmsetting", "9"), ("gmsetting", "4"),
+                         ("roundspermatch", "6"), ("roundspermatchovertime", "3"),
+                         ("recordingprofileid", "secret-profile")]
+        data = header(pairs, [0, .05, .1])
+        meta = self.read_metadata(data)
+        full, _ = self.read(data)
+        self.assertEqual((meta["status"], meta["reason"], meta["rows"], meta["durationS"]),
+                         ("ok", None, 3, None))
+        self.assertEqual(meta["metadata"], full["metadata"])
+        self.assertEqual(meta["fields"], full["fields"])
+        self.assertEqual(meta["metadata"]["gmSettings"], ["9", "4"])
+        self.assertIsNone(meta["metadata"]["startTimeMs"])
+
+    def test_rejections_match_header(self):
+        good = header(PAIRS, [0, .05])
+        cases = {
+            "bad_signature": b"x" + good[1:],
+            "truncated_header": good[:40],
+            "truncated_table": good[:-1],
+            "unsupported_build": header([("code", "10050080")], [0, 1]),
+            "field_count": header(PAIRS, [0, 1], count=tick_clock.MAX_FIELDS + 1),
+            "bad_text": header(PAIRS + [("x", b"\xff")], [0, 1]),
+            "row_count": header(PAIRS, [0]),
+            "table_bounds": header(PAIRS, [1, 2]),
+        }
+        for reason, data in cases.items():
+            with self.subTest(reason):
+                info = self.read_metadata(data)
+                self.assertEqual((info["status"], info["reason"], info["rows"], info["durationS"]),
+                                 ("unknown", reason, 0, None))
+
+    def test_first_row_is_checked_but_later_rows_are_not(self):
+        self.assertEqual(self.read_metadata(header(PAIRS, [.05, .1]))["reason"], "table_bounds")
+        self.assertEqual(self.read(header(PAIRS, [.05, .1]))[0]["reason"], "table_bounds")
+        self.assertEqual(self.read_metadata(header(PAIRS, [0, float("nan")]))["status"], "ok")
+        self.assertEqual(self.read(header(PAIRS, [0, float("nan")]))[0]["reason"], "row_order")
+
+    def test_missing_file(self):
+        info = tick_clock.read_metadata(Path("does-not-exist.rec"))
+        self.assertEqual((info["status"], info["reason"], info["durationS"]), ("unknown", "unreadable", None))
 
 
 class ClockTests(unittest.TestCase):

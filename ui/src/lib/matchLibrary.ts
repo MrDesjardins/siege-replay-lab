@@ -20,3 +20,15 @@ export function matchDisplay(match: MatchSummary) {
   const stamp = match.playedAt ? Date.parse(match.playedAt) : NaN;
   return `${match.mapName || 'Map unknown'}${Number.isFinite(stamp) ? ` · ${timeLabel.format(stamp)}` : ''}`;
 }
+
+/** Header facts for a match card. Empty when no header was readable. */
+export function matchHeaderFacts(match: MatchSummary): string[] {
+  const context = match.context;
+  const facts: string[] = [];
+  if (context?.label) facts.push(context.label);
+  if (context?.overtime) facts.push('Includes overtime');
+  if (context && context.perspectives > 1) facts.push(`${context.perspectives} perspectives`);
+  if (context?.timeConflict) facts.push('Folder time disagrees');
+  if (match.duplicates?.suspected) facts.push('Possible duplicate copy');
+  return facts;
+}
