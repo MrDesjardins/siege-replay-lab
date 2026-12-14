@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Preserve separate clock origins and candidate scoreboard values
+
+The [saved-file comparison](research/REPLAY_FOLLOWUP.md) found a nearly one-second difference between countdown label and millisecond origins. Keep table seconds, feed labels and playback elapsed separate. Revisit the playback basis after synchronized phase and pause checks. Preserve scoreboard baselines and explicit writes separately from parser summaries. Require visible scoreboard and objective labels before reporting assists, score or a planter as verified. The research probes do not change production behavior.
+
 ## 2026-12-14 - Keep possible prep damage separate from rotation estimates
 
 Repeated timed activity aimed toward a panel during preparation can precede a traversal by many seconds. A reversed-heading control still produced seven matches. Show a violet cue without removing any geometry and require a subsequent crossing to promote it. Keep original simultaneous pose samples because the 5 Hz display track can hold older headings. The [saved comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation) shows earlier estimates on Chalet. Limit the exit-margin exception to crossings with a cue within 40 cm. Extending it to all crossings increased solid-wall control triggers. Both rates agree on prep support, while overall passage counts still differ in three rounds. Revisit if synchronized intact and damaged panel labels reveal false matches, or a verified native surface-change record becomes available.

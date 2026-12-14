@@ -2,6 +2,8 @@
 
 Use this to plan features around the evidence actually available. **Observed** means decoded replay or feed evidence; **derived** means computed from it; **reference** means a blueprint, model, or user-supplied annotation. Missing values are unknown, not zero.
 
+The [saved scoreboard and timing study](research/REPLAY_FOLLOWUP.md) adds research-only candidates for assist and score changes, objective participation and dense countdown timing. These are not production metrics.
+
 ## Match, round, and event data
 
 - **Match:** replay folder ID and recording date/time, game build, map name/ID (sometimes inferred from sites), recording player, roster and player/profile IDs, teams, final score, match outcome, and validation status.

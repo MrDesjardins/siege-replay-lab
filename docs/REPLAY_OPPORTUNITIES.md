@@ -1,5 +1,7 @@
 # What we can build from the replay evidence we already have
 
+For the next work, see the [December 14 field inventory and implementation sequence](research/REPLAY_INVENTORY.md). The numbered backlog below records the earlier delivery cycle.
+
 ## Delivery status
 
 - **1–4 Aim:** implemented and reviewed; engine-withheld rates stay unavailable, and the seekable best live sample is labeled separately. Orientation-only samples outside the current payload and true camera validation remain open.
@@ -49,4 +51,4 @@ This queue runs separately from product delivery, following [current research pr
 - **First delivery:** items 1–3, using existing data and the current encounter screens. Test with a well-covered duel, an untracked interval such as Lair R4, a cross-floor encounter, and an older index with missing fields. Each displayed claim needs a sample or explicit unavailable state; DOM/keyboard tests should show the named event seeks the right frame.
 - **Second delivery:** items 5–9, testing at least one attack, one defense, one missing team track, and one timed plant. Include an untimed standalone death and a reply between 3 and 5 seconds. Verify which observations use feed order versus elapsed time and preserve each feature's response rule.
 - **Third delivery:** workflows 10–16 and comparison improvements, verified on saved matches at phone and desktop widths, including a stalled save, sparse zone, and one actual local clip export. Keep research 17–20 independent so speculative data never blocks practical product fixes.
-- **Deferred pending evidence:** actual visibility, ADS/weapon/ammo, individual shot timing and impacts, recoil, dynamic wall geometry, verified planter or carrier, and the still-unverified stance timing/eye height. A candidate stance channel is now displayed with explicit uncertainty; grouping and eye height remain deferred. See [known issues](KNOWN_ISSUES.md) for the active limitations.
+- **Deferred pending evidence:** actual visibility, ADS, weapon identity, HUD confirmation of the [implemented ammo counter](research/AMMO.md), individual shot timing and impacts, recoil, dynamic wall geometry, verified planter or carrier, and the still-unverified stance timing/eye height. A candidate stance channel is now displayed with explicit uncertainty; grouping and eye height remain deferred. See [known issues](KNOWN_ISSUES.md) for the active limitations.

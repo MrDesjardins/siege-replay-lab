@@ -2,6 +2,14 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Parser crashes and inconsistent outcome fields (2026-12-14)
+
+The [inventory probe](research/REPLAY_INVENTORY.md) found three build 10050079 files with readable headers where the bundled parser should return JSON or a handled error. Direct per-file retries on match types 13 (74,450 and 68,985 table rows) and 1 (32,761 rows) panicked with index -1. Feed review is unavailable for these files. [Diagnostic rebuilds](research/REPLAY_FOLLOWUP.md#import-and-roster-findings) isolated an unknown victim lookup, then a 12-player roster with only ten scoreboard slots. The complete patch recovered two rounds. Omitting mismatched stats recovered the third feed. Guard all name/index joins, rebuild the distributed parser and regression-test partial imports before treating these cases as resolved. Separately, both teams have won=true in 16 parsed rounds including Nighthaven R05. Keep score progression authoritative where supported. Check parser result handling against labeled final screens before using winCondition or raw matchresult.
+
+## Clock origin and scoreboard coverage (2026-12-14)
+
+The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-label and dense countdown calibration, plus substantial linear drift on some rounds. A seek should identify the same moment across phases. Compare against visible phase boundaries before changing the elapsed axis. JSON reports no positive assists or score despite 266 candidate assist increments and 8,523 joined score writes. Compare the same player's scoreboard before and after an assist. Keep the possible planter counter unavailable as a confirmed identity until a named capture verifies it.
+
 ## Weapon identity and ammunition field semantics are not decoded
 
 - **Expected:** An ammo line names the weapon and the exact magazine value the HUD shows.

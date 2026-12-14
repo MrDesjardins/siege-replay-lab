@@ -2,6 +2,7 @@
 
 ## Start here
 
+- **[Delegate replay work](REPLAY_HANDOFF.md)** ? copy-ready prompt, independent assignments, regression cases and release checks
 - [Install the Windows app](INSTALL.md) - download, SmartScreen, first launch, updates, data folders and troubleshooting
 - [Run the app and rebuild the parser](../README.md)
 - [Releasing](RELEASING.md) - tag-driven GitHub Actions build, local builds, and update testing
@@ -21,6 +22,8 @@
 
 ## Research and reference
 
+- [Scoreboard, clock and parser validation](research/REPLAY_FOLLOWUP.md)
+- [Unused replay fields, tick table investigation and implementation plan](research/REPLAY_INVENTORY.md)
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
 - [Vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) — pitch coverage in match review and candidate health properties in saved rounds
 - [Stance in saved replays](research/STANCE.md) — Oregon control, the candidate standing/crouched/prone field, and the labelled gated display
