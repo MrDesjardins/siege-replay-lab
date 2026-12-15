@@ -2572,6 +2572,8 @@
   pointer-events: none;
 }
 
+.aim-stage__legend a { pointer-events: auto; }
+
 .aim-stage__legend span {
   display: inline-flex;
   align-items: center;

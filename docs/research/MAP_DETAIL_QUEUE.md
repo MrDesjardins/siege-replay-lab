@@ -307,15 +307,17 @@ Snapshot of local catalogue and published geometry at `ff8ec75` on 2026-12-13. I
 
 [Open Outback assignments](map-detail/outback.md)
 
-**Outback · approximate · 0 published fragments**
+**Outback · fitted · 5 published fragments**
 
-**L-shaped plan with one elevation band.** Keep the current approximate registration. Separate the inside elbow from the outdoor slope. Trace both floors but defer connected stairs until adjacent levels are fitted.
+**L-shaped plan with three elevation bands.** Separate the inside elbow from the outdoor slope. Check the [reviewed rail and stair limits](REPLAY_SCENES.md) before extending any run.
 
 | Sheet | Start (px) | S/B/W/H | First inspection and local check |
 |---|---|---|---|
-| 1F · 1 · `outback-1.jpg` | 820,445 | 87/30/9/8 | Inspect the vehicle-like form at the elbow, upper-left islands and repeated rows at the bottom. Check the inside edge of the turn for a partial divider. |
-| 2F · 2 · `outback-2.jpg` | 825,330 | 70/17/12/4 | Trace the paired circular insets in the red room and the dark rectangle to their left. Inspect the boundary above the lower blue bay for a guard. |
+| 1F · 1 · `outback-1.jpg` | 820,445 | 76/30/9/8 | Inspect the vehicle-like form at the elbow, upper-left islands and repeated rows at the bottom. Check the inside edge of the turn for a partial divider. |
+| 2F · 2 · `outback-2.jpg` | 825,330 | 63/17/12/4 | Trace the paired circular insets in the red room and the dark rectangle to their left. Inspect the boundary above the lower blue bay for a guard. |
 | Roof · 3 · `outback-3.jpg` | 945,390 | 5/11/0/0 | Compare the tan and rust wings and trace only bounded plant. Review the 16 spans projecting into the yard below the left wing. |
+
+**Climb checks**  1F→2F × 5 near (572,252), 36 climbs on the strongest fragment.
 
 ## plane
 

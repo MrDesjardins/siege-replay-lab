@@ -1,4 +1,9 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { getMap3D } from '../aim/data';
+import type { Map3D } from '../aim/types';
+import { drawsVector, planSvg, planView } from '../lib/vectorPlan';
+import { ROOM_LABEL_CREDIT, roomLabels } from '../lib/roomLabels';
+import { useLightScheme, usePlanArt } from '../lib/usePlanArt';
 import { useMapNavigation } from '../lib/useMapNavigation';
 import type { SpatialRoundData } from '../types';
 import { buildFloorRuns } from '../lib/spatial';
@@ -37,15 +42,15 @@ export function BlueprintView({ map, site, build, spatial, time, player, frozen 
     </header>
     <p className="blueprint__site"><strong>Round site</strong> {site || 'Unavailable'}{hasOverride ? ' · Reference map overridden' : resolved?.inferred ? ' · Map inferred from replay ID or site' : ''}</p>
     {entry ? <BlueprintSheets key={`${entry.slug}:${build}`} entry={entry} build={build} spatial={spatial} time={time}
-      player={player} eligible={!hasOverride} frozen={frozen} /> : <p className="blueprint__empty">
+      player={player} eligible={!hasOverride} site={hasOverride ? null : site} frozen={frozen} /> : <p className="blueprint__empty">
       No matching blueprint. Choose a map above to browse manually. Replay label: {map || 'unknown'}.
     </p>}
   </section>;
 }
 
-function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen }: {
+function BlueprintSheets({ entry, build, spatial, time, player, eligible, site, frozen }: {
   entry: BlueprintMap; build?: string | null; spatial?: SpatialRoundData | null; time?: number | null;
-  player?: string | null; eligible: boolean; frozen: boolean;
+  player?: string | null; eligible: boolean; site?: string | null; frozen: boolean;
 }) {
   const [sheet, setSheet] = useState(entry.sheets[0]?.sheet ?? 1);
   const [planTexture, setPlanTexture] = useState(false);
@@ -57,7 +62,28 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
   const [activeLegend, setActiveLegend] = useState<string | null>(null);
   const [title, count] = [entry.title, entry.sheets.length];
   const floor = entry.sheets.find((item) => item.sheet === sheet)?.floor ?? null;
-  const asset = `/blueprints/${entry.slug}-${sheet}.jpg`;
+  const [art, setArt] = usePlanArt(entry.slug);
+  const light = useLightScheme();
+  const [geometry, setGeometry] = useState<{ slug: string; map: Map3D | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    getMap3D(entry.slug).then(map => { if (live) setGeometry({ slug: entry.slug, map }); },
+      () => { if (live) setGeometry({ slug: entry.slug, map: null }); });
+    return () => { live = false; };
+  }, [entry.slug]);
+  const map = geometry?.slug === entry.slug ? geometry.map : undefined;
+  const roofMissing = failed === `/blueprints/${entry.slug}-${sheet}.jpg`;
+  const vector = useMemo(() => {
+    const target = map?.floors.find(item => item.sheet === sheet);
+    if (!map || !target || !drawsVector(art, target, roofMissing)) return null;
+    const svg = planSvg(map, map.floors.findIndex(item => item.sheet === sheet), { title, light, site });
+    return svg && `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }, [art, map, sheet, title, light, site, roofMissing]);
+  const labelled = map?.floors.find(item => item.sheet === sheet);
+  const named = Boolean(map && labelled && roomLabels(map, labelled).length);
+  // The vector plan is cropped to the building; place sheet-fraction markers inside that window.
+  const [viewX, viewY, viewW, viewH] = vector && map ? planView(map) : [0, 0, 1600, 900];
+  const asset = vector ?? `/blueprints/${entry.slug}-${sheet}.jpg`;
   const nav = useMapNavigation(canvas, failed !== asset, asset);
   const source = blueprintSource(entry.slug);
   const registration = eligible && spatial?.map?.toLowerCase() === title.toLowerCase() ? registrations[sheet] : undefined;
@@ -75,13 +101,19 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
           title={`Sheet ${item.sheet} · ${item.floor}`}
           onClick={() => { setSheet(item.sheet); setFailed(null); }}>Sheet {item.sheet} · {item.floor}</button>)}
       </div>
+      {floor !== 'Roof' && <div role="group" aria-label="Floor plan art" className="floor-tabs">
+        {([['vector', 'Vector plan'], ['sheet', 'Official sheet']] as const).map(([value, label]) =>
+          <button type="button" key={value} className={`floor-tab${art === value ? ' is-active' : ''}`}
+            aria-pressed={art === value} onClick={() => setArt(value)}>{label}</button>)}
+      </div>}
       {failed !== asset && <div role="group" aria-label="Blueprint zoom" className="floor-tabs">
         <button type="button" className="floor-tab" onClick={() => nav.zoom(0.8)} aria-label="Zoom out">−</button>
         <button type="button" className="floor-tab" onClick={nav.reset}>Fit</button>
         <button type="button" className="floor-tab" onClick={() => nav.zoom(1.25)} aria-label="Zoom in">+</button>
         <button type="button" className="floor-tab" aria-pressed={planTexture} onClick={() => setPlanTexture(value => !value)}
           title="Denser, desaturated texture for reading player marks">Plan texture</button>
-        <a href={asset} target="_blank" rel="noreferrer">Sheet image</a>
+        {vector ? <a href={vector} download={`${entry.slug}-${sheet}.svg`}>Download SVG</a>
+          : <a href={asset} target="_blank" rel="noreferrer">Sheet image</a>}
       </div>}
     </div>
     {failed === asset ? <p className="blueprint__empty">
@@ -91,17 +123,18 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
     </p> :
       <div ref={canvas} className="blueprint__canvas map-pan-surface" tabIndex={0} aria-label={`${title} blueprint viewer. Drag to pan, wheel to zoom.`} {...nav.handlers}>
         <div className={`blueprint__image${planTexture ? ' is-plan' : ''}`} style={{ transform: `translate(${nav.view.x}px, ${nav.view.y}px) scale(${nav.view.zoom})` }}>
-          <img key={asset} src={asset} loading="lazy" alt={`${title} official blueprint, sheet ${sheet}${floor ? ` (${floor})` : ''} of ${count}`}
+          <img key={asset} src={asset} loading="lazy" alt={`${title} ${vector ? 'vector plan' : 'official blueprint'}, sheet ${sheet}${floor ? ` (${floor})` : ''} of ${count}`}
              draggable={false} style={{ width: '100%' }} onError={() => setFailed(asset)} />
           {markers.map(({ actor, u, v, index, interpolated, stance }) => <span key={actor.actor}
             className={`blueprint__marker${interpolated ? ' is-interpolated' : ''}${player === actor.actor ? ' is-subject' : ''}${activeLegend === actor.actor ? ' is-highlighted' : ''}`}
             title={`${actor.actor} · ${actor.operator ?? 'Unknown operator'}${interpolated ? ' · interpolated' : ''} · ${stanceText(stanceFromValue(stance))}`}
-            style={{ left: `${100 * u}%`, top: `${100 * v}%`, '--marker': `hsl(${index * 137.5}deg 85% 75%)` } as React.CSSProperties}>
+            style={{ left: `${100 * (u * 1600 - viewX) / viewW}%`, top: `${100 * (v * 900 - viewY) / viewH}%`, '--marker': `hsl(${index * 137.5}deg 85% 75%)` } as React.CSSProperties}>
             <OperatorIcon operator={actor.operator} size={20} />
             <StanceGlyph reading={stanceFromValue(stance)} label={false} className="blueprint__stance" />
           </span>)}
         </div>
       </div>}
+    {art === 'vector' && floor !== 'Roof' && map !== undefined && !vector && <p className="blueprint__empty">No vector plan for this sheet. Showing the official sheet.</p>}
     {failed !== asset && markers.length > 0 && <ul className="blueprint__legend" aria-label="Players visible on this floor">
       {markers.map(({ actor, index, interpolated, stance }) => <li key={actor.actor}>
         <button type="button" aria-pressed={activeLegend === actor.actor}
@@ -141,7 +174,8 @@ function BlueprintSheets({ entry, build, spatial, time, player, eligible, frozen
       <p>Use three measured landmarks and a fourth independent check. This registration applies only to annotated tracks in this reference viewer.</p>
     </details>}
     <p className="blueprint__credit"><a href={source} target="_blank" rel="noreferrer">Official Ubisoft blueprint</a>
-      {` · Sheet ${sheet}${floor ? ` · ${floor}` : ''} · local sheet image`}
+      {` · Sheet ${sheet}${floor ? ` · ${floor}` : ''} · ${vector ? 'vector plan derived from the sheets and saved tracks, stylized' : 'local sheet image'}`}
+      {named && <> · <a href={ROOM_LABEL_CREDIT.url} target="_blank" rel="noreferrer">{ROOM_LABEL_CREDIT.text}</a></>}
       {entry.props ? ' · 3D reference available on selected floors' : ''}
       {registration ? ` · User-registered floor ${registration.floor} · landmark error ${(registration.residual * 100).toFixed(2)}% · ${markers.length} players at this time. Dashed = interpolated.` :
         ` · Reference only; blueprint revision is not verified against ${build || 'this game build'}. No player overlay.`}</p>

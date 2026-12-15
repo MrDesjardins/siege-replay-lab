@@ -1,3 +1,4 @@
+import { RoomLabelCredit } from '../components/RoomLabelCredit';
 import { HealthBar } from '../components/HealthBar';
 import { healthAt } from '../lib/health';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -247,7 +248,7 @@ function Inspector({ data, matchId, revision, initialTick, onTick }: Omit<Props,
       {mapLoading ? 'Loading the registered map reference…' : map ? 'Static blueprint reference only. Floor selection affects the reference, not the samples.'
         : 'Grid only · no aligned map reference available.'}
       {sceneStatus === 'ready' && (pick ? ' Click a reference surface, or press Escape to cancel.' : ' Drag to orbit, scroll to zoom, right-drag to pan · double-click the map to orbit around that point.')}
-      {notes.some(note => note.point) && ' Purple wireframe diamonds are user annotations.'}
+      {notes.some(note => note.point) && ' Purple wireframe diamonds are user annotations.'} <RoomLabelCredit map={map?.map} />
     </p>
     <div className="custom-inspect__samples">
       <h3>Observed samples</h3>

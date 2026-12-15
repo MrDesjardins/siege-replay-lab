@@ -83,7 +83,7 @@ FREE_ROTATION = False
 # wall widths of about 0.34–0.40 m at the observed blueprint scales.
 CALIBRATED_STROKES = {
     "bank": (4, 4), "kanal": (5, 2), "lair": (2, 2), "oregon": (4, 4),
-    "calypso": (4, 4), "nighthaven": (4, 4),
+    "calypso": (4, 4), "nighthaven": (4, 4), "outback": (4, 4),
 }
 # On these sheets the same exterior props are rendered as near-white ink on
 # successive elevations. Only trace the playable upper tower / harbour blocks.
@@ -239,6 +239,13 @@ def calibrated_layout(slug, zs):
         bands[-1]["hi"] = 5.6
         if roof := split(9.0, high):
             mapping[len(bands)] = 4
+            bands.append(roof)
+    elif slug == "outback" and len(bands) == 2 and 35 <= bands[1]["z"] <= 36:
+        # The 40.2 m roof peak is too sparse for automatic peak detection.
+        # Keep it separate from the 35.7 m Laundry / Piano floor.
+        if roof := split(38, bands[-1]["hi"]):
+            bands[-1]["hi"] = 38
+            mapping[len(bands)] = 2
             bands.append(roof)
     elif slug == "calypso" and len(bands) == 3 and 35 <= bands[1]["z"] <= 36:
         # Cigar Room / Pool is 2F. Defenders prepare there at z≈35.6 in

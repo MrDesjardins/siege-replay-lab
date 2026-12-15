@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT } from '../src/roundRecap/camera.ts';
+import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom } from '../src/roundRecap/camera.ts';
 import { applyOrbitState, orbitState } from '../src/three/cameraOrbit.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
@@ -89,6 +89,15 @@ test('automatic framing re-frames a forced selection even when it repeats the la
   assert.equal(framingMoved(goal, { center: [10.01, -4, 2], height: 26 }, false), true, 'a moved target re-frames');
   assert.equal(framingMoved(goal, { center: [10, -4, 2], height: 27 }, false), true, 'a zoom change re-frames');
   assert.equal(framingMoved(goal, { center: [10.001, -4, 2], height: 26.005 }, false), false, 'sub-threshold noise holds');
+});
+
+test('a floor change keeps the current view height for its new framing target', () => {
+  const wide = 120;
+  const zoom = 5;
+  const held = viewHeightAtZoom(wide, zoom);
+  assert.equal(held, 24);
+  assert.ok(Math.abs(wide / held - zoom) < 1e-9, 'the same zoom applies to the new floor target');
+  assert.equal(viewHeightAtZoom(wide, 0), 120000);
 });
 
 test('orbit state reads the controls target, radius, elevation and azimuth', () => {

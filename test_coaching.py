@@ -66,7 +66,8 @@ def kill(t, killer, victim, *, clock="1:00", headshot=False, killer_pos=None, vi
         "killer": killer, "victim": victim, "headshot": headshot,
         "killerTeam": 0 if killer.startswith("A") else 1,
         "victimTeam": 0 if victim.startswith("A") else 1,
-        "killerPos": killer_pos, "victimPos": victim_pos,
+        "killerPos": killer_pos,
+        **({"victimPos": victim_pos, "victimPosT": t} if victim_pos is not None else {}),
     }
 
 
@@ -737,6 +738,18 @@ class PosthumousAndSpacingTest(unittest.TestCase):
         self.assertFalse(any(item["category"] == "caught_together" for item in far["findings"]))
         no_drop = coaching.build_round(self._round(teammate_drop=False), FLOORS)
         self.assertFalse(any(item["category"] == "caught_together" for item in no_drop["findings"]))
+
+    def test_caught_together_compares_at_the_victim_anchor_time(self):
+        round_record = self._round()
+        death = round_record["events"][-1]
+        death.update({"victimPos": [0, 0, 5], "victimPosT": 190.5})
+        round_record["tracks"]["D1"] = [[190.5, 1, 0, 5, 0], [death["t"], 20, 0, 5, 0]]
+        roster = coaching.roster_of(round_record)
+        def caught():
+            return coaching.caught_together(round_record, FLOORS, roster, coaching.kill_list(round_record, roster), {})
+        self.assertEqual(caught()[0]["distance"], 1.0)
+        death["victimPos"] = None
+        self.assertEqual(caught(), [])
 
 
 class BuildCoachingTest(unittest.TestCase):

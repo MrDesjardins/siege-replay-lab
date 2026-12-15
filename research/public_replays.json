@@ -1,0 +1,297 @@
+[
+  {
+    "id": "8269",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8269",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_EML_S2D7_FLCvTS.zip",
+    "bytes": 82454748,
+    "sha256": "b6cfd7b8b95122f540d2bbaf3bc11abf6dcd06f25c07087a9dde291967908f36",
+    "maps": {
+      "lair": 11
+    },
+    "build": 9901603
+  },
+  {
+    "id": "8584",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8584",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D1_FURIAvLOS.zip",
+    "bytes": 53633592,
+    "sha256": "467b154f35a0e8c9d62eda6e6da09fa86a7334edf23e80dec2fa28b703df8699",
+    "maps": {
+      "chalet": 8
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8585",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8585",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D2_TLAvIMP.zip",
+    "bytes": 74400152,
+    "sha256": "4b4cd3b56bcb34598a3764f9dfb2c5cee43d914930c0beb98534e7a99899f96f",
+    "maps": {
+      "kafe": 10
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8587",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8587",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D2_LFvBD.zip",
+    "bytes": 109829741,
+    "sha256": "6c454c693aff0813fbeaa760ce1ab426f52852e3d2ce154a1fb533da6cdbff4a",
+    "maps": {
+      "border": 14
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8588",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8588",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D2_LOUDvLOS.zip",
+    "bytes": 88201524,
+    "sha256": "9b78a1d3d3017f8f3e4d68de1aa5ff395362ebf4edcdab51c0ae4ecccfea3c28",
+    "maps": {
+      "border": 12
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8589",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8589",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D2_W7MvFAZE.zip",
+    "bytes": 83064244,
+    "sha256": "f18d0b7e60988026a3e28dbe687cbeac1c23807db681c7a5c64eccfb8a6f83e0",
+    "maps": {
+      "nighthaven": 11
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8590",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8590",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D3_W7MvIMP.zip",
+    "bytes": 87915828,
+    "sha256": "2bd214ab7cc11e5ef42feab3aa7629de29676d54450c6b2844b898c0fc69caa3",
+    "maps": {
+      "fortress": 12
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8594",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8594",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D3_LFvFAZE.zip",
+    "bytes": 84211806,
+    "sha256": "e5232fc2647e9a3eecd652394a29c325ec4516eefe2a7e3a6e945de36fc46762",
+    "maps": {
+      "bank": 10
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8596",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8596",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D4_FURIAvIMP.zip",
+    "bytes": 63545518,
+    "sha256": "1c641be3cd516d4768ac21dec8adcbe9a993ccf729c458698626cb93159077eb",
+    "maps": {
+      "lair": 11
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8599",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8599",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D4_INTZvBD.zip",
+    "bytes": 82968256,
+    "sha256": "782f452c0b2e5b37a80a1db924df2366ac7716542286a4884020f1116257d8cd",
+    "maps": {
+      "fortress": 12
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8600",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8600",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D5_LOUDvFUR.zip",
+    "bytes": 76407597,
+    "sha256": "95968dc8e914edbd34d37dd27e69ae7b472bb22230224268cbfa647f4486580b",
+    "maps": {
+      "lair": 11
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8601",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8601",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D5_LOSvW7M.zip",
+    "bytes": 115415389,
+    "sha256": "b6f694d47002d9ebfdcfcbf9aa3cc7c3602f454b6266e3b703c0fd388960cfc2",
+    "maps": {
+      "clubhouse": 15
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8602",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8602",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D5_LFvIMP.zip",
+    "bytes": 72710772,
+    "sha256": "b35028117f917d136b3d7b3f9d2dbafa316dd9265bb890ec7060744040865a68",
+    "maps": {
+      "villa": 9
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8721",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8721",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_CNL_S2D12_AGvLEV.zip",
+    "bytes": 226596045,
+    "sha256": "7e1ed12b5c71bf8ed4450c4ac1a7bf590052d18c4b3a2e6c96f3559af00e4446",
+    "maps": {
+      "nighthaven": 14,
+      "fortress": 8
+    },
+    "build": 9901603
+  },
+  {
+    "id": "fixture-invalid-corrupted",
+    "kind": "negative",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/invalid/corrupted.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/invalid/corrupted.rec",
+    "bytes": 14302886,
+    "sha256": "4e20f8153f2fc95ef9167553c8b11b5bb99ca003741a1212c8c08f3ed1511251",
+    "maps": {}
+  },
+  {
+    "id": "fixture-invalid-not_zstd",
+    "kind": "negative",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/invalid/not_zstd.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/invalid/not_zstd.rec",
+    "bytes": 13,
+    "sha256": "6c1880ed847e28494dd20eaf4b2c6ecb389ec487ffcd21a2f53e133057803cc5",
+    "maps": {}
+  },
+  {
+    "id": "fixture-Y8S1-quick_1",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/quick_1.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/quick_1.rec",
+    "bytes": 9854768,
+    "sha256": "281cf4b3a464f22c76340519ae884c928283db08b492d01e27028c0de16e8e6f",
+    "maps": {
+      "house": 1
+    },
+    "build": 7441957
+  },
+  {
+    "id": "fixture-Y8S1-ranked_1",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/ranked_1.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/ranked_1.rec",
+    "bytes": 14353996,
+    "sha256": "cc26e020695b9f4c8df698726c5eb12e22ad103cdf91d2120202ae5eb341de41",
+    "maps": {
+      "chalet": 1
+    },
+    "build": 7422506
+  },
+  {
+    "id": "fixture-Y8S1-ranked_2",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/ranked_2.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S1/ranked_2.rec",
+    "bytes": 12053491,
+    "sha256": "64ec5791d89e1f106ae9fbb9875ba7b0fafde8ee9db403dceddb937b09224e47",
+    "maps": {
+      "bank": 1
+    },
+    "build": 7441957
+  },
+  {
+    "id": "fixture-Y8S2-attacker_recorder_site_test",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/attacker_recorder_site_test.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/attacker_recorder_site_test.rec",
+    "bytes": 9028888,
+    "sha256": "9041bc07936ce1c0b44c637dd2f09cf127931aa715c06a2492da877f42f63477",
+    "maps": {
+      "chalet": 1
+    },
+    "build": 7601998
+  },
+  {
+    "id": "fixture-Y8S2-defender_recorder_site_test_1",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/defender_recorder_site_test_1.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/defender_recorder_site_test_1.rec",
+    "bytes": 6409800,
+    "sha256": "1fa0c91d11ff38033d57005e00fc795705267b0822a819353b8433c37016bb88",
+    "maps": {
+      "oregon": 1
+    },
+    "build": 7601998
+  },
+  {
+    "id": "fixture-Y8S2-defender_recorder_site_test_2",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/defender_recorder_site_test_2.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/defender_recorder_site_test_2.rec",
+    "bytes": 7705041,
+    "sha256": "5646c5bf02906377f7f586241787de5377e8059ef344b5990d9db7cc2a9e200b",
+    "maps": {
+      "chalet": 1
+    },
+    "build": 7601998
+  },
+  {
+    "id": "fixture-Y8S2-spectator_recorder_site_test_1",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/spectator_recorder_site_test_1.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/spectator_recorder_site_test_1.rec",
+    "bytes": 13130454,
+    "sha256": "f159e19d58e7c281c1f3f7e73f70e35269aaa74ffd99c5478f53465d0ae058a4",
+    "maps": {
+      "clubhouse": 1
+    },
+    "build": 7601998
+  },
+  {
+    "id": "fixture-Y8S2-spectator_recorder_site_test_2",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/spectator_recorder_site_test_2.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y8S2/spectator_recorder_site_test_2.rec",
+    "bytes": 9637837,
+    "sha256": "d6972d0e9e858342e5971ed86dcc38a360992dd703ef83b087c1cebb2d272544",
+    "maps": {
+      "clubhouse": 1
+    },
+    "build": 7601998
+  },
+  {
+    "id": "fixture-Y9S1-custom_1",
+    "kind": "legacy",
+    "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y9S1/custom_1.rec",
+    "url": "https://raw.githubusercontent.com/redraskal/r6-dissect/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/valid/Y9S1/custom_1.rec",
+    "bytes": 11700719,
+    "sha256": "55031b71875a25846dfe0d9bb48713be1c8111e2638bc42d83613134950fb79d",
+    "maps": {
+      "chalet": 1
+    },
+    "build": 8211379
+  }
+]

@@ -1,0 +1,10241 @@
+{
+ "source": "https://rainbowreplays.com/maps/",
+ "credit": "Room labels and bomb spots: RainbowReplays (rainbowreplays.com)",
+ "terms": "https://rainbowreplays.com/terms/#map-images",
+ "fetched": "2026-12-14",
+ "units": "pixels of our 1600x900 official sheets",
+ "missing": [
+  "closequarter",
+  "hereford"
+ ],
+ "maps": {
+  "bank": {
+   "page": "https://rainbowreplays.com/maps/bank/",
+   "rotationDegrees": -0.15,
+   "ourMetresPerPixel": 0.08486,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 3,
+     "metresPerPixel": 0.08453,
+     "agreement": 0.492,
+     "medianMetres": 0.17,
+     "siteWallsMatched": 0.731,
+     "ourWallsMatched": 0.435,
+     "matchByFloor": {
+      "B": 0.731,
+      "1F": 0.283,
+      "2F": 0.187,
+      "Roof": 0.005
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bank Garage",
+       "at": [
+        718.4,
+        752.5
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "CCTV Room",
+       "at": [
+        954.8,
+        475.4
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "Gold Stash",
+       "at": [
+        928.7,
+        378.4
+       ],
+       "size": 8.3
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        763.2,
+        483.9
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "Main Stairs",
+       "at": [
+        777.5,
+        647.1
+       ],
+       "size": 10.5
+      },
+      {
+       "name": "Main Vault",
+       "at": [
+        707.5,
+        378.6
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "Server Farm",
+       "at": [
+        1051.8,
+        406.7
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "Vault Entrance",
+       "at": [
+        681.5,
+        482.7
+       ],
+       "size": 11.6
+      },
+      {
+       "name": "Vault Lobby",
+       "at": [
+        694.6,
+        553.7
+       ],
+       "size": 13.5
+      },
+      {
+       "name": "Secure Hallway",
+       "at": [
+        884.7,
+        493.9
+       ],
+       "size": 8.8,
+       "image": true
+      },
+      {
+       "name": "Server Room Staircase",
+       "at": [
+        987.0,
+        350.0
+       ],
+       "size": 7.8,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Lockers · B CCTV Room",
+       "bombs": [
+        [
+         794.3,
+         501.6
+        ],
+        [
+         954.8,
+         492.9
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.08174,
+     "agreement": 0.563,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.699,
+     "ourWallsMatched": 0.641,
+     "matchByFloor": {
+      "B": 0.23,
+      "1F": 0.699,
+      "2F": 0.438,
+      "Roof": 0.017
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "ATM Area",
+       "at": [
+        629.3,
+        218.7
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Administrator's Office",
+       "at": [
+        926.5,
+        517.4
+       ],
+       "size": 8.0
+      },
+      {
+       "name": "Archives",
+       "at": [
+        938.2,
+        388.9
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Elevators",
+       "at": [
+        690.7,
+        629.6
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Hallway ADD",
+       "at": [
+        751.7,
+        573.1
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Loan Office",
+       "at": [
+        581.7,
+        583.5
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        552.9,
+        397.6
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Printer Room Open Area",
+       "at": [
+        926.9,
+        632.4
+       ],
+       "size": 8.0
+      },
+      {
+       "name": "Skylight Stairwell",
+       "at": [
+        1074.1,
+        423.9
+       ],
+       "size": 12.0
+      },
+      {
+       "name": "Staff Room",
+       "at": [
+        1072.2,
+        579.3
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Teller Office",
+       "at": [
+        828.2,
+        417.4
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Mechanical Room",
+       "at": [
+        1177.4,
+        477.4
+       ],
+       "size": 7.5,
+       "image": true
+      },
+      {
+       "name": "Server Room Staircase",
+       "at": [
+        1049.7,
+        337.5
+       ],
+       "size": 7.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Printer Room Open Area · 1F Staff Room",
+       "bombs": [
+        [
+         901.7,
+         601.9
+        ],
+        [
+         1101.1,
+         597.4
+        ]
+       ]
+      },
+      {
+       "name": "1F Tellers' Office · 1F Archives",
+       "bombs": [
+        [
+         814.1,
+         439.4
+        ],
+        [
+         936.5,
+         407.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.08009,
+     "agreement": 0.471,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.643,
+     "ourWallsMatched": 0.511,
+     "matchByFloor": {
+      "B": 0.162,
+      "1F": 0.452,
+      "2F": 0.643,
+      "Roof": 0.046
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "ATM Area",
+       "at": [
+        632.0,
+        219.8
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "CEO Office",
+       "at": [
+        944.6,
+        406.4
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Conference Room",
+       "at": [
+        808.7,
+        525.3
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Executive Hallway",
+       "at": [
+        839.5,
+        347.9
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Executive Lounge",
+       "at": [
+        829.7,
+        419.1
+       ],
+       "size": 10.1
+      },
+      {
+       "name": "Hallway",
+       "at": [
+        818.8,
+        586.5
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Janitor's Closet",
+       "at": [
+        948.6,
+        523.8
+       ],
+       "size": 11.2
+      },
+      {
+       "name": "Loan Office",
+       "at": [
+        582.9,
+        592.0
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        553.7,
+        402.2
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Secretary",
+       "at": [
+        704.9,
+        454.4
+       ],
+       "size": 9.5
+      },
+      {
+       "name": "Stock Trading Floor",
+       "at": [
+        905.2,
+        687.4
+       ],
+       "size": 11.6
+      },
+      {
+       "name": "Skylight Stairwell",
+       "at": [
+        790.2,
+        646.7
+       ],
+       "size": 8.9,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Executive Lounge · 2F CEO Office",
+       "bombs": [
+        [
+         811.6,
+         434.9
+        ],
+        [
+         965.2,
+         440.6
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "border": {
+   "page": "https://rainbowreplays.com/maps/border/",
+   "rotationDegrees": 0.05,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.06278,
+     "agreement": 0.685,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.915,
+     "ourWallsMatched": 0.659,
+     "matchByFloor": {
+      "1F": 0.915,
+      "2F": 0.453,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom B",
+       "at": [
+        1054.3,
+        261.0
+       ],
+       "size": 15.3
+      },
+      {
+       "name": "Bathrooms",
+       "at": [
+        952.4,
+        261.1
+       ],
+       "size": 16.9
+      },
+      {
+       "name": "Customs",
+       "at": [
+        719.8,
+        603.5
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Customs Office",
+       "at": [
+        689.6,
+        490.4
+       ],
+       "size": 11.2
+      },
+      {
+       "name": "Exit Hallway",
+       "at": [
+        579.6,
+        347.1
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Main Hallway",
+       "at": [
+        883.9,
+        461.8
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Mainstairs",
+       "at": [
+        659.3,
+        429.9
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Prison",
+       "at": [
+        531.9,
+        640.2
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Prison Corridor",
+       "at": [
+        531.9,
+        574.9
+       ],
+       "size": 10.0
+      },
+      {
+       "name": "Reception",
+       "at": [
+        977.9,
+        570.1
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Server",
+       "at": [
+        702.3,
+        278.6
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Stock",
+       "at": [
+        531.9,
+        426.7
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Tellers",
+       "at": [
+        1044.8,
+        441.1
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Ventilation",
+       "at": [
+        579.6,
+        219.7
+       ],
+       "size": 15.3
+      },
+      {
+       "name": "Visa",
+       "at": [
+        855.2,
+        605.1
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Workshop",
+       "at": [
+        840.9,
+        286.5
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Side Stairs",
+       "at": [
+        1084.9,
+        580.8
+       ],
+       "size": 9.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bathroom · 1F Tellers",
+       "bombs": [
+        [
+         1052.8,
+         399.6
+        ],
+        [
+         1095.0,
+         284.9
+        ]
+       ]
+      },
+      {
+       "name": "1F Customs Inspections · 1F Supply Room",
+       "bombs": [
+        [
+         537.8,
+         450.3
+        ],
+        [
+         658.0,
+         585.2
+        ]
+       ]
+      },
+      {
+       "name": "1F Ventilation Room · 1F Workshop",
+       "bombs": [
+        [
+         560.2,
+         242.0
+        ],
+        [
+         781.9,
+         282.2
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.06206,
+     "agreement": 0.689,
+     "medianMetres": 0.12,
+     "siteWallsMatched": 0.849,
+     "ourWallsMatched": 0.791,
+     "matchByFloor": {
+      "1F": 0.505,
+      "2F": 0.849,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Archives",
+       "at": [
+        856.6,
+        226.3
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Breakroom",
+       "at": [
+        791.5,
+        603.3
+       ],
+       "size": 16.0
+      },
+      {
+       "name": "Fountain",
+       "at": [
+        854.7,
+        398.7
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        687.4,
+        230.8
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Lockers B",
+       "at": [
+        574.4,
+        338.6
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Lockers Office",
+       "at": [
+        692.1,
+        334.0
+       ],
+       "size": 10.3
+      },
+      {
+       "name": "Main Hallway",
+       "at": [
+        1022.1,
+        503.8
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Mainstairs",
+       "at": [
+        611.4,
+        388.6
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Offices",
+       "at": [
+        996.5,
+        392.5
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Security",
+       "at": [
+        635.2,
+        564.3
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Visa",
+       "at": [
+        996.1,
+        605.2
+       ],
+       "size": 18.4
+      },
+      {
+       "name": "Mainhallway03",
+       "at": [
+        768.4,
+        436.0
+       ],
+       "size": 12.2,
+       "image": true
+      },
+      {
+       "name": "Sidestairs",
+       "at": [
+        1141.9,
+        578.7
+       ],
+       "size": 10.8,
+       "image": true
+      },
+      {
+       "name": "Sidestairs B",
+       "at": [
+        1099.3,
+        424.7
+       ],
+       "size": 10.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Armory Lockers · 2F Archives",
+       "bombs": [
+        [
+         658.3,
+         281.1
+        ],
+        [
+         920.1,
+         234.7
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "calypso": {
+   "page": "https://rainbowreplays.com/maps/calypso-casino/",
+   "rotationDegrees": 0.05,
+   "ourMetresPerPixel": 0.12613,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.12851,
+     "agreement": 0.623,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.798,
+     "ourWallsMatched": 0.642,
+     "matchByFloor": {
+      "B": 0.798,
+      "1F": 0.253,
+      "2F": 0.2,
+      "Roof": 0.014
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bar Stairs",
+       "at": [
+        882.9,
+        275.9
+       ],
+       "size": 8.2
+      },
+      {
+       "name": "Break Room",
+       "at": [
+        919.4,
+        314.9
+       ],
+       "size": 6.8
+      },
+      {
+       "name": "CCTV",
+       "at": [
+        978.3,
+        400.7
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Cash Counting",
+       "at": [
+        984.8,
+        291.7
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Inner Vault",
+       "at": [
+        1180.7,
+        381.8
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Locker Stairs",
+       "at": [
+        1056.6,
+        230.5
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        1060.4,
+        257.7
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Office",
+       "at": [
+        927.3,
+        263.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Security Stairs",
+       "at": [
+        1127.4,
+        512.4
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Servers",
+       "at": [
+        1064.1,
+        313.8
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Vault",
+       "at": [
+        1107.5,
+        381.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Vault Access",
+       "at": [
+        1047.6,
+        385.3
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Ventilation Hallway",
+       "at": [
+        1004.4,
+        503.5
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Weapon Cache",
+       "at": [
+        915.3,
+        390.4
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Breakroom Ventilation",
+       "at": [
+        877.5,
+        240.4
+       ],
+       "size": 5.3,
+       "image": true
+      },
+      {
+       "name": "Elevator Shaft",
+       "at": [
+        987.0,
+        473.9
+       ],
+       "size": 5.3,
+       "image": true
+      },
+      {
+       "name": "Locker Vent",
+       "at": [
+        1004.8,
+        228.8
+       ],
+       "size": 5.1,
+       "image": true
+      },
+      {
+       "name": "Server Ventilation",
+       "at": [
+        1126.2,
+        291.8
+       ],
+       "size": 5.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B CCTV · B Vault Checkpoint",
+       "bombs": [
+        [
+         946.3,
+         379.2
+        ],
+        [
+         1070.5,
+         415.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.12798,
+     "agreement": 0.581,
+     "medianMetres": 0.26,
+     "siteWallsMatched": 0.817,
+     "ourWallsMatched": 0.646,
+     "matchByFloor": {
+      "B": 0.224,
+      "1F": 0.817,
+      "2F": 0.299,
+      "Roof": 0.049
+     },
+     "unplaced": [
+      "Poker Vent"
+     ],
+     "rooms": [
+      {
+       "name": "Bar",
+       "at": [
+        1001.9,
+        311.0
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Bar Connector",
+       "at": [
+        1024.5,
+        375.9
+       ],
+       "size": 5.6
+      },
+      {
+       "name": "Bar Hallway",
+       "at": [
+        934.7,
+        229.8
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        926.9,
+        413.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Betting",
+       "at": [
+        917.5,
+        327.5
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Betting Hallway",
+       "at": [
+        855.8,
+        327.5
+       ],
+       "size": 4.8
+      },
+      {
+       "name": "Blackjack",
+       "at": [
+        951.9,
+        504.8
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Cashier",
+       "at": [
+        1157.4,
+        430.6
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Janitor",
+       "at": [
+        1080.8,
+        307.9
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        850.3,
+        427.5
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Open Lobby",
+       "at": [
+        1101.9,
+        425.9
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Poker",
+       "at": [
+        1025.3,
+        506.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Roulette",
+       "at": [
+        1006.6,
+        426.7
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Secret",
+       "at": [
+        898.0,
+        547.8
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Secret Vent",
+       "at": [
+        853.4,
+        564.2
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Stock Room",
+       "at": [
+        1021.4,
+        241.5
+       ],
+       "size": 8.0
+      },
+      {
+       "name": "Tequila Stairs",
+       "at": [
+        867.5,
+        253.2
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Vending",
+       "at": [
+        875.3,
+        474.3
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Aquarium Stairs",
+       "at": [
+        843.2,
+        506.2
+       ],
+       "size": 5.1,
+       "image": true
+      },
+      {
+       "name": "Lobby Stairs",
+       "at": [
+        1131.6,
+        438.3
+       ],
+       "size": 5.5,
+       "image": true
+      },
+      {
+       "name": "Lounge Hallway",
+       "at": [
+        884.0,
+        413.7
+       ],
+       "size": 5.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bar · 1F Betting",
+       "bombs": [
+        [
+         922.2,
+         292.7
+        ],
+        [
+         1003.4,
+         352.2
+        ]
+       ]
+      },
+      {
+       "name": "1F Blackjack · 1F Poker",
+       "bombs": [
+        [
+         923.4,
+         517.2
+        ],
+        [
+         1060.2,
+         540.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.12855,
+     "agreement": 0.6,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.709,
+     "ourWallsMatched": 0.628,
+     "matchByFloor": {
+      "B": 0.276,
+      "1F": 0.365,
+      "2F": 0.709,
+      "Roof": 0.083
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Aquarium",
+       "at": [
+        905.2,
+        503.1
+       ],
+       "size": 6.9
+      },
+      {
+       "name": "Barista",
+       "at": [
+        1024.8,
+        327.2
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Bridge",
+       "at": [
+        1040.6,
+        559.8
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Cigar Room",
+       "at": [
+        958.8,
+        427.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Humidor",
+       "at": [
+        950.3,
+        497.7
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        958.7,
+        350.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Mezzanine Entrance",
+       "at": [
+        1085.5,
+        310.1
+       ],
+       "size": 4.8
+      },
+      {
+       "name": "North Mezzanine",
+       "at": [
+        1112.7,
+        354.4
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Pool",
+       "at": [
+        1024.9,
+        427.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Pool Hallway",
+       "at": [
+        1037.4,
+        499.9
+       ],
+       "size": 5.4
+      },
+      {
+       "name": "South Mezzanine",
+       "at": [
+        1119.9,
+        494.4
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Tequila",
+       "at": [
+        898.0,
+        293.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Coat Check",
+       "at": [
+        1156.1,
+        427.0
+       ],
+       "size": 6.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Cigar Room · 2F Pool",
+       "bombs": [
+        [
+         927.8,
+         385.8
+        ],
+        [
+         1052.2,
+         470.4
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "chalet": {
+   "page": "https://rainbowreplays.com/maps/chalet/",
+   "rotationDegrees": -0.05,
+   "ourMetresPerPixel": 0.06123,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.06315,
+     "agreement": 0.594,
+     "medianMetres": 0.25,
+     "siteWallsMatched": 0.756,
+     "ourWallsMatched": 0.746,
+     "matchByFloor": {
+      "B": 0.756,
+      "1F": 0.268,
+      "2F": 0.268,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Blue Hallway",
+       "at": [
+        734.4,
+        589.0
+       ],
+       "size": 18.1
+      },
+      {
+       "name": "Cellar Big",
+       "at": [
+        949.6,
+        501.4
+       ],
+       "size": 18.1
+      },
+      {
+       "name": "Cellar Small",
+       "at": [
+        1021.1,
+        612.1
+       ],
+       "size": 9.8
+      },
+      {
+       "name": "Double Garage",
+       "at": [
+        923.6,
+        170.5
+       ],
+       "size": 17.6
+      },
+      {
+       "name": "Garage Lobby",
+       "at": [
+        1032.7,
+        108.6
+       ],
+       "size": 8.1
+      },
+      {
+       "name": "Hallway Cellar 1",
+       "at": [
+        984.3,
+        431.7
+       ],
+       "size": 18.1
+      },
+      {
+       "name": "Ski Garage",
+       "at": [
+        801.2,
+        696.5
+       ],
+       "size": 18.1
+      },
+      {
+       "name": "Ski Stairs",
+       "at": [
+        791.9,
+        821.6
+       ],
+       "size": 16.0
+      },
+      {
+       "name": "Storage",
+       "at": [
+        942.2,
+        743.7
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Bluecellar",
+       "at": [
+        839.8,
+        537.0
+       ],
+       "size": 11.9,
+       "image": true
+      },
+      {
+       "name": "Hallway Cellar 2",
+       "at": [
+        1085.7,
+        531.0
+       ],
+       "size": 10.3,
+       "image": true
+      },
+      {
+       "name": "Hallway Cellar 3",
+       "at": [
+        956.0,
+        346.8
+       ],
+       "size": 10.3,
+       "image": true
+      },
+      {
+       "name": "Librarystairs",
+       "at": [
+        620.6,
+        584.7
+       ],
+       "size": 10.0,
+       "image": true
+      },
+      {
+       "name": "West Main Cellar Stairs Bottom",
+       "at": [
+        866.5,
+        395.3
+       ],
+       "size": 10.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Wine Cellar · B Snowmobile Garage",
+       "bombs": [
+        [
+         785.5,
+         783.1
+        ],
+        [
+         888.8,
+         600.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.06139,
+     "agreement": 0.675,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.863,
+     "ourWallsMatched": 0.768,
+     "matchByFloor": {
+      "B": 0.269,
+      "1F": 0.863,
+      "2F": 0.508,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bar",
+       "at": [
+        756.0,
+        674.0
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Barstock",
+       "at": [
+        638.8,
+        825.5
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Dining",
+       "at": [
+        985.4,
+        431.1
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Fire Place",
+       "at": [
+        904.2,
+        675.5
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Game Lounge Hallway",
+       "at": [
+        741.2,
+        553.4
+       ],
+       "size": 16.0
+      },
+      {
+       "name": "Game Room",
+       "at": [
+        594.7,
+        701.8
+       ],
+       "size": 14.5
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        1052.1,
+        281.1
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Library Stairs 3",
+       "at": [
+        602.8,
+        566.6
+       ],
+       "size": 9.8
+      },
+      {
+       "name": "Main Entrance",
+       "at": [
+        859.8,
+        248.7
+       ],
+       "size": 15.3
+      },
+      {
+       "name": "Side Entrance",
+       "at": [
+        638.5,
+        494.9
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Trophy",
+       "at": [
+        885.8,
+        157.5
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Trophy2",
+       "at": [
+        1029.1,
+        116.6
+       ],
+       "size": 17.3
+      },
+      {
+       "name": "Dining Hallway",
+       "at": [
+        871.2,
+        505.5
+       ],
+       "size": 9.9,
+       "image": true
+      },
+      {
+       "name": "Kitchen Hallway",
+       "at": [
+        957.7,
+        221.4
+       ],
+       "size": 10.3,
+       "image": true
+      },
+      {
+       "name": "Trophystairs Bottom",
+       "at": [
+        867.1,
+        86.2
+       ],
+       "size": 10.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bar · 1F Gaming Room",
+       "bombs": [
+        [
+         562.2,
+         737.7
+        ],
+        [
+         818.2,
+         707.6
+        ]
+       ]
+      },
+      {
+       "name": "1F Dining · 1F Kitchen",
+       "bombs": [
+        [
+         951.4,
+         456.3
+        ],
+        [
+         1050.4,
+         259.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.05995,
+     "agreement": 0.658,
+     "medianMetres": 0.12,
+     "siteWallsMatched": 0.855,
+     "ourWallsMatched": 0.763,
+     "matchByFloor": {
+      "B": 0.244,
+      "1F": 0.555,
+      "2F": 0.855,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        861.0,
+        245.8
+       ],
+       "size": 19.0
+      },
+      {
+       "name": "Bedroom",
+       "at": [
+        1057.8,
+        256.9
+       ],
+       "size": 19.0
+      },
+      {
+       "name": "Hallway Library",
+       "at": [
+        780.3,
+        571.4
+       ],
+       "size": 19.0
+      },
+      {
+       "name": "Library",
+       "at": [
+        649.1,
+        748.6
+       ],
+       "size": 19.0
+      },
+      {
+       "name": "Library Lobby",
+       "at": [
+        703.8,
+        646.7
+       ],
+       "size": 11.2
+      },
+      {
+       "name": "Mezzanines",
+       "at": [
+        799.2,
+        738.1
+       ],
+       "size": 13.8
+      },
+      {
+       "name": "Office",
+       "at": [
+        990.1,
+        453.9
+       ],
+       "size": 19.0
+      },
+      {
+       "name": "Office Hallway",
+       "at": [
+        850.0,
+        454.4
+       ],
+       "size": 12.0
+      },
+      {
+       "name": "Trophystairs Top",
+       "at": [
+        902.2,
+        110.6
+       ],
+       "size": 10.7
+      },
+      {
+       "name": "Bedroom Closet",
+       "at": [
+        959.5,
+        280.5
+       ],
+       "size": 9.5,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Master Bedroom · 2F Office",
+       "bombs": [
+        [
+         950.3,
+         390.0
+        ],
+        [
+         1067.1,
+         281.7
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "clubhouse": {
+   "page": "https://rainbowreplays.com/maps/clubhouse/",
+   "rotationDegrees": -0.02,
+   "ourMetresPerPixel": 0.06348,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.0683,
+     "agreement": 0.584,
+     "medianMetres": 0.14,
+     "siteWallsMatched": 0.626,
+     "ourWallsMatched": 0.725,
+     "matchByFloor": {
+      "B": 0.626,
+      "1F": 0.245,
+      "2F": 0.206,
+      "Roof": 0.048
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Arsenal",
+       "at": [
+        1016.5,
+        241.3
+       ],
+       "size": 16.7
+      },
+      {
+       "name": "Basement Hallway",
+       "at": [
+        836.6,
+        262.8
+       ],
+       "size": 16.7
+      },
+      {
+       "name": "Blue Stairs",
+       "at": [
+        1103.8,
+        396.0
+       ],
+       "size": 10.7
+      },
+      {
+       "name": "Church",
+       "at": [
+        887.0,
+        378.2
+       ],
+       "size": 16.7
+      },
+      {
+       "name": "Container",
+       "at": [
+        824.1,
+        -113.4
+       ],
+       "size": 15.2
+      },
+      {
+       "name": "Escape Tunnel",
+       "at": [
+        931.3,
+        -65.7
+       ],
+       "size": 16.7
+      },
+      {
+       "name": "Memorial Room",
+       "at": [
+        754.1,
+        425.8
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Oil Pit",
+       "at": [
+        1026.3,
+        661.4
+       ],
+       "size": 16.7
+      },
+      {
+       "name": "Central Stairwell",
+       "at": [
+        702.5,
+        252.4
+       ],
+       "size": 9.7,
+       "image": true
+      },
+      {
+       "name": "Garage Storage",
+       "at": [
+        1190.9,
+        418.7
+       ],
+       "size": 9.7,
+       "image": true
+      },
+      {
+       "name": "Utility Room",
+       "at": [
+        1042.5,
+        473.9
+       ],
+       "size": 8.9,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Church · B Arsenal Room",
+       "bombs": [
+        [
+         881.8,
+         330.5
+        ],
+        [
+         912.2,
+         193.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.06644,
+     "agreement": 0.66,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.832,
+     "ourWallsMatched": 0.795,
+     "matchByFloor": {
+      "B": 0.203,
+      "1F": 0.832,
+      "2F": 0.198,
+      "Roof": 0.059
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bar",
+       "at": [
+        756.9,
+        382.5
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Bar / Stage",
+       "at": [
+        898.4,
+        387.1
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Central Hallway",
+       "at": [
+        838.3,
+        272.7
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Changing Room",
+       "at": [
+        541.4,
+        639.6
+       ],
+       "size": 14.3
+      },
+      {
+       "name": "Garage",
+       "at": [
+        1057.7,
+        667.2
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        864.0,
+        195.9
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        935.9,
+        492.5
+       ],
+       "size": 16.0
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        1024.7,
+        486.6
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Merchandise Room",
+       "at": [
+        1059.5,
+        364.7
+       ],
+       "size": 16.4
+      },
+      {
+       "name": "Pool",
+       "at": [
+        639.5,
+        424.5
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Side Entrance",
+       "at": [
+        409.0,
+        648.5
+       ],
+       "size": 15.7
+      },
+      {
+       "name": "Stripper Room",
+       "at": [
+        481.4,
+        508.6
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Toilet",
+       "at": [
+        629.1,
+        255.9
+       ],
+       "size": 17.9
+      },
+      {
+       "name": "Central Stairwell",
+       "at": [
+        757.1,
+        195.2
+       ],
+       "size": 10.4,
+       "image": true
+      },
+      {
+       "name": "Eastern Stairs",
+       "at": [
+        1168.8,
+        351.5
+       ],
+       "size": 10.1,
+       "image": true
+      },
+      {
+       "name": "Garage Storage",
+       "at": [
+        1257.0,
+        453.6
+       ],
+       "size": 10.5,
+       "image": true
+      },
+      {
+       "name": "Junkyard Entrance",
+       "at": [
+        351.6,
+        471.7
+       ],
+       "size": 10.8,
+       "image": true
+      },
+      {
+       "name": "Western Hallway",
+       "at": [
+        537.8,
+        316.8
+       ],
+       "size": 11.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bar · 1F Stage",
+       "bombs": [
+        [
+         699.7,
+         393.7
+        ],
+        [
+         922.0,
+         302.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.06504,
+     "agreement": 0.55,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.803,
+     "ourWallsMatched": 0.6,
+     "matchByFloor": {
+      "B": 0.197,
+      "1F": 0.284,
+      "2F": 0.803,
+      "Roof": 0.034
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bedroom",
+       "at": [
+        818.8,
+        366.5
+       ],
+       "size": 17.5
+      },
+      {
+       "name": "Bedroom Hallway",
+       "at": [
+        742.3,
+        244.8
+       ],
+       "size": 17.5
+      },
+      {
+       "name": "Cash Room",
+       "at": [
+        1049.4,
+        367.2
+       ],
+       "size": 17.5
+      },
+      {
+       "name": "Connector",
+       "at": [
+        929.6,
+        356.0
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Gym",
+       "at": [
+        697.2,
+        409.2
+       ],
+       "size": 17.5
+      },
+      {
+       "name": "Office",
+       "at": [
+        882.5,
+        154.5
+       ],
+       "size": 17.5
+      },
+      {
+       "name": "Surveillance Room",
+       "at": [
+        1079.8,
+        501.0
+       ],
+       "size": 15.5
+      },
+      {
+       "name": "Toilet",
+       "at": [
+        557.8,
+        244.2
+       ],
+       "size": 11.7
+      },
+      {
+       "name": "Eastern Stairs",
+       "at": [
+        1150.2,
+        374.6
+       ],
+       "size": 9.7,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F CCTV Room · 2F Cash Room",
+       "bombs": [
+        [
+         1063.2,
+         398.4
+        ],
+        [
+         1066.7,
+         523.0
+        ]
+       ]
+      },
+      {
+       "name": "2F Gym · 2F Bedroom",
+       "bombs": [
+        [
+         657.3,
+         396.7
+        ],
+        [
+         860.5,
+         398.4
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "coastline": {
+   "page": "https://rainbowreplays.com/maps/coastline/",
+   "rotationDegrees": -0.08,
+   "ourMetresPerPixel": 0.07995,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.08137,
+     "agreement": 0.701,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.886,
+     "ourWallsMatched": 0.743,
+     "matchByFloor": {
+      "1F": 0.886,
+      "2F": 0.741,
+      "Roof": 0.005
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Cliff Balcony",
+       "at": [
+        733.9,
+        590.6
+       ],
+       "size": 8.4
+      },
+      {
+       "name": "Corridor",
+       "at": [
+        756.0,
+        406.2
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Courtyard",
+       "at": [
+        770.7,
+        498.4
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        770.7,
+        284.5
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        918.2,
+        491.0
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Main Bar",
+       "at": [
+        544.6,
+        326.3
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Offices",
+       "at": [
+        617.1,
+        606.5
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Pool Entrance",
+       "at": [
+        506.5,
+        240.3
+       ],
+       "size": 12.7
+      },
+      {
+       "name": "Private Bar",
+       "at": [
+        617.1,
+        483.6
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Restrooms",
+       "at": [
+        973.5,
+        344.8
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Security Room",
+       "at": [
+        832.2,
+        626.2
+       ],
+       "size": 14.0
+      },
+      {
+       "name": "Service Entrance",
+       "at": [
+        881.3,
+        307.9
+       ],
+       "size": 6.8
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Blue Bar · 1F Sunrise Bar",
+       "bombs": [
+        [
+         495.4,
+         319.3
+        ],
+        [
+         605.9,
+         499.6
+        ]
+       ]
+      },
+      {
+       "name": "1F Kitchen · 1F Service Entrance",
+       "bombs": [
+        [
+         777.4,
+         303.1
+        ],
+        [
+         875.2,
+         254.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.08072,
+     "agreement": 0.61,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.777,
+     "ourWallsMatched": 0.645,
+     "matchByFloor": {
+      "1F": 0.611,
+      "2F": 0.777,
+      "Roof": 0.023
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Backstage Lounge",
+       "at": [
+        774.9,
+        309.5
+       ],
+       "size": 13.8
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        997.8,
+        265.4
+       ],
+       "size": 13.8
+      },
+      {
+       "name": "Billiards Room",
+       "at": [
+        586.0,
+        498.5
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Corridor",
+       "at": [
+        874.6,
+        476.5
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Corridor 2",
+       "at": [
+        777.1,
+        594.5
+       ],
+       "size": 14.1
+      },
+      {
+       "name": "Deck Entrance",
+       "at": [
+        904.8,
+        265.7
+       ],
+       "size": 12.8
+      },
+      {
+       "name": "Hookah Lounge",
+       "at": [
+        590.5,
+        353.5
+       ],
+       "size": 11.4
+      },
+      {
+       "name": "Private Bedroom",
+       "at": [
+        948.5,
+        364.7
+       ],
+       "size": 9.8
+      },
+      {
+       "name": "Private Lounge",
+       "at": [
+        949.0,
+        501.0
+       ],
+       "size": 10.5
+      },
+      {
+       "name": "Takeaway Bar",
+       "at": [
+        603.7,
+        601.2
+       ],
+       "size": 14.1
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Hookah Lounge · 2F Billiards Room",
+       "bombs": [
+        [
+         597.6,
+         370.8
+        ],
+        [
+         619.2,
+         513.2
+        ]
+       ]
+      },
+      {
+       "name": "2F Penthouse · 2F Theater",
+       "bombs": [
+        [
+         948.4,
+         478.1
+        ],
+        [
+         982.3,
+         339.8
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "consulate": {
+   "page": "https://rainbowreplays.com/maps/consulate/",
+   "rotationDegrees": 0.01,
+   "ourMetresPerPixel": 0.14724,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.15808,
+     "agreement": 0.695,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.868,
+     "ourWallsMatched": 0.787,
+     "matchByFloor": {
+      "B": 0.868,
+      "1F": 0.421,
+      "2F": 0.371,
+      "Roof": 0.15
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Archive",
+       "at": [
+        1073.3,
+        553.8
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Cafeteria",
+       "at": [
+        934.1,
+        599.9
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Coffee Room",
+       "at": [
+        1010.7,
+        543.0
+       ],
+       "size": 5.4
+      },
+      {
+       "name": "Construction Corridor",
+       "at": [
+        1006.8,
+        622.7
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Electrical",
+       "at": [
+        1127.8,
+        517.2
+       ],
+       "size": 3.2
+      },
+      {
+       "name": "Emergency Stairs",
+       "at": [
+        846.3,
+        485.3
+       ],
+       "size": 5.1
+      },
+      {
+       "name": "Garage",
+       "at": [
+        855.7,
+        590.3
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Locker Hallway",
+       "at": [
+        967.7,
+        518.9
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Main Stairs",
+       "at": [
+        959.6,
+        454.4
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "New Archive Entry",
+       "at": [
+        1091.8,
+        474.1
+       ],
+       "size": 4.4
+      },
+      {
+       "name": "Secondary Stairs Hall",
+       "at": [
+        1027.1,
+        605.7
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Security",
+       "at": [
+        944.3,
+        549.3
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Server Hallway",
+       "at": [
+        1083.4,
+        621.5
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Storage",
+       "at": [
+        1010.7,
+        576.5
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Yellow",
+       "at": [
+        832.4,
+        485.3
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Spiralcorridor",
+       "at": [
+        984.0,
+        489.6
+       ],
+       "size": 4.1,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Cafeteria · B Garage",
+       "bombs": [
+        [
+         865.1,
+         573.5
+        ],
+        [
+         959.6,
+         578.7
+        ]
+       ]
+      },
+      {
+       "name": "B Servers · 1F Tellers",
+       "bombs": [
+        [
+         1098.6,
+         593.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.15537,
+     "agreement": 0.642,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.747,
+     "ourWallsMatched": 0.801,
+     "matchByFloor": {
+      "B": 0.358,
+      "1F": 0.747,
+      "2F": 0.457,
+      "Roof": 0.184
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "East Corridor",
+       "at": [
+        1024.9,
+        520.6
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Exposition Room",
+       "at": [
+        912.9,
+        584.3
+       ],
+       "size": 4.0
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        965.1,
+        621.0
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        965.1,
+        566.3
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Main Lobby Entry",
+       "at": [
+        965.1,
+        658.3
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Main Staircase",
+       "at": [
+        975.4,
+        452.4
+       ],
+       "size": 5.1
+      },
+      {
+       "name": "Main Stairs",
+       "at": [
+        956.1,
+        502.6
+       ],
+       "size": 6.2
+      },
+      {
+       "name": "New Archive Entry",
+       "at": [
+        1097.7,
+        487.8
+       ],
+       "size": 4.2
+      },
+      {
+       "name": "Piano Closet",
+       "at": [
+        839.6,
+        622.9
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Piano Room",
+       "at": [
+        864.0,
+        581.1
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Service Stairs Hall",
+       "at": [
+        1039.1,
+        626.2
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Tellers",
+       "at": [
+        1024.9,
+        566.3
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Visa Office",
+       "at": [
+        1102.2,
+        572.1
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "West Corridor",
+       "at": [
+        849.9,
+        530.2
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Yellow",
+       "at": [
+        833.1,
+        486.5
+       ],
+       "size": 5.3
+      },
+      {
+       "name": "Secondary Stairs Hall",
+       "at": [
+        1007.3,
+        613.2
+       ],
+       "size": 3.8,
+       "image": true
+      },
+      {
+       "name": "Service Stairs",
+       "at": [
+        1031.2,
+        609.1
+       ],
+       "size": 3.6,
+       "image": true
+      },
+      {
+       "name": "Spiral Stair Case",
+       "at": [
+        981.3,
+        448.2
+       ],
+       "size": 3.5,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Exposition Room · 1F Piano Room",
+       "bombs": [
+        [
+         825.5,
+         605.9
+        ],
+        [
+         928.7,
+         598.8
+        ]
+       ]
+      },
+      {
+       "name": "B Servers · 1F Tellers",
+       "bombs": [
+        [
+         1000.2,
+         560.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.1512,
+     "agreement": 0.605,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.79,
+     "ourWallsMatched": 0.753,
+     "matchByFloor": {
+      "B": 0.263,
+      "1F": 0.271,
+      "2F": 0.79,
+      "Roof": 0.214
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Break Room",
+       "at": [
+        1068.6,
+        564.6
+       ],
+       "size": 5.4
+      },
+      {
+       "name": "Catering",
+       "at": [
+        959.4,
+        634.0
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Consul Office",
+       "at": [
+        869.5,
+        614.8
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Consul Secretary",
+       "at": [
+        897.9,
+        566.5
+       ],
+       "size": 6.9
+      },
+      {
+       "name": "Copy Room",
+       "at": [
+        1056.7,
+        524.9
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Hallway",
+       "at": [
+        1013.7,
+        573.8
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Main Staircase",
+       "at": [
+        968.7,
+        489.1
+       ],
+       "size": 6.9
+      },
+      {
+       "name": "Meeting Hallway",
+       "at": [
+        968.7,
+        559.9
+       ],
+       "size": 6.4
+      },
+      {
+       "name": "Meeting Room",
+       "at": [
+        946.9,
+        599.6
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Private Bathroom",
+       "at": [
+        898.0,
+        521.5
+       ],
+       "size": 3.8
+      },
+      {
+       "name": "Reception",
+       "at": [
+        968.7,
+        528.2
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Yellow",
+       "at": [
+        849.7,
+        521.5
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Administration Office",
+       "at": [
+        1108.7,
+        573.7
+       ],
+       "size": 4.4,
+       "image": true
+      },
+      {
+       "name": "Spiral Stair Case",
+       "at": [
+        966.3,
+        459.9
+       ],
+       "size": 3.8,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Consul Office · 2F Meeting Room",
+       "bombs": [
+        [
+         848.8,
+         633.3
+        ],
+        [
+         992.4,
+         600.3
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "emeraldplains": {
+   "page": "https://rainbowreplays.com/maps/emerald-plains/",
+   "rotationDegrees": 0.07,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.05755,
+     "agreement": 0.695,
+     "medianMetres": 0.17,
+     "siteWallsMatched": 0.9,
+     "ourWallsMatched": 0.785,
+     "matchByFloor": {
+      "1F": 0.9,
+      "2F": 0.409,
+      "Roof": 0.009
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Back Entrance",
+       "at": [
+        791.9,
+        75.2
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Bar",
+       "at": [
+        545.1,
+        342.7
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Bar Stock",
+       "at": [
+        501.7,
+        217.6
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        937.8,
+        620.8
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Dining",
+       "at": [
+        1036.8,
+        422.7
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Fountain",
+       "at": [
+        689.4,
+        217.6
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "INT - Fireplace",
+       "at": [
+        791.9,
+        342.8
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        989.9,
+        255.9
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        774.5,
+        646.8
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        663.3,
+        452.2
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Memorial and Dining Hall",
+       "at": [
+        1146.3,
+        610.4
+       ],
+       "size": 13.0
+      },
+      {
+       "name": "Mud Room",
+       "at": [
+        435.7,
+        606.8
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Pantry",
+       "at": [
+        1115.0,
+        231.6
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Pool Room",
+       "at": [
+        494.7,
+        483.5
+       ],
+       "size": 19.8
+      },
+      {
+       "name": "Stairs - East",
+       "at": [
+        1071.6,
+        716.3
+       ],
+       "size": 13.0
+      },
+      {
+       "name": "Stairs - West",
+       "at": [
+        512.1,
+        731.9
+       ],
+       "size": 13.0
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bar · 1F Lounge",
+       "bombs": [
+        [
+         478.8,
+         312.3
+        ],
+        [
+         625.4,
+         479.1
+        ]
+       ]
+      },
+      {
+       "name": "1F Dining · 1F Kitchen",
+       "bombs": [
+        [
+         950.0,
+         180.3
+        ],
+        [
+         1115.9,
+         395.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.05572,
+     "agreement": 0.579,
+     "medianMetres": 0.22,
+     "siteWallsMatched": 0.865,
+     "ourWallsMatched": 0.629,
+     "matchByFloor": {
+      "1F": 0.334,
+      "2F": 0.865,
+      "Roof": 0.036
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Administration",
+       "at": [
+        586.4,
+        506.3
+       ],
+       "size": 17.6
+      },
+      {
+       "name": "Archive",
+       "at": [
+        1018.3,
+        208.2
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "CEO",
+       "at": [
+        767.3,
+        598.5
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Closet",
+       "at": [
+        551.8,
+        644.4
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Gallery",
+       "at": [
+        985.5,
+        337.3
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Library",
+       "at": [
+        793.8,
+        234.3
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Meeting",
+       "at": [
+        793.0,
+        455.1
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Music Hall",
+       "at": [
+        457.2,
+        500.4
+       ],
+       "size": 14.2
+      },
+      {
+       "name": "Reading",
+       "at": [
+        607.0,
+        282.1
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Trophy",
+       "at": [
+        1018.6,
+        599.5
+       ],
+       "size": 20.5
+      },
+      {
+       "name": "Vault",
+       "at": [
+        1087.8,
+        337.7
+       ],
+       "size": 15.3
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Administration · 2F CEO",
+       "bombs": [
+        [
+         607.0,
+         552.2
+        ],
+        [
+         722.3,
+         628.9
+        ]
+       ]
+      },
+      {
+       "name": "2F Private Gallery · 2F Meeting",
+       "bombs": [
+        [
+         841.5,
+         483.1
+        ],
+        [
+         1039.7,
+         422.8
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "favela": {
+   "page": "https://rainbowreplays.com/maps/favela/",
+   "rotationDegrees": -0.21,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.0545,
+     "agreement": 0.637,
+     "medianMetres": 0.12,
+     "siteWallsMatched": 0.758,
+     "ourWallsMatched": 0.703,
+     "matchByFloor": {
+      "B": 0.055,
+      "1F": 0.758,
+      "2F": 0.468,
+      "3F": 0.457,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Blue Apartment",
+       "at": [
+        789.4,
+        380.5
+       ],
+       "size": 20.2
+      },
+      {
+       "name": "Green Apartment",
+       "at": [
+        663.9,
+        191.9
+       ],
+       "size": 18.9
+      },
+      {
+       "name": "Pink Apartment",
+       "at": [
+        1002.9,
+        546.6
+       ],
+       "size": 10.3
+      },
+      {
+       "name": "Trash Chute Stairs",
+       "at": [
+        952.0,
+        192.7
+       ],
+       "size": 12.1
+      },
+      {
+       "name": "Football Hall",
+       "at": [
+        550.7,
+        393.2
+       ],
+       "size": 9.7,
+       "image": true
+      },
+      {
+       "name": "Football Stairs",
+       "at": [
+        626.3,
+        596.1
+       ],
+       "size": 8.4,
+       "image": true
+      },
+      {
+       "name": "Laundry Hall",
+       "at": [
+        923.7,
+        391.9
+       ],
+       "size": 11.4,
+       "image": true
+      },
+      {
+       "name": "Stair Well Hall",
+       "at": [
+        1000.3,
+        90.4
+       ],
+       "size": 8.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Blue Bedroom · 1F Green Apartment",
+       "bombs": [
+        [
+         594.2,
+         402.1
+        ],
+        [
+         715.4,
+         215.6
+        ]
+       ]
+      },
+      {
+       "name": "1F Pink Apartment",
+       "bombs": [
+        [
+         792.2,
+         653.9
+        ],
+        [
+         798.9,
+         523.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.05248,
+     "agreement": 0.571,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.747,
+     "ourWallsMatched": 0.598,
+     "matchByFloor": {
+      "B": 0.033,
+      "1F": 0.398,
+      "2F": 0.747,
+      "3F": 0.628,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bunks",
+       "at": [
+        786.6,
+        564.8
+       ],
+       "size": 21.7
+      },
+      {
+       "name": "Coin Farm",
+       "at": [
+        822.1,
+        374.1
+       ],
+       "size": 21.7
+      },
+      {
+       "name": "Hacker",
+       "at": [
+        698.4,
+        401.2
+       ],
+       "size": 16.6
+      },
+      {
+       "name": "Office",
+       "at": [
+        908.9,
+        636.7
+       ],
+       "size": 21.7
+      },
+      {
+       "name": "Storage & Shelves",
+       "at": [
+        798.7,
+        221.7
+       ],
+       "size": 17.1
+      },
+      {
+       "name": "Football Stairs",
+       "at": [
+        552.8,
+        615.6
+       ],
+       "size": 9.9,
+       "image": true
+      },
+      {
+       "name": "Red Corridor",
+       "at": [
+        606.0,
+        368.3
+       ],
+       "size": 13.1,
+       "image": true
+      },
+      {
+       "name": "Stair Well",
+       "at": [
+        1022.9,
+        87.4
+       ],
+       "size": 13.3,
+       "image": true
+      },
+      {
+       "name": "Stair Well Hall",
+       "at": [
+        934.6,
+        223.0
+       ],
+       "size": 13.1,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Coin Farm · 2F Bunks",
+       "bombs": [
+        [
+         766.0,
+         594.6
+        ],
+        [
+         809.7,
+         402.7
+        ]
+       ]
+      },
+      {
+       "name": "2F Storage · 2F Coin Farm",
+       "bombs": [
+        [
+         809.7,
+         402.7
+        ],
+        [
+         879.0,
+         284.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "Roof",
+     "ours": "3F",
+     "sheet": 4,
+     "metresPerPixel": 0.054,
+     "agreement": 0.33,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.754,
+     "ourWallsMatched": 0.265,
+     "matchByFloor": {
+      "B": 0.0,
+      "1F": 0.289,
+      "2F": 0.395,
+      "3F": 0.754,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Rooftop Interior",
+       "at": [
+        941.6,
+        219.3
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "Stair Well",
+       "at": [
+        1037.9,
+        184.2
+       ],
+       "size": 12.0
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        596.9,
+        313.6
+       ],
+       "size": 11.1,
+       "image": true
+      }
+     ],
+     "sites": []
+    }
+   ]
+  },
+  "fortress": {
+   "page": "https://rainbowreplays.com/maps/fortress/",
+   "rotationDegrees": -0.0,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.26078,
+     "agreement": 0.471,
+     "medianMetres": 0.26,
+     "siteWallsMatched": 0.523,
+     "ourWallsMatched": 0.524,
+     "matchByFloor": {
+      "1F": 0.523,
+      "2F": 0.32,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Cafeteria",
+       "at": [
+        969.1,
+        524.1
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Central Stair",
+       "at": [
+        931.2,
+        508.7
+       ],
+       "size": 2.1
+      },
+      {
+       "name": "Courtyard INT",
+       "at": [
+        983.8,
+        466.6
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Hammam",
+       "at": [
+        887.1,
+        532.4
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Infirmary",
+       "at": [
+        1013.7,
+        497.3
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        955.4,
+        488.4
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        1027.0,
+        563.3
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        898.3,
+        427.0
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Main Hall",
+       "at": [
+        964.5,
+        546.0
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Museum Stair",
+       "at": [
+        867.7,
+        393.6
+       ],
+       "size": 2.9
+      },
+      {
+       "name": "Music Room",
+       "at": [
+        864.2,
+        433.9
+       ],
+       "size": 3.5
+      },
+      {
+       "name": "Old Stair",
+       "at": [
+        1019.4,
+        532.2
+       ],
+       "size": 3.1
+      },
+      {
+       "name": "Private Dining",
+       "at": [
+        926.3,
+        455.8
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Reception Office",
+       "at": [
+        931.0,
+        410.2
+       ],
+       "size": 2.5
+      },
+      {
+       "name": "Shower",
+       "at": [
+        903.9,
+        558.9
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Sitting Room",
+       "at": [
+        867.6,
+        468.4
+       ],
+       "size": 2.1
+      },
+      {
+       "name": "Tower Renovation",
+       "at": [
+        931.0,
+        396.0
+       ],
+       "size": 2.5
+      },
+      {
+       "name": "Waiting Room",
+       "at": [
+        983.0,
+        488.5
+       ],
+       "size": 3.8
+      },
+      {
+       "name": "Central Stair Hall",
+       "at": [
+        935.8,
+        522.5
+       ],
+       "size": 2.4,
+       "image": true
+      },
+      {
+       "name": "Old Tower",
+       "at": [
+        1021.3,
+        545.9
+       ],
+       "size": 2.5,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Cafeteria · 1F Waiting Room",
+       "bombs": [
+        [
+         969.8,
+         496.9
+        ],
+        [
+         995.4,
+         533.7
+        ]
+       ]
+      },
+      {
+       "name": "1F Hammam · 1F Sitting Room",
+       "bombs": [
+        [
+         855.1,
+         515.3
+        ],
+        [
+         855.3,
+         454.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.25638,
+     "agreement": 0.45,
+     "medianMetres": 0.26,
+     "siteWallsMatched": 0.618,
+     "ourWallsMatched": 0.463,
+     "matchByFloor": {
+      "1F": 0.25,
+      "2F": 0.618,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        928.1,
+        473.7
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Bedroom",
+       "at": [
+        938.6,
+        434.6
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Briefing Room",
+       "at": [
+        981.6,
+        488.4
+       ],
+       "size": 4.4
+      },
+      {
+       "name": "Central Stair",
+       "at": [
+        866.4,
+        401.6
+       ],
+       "size": 3.1
+      },
+      {
+       "name": "Central Stair Hall",
+       "at": [
+        927.5,
+        517.4
+       ],
+       "size": 2.6
+      },
+      {
+       "name": "Courtyard",
+       "at": [
+        981.2,
+        466.9
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Dormitory",
+       "at": [
+        955.6,
+        532.5
+       ],
+       "size": 4.1
+      },
+      {
+       "name": "Game Room",
+       "at": [
+        999.2,
+        526.6
+       ],
+       "size": 4.7
+      },
+      {
+       "name": "Museum A",
+       "at": [
+        867.2,
+        448.4
+       ],
+       "size": 2.5
+      },
+      {
+       "name": "Office",
+       "at": [
+        903.1,
+        448.4
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Old Tower",
+       "at": [
+        1030.9,
+        559.2
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Tower Hall",
+       "at": [
+        863.3,
+        410.2
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Tower Renovation",
+       "at": [
+        932.7,
+        401.5
+       ],
+       "size": 2.5
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Bathroom · 2F Commander's Office",
+       "bombs": [
+        [
+         907.3,
+         467.9
+        ],
+        [
+         911.1,
+         485.1
+        ]
+       ]
+      },
+      {
+       "name": "2F Dormitory · 2F Games Room",
+       "bombs": [
+        [
+         971.6,
+         526.5
+        ],
+        [
+         1010.9,
+         532.8
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "house": {
+   "page": "https://rainbowreplays.com/maps/house/",
+   "rotationDegrees": -0.05,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.06067,
+     "agreement": 0.758,
+     "medianMetres": 0.12,
+     "siteWallsMatched": 0.911,
+     "ourWallsMatched": 0.829,
+     "matchByFloor": {
+      "B": 0.911,
+      "1F": 0.383,
+      "2F": 0.42,
+      "Roof": 0.048
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Back Stairs",
+       "at": [
+        711.0,
+        445.6
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Basement Stairs",
+       "at": [
+        826.4,
+        368.1
+       ],
+       "size": 8.4
+      },
+      {
+       "name": "Garage",
+       "at": [
+        941.8,
+        287.3
+       ],
+       "size": 18.8
+      },
+      {
+       "name": "Gym",
+       "at": [
+        735.7,
+        293.9
+       ],
+       "size": 18.8
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        717.6,
+        511.5
+       ],
+       "size": 18.8
+      },
+      {
+       "name": "Storage Room",
+       "at": [
+        707.7,
+        206.5
+       ],
+       "size": 18.6
+      },
+      {
+       "name": "Back Entrance",
+       "at": [
+        1060.1,
+        483.8
+       ],
+       "size": 17.0,
+       "image": true
+      },
+      {
+       "name": "Understairs",
+       "at": [
+        852.7,
+        376.8
+       ],
+       "size": 16.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Garage · B Gym",
+       "bombs": [
+        [
+         689.6,
+         307.9
+        ],
+        [
+         996.2,
+         357.4
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.05904,
+     "agreement": 0.694,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.841,
+     "ourWallsMatched": 0.825,
+     "matchByFloor": {
+      "B": 0.31,
+      "1F": 0.841,
+      "2F": 0.472,
+      "Roof": 0.034
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Back Entrance",
+       "at": [
+        932.1,
+        712.0
+       ],
+       "size": 10.0
+      },
+      {
+       "name": "Connector",
+       "at": [
+        1018.6,
+        563.0
+       ],
+       "size": 13.7
+      },
+      {
+       "name": "Dining Room",
+       "at": [
+        1037.3,
+        434.3
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Family Room",
+       "at": [
+        867.8,
+        586.6
+       ],
+       "size": 18.5
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        857.7,
+        434.2
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Living Room",
+       "at": [
+        717.3,
+        285.1
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        878.1,
+        339.4
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Music Room",
+       "at": [
+        720.5,
+        552.7
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Office",
+       "at": [
+        1037.3,
+        310.7
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "West Side",
+       "at": [
+        764.4,
+        711.9
+       ],
+       "size": 19.3
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        624.8,
+        439.7
+       ],
+       "size": 12.7,
+       "image": true
+      },
+      {
+       "name": "Faimly Room Stairs",
+       "at": [
+        997.7,
+        651.4
+       ],
+       "size": 11.2,
+       "image": true
+      },
+      {
+       "name": "Lobby Stairs",
+       "at": [
+        940.2,
+        305.4
+       ],
+       "size": 11.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F TV Room · 1F Music Room",
+       "bombs": [
+        [
+         737.4,
+         578.9
+        ],
+        [
+         872.9,
+         611.2
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.05772,
+     "agreement": 0.721,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.877,
+     "ourWallsMatched": 0.797,
+     "matchByFloor": {
+      "B": 0.299,
+      "1F": 0.395,
+      "2F": 0.877,
+      "Roof": 0.023
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "2nd Floor Cdoor",
+       "at": [
+        948.4,
+        217.9
+       ],
+       "size": 18.2
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        1037.0,
+        292.1
+       ],
+       "size": 19.7
+      },
+      {
+       "name": "Girls Room",
+       "at": [
+        705.9,
+        246.4
+       ],
+       "size": 17.2
+      },
+      {
+       "name": "Kids Bedroom",
+       "at": [
+        729.3,
+        525.2
+       ],
+       "size": 19.7
+      },
+      {
+       "name": "Kids Play Room",
+       "at": [
+        722.7,
+        634.4
+       ],
+       "size": 17.3
+      },
+      {
+       "name": "Lobby Stairs",
+       "at": [
+        886.3,
+        318.6
+       ],
+       "size": 11.6
+      },
+      {
+       "name": "Master Bedroom",
+       "at": [
+        1009.8,
+        482.8
+       ],
+       "size": 19.7
+      },
+      {
+       "name": "Reading Room",
+       "at": [
+        902.7,
+        581.9
+       ],
+       "size": 19.7
+      },
+      {
+       "name": "Upper Hallway (lobby)",
+       "at": [
+        803.5,
+        417.6
+       ],
+       "size": 17.0
+      },
+      {
+       "name": "Girls Walk In",
+       "at": [
+        802.0,
+        312.6
+       ],
+       "size": 16.8,
+       "image": true
+      },
+      {
+       "name": "Master Bedroom Walk In",
+       "at": [
+        850.1,
+        480.0
+       ],
+       "size": 12.1,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Car Room · 2F Pink Room",
+       "bombs": [
+        [
+         660.1,
+         271.6
+        ],
+        [
+         718.1,
+         552.1
+        ]
+       ]
+      },
+      {
+       "name": "2F Master Bedroom · 2F Car Room",
+       "bombs": [
+        [
+         718.1,
+         552.1
+        ],
+        [
+         1007.2,
+         457.7
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "kafe": {
+   "page": "https://rainbowreplays.com/maps/kafe-dostoyevsky/",
+   "rotationDegrees": 0.05,
+   "ourMetresPerPixel": 0.1674,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.18619,
+     "agreement": 0.674,
+     "medianMetres": 0.19,
+     "siteWallsMatched": 0.684,
+     "ourWallsMatched": 0.817,
+     "matchByFloor": {
+      "1F": 0.684,
+      "2F": 0.076,
+      "3F": 0.159,
+      "Roof": 0.003
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bakery",
+       "at": [
+        936.7,
+        514.3
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Coat Check",
+       "at": [
+        1003.6,
+        443.1
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Dining Room",
+       "at": [
+        1126.3,
+        517.3
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Dining Stairs",
+       "at": [
+        1119.1,
+        456.0
+       ],
+       "size": 3.2
+      },
+      {
+       "name": "Freezer",
+       "at": [
+        1070.3,
+        557.8
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Kitchen Cooking",
+       "at": [
+        989.9,
+        517.2
+       ],
+       "size": 5.6
+      },
+      {
+       "name": "Kitchen Service",
+       "at": [
+        1034.4,
+        536.2
+       ],
+       "size": 3.2
+      },
+      {
+       "name": "Main Corridor",
+       "at": [
+        998.7,
+        474.3
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Prep Room",
+       "at": [
+        961.2,
+        561.1
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Reception",
+       "at": [
+        1043.4,
+        443.3
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Small Bakery",
+       "at": [
+        936.9,
+        467.0
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        1112.2,
+        568.1
+       ],
+       "size": 3.6,
+       "image": true
+      },
+      {
+       "name": "Freezer Corridor",
+       "at": [
+        1093.5,
+        546.0
+       ],
+       "size": 3.6,
+       "image": true
+      },
+      {
+       "name": "Front Stairs",
+       "at": [
+        968.7,
+        450.9
+       ],
+       "size": 3.5,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Kitchen Service · 1F Kitchen Cooking",
+       "bombs": [
+        [
+         987.2,
+         544.6
+        ],
+        [
+         1052.7,
+         532.7
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.18039,
+     "agreement": 0.735,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.732,
+     "ourWallsMatched": 0.908,
+     "matchByFloor": {
+      "1F": 0.166,
+      "2F": 0.732,
+      "3F": 0.311,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Fireplace Hall",
+       "at": [
+        1061.7,
+        551.1
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Laundry Room",
+       "at": [
+        1126.6,
+        536.2
+       ],
+       "size": 4.0
+      },
+      {
+       "name": "Main Corridor",
+       "at": [
+        1066.1,
+        531.2
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Mining Room",
+       "at": [
+        998.5,
+        491.3
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Museum Entrance",
+       "at": [
+        998.5,
+        466.9
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Pillar Dining Room",
+       "at": [
+        1067.8,
+        448.0
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Reading Room",
+       "at": [
+        1096.6,
+        501.8
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Train Museum",
+       "at": [
+        998.5,
+        547.2
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Front Stairs",
+       "at": [
+        972.8,
+        450.2
+       ],
+       "size": 4.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Fireplace Hall · 2F Mining Room",
+       "bombs": [
+        [
+         1008.3,
+         499.8
+        ],
+        [
+         1070.1,
+         559.5
+        ]
+       ]
+      },
+      {
+       "name": "2F Reading Room · 2F Fireplace Hall",
+       "bombs": [
+        [
+         1070.0,
+         559.7
+        ],
+        [
+         1096.7,
+         485.5
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "3F",
+     "ours": "3F",
+     "sheet": 3,
+     "metresPerPixel": 0.17778,
+     "agreement": 0.742,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.772,
+     "ourWallsMatched": 0.862,
+     "matchByFloor": {
+      "1F": 0.14,
+      "2F": 0.366,
+      "3F": 0.772,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bar Backstore",
+       "at": [
+        1078.0,
+        524.2
+       ],
+       "size": 5.2
+      },
+      {
+       "name": "Bar and Mezzanines",
+       "at": [
+        1077.3,
+        481.4
+       ],
+       "size": 6.4
+      },
+      {
+       "name": "Cigar Lounge",
+       "at": [
+        1003.2,
+        546.2
+       ],
+       "size": 6.4
+      },
+      {
+       "name": "Cigar Shop",
+       "at": [
+        1017.2,
+        484.9
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Cocktail Lounge",
+       "at": [
+        1134.7,
+        504.4
+       ],
+       "size": 3.0
+      },
+      {
+       "name": "Front Stairs",
+       "at": [
+        983.4,
+        470.9
+       ],
+       "size": 3.5
+      },
+      {
+       "name": "Washroom",
+       "at": [
+        1066.2,
+        548.9
+       ],
+       "size": 4.2
+      },
+      {
+       "name": "White Stairs",
+       "at": [
+        1134.8,
+        565.7
+       ],
+       "size": 3.8
+      },
+      {
+       "name": "Washroom Corridor",
+       "at": [
+        1110.2,
+        546.0
+       ],
+       "size": 2.8,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "3F Bar · 3F Cocktail Lounge",
+       "bombs": [
+        [
+         1079.4,
+         461.8
+        ],
+        [
+         1145.7,
+         486.4
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "kanal": {
+   "page": "https://rainbowreplays.com/maps/kanal/",
+   "rotationDegrees": 0.01,
+   "ourMetresPerPixel": 0.15435,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.17153,
+     "agreement": 0.47,
+     "medianMetres": 0.17,
+     "siteWallsMatched": 0.703,
+     "ourWallsMatched": 0.439,
+     "matchByFloor": {
+      "B": 0.045,
+      "1F": 0.703,
+      "2F": 0.346,
+      "3F": 0.016,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        943.5,
+        564.2
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Boat Supplies",
+       "at": [
+        874.5,
+        531.9
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Diving Room",
+       "at": [
+        890.4,
+        416.1
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Diving Stairs",
+       "at": [
+        857.9,
+        398.2
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Kayak",
+       "at": [
+        875.0,
+        484.7
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        944.4,
+        480.8
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Pipes",
+       "at": [
+        860.7,
+        566.7
+       ],
+       "size": 6.6
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        1085.2,
+        508.7
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Showers",
+       "at": [
+        955.1,
+        515.4
+       ],
+       "size": 3.1
+      },
+      {
+       "name": "Boat Supplies Corridor",
+       "at": [
+        916.4,
+        510.1
+       ],
+       "size": 3.6,
+       "image": true
+      },
+      {
+       "name": "White Stairs",
+       "at": [
+        939.3,
+        522.9
+       ],
+       "size": 3.6,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B1 Kayaks · B1 Supply Room",
+       "bombs": [
+        [
+         851.4,
+         501.5
+        ],
+        [
+         880.6,
+         523.5
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.16238,
+     "agreement": 0.559,
+     "medianMetres": 0.32,
+     "siteWallsMatched": 0.709,
+     "ourWallsMatched": 0.706,
+     "matchByFloor": {
+      "B": 0.042,
+      "1F": 0.294,
+      "2F": 0.709,
+      "3F": 0.177,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Archives Room",
+       "at": [
+        877.6,
+        569.0
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Coast Guard Meeting",
+       "at": [
+        877.7,
+        514.8
+       ],
+       "size": 5.4
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        1151.1,
+        444.6
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        941.7,
+        437.2
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Lower Bridge",
+       "at": [
+        1002.7,
+        543.1
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Map Corridor",
+       "at": [
+        1128.3,
+        509.3
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Map Room",
+       "at": [
+        1111.1,
+        459.4
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Model Room",
+       "at": [
+        1059.3,
+        549.3
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Museum",
+       "at": [
+        1151.7,
+        534.5
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Printer Stairs",
+       "at": [
+        938.7,
+        403.3
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Projector",
+       "at": [
+        1051.3,
+        444.6
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Radio Room",
+       "at": [
+        870.9,
+        456.9
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Reception",
+       "at": [
+        941.7,
+        569.0
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Security Room",
+       "at": [
+        1051.3,
+        501.3
+       ],
+       "size": 3.9
+      },
+      {
+       "name": "Vending",
+       "at": [
+        925.7,
+        402.7
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Boat Supplies Corridor",
+       "at": [
+        947.0,
+        513.1
+       ],
+       "size": 3.9,
+       "image": true
+      },
+      {
+       "name": "Coast Guard Corridor",
+       "at": [
+        921.9,
+        498.6
+       ],
+       "size": 4.1,
+       "image": true
+      },
+      {
+       "name": "Construction Entrance",
+       "at": [
+        1186.5,
+        490.5
+       ],
+       "size": 4.2,
+       "image": true
+      },
+      {
+       "name": "Green Stairs",
+       "at": [
+        1179.1,
+        461.4
+       ],
+       "size": 3.9,
+       "image": true
+      },
+      {
+       "name": "Radio Corridor",
+       "at": [
+        903.4,
+        429.5
+       ],
+       "size": 3.9,
+       "image": true
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        1108.2,
+        526.5
+       ],
+       "size": 3.8,
+       "image": true
+      },
+      {
+       "name": "White Stairs",
+       "at": [
+        962.7,
+        517.5
+       ],
+       "size": 3.9,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Coast Guard Meeting · 1F Lounge",
+       "bombs": [
+        [
+         875.5,
+         522.6
+        ],
+        [
+         934.6,
+         458.6
+        ]
+       ]
+      },
+      {
+       "name": "1F Security Room · 1F Map Room",
+       "bombs": [
+        [
+         1038.7,
+         490.7
+        ],
+        [
+         1092.3,
+         424.2
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "3F",
+     "sheet": 4,
+     "metresPerPixel": 0.16238,
+     "agreement": 0.52,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.564,
+     "ourWallsMatched": 0.681,
+     "matchByFloor": {
+      "B": 0.008,
+      "1F": 0.204,
+      "2F": 0.324,
+      "3F": 0.564,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Control Corridor",
+       "at": [
+        1133.2,
+        509.4
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Control Room",
+       "at": [
+        1072.8,
+        428.1
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Low Bridge",
+       "at": [
+        1019.2,
+        541.4
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Printer",
+       "at": [
+        957.0,
+        435.4
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Radar Room",
+       "at": [
+        1072.8,
+        475.5
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Renovation",
+       "at": [
+        1061.1,
+        516.1
+       ],
+       "size": 4.9
+      },
+      {
+       "name": "Servers",
+       "at": [
+        1131.9,
+        444.7
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Upper Bridge",
+       "at": [
+        1007.5,
+        421.3
+       ],
+       "size": 6.7
+      },
+      {
+       "name": "White Stairs",
+       "at": [
+        965.6,
+        518.0
+       ],
+       "size": 3.6
+      },
+      {
+       "name": "Roof Entrance",
+       "at": [
+        1086.0,
+        523.5
+       ],
+       "size": 4.2,
+       "image": true
+      },
+      {
+       "name": "Server Corridor",
+       "at": [
+        1171.9,
+        464.9
+       ],
+       "size": 4.1,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Server Room · 2F Radar Room",
+       "bombs": [
+        [
+         1072.8,
+         466.0
+        ],
+        [
+         1129.5,
+         454.3
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "lair": {
+   "page": "https://rainbowreplays.com/maps/lair/",
+   "rotationDegrees": 0.59,
+   "ourMetresPerPixel": 0.21004,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.20814,
+     "agreement": 0.425,
+     "medianMetres": 0.21,
+     "siteWallsMatched": 0.823,
+     "ourWallsMatched": 0.386,
+     "matchByFloor": {
+      "B": 0.823,
+      "1F": 0.381,
+      "2F": 0.239,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Barrels",
+       "at": [
+        1051.0,
+        452.2
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Electrical",
+       "at": [
+        999.6,
+        451.5
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Filtration",
+       "at": [
+        873.5,
+        436.2
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Filtration Stairs",
+       "at": [
+        873.8,
+        412.6
+       ],
+       "size": 4.9
+      },
+      {
+       "name": "Lab",
+       "at": [
+        947.0,
+        498.7
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Lab Exit",
+       "at": [
+        908.2,
+        461.2
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Lab Support",
+       "at": [
+        888.4,
+        497.9
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        1007.7,
+        488.1
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Rocket Room",
+       "at": [
+        1000.6,
+        544.7
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Service Hallway",
+       "at": [
+        1007.3,
+        518.9
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Stock Room",
+       "at": [
+        889.7,
+        538.3
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Toxin",
+       "at": [
+        946.3,
+        543.9
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Warehouse",
+       "at": [
+        1066.9,
+        517.8
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "West Stairs",
+       "at": [
+        1018.4,
+        579.6
+       ],
+       "size": 4.3
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Lab Support · B Lab",
+       "bombs": [
+        [
+         865.4,
+         522.2
+        ],
+        [
+         917.1,
+         523.5
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.20085,
+     "agreement": 0.394,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.768,
+     "ourWallsMatched": 0.339,
+     "matchByFloor": {
+      "B": 0.301,
+      "1F": 0.768,
+      "2F": 0.445,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Armory",
+       "at": [
+        875.8,
+        492.5
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Armory Hallway",
+       "at": [
+        861.5,
+        443.2
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Armory Stairs",
+       "at": [
+        871.9,
+        426.8
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Basement Stairs",
+       "at": [
+        864.5,
+        410.9
+       ],
+       "size": 3.9
+      },
+      {
+       "name": "Briefing",
+       "at": [
+        975.9,
+        466.4
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Bunk Corridor",
+       "at": [
+        992.9,
+        424.1
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Bunks",
+       "at": [
+        1041.2,
+        466.5
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Main Entrance",
+       "at": [
+        939.9,
+        539.5
+       ],
+       "size": 4.4
+      },
+      {
+       "name": "Main Stairs",
+       "at": [
+        939.9,
+        569.8
+       ],
+       "size": 5.2
+      },
+      {
+       "name": "Medical",
+       "at": [
+        933.1,
+        483.2
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Medical Hallway",
+       "at": [
+        921.7,
+        460.3
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "North Stairs",
+       "at": [
+        987.5,
+        392.7
+       ],
+       "size": 3.9
+      },
+      {
+       "name": "Range Booth",
+       "at": [
+        832.5,
+        493.5
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Range Exit",
+       "at": [
+        820.9,
+        539.7
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Security",
+       "at": [
+        975.8,
+        521.6
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Security Hallway",
+       "at": [
+        994.7,
+        554.5
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Weapon Maintenance",
+       "at": [
+        875.7,
+        539.8
+       ],
+       "size": 5.1
+      },
+      {
+       "name": "Drone Vent Security Hallway",
+       "at": [
+        983.1,
+        576.3
+       ],
+       "size": 3.4,
+       "image": true
+      },
+      {
+       "name": "Security Stairs",
+       "at": [
+        1036.1,
+        566.9
+       ],
+       "size": 3.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Armory · 1F Weapon Maintenance",
+       "bombs": [
+        [
+         850.2,
+         481.0
+        ],
+        [
+         889.3,
+         560.3
+        ]
+       ]
+      },
+      {
+       "name": "1F Bunks · 1F Briefing",
+       "bombs": [
+        [
+         998.3,
+         495.5
+        ],
+        [
+         1052.4,
+         444.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.19503,
+     "agreement": 0.41,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.697,
+     "ourWallsMatched": 0.378,
+     "matchByFloor": {
+      "B": 0.251,
+      "1F": 0.352,
+      "2F": 0.697,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Armory Stairs",
+       "at": [
+        865.2,
+        408.0
+       ],
+       "size": 5.0
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        1015.2,
+        563.1
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Display",
+       "at": [
+        1050.8,
+        517.5
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Mask Room",
+       "at": [
+        915.1,
+        500.1
+       ],
+       "size": 3.3
+      },
+      {
+       "name": "Master Office",
+       "at": [
+        944.5,
+        492.3
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Mezzanine",
+       "at": [
+        943.5,
+        525.1
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Operationnal",
+       "at": [
+        872.5,
+        540.5
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "R6 Hall",
+       "at": [
+        1024.4,
+        429.9
+       ],
+       "size": 4.0
+      },
+      {
+       "name": "R6 Room",
+       "at": [
+        1026.1,
+        485.3
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Servers",
+       "at": [
+        1007.2,
+        516.8
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Sky Bridge",
+       "at": [
+        933.2,
+        390.1
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Stair Hallway",
+       "at": [
+        1015.5,
+        542.6
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Storage",
+       "at": [
+        989.8,
+        445.8
+       ],
+       "size": 5.8
+      },
+      {
+       "name": "Storage Hall",
+       "at": [
+        990.1,
+        424.3
+       ],
+       "size": 5.8
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Master Office · 2F R6 Room",
+       "bombs": [
+        [
+         928.3,
+         474.1
+        ],
+        [
+         1065.7,
+         475.7
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "nighthaven": {
+   "page": "https://rainbowreplays.com/maps/nighthaven-labs/",
+   "rotationDegrees": 0.09,
+   "ourMetresPerPixel": 0.19029,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.1491,
+     "agreement": 0.619,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.716,
+     "ourWallsMatched": 0.76,
+     "matchByFloor": {
+      "B": 0.716,
+      "1F": 0.328,
+      "2F": 0.175,
+      "Roof": 0.214
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Amimus",
+       "at": [
+        839.7,
+        580.3
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Assembly",
+       "at": [
+        909.5,
+        567.7
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Cargo",
+       "at": [
+        842.8,
+        439.4
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Cargo Stairs",
+       "at": [
+        834.2,
+        409.2
+       ],
+       "size": 5.9
+      },
+      {
+       "name": "Exosuit",
+       "at": [
+        975.5,
+        484.1
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Nano Tech",
+       "at": [
+        905.1,
+        481.2
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Nanotech Hallway",
+       "at": [
+        918.6,
+        438.3
+       ],
+       "size": 5.9
+      },
+      {
+       "name": "Tank 1",
+       "at": [
+        812.4,
+        513.8
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Tank 2",
+       "at": [
+        828.5,
+        513.8
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Tankwindow",
+       "at": [
+        775.5,
+        513.0
+       ],
+       "size": 3.7
+      },
+      {
+       "name": "Vending Stairs",
+       "at": [
+        1024.5,
+        459.5
+       ],
+       "size": 3.6
+      },
+      {
+       "name": "Drone Vent EXT",
+       "at": [
+        896.5,
+        412.4
+       ],
+       "size": 4.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Assembly · B Tank",
+       "bombs": [
+        [
+         793.7,
+         511.9
+        ],
+        [
+         945.9,
+         550.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.13904,
+     "agreement": 0.608,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.77,
+     "ourWallsMatched": 0.68,
+     "matchByFloor": {
+      "B": 0.142,
+      "1F": 0.77,
+      "2F": 0.181,
+      "Roof": 0.146
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "CC Stairs",
+       "at": [
+        826.1,
+        396.5
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Cafeteria",
+       "at": [
+        1036.1,
+        395.4
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Cargo",
+       "at": [
+        813.1,
+        406.6
+       ],
+       "size": 5.3
+      },
+      {
+       "name": "Controlroom",
+       "at": [
+        832.4,
+        490.0
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        1085.7,
+        417.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        1007.5,
+        288.9
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        937.5,
+        459.3
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Lounge Hallway",
+       "at": [
+        914.5,
+        410.3
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Pantry",
+       "at": [
+        1087.8,
+        467.4
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Storage",
+       "at": [
+        902.1,
+        544.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Vending",
+       "at": [
+        1002.9,
+        496.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Warehouse",
+       "at": [
+        833.7,
+        559.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Warehouse Entrance",
+       "at": [
+        786.2,
+        609.4
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Control Room Hallway",
+       "at": [
+        774.0,
+        469.0
+       ],
+       "size": 5.3,
+       "image": true
+      },
+      {
+       "name": "Storage Entrance",
+       "at": [
+        940.4,
+        517.2
+       ],
+       "size": 5.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Controlroom · 1F Storage",
+       "bombs": [
+        [
+         801.4,
+         521.4
+        ],
+        [
+         881.3,
+         575.9
+        ]
+       ]
+      },
+      {
+       "name": "1F Kitchen · 1F Cafeteria",
+       "bombs": [
+        [
+         1069.6,
+         341.8
+        ],
+        [
+         1110.5,
+         429.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.13044,
+     "agreement": 0.568,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.678,
+     "ourWallsMatched": 0.636,
+     "matchByFloor": {
+      "B": 0.104,
+      "1F": 0.223,
+      "2F": 0.678,
+      "Roof": 0.227
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "CC Hallway",
+       "at": [
+        805.6,
+        440.3
+       ],
+       "size": 4.4
+      },
+      {
+       "name": "CC Stairs",
+       "at": [
+        826.3,
+        402.0
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Command Center",
+       "at": [
+        834.0,
+        498.6
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Connector",
+       "at": [
+        966.6,
+        431.1
+       ],
+       "size": 8.4
+      },
+      {
+       "name": "Electrical",
+       "at": [
+        991.1,
+        499.3
+       ],
+       "size": 8.5
+      },
+      {
+       "name": "It",
+       "at": [
+        919.8,
+        551.5
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        1020.3,
+        231.0
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Lobby Stairs",
+       "at": [
+        1020.3,
+        312.3
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Meeting Room",
+       "at": [
+        1047.9,
+        373.6
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Servers",
+       "at": [
+        919.8,
+        499.3
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Meeting Hallway",
+       "at": [
+        1005.7,
+        373.4
+       ],
+       "size": 5.3,
+       "image": true
+      },
+      {
+       "name": "Warehouse",
+       "at": [
+        746.3,
+        564.8
+       ],
+       "size": 5.6,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Command Center · 2F Servers",
+       "bombs": [
+        [
+         873.1,
+         451.4
+        ],
+        [
+         954.3,
+         481.3
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "oregon": {
+   "page": "https://rainbowreplays.com/maps/oregon/",
+   "rotationDegrees": 0.04,
+   "ourMetresPerPixel": 0.0855,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.09052,
+     "agreement": 0.606,
+     "medianMetres": 0.27,
+     "siteWallsMatched": 0.833,
+     "ourWallsMatched": 0.724,
+     "matchByFloor": {
+      "B": 0.833,
+      "1F": 0.273,
+      "2F": 0.192,
+      "3F": 0.035,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Blue Bunker",
+       "at": [
+        974.0,
+        347.2
+       ],
+       "size": 11.2
+      },
+      {
+       "name": "Boiler",
+       "at": [
+        854.7,
+        334.9
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Freezer",
+       "at": [
+        718.6,
+        549.1
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Hall",
+       "at": [
+        813.7,
+        456.4
+       ],
+       "size": 10.2
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        841.3,
+        555.8
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Storage",
+       "at": [
+        884.5,
+        416.7
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Back Stair",
+       "at": [
+        872.9,
+        235.7
+       ],
+       "size": 6.7,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Laundry Room · B Supply Room",
+       "bombs": [
+        [
+         811.4,
+         585.1
+        ],
+        [
+         890.8,
+         433.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.0884,
+     "agreement": 0.653,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.857,
+     "ourWallsMatched": 0.745,
+     "matchByFloor": {
+      "B": 0.164,
+      "1F": 0.857,
+      "2F": 0.285,
+      "3F": 0.048,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Classroom",
+       "at": [
+        825.2,
+        628.3
+       ],
+       "size": 9.8
+      },
+      {
+       "name": "Dining Hall",
+       "at": [
+        566.2,
+        477.6
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Freezer",
+       "at": [
+        697.3,
+        638.3
+       ],
+       "size": 10.7
+      },
+      {
+       "name": "Garage",
+       "at": [
+        988.1,
+        587.6
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        699.7,
+        506.0
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        930.3,
+        640.8
+       ],
+       "size": 6.7
+      },
+      {
+       "name": "Lobby",
+       "at": [
+        885.1,
+        610.2
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Meeting Hall",
+       "at": [
+        871.6,
+        464.3
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Rear Stage",
+       "at": [
+        896.7,
+        296.9
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Security Corridor",
+       "at": [
+        732.4,
+        604.4
+       ],
+       "size": 10.7
+      },
+      {
+       "name": "Security Room",
+       "at": [
+        701.9,
+        560.3
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Shower",
+       "at": [
+        549.2,
+        581.7
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Shower Corridor",
+       "at": [
+        538.9,
+        645.0
+       ],
+       "size": 12.9
+      },
+      {
+       "name": "Armory Corridor",
+       "at": [
+        930.8,
+        622.4
+       ],
+       "size": 7.6,
+       "image": true
+      },
+      {
+       "name": "Big Tower",
+       "at": [
+        854.8,
+        262.0
+       ],
+       "size": 7.2,
+       "image": true
+      },
+      {
+       "name": "Kitchen Corridor",
+       "at": [
+        778.5,
+        377.3
+       ],
+       "size": 7.2,
+       "image": true
+      },
+      {
+       "name": "Small Tower Office",
+       "at": [
+        477.9,
+        524.4
+       ],
+       "size": 7.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Kitchen · 1F Dining Hall",
+       "bombs": [
+        [
+         549.3,
+         427.5
+        ],
+        [
+         714.4,
+         478.3
+        ]
+       ]
+      },
+      {
+       "name": "1F Kitchen · 1F Meeting Hall",
+       "bombs": [
+        [
+         714.4,
+         478.3
+        ],
+        [
+         842.0,
+         369.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.08643,
+     "agreement": 0.577,
+     "medianMetres": 0.17,
+     "siteWallsMatched": 0.751,
+     "ourWallsMatched": 0.643,
+     "matchByFloor": {
+      "B": 0.204,
+      "1F": 0.458,
+      "2F": 0.751,
+      "3F": 0.033,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Armory",
+       "at": [
+        1004.1,
+        580.1
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Attic",
+       "at": [
+        885.0,
+        407.6
+       ],
+       "size": 11.2
+      },
+      {
+       "name": "Big Tower",
+       "at": [
+        910.5,
+        267.6
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Dorms",
+       "at": [
+        753.0,
+        551.0
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Kids Dorms",
+       "at": [
+        714.9,
+        485.1
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Master Bed",
+       "at": [
+        902.3,
+        627.5
+       ],
+       "size": 10.3
+      },
+      {
+       "name": "Meeting Hall",
+       "at": [
+        897.7,
+        340.5
+       ],
+       "size": 12.5
+      },
+      {
+       "name": "Small Tower Office",
+       "at": [
+        532.0,
+        530.1
+       ],
+       "size": 5.9
+      },
+      {
+       "name": "Small Tower Upper",
+       "at": [
+        437.2,
+        530.1
+       ],
+       "size": 10.3
+      },
+      {
+       "name": "Trophy",
+       "at": [
+        895.4,
+        533.7
+       ],
+       "size": 13.2
+      },
+      {
+       "name": "Armory Corridor",
+       "at": [
+        945.7,
+        588.7
+       ],
+       "size": 7.5,
+       "image": true
+      },
+      {
+       "name": "Security Corridor",
+       "at": [
+        707.8,
+        646.5
+       ],
+       "size": 7.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Kids' Dorms · 2F Dorms Main Hall",
+       "bombs": [
+        [
+         712.3,
+         623.3
+        ],
+        [
+         763.9,
+         493.8
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "outback": {
+   "page": "https://rainbowreplays.com/maps/outback/",
+   "rotationDegrees": -0.07,
+   "ourMetresPerPixel": 0.0983,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.10337,
+     "agreement": 0.706,
+     "medianMetres": 0.21,
+     "siteWallsMatched": 0.922,
+     "ourWallsMatched": 0.821,
+     "matchByFloor": {
+      "1F": 0.922,
+      "2F": 0.31,
+      "Roof": 0.014
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Back Entrance",
+       "at": [
+        579.5,
+        293.7
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        695.4,
+        225.6
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Bike Garage",
+       "at": [
+        942.3,
+        606.0
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Cowboy Room",
+       "at": [
+        657.0,
+        308.0
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Garage",
+       "at": [
+        942.5,
+        669.9
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        888.4,
+        385.6
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Mechanic Shop",
+       "at": [
+        929.4,
+        510.3
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Motel Hallway",
+       "at": [
+        698.8,
+        375.5
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Native Room",
+       "at": [
+        751.8,
+        307.7
+       ],
+       "size": 11.7
+      },
+      {
+       "name": "Reception",
+       "at": [
+        814.2,
+        467.1
+       ],
+       "size": 10.1
+      },
+      {
+       "name": "Restaurant",
+       "at": [
+        978.5,
+        414.4
+       ],
+       "size": 12.6
+      },
+      {
+       "name": "Waiting Room",
+       "at": [
+        1038.8,
+        538.0
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Garage Restaurant Stairs",
+       "at": [
+        1009.6,
+        266.3
+       ],
+       "size": 7.1,
+       "image": true
+      },
+      {
+       "name": "Restaurant Lobby",
+       "at": [
+        1049.4,
+        365.2
+       ],
+       "size": 7.6,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Green Bedroom · 1F Red Bedroom",
+       "bombs": [
+        [
+         642.7,
+         271.0
+        ],
+        [
+         780.0,
+         275.4
+        ]
+       ]
+      },
+      {
+       "name": "1F Mechanic Shop · 1F Kitchen",
+       "bombs": [
+        [
+         892.4,
+         421.4
+        ],
+        [
+         928.5,
+         539.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.09953,
+     "agreement": 0.648,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.819,
+     "ourWallsMatched": 0.768,
+     "matchByFloor": {
+      "1F": 0.401,
+      "2F": 0.819,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Covered Terrace",
+       "at": [
+        892.6,
+        304.5
+       ],
+       "size": 6.9
+      },
+      {
+       "name": "Dormitory",
+       "at": [
+        605.2,
+        332.3
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Games Room",
+       "at": [
+        820.2,
+        363.7
+       ],
+       "size": 10.9
+      },
+      {
+       "name": "Garage Lounge",
+       "at": [
+        978.7,
+        623.1
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        704.8,
+        279.2
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Motel Hallway",
+       "at": [
+        677.7,
+        232.9
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Office",
+       "at": [
+        940.6,
+        514.5
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Party Hall",
+       "at": [
+        975.9,
+        369.9
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Party Room",
+       "at": [
+        975.9,
+        434.2
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Piano Room",
+       "at": [
+        805.2,
+        263.2
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Showers",
+       "at": [
+        718.7,
+        362.6
+       ],
+       "size": 12.4
+      },
+      {
+       "name": "Back Entrance",
+       "at": [
+        568.1,
+        246.6
+       ],
+       "size": 7.4,
+       "image": true
+      },
+      {
+       "name": "Garage Restaurant Stairs",
+       "at": [
+        881.6,
+        570.3
+       ],
+       "size": 7.2,
+       "image": true
+      },
+      {
+       "name": "Mechanical Bull",
+       "at": [
+        900.2,
+        417.3
+       ],
+       "size": 9.0,
+       "image": true
+      },
+      {
+       "name": "Office Supplies",
+       "at": [
+        1043.1,
+        494.9
+       ],
+       "size": 6.7,
+       "image": true
+      },
+      {
+       "name": "Restaurant Lobby",
+       "at": [
+        1034.8,
+        369.7
+       ],
+       "size": 7.4,
+       "image": true
+      },
+      {
+       "name": "Restaurant Mezzanine",
+       "at": [
+        1010.7,
+        290.9
+       ],
+       "size": 7.9,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Laundry · 2F Piano Room",
+       "bombs": [
+        [
+         720.2,
+         295.3
+        ],
+        [
+         801.2,
+         288.4
+        ]
+       ]
+      },
+      {
+       "name": "2F Party Room · 2F Office",
+       "bombs": [
+        [
+         925.9,
+         544.3
+        ],
+        [
+         986.0,
+         415.4
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "plane": {
+   "page": "https://rainbowreplays.com/maps/presidential-plane/",
+   "rotationDegrees": 90.02,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.20309,
+     "agreement": 0.171,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.403,
+     "ourWallsMatched": 0.14,
+     "matchByFloor": {
+      "B": 0.403,
+      "1F": 0.139,
+      "2F": 0.372,
+      "Roof": 0.082
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Cargo",
+       "at": [
+        1040.6,
+        518.9
+       ],
+       "size": 5.6
+      },
+      {
+       "name": "Cargo Entrance",
+       "at": [
+        1119.2,
+        531.5
+       ],
+       "size": 4.3
+      },
+      {
+       "name": "Cargo Room A",
+       "at": [
+        972.2,
+        545.9
+       ],
+       "size": 3.6
+      },
+      {
+       "name": "First Aid",
+       "at": [
+        1069.7,
+        543.4
+       ],
+       "size": 3.1
+      },
+      {
+       "name": "Military Seating",
+       "at": [
+        904.7,
+        544.9
+       ],
+       "size": 3.2
+      },
+      {
+       "name": "Cargo Room B",
+       "at": [
+        967.9,
+        526.4
+       ],
+       "size": 2.9,
+       "image": true
+      },
+      {
+       "name": "Side Hall",
+       "at": [
+        1090.0,
+        515.6
+       ],
+       "size": 2.7,
+       "image": true
+      },
+      {
+       "name": "Stairs Down Back",
+       "at": [
+        815.3,
+        535.9
+       ],
+       "size": 2.9,
+       "image": true
+      },
+      {
+       "name": "Stairs Down Front",
+       "at": [
+        1095.5,
+        527.6
+       ],
+       "size": 2.9,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Cargo · 1F Military Seating",
+       "bombs": [
+        [
+         1033.2,
+         527.0
+        ],
+        [
+         909.7,
+         530.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.20082,
+     "agreement": 0.105,
+     "medianMetres": 0.2,
+     "siteWallsMatched": 0.156,
+     "ourWallsMatched": 0.103,
+     "matchByFloor": {
+      "B": 0.123,
+      "1F": 0.156,
+      "2F": 0.257,
+      "Roof": 0.007
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Back Caterer",
+       "at": [
+        796.7,
+        588.3
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Bedroom President",
+       "at": [
+        1004.9,
+        538.0
+       ],
+       "size": 3.7
+      },
+      {
+       "name": "Changing Room",
+       "at": [
+        1026.8,
+        547.5
+       ],
+       "size": 2.9
+      },
+      {
+       "name": "Kitchen Prep",
+       "at": [
+        1100.5,
+        546.5
+       ],
+       "size": 2.9
+      },
+      {
+       "name": "Ladder Room",
+       "at": [
+        918.2,
+        513.6
+       ],
+       "size": 2.9
+      },
+      {
+       "name": "Meeting Room",
+       "at": [
+        1140.8,
+        541.5
+       ],
+       "size": 4.7
+      },
+      {
+       "name": "President Office",
+       "at": [
+        1204.1,
+        526.6
+       ],
+       "size": 4.1
+      },
+      {
+       "name": "Seating Journalist A",
+       "at": [
+        878.4,
+        542.5
+       ],
+       "size": 2.7
+      },
+      {
+       "name": "Seating Staff",
+       "at": [
+        960.1,
+        532.0
+       ],
+       "size": 5.7
+      },
+      {
+       "name": "Bathroom Journalist",
+       "at": [
+        847.3,
+        531.5
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Hallway Long B",
+       "at": [
+        1008.8,
+        510.7
+       ],
+       "size": 3.1,
+       "image": true
+      },
+      {
+       "name": "Hallway Staff",
+       "at": [
+        1100.3,
+        512.6
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Kitchen Storage",
+       "at": [
+        1060.9,
+        546.8
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Seating Journalist B",
+       "at": [
+        829.3,
+        548.6
+       ],
+       "size": 3.1,
+       "image": true
+      },
+      {
+       "name": "Security Room",
+       "at": [
+        909.8,
+        533.2
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Staff Bathroom",
+       "at": [
+        1031.9,
+        528.7
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Stairs Cockpit",
+       "at": [
+        1055.4,
+        528.8
+       ],
+       "size": 3.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Bedroom President · 2F Seating Staff",
+       "bombs": [
+        [
+         952.3,
+         524.0
+        ],
+        [
+         998.8,
+         556.8
+        ]
+       ]
+      },
+      {
+       "name": "2F Meeting Room · 2F President Office",
+       "bombs": [
+        [
+         1219.5,
+         518.2
+        ],
+        [
+         1121.1,
+         556.1
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "3F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.2062,
+     "agreement": 0.222,
+     "medianMetres": 0.21,
+     "siteWallsMatched": 0.417,
+     "ourWallsMatched": 0.178,
+     "matchByFloor": {
+      "B": 0.147,
+      "1F": 0.053,
+      "2F": 0.417,
+      "Roof": 0.121
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Cabin Staff",
+       "at": [
+        1090.9,
+        530.3
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Cockpit",
+       "at": [
+        1169.5,
+        530.3
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Front Caterer",
+       "at": [
+        1138.0,
+        584.6
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Radio Cabin",
+       "at": [
+        1122.5,
+        523.0
+       ],
+       "size": 3.9
+      },
+      {
+       "name": "Server Room A",
+       "at": [
+        994.4,
+        530.2
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Server Room B",
+       "at": [
+        901.3,
+        530.2
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Server Room C",
+       "at": [
+        838.7,
+        530.2
+       ],
+       "size": 5.3
+      }
+     ],
+     "sites": []
+    }
+   ]
+  },
+  "skyscraper": {
+   "page": "https://rainbowreplays.com/maps/skyscraper/",
+   "rotationDegrees": 0.01,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.07789,
+     "agreement": 0.446,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.843,
+     "ourWallsMatched": 0.379,
+     "matchByFloor": {
+      "1F": 0.843,
+      "2F": 0.459,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "BBQ Hallway",
+       "at": [
+        675.0,
+        429.0
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        1081.7,
+        655.4
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Bbq",
+       "at": [
+        674.9,
+        488.1
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Bedroom",
+       "at": [
+        1178.1,
+        606.7
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Delivery",
+       "at": [
+        1004.8,
+        610.3
+       ],
+       "size": 13.4
+      },
+      {
+       "name": "House Lobby",
+       "at": [
+        1081.9,
+        494.9
+       ],
+       "size": 11.4
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        674.8,
+        602.3
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Pantry",
+       "at": [
+        887.9,
+        652.6
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Reception",
+       "at": [
+        988.2,
+        478.1
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Restaurant Area",
+       "at": [
+        813.6,
+        499.8
+       ],
+       "size": 12.5
+      },
+      {
+       "name": "Restaurant Bathroom",
+       "at": [
+        694.3,
+        364.9
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Stairs Back",
+       "at": [
+        652.0,
+        331.4
+       ],
+       "size": 11.8
+      },
+      {
+       "name": "Stairs House",
+       "at": [
+        1156.4,
+        474.4
+       ],
+       "size": 8.0
+      },
+      {
+       "name": "Walk in",
+       "at": [
+        1178.0,
+        713.2
+       ],
+       "size": 14.6
+      },
+      {
+       "name": "Stairs Main",
+       "at": [
+        825.0,
+        584.2
+       ],
+       "size": 7.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bbq · 1F Kitchen",
+       "bombs": [
+        [
+         669.8,
+         507.3
+        ],
+        [
+         688.3,
+         622.4
+        ]
+       ]
+      },
+      {
+       "name": "1F Bedroom · 1F Bathroom",
+       "bombs": [
+        [
+         1070.3,
+         674.6
+        ],
+        [
+         1187.7,
+         625.9
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.07637,
+     "agreement": 0.46,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.877,
+     "ourWallsMatched": 0.404,
+     "matchByFloor": {
+      "1F": 0.318,
+      "2F": 0.877,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Clearance",
+       "at": [
+        1089.8,
+        463.5
+       ],
+       "size": 14.3
+      },
+      {
+       "name": "Dragon",
+       "at": [
+        994.2,
+        489.7
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Drop",
+       "at": [
+        907.8,
+        479.3
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Drums",
+       "at": [
+        893.5,
+        643.0
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Exhibition",
+       "at": [
+        1122.6,
+        532.9
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Geisha",
+       "at": [
+        663.0,
+        643.1
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Hallway",
+       "at": [
+        742.8,
+        461.0
+       ],
+       "size": 9.7
+      },
+      {
+       "name": "Karaoke",
+       "at": [
+        662.9,
+        440.1
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        1082.1,
+        666.4
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Office/Supplies",
+       "at": [
+        1181.6,
+        666.4
+       ],
+       "size": 12.7
+      },
+      {
+       "name": "Restaurant Area",
+       "at": [
+        892.1,
+        555.2
+       ],
+       "size": 9.7
+      },
+      {
+       "name": "Shrine",
+       "at": [
+        994.2,
+        385.0
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Stairs Main",
+       "at": [
+        812.3,
+        620.7
+       ],
+       "size": 8.8
+      },
+      {
+       "name": "Tea Room",
+       "at": [
+        820.1,
+        459.7
+       ],
+       "size": 14.9
+      },
+      {
+       "name": "Terrace",
+       "at": [
+        994.3,
+        625.9
+       ],
+       "size": 14.9
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Exhibition Room · 2F Office",
+       "bombs": [
+        [
+         1143.7,
+         552.5
+        ],
+        [
+         1179.6,
+         681.7
+        ]
+       ]
+      },
+      {
+       "name": "2F Karaoke · 2F Tea Room",
+       "bombs": [
+        [
+         659.8,
+         459.8
+        ],
+        [
+         814.2,
+         481.0
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "stadiumalpha": {
+   "page": "https://rainbowreplays.com/maps/stadium/",
+   "rotationDegrees": 0.03,
+   "ourMetresPerPixel": 0.12545,
+   "registration": "approximate",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.1305,
+     "agreement": 0.675,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.776,
+     "ourWallsMatched": 0.871,
+     "matchByFloor": {
+      "B": 0.067,
+      "1F": 0.201,
+      "2F": 0.776,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        899.4,
+        622.4
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Blue Stairs",
+       "at": [
+        1038.2,
+        419.4
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Classroom",
+       "at": [
+        974.4,
+        668.4
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Dining Hall",
+       "at": [
+        826.6,
+        564.8
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Entrance",
+       "at": [
+        1011.2,
+        657.0
+       ],
+       "size": 5.5
+      },
+      {
+       "name": "Garage",
+       "at": [
+        1097.2,
+        511.4
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Garage Connector",
+       "at": [
+        1097.1,
+        580.4
+       ],
+       "size": 4.8
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        904.0,
+        564.9
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Lockers",
+       "at": [
+        1091.7,
+        641.7
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Pantry",
+       "at": [
+        965.3,
+        565.0
+       ],
+       "size": 5.3
+      },
+      {
+       "name": "Piano",
+       "at": [
+        1023.6,
+        565.0
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Tv Room",
+       "at": [
+        1033.6,
+        480.7
+       ],
+       "size": 8.7
+      },
+      {
+       "name": "Yellow Stairs",
+       "at": [
+        900.1,
+        673.7
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        1014.3,
+        393.6
+       ],
+       "size": 4.7,
+       "image": true
+      },
+      {
+       "name": "Dorm Hall",
+       "at": [
+        1051.2,
+        670.6
+       ],
+       "size": 5.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Dining Hall · 1F Kitchen",
+       "bombs": [
+        [
+         802.1,
+         531.9
+        ],
+        [
+         900.2,
+         532.7
+        ]
+       ]
+      },
+      {
+       "name": "1F Piano · 1F TV Room",
+       "bombs": [
+        [
+         1066.4,
+         598.0
+        ],
+        [
+         1066.6,
+         439.4
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.12492,
+     "agreement": 0.637,
+     "medianMetres": 0.25,
+     "siteWallsMatched": 0.814,
+     "ourWallsMatched": 0.764,
+     "matchByFloor": {
+      "B": 0.078,
+      "1F": 0.814,
+      "2F": 0.351,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Armory",
+       "at": [
+        1106.1,
+        642.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Dorm Hall",
+       "at": [
+        1038.1,
+        622.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Dorms",
+       "at": [
+        882.0,
+        642.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Kids Bunk",
+       "at": [
+        906.0,
+        570.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Master Closet",
+       "at": [
+        982.1,
+        690.5
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Masterbed",
+       "at": [
+        1027.7,
+        670.4
+       ],
+       "size": 8.5
+      },
+      {
+       "name": "New Room 1",
+       "at": [
+        1096.5,
+        514.3
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Office",
+       "at": [
+        996.5,
+        492.7
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Office Hallway",
+       "at": [
+        998.1,
+        418.3
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Target Room",
+       "at": [
+        1008.5,
+        568.0
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Yellow Stairs",
+       "at": [
+        894.0,
+        699.3
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Armory Corridor",
+       "at": [
+        1069.3,
+        586.5
+       ],
+       "size": 5.8,
+       "image": true
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        1004.6,
+        391.2
+       ],
+       "size": 5.0,
+       "image": true
+      },
+      {
+       "name": "Office Closet",
+       "at": [
+        1037.3,
+        506.4
+       ],
+       "size": 6.6,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Dorms · 2F Kids Bunk",
+       "bombs": [
+        [
+         855.4,
+         606.0
+        ],
+        [
+         874.6,
+         668.4
+        ]
+       ]
+      },
+      {
+       "name": "2F Office · 2F Target Room",
+       "bombs": [
+        [
+         997.3,
+         605.2
+        ],
+        [
+         1049.5,
+         480.3
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "stadiumbravo": {
+   "page": "https://rainbowreplays.com/maps/stadium-bravo/",
+   "rotationDegrees": 0.06,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.12405,
+     "agreement": 0.722,
+     "medianMetres": 0.12,
+     "siteWallsMatched": 0.885,
+     "ourWallsMatched": 0.772,
+     "matchByFloor": {
+      "B": 0.177,
+      "1F": 0.277,
+      "2F": 0.885,
+      "Roof": 0.052
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom (Border)",
+       "at": [
+        1013.5,
+        414.8
+       ],
+       "size": 8.0
+      },
+      {
+       "name": "Blue Stairs",
+       "at": [
+        1036.2,
+        630.0
+       ],
+       "size": 5.4
+      },
+      {
+       "name": "Exit Hallway",
+       "at": [
+        810.4,
+        459.2
+       ],
+       "size": 6.9
+      },
+      {
+       "name": "Hallway",
+       "at": [
+        970.9,
+        541.4
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        988.6,
+        599.4
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Main Lobby",
+       "at": [
+        890.2,
+        507.6
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Pool Entrance",
+       "at": [
+        1149.1,
+        647.7
+       ],
+       "size": 6.4
+      },
+      {
+       "name": "Server",
+       "at": [
+        939.4,
+        424.5
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Service Entrance",
+       "at": [
+        835.5,
+        627.7
+       ],
+       "size": 6.8
+      },
+      {
+       "name": "Sunrise Bar",
+       "at": [
+        1116.8,
+        609.8
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Tellers",
+       "at": [
+        1051.4,
+        501.8
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Toilets",
+       "at": [
+        835.4,
+        578.5
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Ventilation",
+       "at": [
+        810.4,
+        410.9
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Yellow Stairs",
+       "at": [
+        858.8,
+        482.6
+       ],
+       "size": 4.8
+      },
+      {
+       "name": "New Entrance",
+       "at": [
+        1110.9,
+        488.8
+       ],
+       "size": 5.2,
+       "image": true
+      },
+      {
+       "name": "Service Entrance A",
+       "at": [
+        895.7,
+        603.3
+       ],
+       "size": 5.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bathroom · 1F Server",
+       "bombs": [
+        [
+         878.9,
+         451.7
+        ],
+        [
+         1016.3,
+         449.8
+        ]
+       ]
+      },
+      {
+       "name": "1F Kitchen · 1F Service Entrance A",
+       "bombs": [
+        [
+         876.6,
+         615.6
+        ],
+        [
+         1011.2,
+         611.5
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.12538,
+     "agreement": 0.693,
+     "medianMetres": 0.13,
+     "siteWallsMatched": 0.796,
+     "ourWallsMatched": 0.83,
+     "matchByFloor": {
+      "B": 0.203,
+      "1F": 0.796,
+      "2F": 0.206,
+      "Roof": 0.054
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Archives",
+       "at": [
+        942.1,
+        402.8
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Armory Desk",
+       "at": [
+        865.3,
+        466.4
+       ],
+       "size": 6.5
+      },
+      {
+       "name": "Armory Lockers",
+       "at": [
+        850.3,
+        418.5
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        825.8,
+        640.9
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Fountain",
+       "at": [
+        941.8,
+        496.9
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Hall of Fame",
+       "at": [
+        885.6,
+        641.1
+       ],
+       "size": 8.9
+      },
+      {
+       "name": "Hallway",
+       "at": [
+        877.1,
+        517.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Hookah Lounge",
+       "at": [
+        1089.1,
+        588.2
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Lobby Stairs",
+       "at": [
+        865.2,
+        494.3
+       ],
+       "size": 6.0
+      },
+      {
+       "name": "Not Sure",
+       "at": [
+        1073.4,
+        477.3
+       ],
+       "size": 5.9
+      },
+      {
+       "name": "Offices",
+       "at": [
+        1013.5,
+        507.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "Penthouse",
+       "at": [
+        861.8,
+        592.4
+       ],
+       "size": 9.1
+      },
+      {
+       "name": "VIP Lounge",
+       "at": [
+        969.4,
+        612.6
+       ],
+       "size": 9.1
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Archives · 2F Armory Lockers",
+       "bombs": [
+        [
+         869.5,
+         397.8
+        ],
+        [
+         938.5,
+         414.7
+        ]
+       ]
+      },
+      {
+       "name": "2F Penthouse · 2F VIP Lounge",
+       "bombs": [
+        [
+         867.2,
+         569.2
+        ],
+        [
+         965.4,
+         626.1
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "themepark": {
+   "page": "https://rainbowreplays.com/maps/theme-park/",
+   "rotationDegrees": 0.0,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 1,
+     "metresPerPixel": 0.10257,
+     "agreement": 0.79,
+     "medianMetres": 0.1,
+     "siteWallsMatched": 0.878,
+     "ourWallsMatched": 0.868,
+     "matchByFloor": {
+      "1F": 0.878,
+      "2F": 0.376,
+      "Roof": 0.05
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Arcade Lobby",
+       "at": [
+        602.8,
+        535.6
+       ],
+       "size": 6.7
+      },
+      {
+       "name": "Armory",
+       "at": [
+        825.1,
+        404.9
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Barrelroom",
+       "at": [
+        701.3,
+        538.5
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Bathroom Drugs",
+       "at": [
+        701.3,
+        277.2
+       ],
+       "size": 8.5
+      },
+      {
+       "name": "Behind Doublestairs2",
+       "at": [
+        936.2,
+        580.4
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Conector",
+       "at": [
+        757.8,
+        460.5
+       ],
+       "size": 6.1
+      },
+      {
+       "name": "Drug Barrel Hallway",
+       "at": [
+        676.9,
+        451.7
+       ],
+       "size": 8.8
+      },
+      {
+       "name": "Drug Packaging",
+       "at": [
+        608.7,
+        273.3
+       ],
+       "size": 11.0
+      },
+      {
+       "name": "Drugslab",
+       "at": [
+        633.0,
+        365.0
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Gong Room",
+       "at": [
+        951.8,
+        389.3
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Hallwaymidstairs",
+       "at": [
+        808.5,
+        322.1
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Locker",
+       "at": [
+        868.0,
+        277.2
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Pinkstairs",
+       "at": [
+        558.0,
+        434.2
+       ],
+       "size": 9.0
+      },
+      {
+       "name": "Tellers",
+       "at": [
+        951.8,
+        321.1
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Throne Room",
+       "at": [
+        808.5,
+        557.0
+       ],
+       "size": 11.1
+      },
+      {
+       "name": "Behind Double Stairs1",
+       "at": [
+        970.3,
+        472.8
+       ],
+       "size": 5.8,
+       "image": true
+      },
+      {
+       "name": "Dragon Hallway",
+       "at": [
+        891.9,
+        377.2
+       ],
+       "size": 6.4,
+       "image": true
+      },
+      {
+       "name": "Dragon Lobby",
+       "at": [
+        891.9,
+        494.6
+       ],
+       "size": 6.2,
+       "image": true
+      },
+      {
+       "name": "Split Hallway",
+       "at": [
+        725.3,
+        387.6
+       ],
+       "size": 6.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Armory · 1F Throne Room",
+       "bombs": [
+        [
+         818.3,
+         514.8
+        ],
+        [
+         869.5,
+         405.9
+        ]
+       ]
+      },
+      {
+       "name": "1F Lab · 1F Storage",
+       "bombs": [
+        [
+         630.1,
+         287.9
+        ],
+        [
+         662.1,
+         379.8
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 2,
+     "metresPerPixel": 0.10076,
+     "agreement": 0.72,
+     "medianMetres": 0.1,
+     "siteWallsMatched": 0.898,
+     "ourWallsMatched": 0.76,
+     "matchByFloor": {
+      "1F": 0.219,
+      "2F": 0.898,
+      "Roof": 0.062
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Arcade Top",
+       "at": [
+        631.0,
+        399.3
+       ],
+       "size": 11.0
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        925.8,
+        326.8
+       ],
+       "size": 9.2
+      },
+      {
+       "name": "Bunk",
+       "at": [
+        733.2,
+        526.3
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Bunk Locker",
+       "at": [
+        733.2,
+        587.8
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Cafe",
+       "at": [
+        687.6,
+        308.0
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Cafe Hallway",
+       "at": [
+        717.4,
+        363.5
+       ],
+       "size": 10.2
+      },
+      {
+       "name": "Cash Hallway",
+       "at": [
+        936.7,
+        421.1
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Cashroom",
+       "at": [
+        988.3,
+        350.7
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Controlroom",
+       "at": [
+        956.5,
+        586.9
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Daycare",
+       "at": [
+        709.4,
+        428.1
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Dragon Topp",
+       "at": [
+        921.8,
+        489.6
+       ],
+       "size": 9.5
+      },
+      {
+       "name": "Initiation",
+       "at": [
+        842.4,
+        541.2
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Midhallway",
+       "at": [
+        773.9,
+        423.1
+       ],
+       "size": 7.2
+      },
+      {
+       "name": "Midstairs",
+       "at": [
+        777.9,
+        309.0
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Office",
+       "at": [
+        861.3,
+        349.7
+       ],
+       "size": 11.3
+      },
+      {
+       "name": "Office Vault",
+       "at": [
+        845.4,
+        278.2
+       ],
+       "size": 6.3
+      },
+      {
+       "name": "Waiting Room",
+       "at": [
+        842.4,
+        438.0
+       ],
+       "size": 10.8
+      },
+      {
+       "name": "Balcony Bunk",
+       "at": [
+        651.8,
+        531.1
+       ],
+       "size": 6.7,
+       "image": true
+      },
+      {
+       "name": "Dragon Stairs Balcony",
+       "at": [
+        972.4,
+        484.1
+       ],
+       "size": 6.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Bunk · 2F Day Care",
+       "bombs": [
+        [
+         725.3,
+         442.9
+        ],
+        [
+         756.1,
+         523.3
+        ]
+       ]
+      },
+      {
+       "name": "2F Initiation Room · 2F Office",
+       "bombs": [
+        [
+         804.8,
+         491.3
+        ],
+        [
+         852.1,
+         364.6
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "tower": {
+   "page": "https://rainbowreplays.com/maps/tower/",
+   "rotationDegrees": -0.02,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": null,
+     "sheet": null,
+     "metresPerPixel": null,
+     "agreement": 0.0,
+     "medianMetres": null,
+     "siteWallsMatched": null,
+     "ourWallsMatched": null,
+     "matchByFloor": {
+      "1F": 0.083,
+      "2F": 0.177,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      "East Tower",
+      "West Tower"
+     ],
+     "sites": []
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.08935,
+     "agreement": 0.491,
+     "medianMetres": 0.18,
+     "siteWallsMatched": 0.545,
+     "ourWallsMatched": 0.593,
+     "matchByFloor": {
+      "1F": 0.545,
+      "2F": 0.238,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Atrium",
+       "at": [
+        876.0,
+        247.8
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Bar",
+       "at": [
+        1042.7,
+        475.4
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Bar Hallway",
+       "at": [
+        989.4,
+        552.8
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Bird Room",
+       "at": [
+        688.8,
+        418.8
+       ],
+       "size": 12.3
+      },
+      {
+       "name": "Bonsai Room",
+       "at": [
+        771.4,
+        610.9
+       ],
+       "size": 9.5
+      },
+      {
+       "name": "East Observatory",
+       "at": [
+        1097.6,
+        726.9
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Elevator",
+       "at": [
+        877.5,
+        548.9
+       ],
+       "size": 15.0
+      },
+      {
+       "name": "Fountain",
+       "at": [
+        868.4,
+        759.3
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Game Room",
+       "at": [
+        982.9,
+        609.9
+       ],
+       "size": 11.6
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        735.4,
+        320.1
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Lounge",
+       "at": [
+        1092.7,
+        377.8
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Restaurant",
+       "at": [
+        792.9,
+        409.4
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Restaurant Hallway",
+       "at": [
+        744.3,
+        554.0
+       ],
+       "size": 15.2
+      },
+      {
+       "name": "Restaurant Reception",
+       "at": [
+        787.7,
+        503.4
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Tea Room",
+       "at": [
+        997.3,
+        327.9
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Traditional Hall",
+       "at": [
+        877.8,
+        617.2
+       ],
+       "size": 13.9
+      },
+      {
+       "name": "West Observatory",
+       "at": [
+        682.5,
+        746.8
+       ],
+       "size": 16.3
+      },
+      {
+       "name": "Center Hallway",
+       "at": [
+        876.6,
+        421.1
+       ],
+       "size": 9.6,
+       "image": true
+      },
+      {
+       "name": "East Balcony",
+       "at": [
+        1150.8,
+        434.6
+       ],
+       "size": 9.3,
+       "image": true
+      },
+      {
+       "name": "Stairs - East Stairs",
+       "at": [
+        1080.3,
+        552.6
+       ],
+       "size": 8.3,
+       "image": true
+      },
+      {
+       "name": "Stairs - North Stairs",
+       "at": [
+        836.8,
+        179.7
+       ],
+       "size": 8.5,
+       "image": true
+      },
+      {
+       "name": "Stairs - West Stairs",
+       "at": [
+        567.8,
+        470.8
+       ],
+       "size": 8.8,
+       "image": true
+      },
+      {
+       "name": "West Balcony",
+       "at": [
+        636.4,
+        440.6
+       ],
+       "size": 9.6,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Bar · 1F Restaurant",
+       "bombs": [
+        [
+         800.0,
+         385.9
+        ],
+        [
+         994.1,
+         477.8
+        ]
+       ]
+      },
+      {
+       "name": "1F Bird Room · 1F Restaurant",
+       "bombs": [
+        [
+         682.8,
+         437.9
+        ],
+        [
+         800.0,
+         385.9
+        ]
+       ]
+      },
+      {
+       "name": "1F Lounge · 1F Tea Room",
+       "bombs": [
+        [
+         989.0,
+         349.2
+        ],
+        [
+         1103.2,
+         349.7
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.08405,
+     "agreement": 0.553,
+     "medianMetres": 0.17,
+     "siteWallsMatched": 0.684,
+     "ourWallsMatched": 0.642,
+     "matchByFloor": {
+      "1F": 0.201,
+      "2F": 0.684,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        1046.5,
+        757.9
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "CEO Office",
+       "at": [
+        941.7,
+        786.1
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Company Reception",
+       "at": [
+        906.5,
+        649.2
+       ],
+       "size": 12.1
+      },
+      {
+       "name": "Elevator",
+       "at": [
+        880.8,
+        515.8
+       ],
+       "size": 15.9
+      },
+      {
+       "name": "Exhibit Hallway",
+       "at": [
+        1092.7,
+        483.2
+       ],
+       "size": 12.0
+      },
+      {
+       "name": "Exhibit Room",
+       "at": [
+        982.0,
+        475.7
+       ],
+       "size": 13.6
+      },
+      {
+       "name": "Gallery Main",
+       "at": [
+        881.2,
+        386.1
+       ],
+       "size": 10.6
+      },
+      {
+       "name": "Gift Shop",
+       "at": [
+        710.0,
+        343.9
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Lantern Room",
+       "at": [
+        720.3,
+        458.2
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Media Center",
+       "at": [
+        1046.5,
+        403.3
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Meeting Room",
+       "at": [
+        702.7,
+        759.1
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Offices",
+       "at": [
+        701.9,
+        646.1
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Offices Hallway",
+       "at": [
+        740.2,
+        558.2
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "Server Room",
+       "at": [
+        1130.1,
+        665.4
+       ],
+       "size": 15.9
+      },
+      {
+       "name": "Supply Room",
+       "at": [
+        585.1,
+        688.5
+       ],
+       "size": 16.8
+      },
+      {
+       "name": "East Balcony",
+       "at": [
+        1135.1,
+        380.1
+       ],
+       "size": 9.8,
+       "image": true
+      },
+      {
+       "name": "Gallery Annex",
+       "at": [
+        817.0,
+        432.5
+       ],
+       "size": 10.0,
+       "image": true
+      },
+      {
+       "name": "Stairs - East Stairs",
+       "at": [
+        1057.3,
+        553.4
+       ],
+       "size": 8.7,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Exhibit Room · 2F Media Center",
+       "bombs": [
+        [
+         976.1,
+         496.0
+        ],
+        [
+         1029.4,
+         365.8
+        ]
+       ]
+      },
+      {
+       "name": "2F Exhibit Room · 2F Offices",
+       "bombs": [
+        [
+         682.3,
+         627.6
+        ],
+        [
+         976.1,
+         496.0
+        ]
+       ]
+      },
+      {
+       "name": "2F Gift Shop · 2F Lantern Room",
+       "bombs": [
+        [
+         686.4,
+         480.0
+        ],
+        [
+         691.5,
+         365.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "Roof",
+     "ours": null,
+     "sheet": null,
+     "metresPerPixel": null,
+     "agreement": 0.0,
+     "medianMetres": null,
+     "siteWallsMatched": null,
+     "ourWallsMatched": null,
+     "matchByFloor": {
+      "1F": 0.217,
+      "2F": 0.135,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      "AIR DUCT - East Air Duct",
+      "AIR DUCT - West Air Duct",
+      "Mezzanine",
+      "AIR DUCT - North Air Duct",
+      "East Tower"
+     ],
+     "sites": []
+    }
+   ]
+  },
+  "villa": {
+   "page": "https://rainbowreplays.com/maps/villa/",
+   "rotationDegrees": 0.07,
+   "ourMetresPerPixel": 0.17197,
+   "registration": "fitted",
+   "floors": [
+    {
+     "site": "Basement",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.16121,
+     "agreement": 0.565,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.652,
+     "ourWallsMatched": 0.746,
+     "matchByFloor": {
+      "B": 0.652,
+      "1F": 0.307,
+      "2F": 0.234,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Art Depot",
+       "at": [
+        1092.6,
+        312.7
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Cellar A",
+       "at": [
+        1142.6,
+        213.0
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Cellar B",
+       "at": [
+        1083.5,
+        238.2
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Office",
+       "at": [
+        1143.5,
+        280.0
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        1197.6,
+        257.3
+       ],
+       "size": 4.0
+      },
+      {
+       "name": "Stairs Food Closet",
+       "at": [
+        1159.2,
+        239.8
+       ],
+       "size": 4.0
+      },
+      {
+       "name": "Stairs Tasting",
+       "at": [
+        1047.0,
+        377.0
+       ],
+       "size": 4.5
+      },
+      {
+       "name": "Tasting Room A",
+       "at": [
+        1030.8,
+        249.8
+       ],
+       "size": 4.3
+      },
+      {
+       "name": "Tasting Room C",
+       "at": [
+        1071.2,
+        377.7
+       ],
+       "size": 7.1
+      },
+      {
+       "name": "Food Closet Stairs A",
+       "at": [
+        1040.3,
+        209.6
+       ],
+       "size": 3.2,
+       "image": true
+      },
+      {
+       "name": "Food Closet Stairs B",
+       "at": [
+        1018.0,
+        227.7
+       ],
+       "size": 3.3,
+       "image": true
+      },
+      {
+       "name": "Tasting Room B",
+       "at": [
+        1038.6,
+        310.8
+       ],
+       "size": 4.3,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "B Art Storage · B Old Office",
+       "bombs": [
+        [
+         1110.1,
+         270.6
+        ],
+        [
+         1147.8,
+         307.9
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "1F",
+     "ours": "1F",
+     "sheet": 3,
+     "metresPerPixel": 0.15383,
+     "agreement": 0.638,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.843,
+     "ourWallsMatched": 0.682,
+     "matchByFloor": {
+      "B": 0.128,
+      "1F": 0.843,
+      "2F": 0.261,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Art Studio",
+       "at": [
+        1070.8,
+        505.9
+       ],
+       "size": 6.2
+      },
+      {
+       "name": "Bike Storage",
+       "at": [
+        1142.3,
+        377.8
+       ],
+       "size": 3.6
+      },
+      {
+       "name": "Dining",
+       "at": [
+        1145.6,
+        258.2
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Entrance",
+       "at": [
+        992.8,
+        505.9
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Food Closet",
+       "at": [
+        1165.1,
+        208.8
+       ],
+       "size": 4.7
+      },
+      {
+       "name": "Ghost",
+       "at": [
+        1124.1,
+        331.0
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Golden",
+       "at": [
+        999.3,
+        424.6
+       ],
+       "size": 6.4
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        1107.9,
+        216.6
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Kitchen Hall",
+       "at": [
+        1038.3,
+        276.4
+       ],
+       "size": 5.3
+      },
+      {
+       "name": "Laundry",
+       "at": [
+        1178.1,
+        290.1
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Library",
+       "at": [
+        960.9,
+        441.5
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Living Room",
+       "at": [
+        1013.0,
+        377.8
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Main Stairs",
+       "at": [
+        980.4,
+        544.9
+       ],
+       "size": 6.0
+      },
+      {
+       "name": "Mud Room",
+       "at": [
+        1000.6,
+        299.8
+       ],
+       "size": 6.0
+      },
+      {
+       "name": "Piano Room",
+       "at": [
+        1063.0,
+        451.9
+       ],
+       "size": 7.4
+      },
+      {
+       "name": "Skylight",
+       "at": [
+        1078.0,
+        302.4
+       ],
+       "size": 5.1
+      },
+      {
+       "name": "Toilet",
+       "at": [
+        948.6,
+        377.8
+       ],
+       "size": 6.0
+      },
+      {
+       "name": "Astronomy Stairs A",
+       "at": [
+        1026.7,
+        241.5
+       ],
+       "size": 4.0,
+       "image": true
+      },
+      {
+       "name": "Astronomy Stairs B",
+       "at": [
+        1052.3,
+        201.2
+       ],
+       "size": 4.0,
+       "image": true
+      },
+      {
+       "name": "Food Closet Stairs A",
+       "at": [
+        1048.2,
+        234.8
+       ],
+       "size": 3.9,
+       "image": true
+      },
+      {
+       "name": "Hallway - Piano",
+       "at": [
+        1024.0,
+        446.6
+       ],
+       "size": 3.9,
+       "image": true
+      },
+      {
+       "name": "Hallway Red Stairs",
+       "at": [
+        1072.2,
+        373.3
+       ],
+       "size": 4.1,
+       "image": true
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        1099.8,
+        368.1
+       ],
+       "size": 3.8,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Kitchen · 1F Dining Room",
+       "bombs": [
+        [
+         1140.4,
+         244.6
+        ],
+        [
+         1144.3,
+         203.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "2F",
+     "sheet": 4,
+     "metresPerPixel": 0.14899,
+     "agreement": 0.526,
+     "medianMetres": 0.21,
+     "siteWallsMatched": 0.773,
+     "ourWallsMatched": 0.592,
+     "matchByFloor": {
+      "B": 0.145,
+      "1F": 0.249,
+      "2F": 0.773,
+      "Roof": 0.0
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Astronomy",
+       "at": [
+        1063.6,
+        225.7
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Bathroom",
+       "at": [
+        1132.0,
+        227.2
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Bedroom",
+       "at": [
+        1187.7,
+        287.7
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Hallway Corner",
+       "at": [
+        968.7,
+        385.4
+       ],
+       "size": 6.0
+      },
+      {
+       "name": "Hallway Study",
+       "at": [
+        995.4,
+        515.6
+       ],
+       "size": 7.5
+      },
+      {
+       "name": "Hallway Trophy",
+       "at": [
+        1029.2,
+        366.7
+       ],
+       "size": 6.8
+      },
+      {
+       "name": "Mud Room",
+       "at": [
+        1002.4,
+        284.7
+       ],
+       "size": 6.2
+      },
+      {
+       "name": "Plane",
+       "at": [
+        1081.4,
+        441.9
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Poker",
+       "at": [
+        995.5,
+        457.9
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Statue",
+       "at": [
+        1119.9,
+        276.8
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Study",
+       "at": [
+        1064.6,
+        498.9
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Trophies",
+       "at": [
+        1048.7,
+        287.5
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Vault",
+       "at": [
+        1029.1,
+        396.9
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Walk In",
+       "at": [
+        1181.0,
+        235.3
+       ],
+       "size": 7.7
+      },
+      {
+       "name": "Hallway Poker",
+       "at": [
+        951.6,
+        456.0
+       ],
+       "size": 4.5,
+       "image": true
+      },
+      {
+       "name": "Red Stairs",
+       "at": [
+        1129.0,
+        386.0
+       ],
+       "size": 4.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Aviator Room · 2F Games Room",
+       "bombs": [
+        [
+         993.2,
+         467.2
+        ],
+        [
+         1068.8,
+         460.7
+        ]
+       ]
+      },
+      {
+       "name": "2F Trophy Room · 2F Statuary Room",
+       "bombs": [
+        [
+         1052.8,
+         302.9
+        ],
+        [
+         1105.5,
+         286.9
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "yacht": {
+   "page": "https://rainbowreplays.com/maps/yacht/",
+   "rotationDegrees": 90.02,
+   "ourMetresPerPixel": 0.08,
+   "registration": "unregistered",
+   "floors": [
+    {
+     "site": "1F",
+     "ours": "B",
+     "sheet": 1,
+     "metresPerPixel": 0.15627,
+     "agreement": 0.584,
+     "medianMetres": 0.16,
+     "siteWallsMatched": 0.704,
+     "ourWallsMatched": 0.651,
+     "matchByFloor": {
+      "B": 0.704,
+      "1F": 0.34,
+      "2F": 0.136,
+      "3F": 0.06,
+      "Roof": 0.003
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Engine Entrance",
+       "at": [
+        624.0,
+        488.2
+       ],
+       "size": 3.5
+      },
+      {
+       "name": "Engine Stock",
+       "at": [
+        769.2,
+        525.4
+       ],
+       "size": 6.5
+      },
+      {
+       "name": "Engines",
+       "at": [
+        702.7,
+        487.6
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Front Stairs",
+       "at": [
+        993.2,
+        456.4
+       ],
+       "size": 5.1
+      },
+      {
+       "name": "Servers",
+       "at": [
+        769.3,
+        447.9
+       ],
+       "size": 7.3
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        792.7,
+        487.8
+       ],
+       "size": 3.7,
+       "image": true
+      },
+      {
+       "name": "Lower Deck Emergency",
+       "at": [
+        810.6,
+        427.9
+       ],
+       "size": 4.1,
+       "image": true
+      },
+      {
+       "name": "Lower Deck Hallway",
+       "at": [
+        920.7,
+        445.3
+       ],
+       "size": 4.0,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "1F Engine Stock · 1F Servers",
+       "bombs": [
+        [
+         771.0,
+         428.4
+        ],
+        [
+         778.3,
+         544.6
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "2F",
+     "ours": "1F",
+     "sheet": 2,
+     "metresPerPixel": 0.14923,
+     "agreement": 0.554,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.708,
+     "ourWallsMatched": 0.611,
+     "matchByFloor": {
+      "B": 0.167,
+      "1F": 0.708,
+      "2F": 0.19,
+      "3F": 0.068,
+      "Roof": 0.027
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Employees Cafeteria",
+       "at": [
+        936.5,
+        522.2
+       ],
+       "size": 4.6
+      },
+      {
+       "name": "Employees Dormitory",
+       "at": [
+        941.2,
+        446.5
+       ],
+       "size": 4.8
+      },
+      {
+       "name": "Engine Control",
+       "at": [
+        748.2,
+        486.0
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Engine Control Utility",
+       "at": [
+        783.1,
+        443.1
+       ],
+       "size": 3.4
+      },
+      {
+       "name": "Kitchen",
+       "at": [
+        832.0,
+        478.6
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Medic",
+       "at": [
+        988.1,
+        446.5
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Submarine",
+       "at": [
+        1094.6,
+        485.4
+       ],
+       "size": 7.6
+      },
+      {
+       "name": "Back Stairs",
+       "at": [
+        796.1,
+        544.0
+       ],
+       "size": 4.2,
+       "image": true
+      },
+      {
+       "name": "Employees Hallway",
+       "at": [
+        963.5,
+        486.0
+       ],
+       "size": 4.6,
+       "image": true
+      },
+      {
+       "name": "Front Stairs",
+       "at": [
+        1024.1,
+        492.2
+       ],
+       "size": 4.3,
+       "image": true
+      },
+      {
+       "name": "Kitchen Stairs",
+       "at": [
+        855.8,
+        446.2
+       ],
+       "size": 4.2,
+       "image": true
+      },
+      {
+       "name": "Kitchen Stock",
+       "at": [
+        892.3,
+        465.9
+       ],
+       "size": 4.4,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "2F Employees Cafeteria · 2F Employees Dormitory",
+       "bombs": [
+        [
+         917.3,
+         430.6
+        ],
+        [
+         956.3,
+         535.8
+        ]
+       ]
+      },
+      {
+       "name": "2F Engine Control · 2F Kitchen",
+       "bombs": [
+        [
+         764.3,
+         477.9
+        ],
+        [
+         860.2,
+         501.4
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "site": "3F",
+     "ours": "2F",
+     "sheet": 3,
+     "metresPerPixel": 0.14576,
+     "agreement": 0.583,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.744,
+     "ourWallsMatched": 0.635,
+     "matchByFloor": {
+      "B": 0.207,
+      "1F": 0.301,
+      "2F": 0.744,
+      "3F": 0.188,
+      "Roof": 0.035
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bathroom",
+       "at": [
+        1028.3,
+        517.1
+       ],
+       "size": 6.5
+      },
+      {
+       "name": "Casino",
+       "at": [
+        948.0,
+        475.2
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Compass Lounge",
+       "at": [
+        814.9,
+        475.8
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Master Bedroom",
+       "at": [
+        1096.9,
+        484.9
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Poker Room",
+       "at": [
+        1001.6,
+        459.5
+       ],
+       "size": 7.0
+      },
+      {
+       "name": "Casino Hallway",
+       "at": [
+        956.6,
+        525.4
+       ],
+       "size": 4.5,
+       "image": true
+      },
+      {
+       "name": "Globe Hallway",
+       "at": [
+        899.0,
+        461.2
+       ],
+       "size": 4.6,
+       "image": true
+      },
+      {
+       "name": "Helipad Entrance",
+       "at": [
+        872.2,
+        484.8
+       ],
+       "size": 4.5,
+       "image": true
+      }
+     ],
+     "sites": []
+    },
+    {
+     "site": "4F",
+     "ours": "3F",
+     "sheet": 4,
+     "metresPerPixel": 0.14543,
+     "agreement": 0.62,
+     "medianMetres": 0.15,
+     "siteWallsMatched": 0.641,
+     "ourWallsMatched": 0.751,
+     "matchByFloor": {
+      "B": 0.163,
+      "1F": 0.206,
+      "2F": 0.266,
+      "3F": 0.641,
+      "Roof": 0.042
+     },
+     "unplaced": [],
+     "rooms": [
+      {
+       "name": "Bridge",
+       "at": [
+        1042.2,
+        479.1
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Captains Office",
+       "at": [
+        955.5,
+        450.9
+       ],
+       "size": 3.6
+      },
+      {
+       "name": "Helipad Entrance",
+       "at": [
+        854.5,
+        455.1
+       ],
+       "size": 3.9
+      },
+      {
+       "name": "Navigation",
+       "at": [
+        904.7,
+        479.1
+       ],
+       "size": 7.8
+      },
+      {
+       "name": "Top Deck Hallway",
+       "at": [
+        928.0,
+        521.6
+       ],
+       "size": 3.2,
+       "image": true
+      }
+     ],
+     "sites": [
+      {
+       "name": "4F Bridge · 4F Navigation",
+       "bombs": [
+        [
+         922.7,
+         463.7
+        ],
+        [
+         995.6,
+         480.8
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

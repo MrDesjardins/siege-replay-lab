@@ -2144,6 +2144,7 @@ export default function App() {
                             <NativeReplay
                               round={nativeRound}
                               payload={native}
+                              fileRevision={decodeRound?.fileRevision}
                               matchId={selectedMatch?.id ?? null}
                               build={decode.build}
                               mapLabel={decode.map}
@@ -2255,6 +2256,7 @@ export default function App() {
                             <NativeReplay
                               round={nativeRound}
                               payload={native}
+                              fileRevision={decodeRound?.fileRevision}
                               matchId={selectedMatch?.id ?? null}
                               build={decode?.build}
                               mapLabel={decode?.map}

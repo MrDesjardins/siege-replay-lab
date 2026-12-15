@@ -30,7 +30,7 @@ RECORDED = {
     "oregon": (0.9897, 0.0427, None),
     "calypso": (1.0, 0.0014, None),
     "consulate": (0.9944, 0.022, None),
-    "nighthaven": (0.9966, 0.0413, None),
+    "nighthaven": (0.9964, 0.0361, 0.943),
 }
 # Kanal is intentionally absent: its registration refit is unpromoted
 # (docs/KNOWN_ISSUES.md), so pinning either the committed or the local metric
@@ -282,6 +282,7 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(map3d.slug_for_native("Map(447445273533)"), "stadiumalpha")
         self.assertEqual(map3d.slug_for_native("Map(441825219764)"), "outback")
         self.assertEqual(map3d.slug_for_native("Map(409325881472)"), "villa")
+        self.assertEqual(map3d.slug_for_native("Map(398899676157)"), "fortress")
         self.assertEqual(map3d.slug_for_native("ConsulateY10"), "consulate")
         self.assertEqual(map3d.slug_for_native("NighthavenLabsY10"), "nighthaven")
         self.assertEqual(map3d.slug_for_native("Map(419965653950)"), "calypso")
@@ -516,6 +517,72 @@ class MinedStairTests(unittest.TestCase):
             self.assertEqual(report["summary"]["supported"], 0)
             self.assertEqual(report["summary"]["current"], 0)
             self.assertEqual(sentinel.read_bytes(), before)
+
+
+class NighthavenObjectiveGlyphTests(unittest.TestCase):
+    """The Nighthaven '?' objective glyphs must not become breakable walls."""
+
+    FALSE_SPANS = {
+        1: (((810.5, 505), (810.5, 518)), ((932, 550), (932, 563))),
+        2: (((1092, 400), (1092, 413)), ((805.7, 493.5), (805.7, 504.5)),
+            ((893.2, 549.5), (893.3, 538.5)), ((1070, 353.8), (1085.7, 343.4))),
+        3: (((847.6, 443.5), (847.7, 454.5)), ((914, 501), (914, 514))),
+    }
+    NEARBY_REAL_WALLS = (
+        (1076, 398, 1078, 417, "solid"),
+        (784, 453, 786, 528, "solid"),
+        (813, 526, 875, 528, "solid"),
+        (873, 527, 875, 598, "solid"),
+    )
+
+    @staticmethod
+    def _span_near(span, expected, tolerance=3.0):
+        a, b = span
+        c, d = expected
+        direct = max(math.dist(a, c), math.dist(b, d))
+        reverse = max(math.dist(a, d), math.dist(b, c))
+        return min(direct, reverse) <= tolerance
+
+    @classmethod
+    def _emitted_spans(cls, sheet):
+        spans = []
+        for x0, y0, x1, y1, _kind in sheet.walls:
+            if y1 - y0 >= x1 - x0:
+                cx = (x0 + x1) / 2
+                spans.append(((cx, y0), (cx, y1)))
+            else:
+                cy = (y0 + y1) / 2
+                spans.append(((x0, cy), (x1, cy)))
+        for ax, ay, bx, by, _thickness, _kind in sheet.segments:
+            spans.append(((ax, ay), (bx, by)))
+        return spans
+
+    def test_objective_glyph_spans_are_not_walls(self):
+        import shutil
+        import sys
+        sheets = {n: PUBLIC / "blueprints" / f"nighthaven-{n}.jpg" for n in self.FALSE_SPANS}
+        missing = [str(path) for path in sheets.values() if not path.is_file()]
+        if missing:
+            self.skipTest("optional blueprint pack is not installed; run research/fetch_blueprints.py")
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("ffmpeg/ffprobe are required to decode blueprint images")
+        sys.path.insert(0, str(ROOT / "research" / "map3d"))
+        import extract  # noqa: E402
+        m_per_px = map3d.load_map("nighthaven")["registration"]["metersPerPixel"]
+        for number, path in sheets.items():
+            sheet = extract.extract_sheet(path, m_per_px=m_per_px)
+            with self.subTest(sheet=number):
+                emitted = self._emitted_spans(sheet)
+                for false_span in self.FALSE_SPANS[number]:
+                    self.assertFalse(
+                        any(self._span_near(span, false_span) for span in emitted),
+                        f"objective glyph emitted as wall near {false_span}")
+                if number == 2:
+                    for wall in self.NEARBY_REAL_WALLS:
+                        self.assertIn(wall, sheet.walls)
+                    self.assertIn((1081.0, 360.0, 40, 40), sheet.hatches)
+
+
 class WindowSafetyTests(unittest.TestCase):
     def test_build_helpers_hide_spawned_console_windows(self):
         # ffmpeg/ffprobe/r6d are spawned by the map3d build; on Windows each

@@ -2,6 +2,10 @@
 
 ## Start here
 
+- [Replay activity, smoke marks, room labels and map checks](research/REPLAY_SCENES.md)
+- [Public replay test collection](research/PUBLIC_REPLAYS.md) - fetch, index and filter 179 pinned public recordings by map and regression case
+- [Incoming replay triage](research/REPLAY_INTAKE.md) — reproduce a report with saved files and turn it into a regression case
+
 - **[Delegate replay work](REPLAY_HANDOFF.md)** ? copy-ready prompt, independent assignments, regression cases and release checks
 - [Install the Windows app](INSTALL.md) - download, SmartScreen, first launch, updates, data folders and troubleshooting
 - [Run the app and rebuild the parser](../README.md)
@@ -37,6 +41,8 @@
 - [Replay improvement backlog](REPLAY_OPPORTUNITIES.md) — what can be built from existing evidence, and what still needs validation
 - [Container audit](research/native_audit.md), [earlier raw-byte findings](research/FINDINGS.md), and [earlier corpus audit](research/CORPUS.md)
 - [3D detail implementation plan](research/MAP_DETAIL_PLAN.md), [floor queue](research/MAP_DETAIL_QUEUE.md) and [206 inspection tasks for all 27 maps](research/map-detail/README.md)
+- [Room names, bomb spots and the wall comparison](research/ROOM_LABELS.md)
+- [Vector 2D floor plans and the sheet scale audit](research/MAP_SVG_PLAN.md)
 - [3D map generation](research/MAP3D.md), [blueprint prop evidence](BLUEPRINT_PROPS.md), and [wall-state experiments](WALL_STATE_RESEARCH.md)
 
 ## Historical context

@@ -52,6 +52,18 @@ HATCH_FILL = (0.40, 0.68)
 HATCH_MIN_DIM = 12
 HATCH_MAX_DIM = 60
 
+# Nighthaven Labs draws objective markers as a dark-gold diamond around a
+# bright yellow '?' glyph.  The glyph strokes are short bright dashes, so the
+# breakable-wall detector mistakes them for tiny walls.  These are the verified
+# glyph seed centres per sheet; only the compact glyph components around a seed
+# (the hooked stroke, its separate dot and their tight gold fringe) are removed.
+# The diamond frame and nearby real walls are left untouched.
+NIGHTHAVEN_GLYPH_SEEDS = {
+    1: ((806, 511), (927, 556)),
+    2: ((1069, 352), (1087, 406), (801, 498), (888, 543)),
+    3: ((843, 448), (909, 507)),
+}
+
 
 @dataclass
 class Sheet:
@@ -105,6 +117,79 @@ def _thresholds(R, G, B, ras: Raster):
     gold = ti(bytes(1 if dark_gold(r, g, b) else 0 for r, g, b in zip(R, G, B)))
     strong = ti(bytes(1 if strong_gold(r, g, b) else 0 for r, g, b in zip(R, G, B)))
     return white, bright, gold, strong
+
+
+def _clear_nighthaven_objective_glyphs(path: Path, ras: Raster,
+                                        bright: int, gold: int):
+    """Remove confirmed Nighthaven objective '?' ink from the wall masks.
+
+    Scoped by blueprint filename and verified seed coordinates.  At each seed
+    take the bright hooked-stroke component and its small dot directly below,
+    plus the compact dark-gold components that overlap those strokes (the
+    anti-aliased glyph fringe).  Larger surrounding diamond-frame components
+    and anything outside the glyph boxes stay intact.
+    """
+    stem = path.stem.lower()
+    if not stem.startswith("nighthaven-"):
+        return bright, gold
+    try:
+        number = int(stem.rsplit("-", 1)[1])
+    except ValueError:
+        return bright, gold
+    seeds = NIGHTHAVEN_GLYPH_SEEDS.get(number)
+    if not seeds:
+        return bright, gold
+
+    def box_distance(box, sx, sy):
+        x0, y0, x1, y1 = box
+        dx = max(x0 - sx, 0, sx - (x1 - 1))
+        dy = max(y0 - sy, 0, sy - (y1 - 1))
+        return math.hypot(dx, dy)
+
+    bright_comps = ras.components(ras.to_bytes(bright))
+    gold_comps = ras.components(ras.to_bytes(gold))
+    clear_bright = clear_gold = 0
+    for sx, sy in seeds:
+        main, main_box, main_dist = None, None, 3.0
+        for comp in bright_comps:
+            area = comp_area(comp)
+            if not 12 <= area <= 45:
+                continue
+            box = comp_bbox(comp)
+            if box[2] - box[0] > 12 or box[3] - box[1] > 14:
+                continue
+            dist = box_distance(box, sx, sy)
+            if dist < main_dist:
+                main, main_box, main_dist = comp, box, dist
+        if main is None:
+            continue
+        glyphs = [main]
+        mx0, my0, mx1, my1 = main_box
+        for comp in bright_comps:
+            if comp is main:
+                continue
+            area = comp_area(comp)
+            if not 1 <= area <= 14:
+                continue
+            x0, y0, x1, y1 = comp_bbox(comp)
+            if x1 - x0 > 6 or y1 - y0 > 6:
+                continue
+            if (x1 > mx0 - 1 and x0 < mx1 + 1
+                    and my1 - 1 <= y0 <= my1 + 4 and y1 <= my1 + 8):
+                glyphs.append(comp)
+        clear_bright |= ras.to_int(ras.paint([r for c in glyphs for r in c]))
+        boxes = [comp_bbox(c) for c in glyphs]
+        gx0 = min(b[0] for b in boxes) - 1
+        gy0 = min(b[1] for b in boxes) - 1
+        gx1 = max(b[2] for b in boxes) + 1
+        gy1 = max(b[3] for b in boxes) + 1
+        for comp in gold_comps:
+            if comp_area(comp) > 60:
+                continue
+            x0, y0, x1, y1 = comp_bbox(comp)
+            if x1 > gx0 and x0 < gx1 and y1 > gy0 and y0 < gy1:
+                clear_gold |= ras.to_int(ras.paint(comp))
+    return bright & ~clear_bright, gold & ~clear_gold
 
 
 def _hatch_blobs(ras: Raster, bright: int, gold: int):
@@ -550,6 +635,7 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
     bright &= keep
     gold &= keep
     strong &= keep
+    bright, gold = _clear_nighthaven_objective_glyphs(path, ras, bright, gold)
     yellow = bright | gold
 
     # Floor traps (checkered gold blobs) are carried as hatches, not walls.

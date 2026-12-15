@@ -1,5 +1,9 @@
 # Siege Custom Match: what to record
 
+**Legacy archive check (2026-12-14).** If you already have a pre-Y9S4 match archive, keep at least two consecutive completed round files from the same recorder together, with the original build and scoreboard footage if available. The [public fixtures](research/PARSER_RELIABILITY.md#legacy-round-scores) have no consecutive pair. A new capture on the current build cannot exercise this fallback.
+
+**Optional scene checks (2026-12-14).** For [corridor and stair validation](research/REPLAY_SCENES.md), pair a saved replay with a continuous clip of the Coastline 1F courtyard corridor or the Outback 2F exterior rail and adjoining stairs. The [Nighthaven Lab stair review](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) also needs the southwest 1F→2F flight, both landings and the adjoining wall to resolve its print/track disagreement. Include the HUD location, a recognizable landmark and both landings where applicable. Note elapsed time separately from the countdown. For the smoke comparison below, log the first visible cloud and when it clears. Viewer marks alone cannot verify either moment.
+
 **2026-12-06 update:** The Lair wall pair, wall/hatch follow-up, and hard-wall/paper control have all been compared. The hard-wall shots ruled out the candidate record type and length as a destruction marker. No more wall captures are needed for the next analysis pass. See [the control results](WALL_STATE_RESEARCH.md#hard-wall-and-paper-control--record-presence-is-not-destruction).
 
 **Movement, pitch and drone received:** The [three Lair controls](research/LAIR_MOVEMENT_CONTROL.md) are enough for the next decoder pass. No repeat capture is needed now.
@@ -70,11 +74,15 @@ None received. These settle the open questions in the [entity probe report](rese
 - **Plant start and cancel:** one completed plant, one plant released partway, and one round with no plant attempt where an attacker still interacts with things (rappel, breach, barricade). Note when **Planting…** appears and disappears and who planted. Repeat the completed and canceled pair for a defender disable. This tests the [plant marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker): the same record about 7 s before completion, also on a cancel, and never in the quiet round.
 - **Death-time object:** one elimination with the body and anything it drops in view, one death without a killer (a fall), and one down followed by a revive. Say what appears on screen.
 - **Static gadget and ownership:** two defenders each place a different named gadget at a named spot, at least 10 s apart, and one is destroyed later. Keep a matching round where nothing is placed.
-- **Drones:** two attackers drive their own drones at different noted times while a defender does nothing.
+- **Drones:** two attackers drive their own drones at different noted times while a defender does nothing. Then park both, have the defender shoot one and leave the other, and have its owner pick that one up later. Note each time. This tests the [drone-ending candidate](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found).
 - **Deployed shape:** a Kiba barrier (or similar) thrown at a named spot and left until it ends. The earlier Chalet source round is no longer in the local library; if a copy exists, keeping the original file also works.
 - **Smoke:** one named smoke deployed at a named spot and noted HUD time, held in view until it clears, plus a matching round with none.
 
 Wall, hatch and barricade state still use [section 1](#1-wall-control-and-action--do-this-first), with an untouched reference panel. Other game builds need the same pairs recorded on that build.
+
+## Map scale check
+
+One Custom round on **Nighthaven** (or Lair), recorded with video. Stand at one edge of a floor hatch, walk straight across it to the other edge, then walk the length of one long straight wall from corner to corner. Note which hatch and wall. The saved positions give both lengths in metres, to compare with the [sheet hatch and fitted scale](research/MAP_SVG_PLAN.md#scale-audit-phase-0).
 
 ## Send back
 

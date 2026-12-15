@@ -5,6 +5,9 @@ import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { Activity3D } from '../../three/Activity3D';
+import { registeredReplayBands } from '../../lib/replayFloorPlan';
+import type { replayActivity, Effect } from '../../lib/replayActivity';
 import { CameraNavPad, type CameraNavActions } from '../../components/CameraNavPad';
 import { OperatorIcon } from '../../components/OperatorIcon';
 import { HealthBar } from '../../components/HealthBar';
@@ -40,6 +43,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 export type CameraPreset = 'orbit' | 'overhead' | 'pov' | 'enemy' | 'chase';
 
 export interface TheaterProps {
+  activity?: { signals: ReturnType<typeof replayActivity>; effects: Effect[] };
   openings?: Opening[];
   detail: PlayableEngagement;
   map: Map3D | null;
@@ -56,6 +60,8 @@ export interface TheaterProps {
   onDeselect: () => void;
   onPreset: (preset: CameraPreset) => void;
   onReady?: () => void;
+  /** Decoded round site used to gate printed Nighthaven objective glyphs. */
+  site?: string | null;
 }
 
 const COLORS = {
@@ -214,6 +220,7 @@ export default function Theater3D(props: TheaterProps) {
         {usableMap(map) ? (
           <group onDoubleClick={doubleClickPoint}>
             <MapModel map={map} timeline={timeline} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
+              site={props.site ?? null}
               seeThroughFloors={isolated !== null ? undefined : props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
                 : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : undefined} />
           </group>
@@ -223,6 +230,9 @@ export default function Theater3D(props: TheaterProps) {
           </group>
         )}
 
+        {props.activity && <Activity3D {...props.activity} map={map} floors={registeredReplayBands(map)}
+          visibleFloors={map?.floors.filter((_,i) => floorStates[i] === 'active').map(f => f.name)}
+          cursor={() => ({ time: clock.t, selectedFloor: isolated === null ? null : map?.floors[isolated]?.name ?? null })} />}
         <Scene {...props} floorStates={floorStates} isolated={isolated} geometry={mapGeometry}
           controlsRef={controls} cameraRef={cameraRef} refit={refit} pivot={pivot} />
 

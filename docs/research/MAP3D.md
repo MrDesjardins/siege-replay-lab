@@ -271,7 +271,7 @@ fitted artifacts were retained as published. An em dash means there was only one
 
 Villa (2026-12-12) is **fitted** after a re-fit on all four rounds of the same match: inside 0.9991, wall hits 0.0426, bands B 2.18–8.3 m, 1F 8.3–12.1 m, 2F 12.1–25.57 m (roof samples too few for their own band), one match and no hold-out. The first fit used only round 1 of one match on build `Y11S4_Alpha05` (map id `Map(409325881472)`, identified from the Villa-only site "Aviator Room") gave inside 0.9695 and wall hits 0.0639 with bands 1F 5.08–11.3 m, 2F 11.3–16.5 m and Roof 16.5–19.01 m (no basement samples), and nothing to hold out. A re-fit runs automatically on the second Villa match.
 
-Outback (2026-12-12) is **approximate**: two rounds of one match on build `Y11S4_Alpha05` (map id `Map(441825219764)`, named by the recording player; its bomb-site names agree) gave inside 0.9534 and wall hits 0.1177, with a single 1F band 31.9–38.09 m and no 2F or roof band, and nothing to hold out. Floor assignment above 1F is therefore unreliable until a later match supplies a split; a re-fit runs automatically on the second Outback match.
+Outback now has a [fitted three-band registration and five stair flights](REPLAY_SCENES.md). The initial fit (2026-12-12) was **approximate**: two rounds of one match on build `Y11S4_Alpha05` (map id `Map(441825219764)`, named by the recording player; its bomb-site names agree) gave inside 0.9534 and wall hits 0.1177, with a single 1F band 31.9–38.09 m and no 2F or roof band, and nothing to hold out. The Dec 14 refit supersedes that assignment.
 
 Stadium Alpha (2026-12-12) is **approximate**: one Quick Match on build `Y11S4_Alpha05` (map id `Map(447445273533)`, named by the recording player; Quick Match names no bomb site) gave inside 0.9255 and wall hits 0.0683 with floor bands 1F 30.21–35.30 m and 2F 35.30–62.51 m, and nothing to hold out. It misses the fitted thresholds, so treat its floor placement as a guide; a second Stadium Alpha match would allow a held-out check.
 
@@ -326,7 +326,7 @@ geometry, or alignment accuracy elsewhere on the map.
 
 **Coverage (2026-12-13 corrected audit).** 27 maps are registered in `map3d.MAPS`. Twelve are supported by a fitted registration, cached 5 Hz tracks and a sidecar: Bank 20 flights/66 climbs, Calypso 5/19, Chalet 13/117, Clubhouse 46/368, Coastline 26/142, Consulate 19/40, Kafe 15/39, Lair 25/56, Nighthaven 7/32, Oregon 15/95, Villa 12/31, and Kanal 35/109. Eleven sidecars match the current cache. **Kanal is stale and deliberately not regenerated:** after the provided Kanal refit its sidecar still has 35 flights/109 climbs while the current cache mines 30 flights/117 climbs, so the next Kanal stair remine is pending review rather than claimed current. Kafe 15/39, Villa 12/31 and Oregon 15/95 were regenerated from their existing cached matches. Oregon's previous 23/86 included seven `2→4` fragments; the adjacent-band rule rejects those 18 climbs, so its published total is 15 flights/95 climbs.
 
-Fifteen maps remain blocked with explicit reasons: 13 have an `unregistered` registration and no fitted geometry; Outback is `approximate` with one elevation band and slope evidence, which the fitted-only gate rejects; Stadium Alpha is `approximate` (two bands) and has no cached tracks. No sidecar is invented for these maps. The cross-map totals over the current cache are 233 flights and 1,122 climbs.
+At the time of this audit, fifteen maps were blocked. The [Outback follow-up](REPLAY_SCENES.md) leaves fourteen. At that time, 13 maps lacked fitted geometry and had `unregistered` status. Outback had just one approximate elevation band and Stadium Alpha had two approximate bands without cached tracks. That cache pass yielded 233 flights and 1,122 climbs.
 
 Command and audit behavior:
 
@@ -346,6 +346,8 @@ python research/map3d/stairs.py kafe villa oregon      # regenerate selected map
 - Oregon's former `2F→Roof` (`from` 2, `to` 4) fragments spanned an unbanded 3F. The adjacent-storey rule rejects them; the published sidecar is 15 flights/95 climbs and contains no flight across a skipped floor. A climb whose z lies wholly inside 2F (for example 4.05–4.81 m) is no longer mislabelled as a 2F→Roof stair.
 
 **Rendering.** Each cell is drawn as a column from the lower slab up to its tread, quantized to about 0.2 m steps between the two fitted slabs. The upper slab gets a hole above the high treads. A flight is drawn whenever either of its floors is shown. That way a player on a stair never floats beside a hidden floor. The feet rest on the tread when the recorded height is within 0.4 m above or 1.25 m below it. Recorded tracks, floor assignment and measurements are unchanged.
+
+One explicit exception is the [reported Nighthaven Lab stair](map-detail/nighthaven.md#lab-stair-display-review-2026-12-14). At the player's request after reviewing the print/track conflict, its columns and upper-slab opening move 24 source pixels west to the printed L. Its support `treads` remain on the saved climb, so visible treads and recorded climbers can separate. This is a map-specific display override, not a change to the sidecar, registration, movement evidence or rappel support.
 
 **What this does not establish.** The cells show where saved players climbed. They are not a survey of the stair. Width is the painted corridor, so outlines are blocky, and the step count is schematic. Stairs nobody climbed in a saved replay are missing. A narrow, steep outdoor stair near a wall cannot be told apart from terrain near a wall. Nothing was checked against independent footage.
 
@@ -399,9 +401,15 @@ available cache. The full audit against `main` timed out. All three published ar
 The separate `local/test-build` experimental fits remain in Git; they regress expected Kafe, Kanal
 and Oregon fit metrics, and changing Kanal or Oregon requires rechecking the stair sidecars.
 
+## Sheet scale cues and vector plans (2026-12-14)
+
+`scale_audit.py` measures three cues on the official sheets (local copies from `fetch_blueprints.py`, not tied to a game build, so every result here is sheet-level) and predicts each fitted map's scale from the other fitted maps. The printed hatch checker was the only usable one: 7% median and 27% worst error, tuned on these sheets. Window width (20% median) and doorway gap (25% median, 60% worst) are a **failed probe** as scale sources; the gap cue is kept only to confirm a hatch estimate. None of this changes a registration or a published map. It feeds the [vector 2D plans](MAP_SVG_PLAN.md), where the per-map table lives.
+
+The same pass showed that the extractor's `hatches` [include furniture](../KNOWN_ISSUES.md#published-hatches-include-furniture).
+
 ## Detail inventory (2026-12-13)
 
-The [map assignments and packet helper](map-detail/README.md) index 206 areas and all 238 published stair fragments. The [floor queue](MAP_DETAIL_QUEUE.md) records source counts before filtering. The [second display review](../BLUEPRINT_PROPS.md#display-only-suppression-and-rails) found repeated key graphics on five Hereford sheets, two Fortress sheets and Nighthaven Roof by inverse projection and local JPEG comparison. The viewer hides 70 spans and eight hatch samples from the keys, plus eight false Chalet dining spans. These are sheet-level findings with no associated build. The [published extraction issue](../KNOWN_ISSUES.md#hereford-roof-legend-produces-geometry) remains open. The [implementation plan](MAP_DETAIL_PLAN.md) records remaining work.
+The [map assignments and packet helper](map-detail/README.md) originally indexed 206 areas and 238 stair fragments. [Outback](map-detail/outback.md) adds five more flights. The [floor queue](MAP_DETAIL_QUEUE.md) records source counts before filtering. The [second display review](../BLUEPRINT_PROPS.md#display-only-suppression-and-rails) found repeated key graphics on five Hereford sheets, two Fortress sheets and Nighthaven Roof by inverse projection and local JPEG comparison. The viewer hides 70 spans and eight hatch samples from the keys, plus eight false Chalet dining spans. These are sheet-level findings with no associated build. The [published extraction issue](../KNOWN_ISSUES.md#hereford-roof-legend-produces-geometry) remains open. The [implementation plan](MAP_DETAIL_PLAN.md) records remaining work.
 
 ## Known caveats
 
@@ -426,7 +434,8 @@ The [map assignments and packet helper](map-detail/README.md) index 206 areas an
   score within about 0.01; each artifact reports the orientation actually used in `method`.
 - r6-dissect does not name some maps. Coastline (`Map(436375283234)`), Kanal (`Map(441408792952)`)
   Oregon (`Map(434715462383)`) and Calypso Casino (`Map(419965653950)`) were identified from their
-  bomb-site names.
+  bomb-site names. Fortress (`Map(398899676157)`) was identified from public league rounds; see
+  [public replays](PUBLIC_REPLAYS.md).
 - Native floor bands mix indoor and outdoor samples at the same height (for example Coastline's
   terraces at 2.0–2.8 m merge into the 1F band). That is why `insideRatio` uses only defender
   preparation samples.

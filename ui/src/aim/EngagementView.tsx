@@ -1,5 +1,14 @@
 ﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
+import { activityAt, activityHint, effectAt, FLASH_SECONDS, gadgetLabel, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { registeredReplayBands } from '../lib/replayFloorPlan';
+import { aimBlueprintSite } from '../lib/blueprintGlyphs';
+import { useBlueprintGlyphImage } from '../lib/useBlueprintGlyphImage';
+import { RoomLabelCredit } from '../components/RoomLabelCredit';
+import { hasRoomLabels, roomLabels, type RoomLabel } from '../lib/roomLabels';
+import { drawsVector, LABEL_FONT, planPalette, vectorPlan } from '../lib/vectorPlan';
+import { useLightScheme, usePlanArt, type PlanArt } from '../lib/usePlanArt';
+import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from './theater/reviewedPlan';
 import { automaticOpenings } from '../roundRecap/destruction';
 import type { RecapRound } from '../roundRecap/model';
 import { createPortal } from 'react-dom';
@@ -165,8 +174,10 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
 }
 
 export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false,
-  sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true, replay }: {
+  sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true, replay, site: siteProp }: {
   replay?: RecapRound | null;
+  /** Decoded round site when embedded in Match Review; standalone falls back to match rounds. */
+  site?: string | null;
   detail: PlayableEngagement; match: AimMatch | null; map: Map3D | null | undefined; browse?: EngagementBrowse; player: string | null;
   roundScope?: number; players: AimStatus['players']; embedded?: boolean; initialEvent?: boolean; source?: { id: number; chosen: boolean; returnTo?: string };
   returnTo?: string; onOpenTeammate?: (target: TeammateEncounter, chosen: boolean) => void;
@@ -330,6 +341,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const prev = index > 0 ? ordered[index - 1] : null;
   const next = index >= 0 && index < ordered.length - 1 ? ordered[index + 1] : null;
   const round = match?.rounds.find((r) => r.round === e.round);
+  const roundSite = aimBlueprintSite(embedded, siteProp, round?.site);
   const mapName = mapLabel(match?.match.map ?? detail.map, match?.match.mapName ?? detail.mapName);
   const playedAt = match?.match.playedAt;
   const playerActor = detail.actors.find((a) => a.role === 'player');
@@ -350,6 +362,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const mapUsable = map && (map.registration.status === 'fitted' || map.registration.status === 'approximate') && map.floors.length > 0;
   const stageMap = mapUsable ? map : null;
   const interior = useMemo(() => interiorCoverage(stageMap), [stageMap]);
+  const [showActivity, setShowActivity] = useState(true);
+  const activity = useMemo(() => replay && showActivity ? {
+    signals: replayActivity(replay),
+    effects: replay.effectKey ? readEffects(replay.effectKey, stageMap, replay.duration) : [],
+  } : undefined, [replay, showActivity, stageMap]);
   const [showEstimates, setShowEstimates] = useState(true);
   const openings = useMemo(() => replay ? automaticOpenings(stageMap, replay).filter(c => c.time <= t1) : [],
     [stageMap, replay, t1]);
@@ -605,6 +622,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               isolateFloor={isolateFloor}
               showOthers={showOthers}
               showInterior={showInterior}
+              activity={activity}
               openings={showEstimates && openings.length ? openings : undefined}
               selected={selected}
               eventAt={eventAt}
@@ -612,6 +630,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               onDeselect={() => setSelected(null)}
               onPreset={(p) => setPreset(p)}
               onReady={() => setReady(true)}
+              site={roundSite}
             />
           ) : (
             <div className="aim-stage__loading"><span className="spinner spinner--large" /> Loading map geometry…</div>
@@ -862,6 +881,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <input type="checkbox" checked={showOthers} onChange={(ev) => setShowOthers(ev.target.checked)} />
               <span>Show other players</span>
             </label>
+            {replay && <label className="aim-toggle" title={activityHint}>
+              <input type="checkbox" checked={showActivity} onChange={ev => setShowActivity(ev.target.checked)} />
+              <span>Activity</span>
+            </label>}
             {stageView === '3d' && openings.length > 0 && <label className="aim-toggle"
               title="Violet shows possible prep damage. Cyan indicates estimated passages from crossings and hatch drops. Creation time and shape are unknown.">
               <input type="checkbox" checked={showEstimates} onChange={ev => setShowEstimates(ev.target.checked)} />
@@ -972,8 +995,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
             role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
             title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel to zoom toward the pointer · pinch to zoom · double-click to center a map point. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
-            {stageView === '3d' ? scene3d : <EncounterTracks clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
-              floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} />}
+            {stageView === '3d' ? scene3d : <EncounterTracks activity={activity} clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
+              floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} site={roundSite} />}
             <StageNotice clock={clock} detail={detail} map={map} mapStatus={mapStatus} mapUsable={Boolean(mapUsable)}
               stageView={stageView} eventAt={eventAt} onTracks={() => setStageView('tracks')} />
             <div className="aim-stage__chips">
@@ -984,6 +1007,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               ) : mapStatus === 'fitted' ? (
                 <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
               ) : null}
+              {stageMap?.floors.some(f => reviewedPlan(stageMap, f, f).uncertain.length) &&
+                <span className="aim-stage-chip">{uncertainWallLegend}</span>}
               {stageView === '3d' && <span className="aim-stage-chip" title="Eye height is assumed 1.6 m; a candidate stance may differ and is not applied to aim eye height">Eye 1.6 m · assumed standing</span>}
               {stageView === '3d' && showEstimates && openings.length > 0 &&
                 <span className="aim-stage-chip">Cyan · estimated openings{openings.some(c => c.kind === 'activity') && ' · Violet · prep activity'}</span>}
@@ -997,7 +1022,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {stageView === '3d' && <div className="aim-stage__foot">
               <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} map={stageMap} />
               <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />
-              <Legend enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
+              <Legend map={map?.map ?? null} enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
             </div>}
           </div>
           <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT}
@@ -1235,6 +1260,10 @@ function DockContext({ clock, detail, map, mapName, playerName, enemyName, round
   useClock(clock);
   const followEnemy = stageView === '3d' && preset === 'enemy';
   const effectiveFloor = map ? encounterFloor(map, detail, clock.t, mode, followEnemy, eventAt(clock.t)) : null;
+  const actor = detail.actors.find(a => a.role === (followEnemy ? 'enemy' : 'player'));
+  const at = actor && encounterActorFloor(detail,actor,map,clock.t);
+  const room = map && at?.pose && !at.eliminated && at.floor !== null && at.floor === effectiveFloor
+    ? roomAt(map, map.floors[at.floor].name, at.pose.x, at.pose.y) : null;
   const followed = preset === 'enemy' ? enemyName : preset === 'pov' || preset === 'chase' ? playerName : null;
   const camera = preset === 'orbit' ? 'Orbit' : preset === 'overhead' ? 'Tactical' : preset === 'pov' ? 'Your view'
     : preset === 'enemy' ? 'Enemy view' : 'Chase';
@@ -1246,7 +1275,7 @@ function DockContext({ clock, detail, map, mapName, playerName, enemyName, round
     <span><strong>{playerName}</strong> vs {enemyName}</span>
     <span>{mapName} · Round {round}</span>
     <span>Camera: {camera}{followed ? ` · ${followed}` : ''}</span>
-    <span>{stageView === 'tracks' ? 'Top-down tracks · ' : ''}{floorText}</span>
+    <span>{stageView === 'tracks' ? 'Top-down tracks · ' : ''}{floorText}{room && ' · ≈ ' + room}</span>
     <span className="aim-dock-clock">{clock.playing ? 'Playing' : 'Paused'} · {clock.t.toFixed(1)} s elapsed</span>
   </div>;
 }
@@ -1361,26 +1390,70 @@ function StageEvent({ clock, eventAt, detail, map, mode, isolate, followEnemy }:
 
 const stageEventLabel = (context: EventContext, count = context.ghosts.length) => `${context.event.label} · ${context.event.t.toFixed(3)} s · ${count ? 'event-time positions' : 'no spatial overlay'}`;
 
-const TrackFloorPlan = memo(function TrackFloorPlan({ floor, xy }: { floor: Map3DFloor; xy: (x: number, y: number) => Vec2 }) {
+const TrackFloorPlan = memo(function TrackFloorPlan({ map, floor, xy, site, art }: { map: Map3D; floor: Map3DFloor; xy: (x: number, y: number) => Vec2; site: string | null; art: PlanArt }) {
+  const [missing, setMissing] = useState<string | null>(null);
+  const drawn = drawsVector(art, floor, missing === floor.image);
+  const imageUrl = useBlueprintGlyphImage(drawn ? null : floor.image, map.map, floor.sheet, site);
+  const light = useLightScheme();
+  const vector = useMemo(() => drawn ? vectorPlan(map, map.floors.indexOf(floor), { site }) : null, [drawn, map, floor, site]);
   let transform: string | undefined;
   if (floor.imageCorners) {
     // Map the SVG image's unit square into the same projection as the tracks.
     const [tl, tr, , bl] = floor.imageCorners.map(([x, y]) => xy(x, y));
     transform = `matrix(${tr[0] - tl[0]} ${tr[1] - tl[1]} ${bl[0] - tl[0]} ${bl[1] - tl[1]} ${tl[0]} ${tl[1]})`;
   }
-  const walls = floor.walls.map(({ a, b }) => `M${xy(...a)} L${xy(...b)}`).join(' ');
+  const plan = reviewedPlan(map, floor, floor);
+  const path = (spans: Pick<Map3DFloor['walls'][number], 'a' | 'b'>[]) => spans.map(({ a, b }) => `M${xy(...a)} L${xy(...b)}`).join(' ');
+  const walls = path(plan.walls);
+  const edges = path([...plan.rails, ...plan.sills]);
+  const passages = path(plan.passages);
+  const uncertain = path(plan.uncertain);
+  if (vector) {
+    // Plan metres are (x, -y), so the same uniform scale and origin as `xy` places them.
+    const origin = xy(0, 0), scale = xy(1, 0)[0] - origin[0];
+    const palette = planPalette(light);
+    return <g aria-hidden="true" transform={`matrix(${scale} 0 0 ${scale} ${origin[0]} ${origin[1]})`}>
+      {vector.shapes.map(shape => <path key={shape.key} d={shape.d} fill={shape.fill ? palette[shape.fill] : 'none'}
+        stroke={shape.stroke ? palette[shape.stroke] : 'none'} strokeWidth={Math.max(shape.width ?? .1, 1 / scale)}
+        strokeDasharray={shape.dash?.join(' ')} opacity={shape.opacity}>
+        {shape.key === 'uncertain' && <title>{uncertainWallLegend}</title>}
+      </path>)}
+      <TrackRoomNames labels={vector.labels} light={light} />
+    </g>;
+  }
+  const zero = xy(0, 0), unit = xy(1, 0)[0] - zero[0];
   return <g aria-hidden="true">
     {floor.footprint.length >= 3 && <polygon points={floor.footprint.map((p) => xy(...p).join(',')).join(' ')} fill="#253447" stroke="#7890a8" />}
     {walls && <path d={walls} fill="none" stroke="#9db2c7" strokeWidth={1.5} />}
-    {floor.image && transform && <image href={floor.image} width={1} height={1} preserveAspectRatio="none" transform={transform}
+    {floor.image && transform && imageUrl && <image href={imageUrl} onError={() => setMissing(floor.image ?? null)} width={1} height={1} preserveAspectRatio="none" transform={transform}
       style={{ filter: 'brightness(0.7) saturate(0.65)' }} />}
+    {(edges || passages || uncertain) && <path d={`${edges} ${passages} ${uncertain}`} fill="none" stroke="#25374b" strokeWidth={4} />}
+    {edges && <path d={edges} fill="none" stroke="#bad3dd" strokeWidth={1.5} strokeDasharray="4 3" />}
+    {passages && <path d={passages} fill="none" stroke="#73debc" strokeWidth={1.5} />}
+    {uncertain && <path d={uncertain} fill="none" stroke={uncertainWallColor} strokeWidth={1.5} strokeDasharray="4 3">
+      <title>{uncertainWallLegend}</title>
+    </path>}
+    <g transform={`matrix(${unit} 0 0 ${unit} ${zero[0]} ${zero[1]})`}>
+      <TrackRoomNames labels={roomLabels(map, floor)} light={light} />
+    </g>
   </g>;
 });
 
-function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, isolateFloor, showOthers, selected, onSelect }: {
+/** Room names in plan metres `(x, -y)`, inside a group that applies the track projection. */
+function TrackRoomNames({ labels, light }: { labels: readonly RoomLabel[]; light: boolean }) {
+  const palette = planPalette(light);
+  return <g textAnchor="middle" dominantBaseline="central" fontFamily={LABEL_FONT} fontWeight={600} fill={palette.text}
+    stroke={palette.floor} strokeLinejoin="round" paintOrder="stroke">
+    {labels.map(({ text, at: [x, y], size }) => <text key={`${text}:${x}:${y}`} x={x} y={-y} fontSize={size} strokeWidth={size * .2}>{text}</text>)}
+  </g>;
+}
+
+function EncounterTracks({ activity, clock, detail, map, eventAt, stageRoot, floorMode, isolateFloor, showOthers, selected, onSelect, site }: {
+  activity?: { signals: ReturnType<typeof replayActivity>; effects: Effect[] };
   clock: PlaybackClock; detail: PlayableEngagement; map: Map3D | null; eventAt: (t: number) => EventContext | null;
   stageRoot: RefObject<HTMLDivElement>;
   floorMode: FloorMode; isolateFloor: boolean; showOthers: boolean; selected: string | null; onSelect: (actor: Actor) => void;
+  site: string | null;
 }) {
   useClock(clock);
   const context = eventAt(clock.t);
@@ -1440,6 +1513,8 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
   const floorIndex = activeFloor(floorMode, states.find(({ a }) => a.role === 'player')?.floorIndex ?? null,
     states.find(({ a }) => a.role === 'enemy')?.floorIndex ?? null, context?.ghosts.map((ghost) => ghost.floor) ?? []);
   const floor = floorIndex !== null ? map?.floors[floorIndex] : undefined;
+  const [art, setArt] = usePlanArt(map?.map);
+  const active = activity && floor ? activityAt(activity.signals, clock.t, registeredReplayBands(map), floor.name) : null;
   const floorPlan = floor && ((floor.image && floor.imageCorners) || floor.walls.length || floor.footprint.length >= 3) ? floor : undefined;
   const isolate = Boolean(map && isolateFloor && floorIndex !== null);
   const ghostPoints = context?.ghosts.filter((g) => !isolate || g.floor === floorIndex)
@@ -1484,7 +1559,27 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
       }}
        onLostPointerCapture={(ev) => { if (drag.current?.id === ev.pointerId) { drag.current = null; setDragging(false); } }}>
     <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
-    {floorPlan && <TrackFloorPlan floor={floorPlan} xy={xy} />}
+    {map && floorPlan && <TrackFloorPlan map={map} floor={floorPlan} xy={xy} site={site} art={art} />}
+    {active && <g pointerEvents="none">
+      {activity?.effects.map((e,i) => {
+        const mark = effectAt(e,clock.t);
+        if (!mark || e.floor !== floor?.name) return null;
+        const [x,y] = xy(e.x,e.y);
+        return <circle key={i} cx={x} cy={y} r={mark.size*frame.scale} opacity={mark.opacity}
+          fill="#ce9aff" fillOpacity={e.kind === 'smoke' ? .4 : 1} stroke="#ce9aff" />;
+      })}
+      {active.gadgets.map(g => {
+        const [x,y] = xy(g.x,g.y);
+        return <g key={'g'+g.track} transform={`translate(${x} ${y}) scale(${unitsPerPixel / view.scale})`} opacity={g.held ? .7 : 1}>
+          <path d="M0 -6 L6 0 L0 6 L-6 0Z" fill={g.held ? '#063b35' : '#48ffd0'} stroke={g.held ? '#48ffd0' : '#063b35'} />
+          <text x={10} y={4} fontSize={11} fontWeight={600} fill="#8dffe2" stroke="#0a1322" strokeWidth={3} paintOrder="stroke">{gadgetLabel(g.owner)}</text>
+        </g>;
+      })}
+      {active.shots.map(s => {
+        const [x,y] = xy(s.x,s.y);
+        return <circle key={s.owner} cx={x} cy={y} r={10+8*(clock.t-s.time)/FLASH_SECONDS} fill="none" stroke="#ffcd49" strokeWidth={2} />;
+      })}
+    </g>}
     {states.map(({ a, death, pose, color, floorIndex: actorFloor, stance }) => {
       const main = a.role === 'player' || a.role === 'enemy';
       const segments: string[] = [];
@@ -1526,7 +1621,9 @@ function EncounterTracks({ clock, detail, map, eventAt, stageRoot, floorMode, is
       <button type="button" className="btn btn--ghost" aria-label="Zoom in" aria-controls={stageId} disabled={view.scale >= TRACK_MAX_ZOOM} onClick={() => zoomBy(1.25)}>+</button>
       <button type="button" className="btn btn--ghost" aria-label="Zoom out" aria-controls={stageId} disabled={view.scale <= TRACK_MIN_ZOOM} onClick={() => zoomBy(0.8)}>−</button>
       <button type="button" className="btn btn--ghost" aria-label="Reset track pan and zoom" aria-controls={stageId} onClick={() => setView(DEFAULT_TRACK_VIEW)}>Reset</button>
-      <span className="aim-track-tools__hint">Drag to pan · Wheel to zoom</span>
+      {map && floor?.name !== 'Roof' && <button type="button" className="btn btn--ghost" aria-pressed={art === 'vector'}
+        title="Draw the floor as a vector plan instead of the official sheet" onClick={() => setArt(art === 'vector' ? 'sheet' : 'vector')}>Vector plan</button>}
+      <span className="aim-track-tools__hint">Drag to pan · Wheel to zoom <RoomLabelCredit map={map?.map} /></span>
     </div>
     <ul className="aim-encounter-readouts" aria-label="Track elevations and status">
       {map && <li className="aim-muted">{floorPlan ? `Map floor: ${floorPlan.name}` : 'No floor plan at this moment'}</li>}
@@ -1618,7 +1715,7 @@ function StageNotice({ clock, detail, map, mapStatus, mapUsable, stageView, even
   return null;
 }
 
-function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }) {
+function Legend({ enemyPov, tactical, map }: { enemyPov: boolean; tactical: boolean; map: string | null }) {
   return (
     <div className="aim-stage__legend" aria-label="Legend">
       <span><i className="lg lg--you" /> Player</span>
@@ -1628,6 +1725,7 @@ function Legend({ enemyPov, tactical }: { enemyPov: boolean; tactical: boolean }
       <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown"><i className="lg lg--stance" /> Stance glyph · candidate</span>
       <span title="Event-time track positions joined when both are available"><i className="lg lg--kill" /> Event positions</span>
       <span><i className="lg lg--breakable" /> Breakable wall</span>
+      {hasRoomLabels(map) && <span><RoomLabelCredit map={map} /></span>}
     </div>
   );
 }

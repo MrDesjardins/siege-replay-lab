@@ -83,6 +83,7 @@ import updater  # noqa: E402  (GitHub Releases update checks and install)
 from match_stats import build_match_stats
 from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
+from round_outcome import previous_score_round, round_winner
 import native_tracks  # noqa: E402  (verified native track decode)
 import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
 import decode_diagnostics  # noqa: E402  (optional per-round evidence, on request only)
@@ -476,7 +477,7 @@ def _build_rounds(raw_rounds: Sequence[dict], recording: str | None) -> list[dic
                 "players": players,
                 "events": events,
                 "score": score,
-                "roundLab": build_round_lab(raw),
+                "roundLab": build_round_lab(raw, previous=previous_score_round(raw, raw_rounds)),
             }
         )
     return rounds
@@ -934,13 +935,10 @@ class ReplayLibrary:
         if not raw.get("players") or not all(isinstance(team, dict) for team in teams):
             return None
         scores = [team.get("score") for team in teams]
-        starts = [team.get("startingScore") for team in teams]
         # Container framing establishes completeness. The saved score delta is
-        # used only for the outcome; the parser's winner flags are heuristic.
-        if not all(type(score) is int and score >= 0 for score in (*starts, *scores)):
-            return None
-        gains = [score - start for score, start in zip(scores, starts, strict=True)]
-        if sorted(gains) != [0, 1]:
+        # used only for the outcome. Live publishes independently of other saves.
+        winner = round_winner(raw)
+        if winner is None:
             return None
         lab = build_round_lab(raw)
         recording = _find_recording_player([raw])
@@ -959,7 +957,7 @@ class ReplayLibrary:
             "savedAt": datetime.fromtimestamp(item.mtime_ns / 10**9, timezone.utc).isoformat(),
             "recordingPlayer": recording,
             "fileRevision": _inspection_revision(item),
-            "winningTeam": gains.index(1),
+            "winningTeam": winner,
             "teams": [dict(team, score=scores[i]) for i, team in enumerate(lab["teams"])],
             "moments": [moment for moment in lab["moments"] if moment["tags"]],
             "deaths": lab["deaths"],
@@ -1423,7 +1421,8 @@ class ReplayLibrary:
                     absent.append(_round_number(raw))
                     continue
                 try:
-                    rounds.append(round_review(raw, canonical))
+                    rounds.append(round_review(raw, canonical,
+                                               previous=previous_score_round(raw, snapshot.raw_rounds)))
                 except (KeyError, TypeError, ValueError) as exc:
                     raise ApiError(500, f"could not review round {_round_number(raw)}: {exc}")
             if not rounds:

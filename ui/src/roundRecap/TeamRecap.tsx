@@ -2,7 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getMap3D, getMatch } from '../aim/data';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from '../aim/theater/interiorReference';
 import type { Map3D } from '../aim/types';
+import { activityHint, annotationKey, effectAt, readEffects } from '../lib/replayActivity';
+import { reviewedPlan, roomAt, uncertainWallLegend } from '../aim/theater/reviewedPlan';
+import { recapFloor } from './model';
+import { RoomLabelCredit } from '../components/RoomLabelCredit';
 import { matchMap } from '../lib/matchMap';
+import { hasRoomLabels, ROOM_LABEL_CREDIT } from '../lib/roomLabels';
 import { clockLabel, fmtSeconds } from '../lib/nativeTracks';
 import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { teamName } from '../lib/teamLabels';
@@ -69,6 +74,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   }, [slug]);
   const fetched = mapResult?.slug === slug ? mapResult?.map ?? null : null;
   const map = hasRecapMap(fetched) ? fetched : null;
+  const hasUncertainWalls = useMemo(() => map?.floors.some(f => reviewedPlan(map, f, f).uncertain.length), [map]);
   const interior = useMemo(() => interiorCoverage(map), [map]);
   const [showInterior, setShowInterior] = useState(true);
   const mapLoading = Boolean(slug && mapResult?.slug !== slug);
@@ -84,8 +90,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const [tool, setTool] = useState<DamageKind | null>(null);
   const [marksRevision, setMarksRevision] = useState(0);
   const [unsaved, setUnsaved] = useState<{ key: string; value: WallChange[] } | null>(null);
-  const storageKey = JSON.stringify(['recap-wall-1', matchId, decoded.number, map?.map,
-    native?.fileRevisions?.[decoded.number] ?? native?.cacheKey ?? native?.match.id]);
+  const storageKey = annotationKey('wall', matchId, decoded.number, map?.map, native);
+  const effectKey = annotationKey('effect', matchId, decoded.number, map?.map, decoded.fileRevision ?? native);
+  const effects = useMemo(() => readEffects(effectKey, map, model.duration), [effectKey, map, model.duration]);
+  const [showActivity, setShowActivity] = useState(true);
   const marks = useMemo(() => {
     if (!map) return [];
     if (unsaved?.key === storageKey) return restoreMarks(map, model.duration, unsaved.value);
@@ -104,11 +112,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const changes = useMemo(() => [...marks, ...(showEstimates ? estimates : [])].sort((a, b) => a.time - b.time),
     [marks, estimates, showEstimates]);
   const geometryLabel = [geometry, propsLabel, marks.length ? 'Marked destruction' : null,
-    showEstimates && estimates.length ? 'Estimated openings' : null].filter(Boolean).join(' · ');
+    showEstimates && estimates.length ? 'Estimated openings' : null, hasRoomLabels(map?.map) ? ROOM_LABEL_CREDIT.text : null].filter(Boolean).join(' · ');
   const score = recapTeamScore(decoded.score, recorder ?? native?.match.recordingPlayer ?? null, model.players);
   const sideOf = (team: Team) => model.players.find(p => p.team === team && p.side && p.side.toLowerCase() !== 'unknown')?.side ?? null;
   const teamLabel = (team: 0 | 1) => [teamName(native, team) ?? `Team ${team + 1}`, sideOf(team)].filter(Boolean).join(' · ');
-  const meta: Meta = { match, map: mapIdentity.name, round: decoded.number, site: decoded.site ?? round?.site ?? null, teams: [teamLabel(0), teamLabel(1)], geometry: geometryLabel,
+  const meta: Meta = { match, map: mapIdentity.name, round: decoded.number, site: decoded.site?.trim() ? decoded.site : round?.site?.trim() ? round.site : null, teams: [teamLabel(0), teamLabel(1)], geometry: geometryLabel,
     score: score.recorderRelative ? `Recorder score ${score.recorderRelative.map(n => n ?? '—').join('–')}`
       : score.teams.some(n => n !== null) ? `Round score ${score.teams.map(n => n ?? '—').join('–')}` : 'Round score unavailable' };
 
@@ -140,7 +148,6 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setFloorChoice(sharedFloor ?? 'auto');
     // A floor shared from the review header is a framing request too.
     stageFrame.current = { ...stageFrame.current, pivot: null };
-    viewKey.current += 1;
   }, [sharedFloor]);
   const reducedMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)'), []);
   const [onlyEliminations, setOnlyEliminations] = useState(false);
@@ -343,11 +350,11 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const resetView = clearPivot;
   // Choosing a floor is a framing request: follow the new band and release the
   // manual camera instead of leaving the floor swinging around a stale target.
+  // The stage keeps the current zoom for the floor-only change.
   const chooseFloor = (floor: string | null) => {
     setFloorChoice(floor ?? 'auto');
     onFloor?.(floor);
     clearPivot();
-    viewKey.current += 1;
   };
   // Double-clicking the map re-pivots the orbit without moving the camera.
   const pivotStage = (point: Position) => {
@@ -579,9 +586,16 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const rappelNames = stagePoses.filter(pose => pose.rappel).map(pose => pose.player.name);
   const noPoses = hasSpatial && stagePoses.length === 0;
   const poseOf = new Map(stagePoses.map(pose => [pose.player.name, pose]));
+  const subjectPose = poseOf.get(recorder ?? native?.match.recordingPlayer ?? '');
+  const roomFloor = subjectPose && !subjectPose.ghost ? recapFloor(subjectPose.point, floors) : null;
+  const room = subjectPose && (floorChoice === 'auto' || floorChoice === 'all' || floorChoice === roomFloor)
+    ? roomAt(map, roomFloor, subjectPose.point[0], subjectPose.point[1]) : null;
   const timedCount = model.eliminations.filter(e => e.time !== null).length;
   const stageClock = moment.time === null ? 'Time unknown' : clockLabel(moment.time, model.plantTime);
   const activeChanges = visibleChanges(changes, moment.time);
+  const activeEffects = showActivity && !exporting && !stageFrame.current.cinematic
+    ? effects.filter(e => (floorChoice === 'auto' || floorChoice === 'all' || floorChoice === e.floor) && effectAt(e, moment.time))
+    : [];
   const marking = fitted && tool && !playing && !exporting && moment.time !== null && !stageFrame.current.cinematic;
   const stageMode = exporting ? 'Recording reel'
     : moment.card === 'title' ? 'Reel title card'
@@ -634,21 +648,23 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       <div className="recap-screen">
         <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
           onContextMenu={event => { if (stage) event.preventDefault(); }}>
-          {!stageFailed && <div className="recap-stage__canvas"><RecapStage changes={changes} markWall={marking ? (wall, point) => {
+          {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point) => {
             const floor = map?.floors.find(f => f.walls.includes(wall));
             if (!floor || !tool || moment.time === null) return;
             saveMarks([...marks, { wall, floor: floor.name, time: moment.time, along: wallDistance(wall, point), kind: tool, source: 'marked' }]);
             setTool(null);
-          } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
+          } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} site={meta.site} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
           {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
             <div className="recap-plant-banner" role="status">
               Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
             </div>
           )}
           <div className="recap-stage__top">
-            <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{meta.site && <small>{meta.site}</small>}
+            <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{room ? <small title="Estimated from the registered floor plan">{subjectPose?.player.name} · ≈ {room}</small> : meta.site && <small>{meta.site}</small>}
               {marking ? <small>Click an amber wall to mark {tool}</small> : activeChanges.length > 0 &&
-                <small>{activeChanges.filter(c => c.source === 'marked').length} marked · {passageCount(activeChanges)} estimated openings</small>}</div>
+                <small>{activeChanges.filter(c => c.source === 'marked').length} wall marks · {passageCount(activeChanges)} estimated openings</small>}
+              {activeEffects.length > 0 && <small>Marked {Array.from(new Set(activeEffects.map(e => e.kind))).join(' and ')}</small>}
+            </div>
             <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
           </div>
           {stageFailed && <p className="recap-stage__notice">3D rendering unavailable. Use the event feed to review this round.</p>}
@@ -700,6 +716,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
               <button type="button" aria-pressed={playMode === 'highlights'} disabled={exporting || !chapters.length}
                 title="Jump between eliminations, starting at the selected moment; restarts at the first highlight after the last" onClick={() => choosePlayMode('highlights')}>Highlights</button>
             </div>
+            {!stageFailed && <button type="button" className="recap-button" aria-pressed={showActivity}
+              onClick={() => setShowActivity(v => !v)} title={activityHint}>Activity</button>}
             {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
               disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
             {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
@@ -708,6 +726,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
                 {floorOptions.map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
               </select>
             </label> : null}
+            {stage && <RoomLabelCredit map={map?.map} />}
             {stage && <button type="button" className="recap-button" disabled={exporting || playing === 'reel'} title={playing === 'reel' ? 'Pause the selected reel to control the camera' : undefined} onClick={() => {
               resetView();
               viewReset.current += 1;
@@ -719,6 +738,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
             <button type="button" className="recap-button recap-step" title="Next event" aria-label="Next event" disabled={exporting || !events.length || activeId === events.at(-1)?.id} onClick={() => selectAdjacent(1)}>›</button>
           </div>
         </div>
+        {showActivity && !stageFailed && <p className="recap-source">{activityHint}</p>}
         {fitted && !stageFailed && <details className="recap-damage" onToggle={event => { if (!event.currentTarget.open) setTool(null); }}>
           <summary>Rotations &amp; destruction · {passages} possible {passages === 1 ? 'passage' : 'passages'} · {prepCues} prep cues · {marks.length} marked</summary>
           <p>Violet marks possible prep damage where repeated defender activity and recorded headings line up with a soft panel. A nearby crossing afterward suggests a rotation. Without a prep cue, two players must cross. Hatch estimates wait for a stable landing. Close parallel faces count once. Actual damage time and shape are unknown.</p>
@@ -749,6 +769,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
               change.kind === 'activity' ? 'Prep · possible damage' : change.kind === 'hatch' ? 'Estimated open hatch' :
               change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</button>)}</div>}
         </details>}
+        {hasUncertainWalls && <p className="native-note">{uncertainWallLegend}</p>}
         <div className="recap-legend" aria-label="Teams">
           {([0, 1] as const).map(team => <span key={team} style={{ '--recap-team': recapColor(team) } as CSSProperties}>
             <i /> {team === 0 ? 'A' : 'B'} · {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}

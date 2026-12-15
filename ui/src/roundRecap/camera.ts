@@ -21,6 +21,14 @@ export function focusFrame(points: readonly Vec3[], aspect: number, wideHeight: 
 }
 
 /**
+ * Current frame height of the orthographic view. A floor change re-targets
+ * the camera with this height so the zoom stays where the user left it.
+ */
+export function viewHeightAtZoom(wideHeight: number, zoom: number): number {
+  return wideHeight / Math.max(0.001, zoom);
+}
+
+/**
  * Whether automatic framing should command the camera: no goal yet, a forced
  * framing request (selection, Reset camera, overview or floor), or a real
  * change of target. A repeated selection still re-frames even when its target

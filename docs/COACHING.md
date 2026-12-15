@@ -119,9 +119,9 @@ findings use it without pretending to know more:
   players. The two windows can join readings up to about `0.5 s` apart, so the
   cue says **within ~0.5 s** unless the recorded timestamps are equal. The HP
   loss is measured from the previous recorded health reading, because the track
-  only samples changes; the distance is measured at the kill tick on the same
-  floor. R6: aliciadakilla lost 62 HP at the 191.094 s health tick, about 4 m away
-  on 2F from noSleep_rb6's death.
+  only samples changes. The teammate must be alive at the kill; geometry uses
+  the victim's supported pose time (`spacingSampleT`) for both players on the
+  same floor. The HP join stays on the elimination and health clocks.
 
 Both thresholds are named constants (`CAUGHT_TOGETHER_HP_LOSS`,
 `CAUGHT_TOGETHER_DISTANCE_M`, `CAUGHT_TOGETHER_WINDOW_S`) and both findings state
@@ -210,19 +210,18 @@ the shared playhead; a click or drag seeks native playback.
 
 At each death, the victim's **nearest living teammate overall** and the
 **nearest living teammate on the victim's floor** are computed separately at the
-death time. Dead teammates are excluded. A death is **isolated** only when the
+victim's supported pose time. Teammates already eliminated at that time are excluded. A death is **isolated** only when the
 nearest living same-floor teammate is over `12 m` away. A different-floor
 teammate can look close in horizontal metres and still have no trade angle. If
 the victim position is unavailable, the result is **unknown**, never isolated.
 This is a geometry flag, not proof that the death was untradeable: the feed
 separately records whether a trade happened inside 5 s.
 
-When an event packet carries `victimPos`, that **event anchor** is used for the
-death marker, kill line and distance. Its pose age is `0 s`. The older track
-pose that the playback clock last showed is reported separately as the track
-sample age, and a held track pose reports its own hold age. Evidence labels the
-two ages distinctly so a `2.8 s` stale playback sample is never presented as the
-age of the event-anchored distance.
+The **event anchor** `victimPos` carries `victimPosT`, its own elapsed time. Its
+age at the elimination is reported separately from the playback track's sample
+age. An explicit null anchor leaves location unknown. An omitted legacy anchor
+can use a supported playback sample at that sample's time; a legacy anchor with
+coordinates but no time can mark a location but cannot support a spacing verdict.
 
 ### Team occupancy and route bins
 

@@ -1,3 +1,8 @@
+import { activityAt, activityHint, annotationKey, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
+import { buildRecapRound } from '../roundRecap/model';
+import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
+import { drawActivity } from './drawActivity';
 import { HealthBar } from './HealthBar';
 import { healthAt, healthText } from '../lib/health';
 import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
@@ -12,8 +17,8 @@ import {
   availableFloors,
   clockLabel,
   deathTimes,
-  eventPosition,
-  floorBounds,
+  eliminationPoint,
+  fallbackFloor, floorBounds,
   headingVector,
   isAlive,
   isTrustedEliminationTime,
@@ -24,6 +29,7 @@ import {
   poseRendered,
   projectBounds,
   roundDuration,
+  sampleAt,
   sampleAtHeld,
   sampleTrack,
   speedAt,
@@ -34,6 +40,10 @@ import {
 } from '../lib/nativeTracks';
 import { fetchCalibration, saveCalibration } from '../api';
 import { getMap3D } from '../aim/data';
+import { RoomLabelCredit } from './RoomLabelCredit';
+import { roomLabels } from '../lib/roomLabels';
+import { drawPlan, drawRoomLabels, drawsVector, planPalette, vectorPlan } from '../lib/vectorPlan';
+import { useLightScheme, usePlanArt } from '../lib/usePlanArt';
 import type { Map3D } from '../aim/types';
 import { blueprintMap, resolveBlueprintMap } from '../lib/blueprintMaps';
 import { matchMap } from '../lib/matchMap';
@@ -230,6 +240,7 @@ function drawEventMarker(ctx: CanvasRenderingContext2D, x: number, y: number, ac
 export interface NativeReplayProps {
   round: NativeRound;
   payload: NativePayload;
+  fileRevision?: string;
   matchId: string | null;
   build?: string | null;
   mapLabel?: string | null;
@@ -273,7 +284,7 @@ function worldFromPixelValid(calibration: BlueprintCalibration): boolean {
 }
 
 export function NativeReplay({
-  round, payload, matchId, build, mapLabel, time, onTime, playing, onPlaying,
+  round, payload, fileRevision, matchId, build, mapLabel, time, onTime, playing, onPlaying,
   speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
   heatmap = null, heatmapRegistration = null, heatmapOn = false, onHeatmapToggle, heatmapControls,
 }: NativeReplayProps) {
@@ -323,6 +334,30 @@ export function NativeReplay({
   // drew unlabelled preparation cells.
   const geometrySlug = matchMap(payload).slug ?? slug;
   const geometry = mapResult?.slug === geometrySlug ? mapResult.map : undefined;
+  const [showActivity, setShowActivity] = useState(true);
+  const [tool, setTool] = useState<Effect['kind'] | null>(null);
+  const [effectDuration, setEffectDuration] = useState(5);
+  const [effectRevision, setEffectRevision] = useState(0);
+  const [storageError, setStorageError] = useState(false);
+  const effectKey = annotationKey('effect', matchId, round.number, geometry?.map, fileRevision ?? payload);
+  const wallKey = annotationKey('wall', matchId, round.number, geometry?.map, payload);
+  const effects = useMemo(() => readEffects(effectKey, geometry, duration), [effectKey, geometry, duration, effectRevision]);
+  const saveEffects = (next: Effect[]) => {
+    try {
+      sessionStorage.setItem(effectKey, JSON.stringify(next));
+      setEffectRevision(v => v + 1);
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  };
+  const activityEnabled = display === 'Native' && showActivity;
+  const model = useMemo(() => activityEnabled ? buildRecapRound({ number: round.number }, round) : null, [round, activityEnabled]);
+  const activity = useMemo(() => model && replayActivity(model), [model]);
+  const changes = useMemo(() => {
+    if (!geometry || !model) return [];
+    const auto = automaticOpenings(geometry, model);
+    try { return auto.concat(restoreMarks(geometry, duration, JSON.parse(sessionStorage.getItem(wallKey) ?? '[]'))); }
+    catch { return auto; }
+  }, [geometry, model, wallKey, duration]);
   const registeredBands = useMemo(() => registeredReplayBands(geometry), [geometry]);
   const floors = useMemo(() => registeredBands.length ? [...registeredBands, { name: 'Outside bands', zMin: -Infinity, zMax: Infinity }]
     : payload.bounds.floors ?? [], [registeredBands, payload.bounds.floors]);
@@ -337,21 +372,41 @@ export function NativeReplay({
 
   const effectiveFloor = useMemo(() => {
     if (floor && floorChoices.includes(floor)) return floor;
-    if (locatedEvent && Math.abs(time - locatedEvent.t) <= EVENT_OVERLAY_SECONDS) {
+    if (locatedEvent && time >= locatedEvent.t && time - locatedEvent.t <= EVENT_OVERLAY_SECONDS) {
       const eventFloor = nativeEventLocation(round, locatedEvent, floors)?.floor;
       if (eventFloor && floorChoices.includes(eventFloor)) return eventFloor;
     }
     const point = focus ? sampleAtHeld(cleanedTracks[focus], time, floors) : null;
     if (point?.floor) return point.floor;
-    return floorChoices.find((name) => name !== 'Outside') ?? floorChoices[0] ?? null;
+    return fallbackFloor(floorChoices, round.site);
   }, [floor, focus, cleanedTracks, time, floors, floorChoices, locatedEvent, round]);
+  const subject = hovered ?? focus ?? payload.match.recordingPlayer;
+  const current = subject && sampleAt(cleanedTracks[subject], time, floors);
+  const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
+    ? roomAt(geometry, effectiveFloor, current.x, current.y) : null;
   const floorLabel = effectiveFloor ?? 'Floor unavailable';
   const plan = registeredReplayFloor(geometry, floors.find((band) => band.name === effectiveFloor));
+  const edges = useMemo(() => {
+    if (!geometry || !plan || plan.name === 'Roof') return [];
+    const { rails, sills, passages, uncertain } = reviewedPlan(geometry,plan,plan);
+    return [
+      ...[...rails,...sills].map(span => ({ ...span, style: 'edge' })),
+      ...passages.map(span => ({ ...span, thickness: .1, style: 'passage' })),
+      ...uncertain.map(span => ({ ...span, style: 'uncertain' })),
+    ];
+  }, [geometry,plan]);
   const planAsset = plan?.image;
   const planImage = mapSheet?.src === planAsset ? mapSheet?.image ?? null : null;
-  const planProjected = Boolean(planImage && sheetTransform(plan?.imageCorners, (x, y) => [x, y]));
+  const [art, setArt] = usePlanArt(geometry?.map);
+  const light = useLightScheme();
+  const planImageMissing = mapSheet?.src === planAsset && !mapSheet?.image;
+  const vector = useMemo(() => geometry && plan && drawsVector(art, plan, planImageMissing)
+    ? vectorPlan(geometry, geometry.floors.indexOf(plan), { site: round.site }) : null, [art, geometry, plan, planImageMissing, round.site]);
+  const planProjected = Boolean(vector || (planImage && sheetTransform(plan?.imageCorners, (x, y) => [x, y])));
   /** The registered plan is on the canvas only in Registered plan mode; Sheet and Off fall back to the track grid. */
   const registeredShown = planMode === 'registered' && planProjected;
+  const canMark = activityEnabled && registeredShown && geometry?.registration.status === 'fitted' && !playing;
+  useEffect(() => { setTool(null); }, [effectKey, effectiveFloor, canMark]);
   const sheet = sheetPick ?? plan?.sheet ?? 1;
   /**
    * Every sheet of a registered map shares one image frame, so the chosen sheet can reuse the
@@ -404,7 +459,7 @@ export function NativeReplay({
       : sheetAsset && imageFailed ? `Track grid · ${sheetLabel} image unavailable`
       : sheetAsset ? `Track grid · loading ${sheetLabel}…`
       : `Track grid · this map has no registered alignment and ${sheetLabel} has no saved manual calibration; calibrate it below the player list`)
-    : planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} Ubisoft plan · ${plan?.name}`
+    : planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} ${vector ? 'vector' : 'Ubisoft'} plan · ${plan?.name}`
     : geometrySlug && geometry === undefined ? 'Track grid · checking for a registered plan…'
     : planAsset && mapSheet?.src !== planAsset ? 'Track grid · loading the floor plan…'
     : planAsset && !planImage ? 'Track grid · registered sheet image unavailable'
@@ -416,7 +471,7 @@ export function NativeReplay({
   );
   const eventFloor = eventPoint?.floor ?? null;
   const visibleEventPoint = locatedEvent && eventPoint && eventFloor && eventFloor === effectiveFloor
-    && Math.abs(time - locatedEvent.t) <= EVENT_OVERLAY_SECONDS ? eventPoint : null;
+    && time >= locatedEvent.t && time - locatedEvent.t <= EVENT_OVERLAY_SECONDS ? eventPoint : null;
 
   const bounds = useMemo(() => {
     const fitted = fitMode === 'all' ? payload.bounds : floorBounds(payload, round, effectiveFloor, floors);
@@ -554,13 +609,30 @@ export function NativeReplay({
     ctx.fillStyle = mapBg;
     ctx.fillRect(0, 0, width, height);
 
-    if (planMode === 'registered' && planImage && planProjected) {
+    if (planMode === 'registered' && vector) {
+      drawPlan(ctx, vector, planPalette(light), projection.scale, projection.px(0), projection.py(0), planOpacity);
+    } else if (planMode === 'registered' && planImage && planProjected) {
       const transform = sheetTransform(plan?.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
         ctx.save();
         ctx.globalAlpha = planOpacity;
         ctx.transform(...transform);
         ctx.drawImage(planImage, 0, 0, 1, 1);
+        ctx.restore();
+        ctx.save();
+        for (const {a,b,style,thickness} of edges) {
+          ctx.beginPath();
+          ctx.moveTo(projection.px(a[0]), projection.py(a[1]));
+          ctx.lineTo(projection.px(b[0]), projection.py(b[1]));
+          ctx.lineWidth = Math.max(3,projection.scale*(style === 'uncertain' ? thickness : .34));
+          ctx.strokeStyle = '#25374b';
+          ctx.stroke();
+          ctx.lineWidth = 1.5;
+          if (style !== 'passage') ctx.setLineDash([4,3]);
+          ctx.strokeStyle = style === 'uncertain' ? uncertainWallColor : style === 'passage' ? '#73debc' : '#bad3dd';
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         ctx.restore();
       }
     } else if (planMode === 'sheet' && image && !calibration && registeredSheet) {
@@ -594,6 +666,13 @@ export function NativeReplay({
           ctx.strokeRect(x0, y0, w, h);
         }
       }
+    }
+
+    // The vector plan prints its own names; the official sheet image has none.
+    const pictured = planMode === 'registered' && !vector && planImage && planProjected ? plan
+      : planMode === 'sheet' && image && !calibration ? registeredSheet : null;
+    if (geometry && pictured) {
+      drawRoomLabels(ctx, roomLabels(geometry, pictured), planPalette(light), projection.scale, projection.px(0), projection.py(0), planOpacity);
     }
 
     if (!registeredShown) {
@@ -644,8 +723,7 @@ export function NativeReplay({
 
     for (const event of display === 'Blueprint' || display === 'Tracks' ? [] : round.events ?? []) {
       if (event.type !== 'kill' || !isTrustedEliminationTime(event) || event.t > time) continue;
-      const victim = eventPosition(event.victimPos, floors)
-        ?? (event.victim ? sampleAtHeld(cleanedTracks[event.victim], event.t, floors) : null);
+      const victim = eliminationPoint(round,event,'victim',floors);
       if (!victim) continue;
       if (victim.floor !== effectiveFloor) continue;
       const age = time - event.t;
@@ -665,11 +743,9 @@ export function NativeReplay({
 
     for (const event of display === 'Blueprint' || display === 'Tracks' ? [] : round.events ?? []) {
       if (event.type !== 'kill' || !isTrustedEliminationTime(event)) continue;
-      if (Math.abs(time - event.t) > EVENT_OVERLAY_SECONDS || !event.killer || !event.victim) continue;
-      const killer = eventPosition(event.killerPos, floors)
-        ?? sampleAtHeld(cleanedTracks[event.killer], event.t, floors);
-      const victim = eventPosition(event.victimPos, floors)
-        ?? sampleAtHeld(cleanedTracks[event.victim], event.t, floors);
+      if (time < event.t || time - event.t > EVENT_OVERLAY_SECONDS || !event.killer || !event.victim) continue;
+      const killer = eliminationPoint(round,event,'killer',floors);
+      const victim = eliminationPoint(round,event,'victim',floors);
       if (!killer || !victim) continue;
       if (killer.floor !== effectiveFloor && victim.floor !== effectiveFloor) continue;
       ctx.save();
@@ -740,6 +816,8 @@ export function NativeReplay({
       ctx.restore();
     }
 
+    if (activity) drawActivity(ctx, projection, effectiveFloor, time,
+      activityAt(activity, time, floors, effectiveFloor), registeredShown ? changes : [], effects);
     const rosterIndex = new Map(round.players.map((player, index) => [player.name, index + 1]));
     const currentPoints = new Map<string, ReturnType<typeof sampleAtHeld>>();
     const stanceFor = (name: string): StanceReading | null => {
@@ -849,6 +927,11 @@ export function NativeReplay({
       }
     }
 
+    if (room && display === 'Native' && size.w > 420) {
+      ctx.font = '600 12px system-ui';
+      const label = subject + ' · ≈ ' + room;
+      drawLabel(ctx,label,12,35,ctx.measureText(label).width+12,20,true,labelInk,labelPaper);
+    }
     // Metre scale bar: the map always states its unit.
     const pxPerMetre = projection.scale;
     const choices = [1, 2, 5, 10, 20, 50, 100];
@@ -886,7 +969,7 @@ export function NativeReplay({
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, heatCells, heatFloor]);
+  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, geometry, heatCells, heatFloor, vector, light]);
 
   useEffect(() => {
     draw();
@@ -923,6 +1006,14 @@ export function NativeReplay({
   };
 
   const handleCanvasClick = (clientX: number, clientY: number) => {
+    if (canMark && tool && effectiveFloor && canvasRef.current) {
+      const rect = canvasRef.current.getBoundingClientRect();
+      const x = ((clientX-rect.left)*size.w/rect.width - projection.px(0))/projection.scale;
+      const y = (projection.py(0) - (clientY-rect.top)*size.h/rect.height)/projection.scale;
+      saveEffects([...effects, {kind: tool, floor: effectiveFloor, x, y, start: time, duration: effectDuration}]);
+      setTool(null);
+      return;
+    }
     const hits = hitCandidates(clientX, clientY);
     if (hits.length === 0) return;
     // Clustered markers are individually selectable: each click advances to the
@@ -1128,6 +1219,7 @@ export function NativeReplay({
             height={Math.round(size.h)}
             tabIndex={0}
             role="img"
+            style={{ cursor: tool ? "crosshair" : undefined }}
             aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''}${visibleHeatmap?.available ? ` Heatmap of where ${visibleHeatmap.label} spent time (${visibleHeatmap.phaseLabel.toLowerCase()}) is shaded under the players${heatFloor ? `: about ${Math.round(heatFloor.dwellS)} s on this floor` : ', with no time on this floor'}.` : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the player list for keyboard access.`}
             onMouseMove={(event) => handleCanvasMove(event.clientX, event.clientY)}
             onMouseLeave={() => { setHovered(null); setHoverCluster([]); setHeatHover(null); }}
@@ -1152,6 +1244,24 @@ export function NativeReplay({
               else if (event.key === '0') { event.preventDefault(); setView({ k: 1, dx: 0, dy: 0 }); }
             }}
           />
+          {display === 'Native' && <details className="native-activity" onToggle={e => { if (!e.currentTarget.open) setTool(null); }}>
+            <summary title={activityHint}>Activity {showActivity ? '' : '· Off'}</summary>
+            <div>
+              <label><input type="checkbox" checked={showActivity} onChange={e => setShowActivity(e.target.checked)} /> Show activity</label>
+              <p>{activityHint} Cyan marks estimated openings. Pink marks come from 3D Team Recap.</p>
+              {activity && <p>{activity.flashes.length} timed drops · {activity.tracks.length} possible gadgets</p>}
+              {canMark ? <>
+                <label>Mark for <select value={effectDuration} onChange={e => setEffectDuration(Number(e.target.value))}>
+                  {[1,3,5,10,15,30,60].map(n => <option value={n} key={n}>{n} s</option>)}
+                </select></label>
+                {(['smoke','gadget'] as const).map(kind => <button className="map-btn" type="button" key={kind}
+                  aria-pressed={tool === kind} onClick={() => setTool(tool === kind ? null : kind)}>{kind === 'smoke' ? 'Smoke' : 'Gadget'}</button>)}
+                <p>{tool ? 'Click the plan to place '+tool+' at '+time.toFixed(2)+' s.' : 'Choose a mark, then click the plan. Symbols are schematic. Saved for this round in this tab.'}</p>
+                {!!effects.length && <button className="map-btn" type="button" onClick={() => saveEffects(effects.slice(0,-1))}>Undo last mark ({effects.length})</button>}
+                {storageError && <p role="alert">The browser could not save this change.</p>}
+              </> : <p>Pause on a fitted registered plan with activity on to mark smoke or a gadget.</p>}
+            </div>
+          </details>}
           <div className="native-map-actions" role="group" aria-label="Map zoom and fit">
             {onHeatmapToggle ? <button type="button" className="map-btn map-btn--heat" aria-pressed={heatmapOn}
               onClick={() => onHeatmapToggle(!heatmapOn)}
@@ -1212,6 +1322,9 @@ export function NativeReplay({
               <button key={mode} type="button" className="map-btn" aria-pressed={planMode === mode}
                 onClick={() => setPlanMode(mode)}>{label}</button>
             ))}
+            {planMode === 'registered' && geometry && plan && plan.name !== 'Roof' && <button type="button" className="map-btn" aria-pressed={art === 'vector'}
+              title="Draw the registered floor as a vector plan instead of the official sheet"
+              onClick={() => setArt(art === 'vector' ? 'sheet' : 'vector')}>Vector</button>}
             <label className="native-plan-control__opacity" title="Plan overlay opacity">
               <span>Opacity</span>
               <input type="range" min={0.2} max={1} step={0.05} value={planOpacity}
@@ -1231,10 +1344,12 @@ export function NativeReplay({
             ? 'Shaded cells count observed defender positions during prep; they do not outline rooms.' : null,
           display === 'Blueprint' && !registeredShown ? 'Browse official sheets below as a separate reference.' : null,
           display === 'Tracks' ? 'Showing up to 12 seconds of recorded movement on this floor.' : null,
-        ].filter(Boolean).join(' ')}>{planStatus}.
+        ].filter(Boolean).join(' ')}>{planStatus}. {planMode !== 'off' && <RoomLabelCredit map={geometry?.map} />}
         </p> : <p className="native-note native-map-source" title={!registeredShown && registeredBands.length === 0
-          ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}.
+          ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}. {planMode !== 'off' && <RoomLabelCredit map={geometry?.map} />}
         </p>}
+        {registeredShown && edges.some(edge => edge.style === 'uncertain') &&
+          <p className="native-note native-map-source">{uncertainWallLegend}</p>}
       </div>
 
       {finding ? (

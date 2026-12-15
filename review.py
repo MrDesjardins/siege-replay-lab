@@ -8,16 +8,16 @@ from subprocess import CalledProcessError, PIPE, run
 import sys
 
 from probe import probe_round
+from round_outcome import previous_score_round, round_winner
 
 
-def round_review(round_data, name):
+def round_review(round_data, name, *, previous=None):
     roster = {p['username']: p for p in round_data['players']}
     player = roster[name]
     teams = round_data['teams']
     own = player['teamIndex']
     t = teams[own]
-    gains = [team['score'] - team['startingScore'] for team in teams]
-    winner = gains.index(1) if sorted(gains) == [0, 1] else None
+    winner = round_winner(round_data, previous)
     alive = set(roster)
     kills = deaths = 0
     opening = death = None
@@ -181,7 +181,8 @@ def main():
         absent = [p.name for p, r in pairs if name not in {x['username'] for x in r['players']}]
         if absent:
             ap.error(f'{name} is absent from the decoded roster in: {", ".join(absent)}')
-        rounds = [round_review(r, name) for _, r in pairs]
+        raw_rounds = [r for _, r in pairs]
+        rounds = [round_review(r, name, previous=previous_score_round(r, raw_rounds)) for r in raw_rounds]
         write_json(out / 'match.json', {'rounds': [r for _, r in pairs]})
         write_json(out / 'review.json', {'player': name, 'rounds': rounds})
         (out / 'review.md').write_text(text_review(name, rounds), encoding='utf-8')

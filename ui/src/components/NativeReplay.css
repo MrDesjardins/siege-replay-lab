@@ -170,6 +170,22 @@
   box-shadow: none;
 }
 
+.native-activity {
+  position: absolute;
+  right: 8px;
+  top: 52px;
+  z-index: 3;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+}
+.native-activity summary { cursor: pointer; padding: 7px 10px; font-weight: 600; }
+.native-activity > div { padding: 0 10px 8px; width: min(268px, 72vw); max-height: min(40vh, 320px); overflow: auto; }
+.native-activity p { line-height: 1.4; margin: 6px 0; }
+.native-activity select { padding: 3px; margin-right: 5px; }
+.native-activity button[aria-pressed="true"] { color: var(--accent); outline: 1px solid currentColor; }
+
 .native-map-actions {
   position: absolute;
   top: 8px;

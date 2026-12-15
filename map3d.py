@@ -113,7 +113,8 @@ MAPS: dict[str, dict[str, Any]] = {
     },
     "fortress": {
         "title": "Fortress",
-        "native": ["Fortress", "FortressY10"],
+        # Ubisoft league matches 8590 and 8599, corroborated by the bomb sites.
+        "native": ["Fortress", "FortressY10", "Map(398899676157)"],
         "sheets": [(1, "1F"), (2, "2F"), (3, "Roof")],
     },
     "hereford": {

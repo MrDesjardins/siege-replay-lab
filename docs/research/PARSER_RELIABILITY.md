@@ -102,6 +102,14 @@ Round Lab, player review, match statistics, team briefing and the Decode round b
 
 No in-game final screen, scoreboard or footage was compared, so winners rest on the score header and kill attribution on the feed. The release installer build was not run. Pre-Y9S4 handling is covered by synthetic cases and the upstream Y8 fixtures only. The comparison used one build and one library. App-derived alive counts on rosters with missing names are a [known issue](../KNOWN_ISSUES.md).
 
+## Legacy round scores
+
+Reparsed all nine readable Y8S1–Y9S1 fixtures in the [public collection](PUBLIC_REPLAYS.md) with local `r6d.exe`. All carried `startingScore: 0` for both teams. Five first rounds had a unique one-point gain. The other four (R2, R5, R6 and R8) had no immediate predecessor. For example, build `7601998` ends R5 at 2–3, and build `7441957` ends R6 at 4–2. All four stayed unknown through the winner assignment and Round Lab functions the app uses. These were parser inputs, without a native track decode. As a modern control, all 168 league headers agreed with their recorded score deltas: 167 winners and one unresolved round.
+
+Match Review, match statistics, the team briefing and native payloads now use the previous round's ending score for a later pre-Y9S4 round only when the decoded scope has a unique adjacent header from the same match and build, with matching team names in the same slots. A one-point gain determines the winner; gaps, duplicate predecessors and ambiguous gains remain unknown. The first legacy round uses 0–0. On Y9S4 and later, the recorded starting score governs even when it is 0–0. Synthetic coverage checks recovery across a side swap and the unknown cases. `native_tracks/19` invalidates the previous outcome cache and updates the Aim import fingerprint.
+
+Live Review still needs to verify the saved container and resolve the outcome from that file alone. Eight legacy fixtures did not pass the current verifier; the Y9S1 Custom first round did. No consecutive legacy pair was available to check recovery on saved files or against footage.
+
 ## Reproduce
 
 Follow the [rebuild steps](../../README.md#rebuild-the-parser) under `out/`, then run `go test ./...` in that tree. [parser_compare.py](../../research/parser_compare.py) prints parse counts, differences by JSON path, outcome counts and the case rounds for two executables, without names or paths:

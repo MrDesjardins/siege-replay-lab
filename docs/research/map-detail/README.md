@@ -40,7 +40,7 @@ Use the first command for a single job, the second for one map or the third to r
 | [Lair](lair.md) | `lair/3A` | 8 | 25 |
 | [Nighthaven Labs](nighthaven.md) | `nighthaven/2A` | 8 | 7 |
 | [Oregon](oregon.md) | `oregon/4A` | 10 | 15 |
-| [Outback](outback.md) | `outback/2A` | 6 | 0 |
+| [Outback](outback.md) | `outback/2A` | 6 | 5 |
 | [Presidential Plane](plane.md) | `plane/2A` | 8 | 0 |
 | [Skyscraper](skyscraper.md) | `skyscraper/2A` | 6 | 0 |
 | [Stadium Alpha](stadiumalpha.md) | `stadiumalpha/4B` | 8 | 0 |

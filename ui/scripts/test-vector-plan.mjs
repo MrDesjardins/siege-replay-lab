@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { planSvg, planView, vectorPlan } from '../src/lib/vectorPlan.ts';
+import { APPROXIMATE_SCALE, PLAN_HATCHES } from '../src/lib/planSheetData.ts';
+import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
+import { detailContent } from '../src/aim/theater/details/registry.ts';
+import { pointInPolygon } from '../src/aim/theater/details/filter.ts';
+import { blueprintStairs, stairDisplayFades, upperStairTreads } from '../src/aim/theater/mapSurfaces.ts';
+
+const load = path => JSON.parse(readFileSync(new URL(`../../research/map3d/${path}.json`, import.meta.url), 'utf8'));
+const savedMap = (slug) => {
+  const map = load(slug);
+  try { map.stairs = load(`stairs/${slug}`); } catch { map.stairs = null; }
+  return map;
+};
+/** Numbers of an SVG path, as plan-metre points. */
+const points = d => [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => [Number(m[1]), Number(m[2])]);
+const minX = shapes => Math.min(...shapes.flatMap(s => points(s.d).map(p => p[0])));
+
+test('the Nighthaven upper plan omits lower-floor walls and keeps only the landing approach', () => {
+  const map = savedMap('nighthaven');
+  const flights = blueprintStairs(map);
+  const k = flights.findIndex(s => s.from === 1 && s.to === 2 && s.opening);
+  assert.ok(k >= 0);
+  const lower = vectorPlan(map, 1).shapes;
+  const upper = vectorPlan(map, 2).shapes;
+  const lowerTreads = lower.filter(s => s.key.startsWith(`tread-${k}-`));
+  const upperTreads = upper.filter(s => s.key.startsWith(`tread-${k}-`));
+  assert.ok(!upper.some(s => s.key === 'below' || s.key === `up-${k}`));
+  assert.ok(upperTreads.length > 0 && upperTreads.length < lowerTreads.length);
+  const [tl, tr, , bl] = map.floors[1].imageCorners;
+  const marks = points(lower.find(s => s.key === `steps-${k}`).d);
+  for (let i = 0; i < marks.length; i += 2) {
+    const dx = marks[i + 1][0] - marks[i][0], dy = marks[i][1] - marks[i + 1][1];
+    assert.ok([tr, bl].some(p => Math.abs(dx * (p[1] - tl[1]) - dy * (p[0] - tl[0])) / Math.hypot(p[0] - tl[0], p[1] - tl[1]) < .002));
+  }
+  const landing = upperStairTreads(flights[k], map.floors[2].zBase);
+  assert.ok(landing.columns.every(c => c.top - c.bottom <= landing.rise + 1e-6));
+  assert.equal(landing.treads, flights[k].treads);
+  assert.deepEqual(stairDisplayFades(0, 1), [0, 1]);
+  assert.deepEqual(stairDisplayFades(1, 0), [1, 0]);
+  assert.deepEqual(stairDisplayFades(1, 1), [1, 0]);
+});
+
+test('Lair 2F reviewed doorways have jambs while extracted windows keep their double line', () => {
+  const map = savedMap('lair');
+  const shapes = vectorPlan(map, map.floors.findIndex(f => f.name === '2F')).shapes;
+  const path = name => shapes.find(s => s.key === name)?.d;
+  assert.ok(path('door-jambs') && path('passages') && path('windows'));
+  assert.equal(path('window-core'), path('windows'));
+  assert.notEqual(path('passages'), path('windows'));
+});
+
+test('the Nighthaven Lab stair draws at the printed position, not on the recorded cells', () => {
+  const map = savedMap('nighthaven');
+  const flight = map.stairs.flights.findIndex(f => f.from === 1 && f.to === 2 &&
+    Math.abs(Math.min(...f.cells.map(c => c[0])) - 21.5) < 1 && Math.abs(Math.min(...f.cells.map(c => c[1])) + 19.25) < 1);
+  assert.ok(flight >= 0);
+  const [tl, tr] = map.floors[1].imageCorners;
+  const shift = (tr[0] - tl[0]) * -24 / 1600;
+  const raw = Math.min(...map.stairs.flights[flight].cells.filter(c => c[2] > map.floors[1].zBase + .1).map(c => c[0]))
+    - map.stairs.cell / 2;
+  const treads = vectorPlan(map, 1).shapes.filter(s => s.key.startsWith(`tread-${flight}-`));
+  assert.ok(treads.length > 0);
+  assert.ok(shift < -4);
+  assert.ok(Math.abs(minX(treads) - (raw + shift)) < .3, `${minX(treads)} vs ${raw + shift}`);
+});
+
+const hatchesOf = plan => plan.shapes.filter(s => /^hatch-\d+$/.test(s.key));
+
+test('hatches come from the printed checker squares, not the extracted furniture', () => {
+  const map = savedMap('chalet');
+  const printed = PLAN_HATCHES['chalet:2'];
+  assert.ok(map.floors[1].hatches.length > printed.length, 'the published list still carries furniture');
+  const drawn = hatchesOf(vectorPlan(map, 1));
+  assert.equal(drawn.length, printed.length);
+  const [tl, tr, , bl] = map.floors[1].imageCorners;
+  const [u, v] = printed[0];
+  const centre = [0, 1].map(i => tl[i] + (tr[i] - tl[i]) * u / 1600 + (bl[i] - tl[i]) * v / 900);
+  const corners = points(drawn[0].d);
+  assert.ok(Math.abs(corners.reduce((s, p) => s + p[0], 0) / 4 - centre[0]) < .05);
+  assert.ok(Math.abs(corners.reduce((s, p) => s + p[1], 0) / 4 + centre[1]) < .05);
+});
+
+test('reviewed legend masks remove printed walls from the plan', () => {
+  const map = savedMap('nighthaven');
+  const index = map.floors.findIndex(f => detailContent('nighthaven', f)?.suppress.length);
+  assert.ok(index >= 0);
+  const masks = detailContent('nighthaven', map.floors[index]).suppress.map(item => item.outline);
+  for (const shape of vectorPlan(map, index).shapes.filter(s => s.key === 'solid' || s.key === 'breakable' || /^hatch-\d+$/.test(s.key))) {
+    for (const [x, y] of points(shape.d)) assert.ok(!masks.some(mask => pointInPolygon(mask, [x, -y])), shape.key);
+  }
+});
+
+test('the Nighthaven plan marks only the round site\'s objectives', () => {
+  const map = savedMap('nighthaven');
+  const marks = site => vectorPlan(map, 1, { site }).shapes.filter(s => s.key.startsWith('objective-')).length;
+  assert.equal(marks(null), 0);
+  assert.equal(marks('1F Kitchen, 1F Cafeteria'), 2);
+});
+
+test('an unregistered map gets an estimated scale only where two sheet cues agree', () => {
+  assert.ok(APPROXIMATE_SCALE.hereford > .15);
+  assert.equal(APPROXIMATE_SCALE.fortress, undefined);
+  assert.match(planSvg(savedMap('fortress'), 0), /Scale unknown/);
+  assert.match(planSvg(savedMap('hereford'), 0), /from hatch symbols/);
+  // Strokes are sized in real metres, so the 0.08 placeholder map draws them thinner than 1 m = 1 unit.
+  const wall = vectorPlan(savedMap('hereford'), 0).shapes.find(s => s.key === 'solid');
+  assert.ok(Math.abs(wall.width - .25 * .08 / APPROXIMATE_SCALE.hereford) < .005);
+});
+
+test('every floor of every map builds a finite, deterministic plan in the sheet frame', () => {
+  for (const { slug } of BLUEPRINT_MAPS) {
+    const map = savedMap(slug);
+    map.floors.forEach((floor, index) => {
+      const svg = planSvg(map, index);
+      assert.ok(svg, `${slug} ${floor.name}`);
+      assert.doesNotMatch(svg, /NaN|Infinity|undefined/, `${slug} ${floor.name}`);
+      assert.equal(svg, planSvg(structuredClone(map), index));
+    });
+  }
+});
+
+test('walls land on their sheet pixels, and only a fitted map claims a measured scale', () => {
+  const map = savedMap('chalet');
+  const svg = planSvg(map, 1);
+  const [a, b, c, d, e, f] = svg.match(/matrix\(([^)]+)\)/)[1].split(' ').map(Number);
+  const [tl, tr, , bl] = map.floors[1].imageCorners;
+  for (const [world, pixel] of [[tl, [0, 0]], [tr, [1600, 0]], [bl, [0, 900]]]) {
+    const [x, y] = [world[0], -world[1]];
+    assert.ok(Math.hypot(a * x + c * y + e - pixel[0], b * x + d * y + f - pixel[1]) < .1);
+  }
+  assert.match(svg, />5 m</);
+  // A small building is cropped to a 16:9 window in sheet pixels.
+  const night = savedMap('nighthaven');
+  const [vx, vy, vw, vh] = planView(night);
+  assert.ok(vw < 1000 && Math.abs(vw / vh - 16 / 9) < .01);
+  assert.match(planSvg(night, 1), new RegExp(`viewBox="${vx} ${vy} ${vw} ${vh}"`));
+  const unregistered = planSvg(savedMap('border'), 0);
+  assert.match(unregistered, /Scale unknown/);
+  assert.doesNotMatch(unregistered, />5 m</);
+  assert.equal(vectorPlan(savedMap('border'), 0).shapes.filter(s => s.key.startsWith('tread-')).length, 0);
+});

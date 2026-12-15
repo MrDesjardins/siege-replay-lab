@@ -6,7 +6,21 @@
 
 **Review view.** Look from the lower central cluster toward the upper right wing on each floor. The narrow parallel lines should stop at their actual landings and avoid the adjacent icon boxes.
 
-**Watch for errors.** Treat every overlaid question mark as missing image information. A similar neighboring object is insufficient to fill the obscured area.
+**Watch for errors.** The printed question marks identify possible bomb sites. They obscure the blueprint underneath; a similar neighboring object is insufficient to infer what is behind them.
+
+## Bomb-site symbols (2026-12-14)
+
+The focused extractor and UI tests for glyph masking and legacy destruction filtering passed. The production UI build passed. The full UI suite passed 348 of 349 tests (existing furniture-clearance failure); Python ran 881 tests with six skips and one existing Nighthaven registration-metrics failure (`heldOutInsideRatio`). Site matching, masking, and keeping the site unknown in embedded Aim despite a known indexed site have automated coverage. Switching rounds in the rendered views has not yet been checked in WebGL.
+
+The local parser returned five English Nighthaven rounds: two `B Assembly, B Tank`, two `2F Command Center, 2F Servers`, and one `1F Kitchen, 1F Cafeteria`. Saved metadata review found all four English forms and all four floor-qualified Simplified Chinese pairs (14 Chinese cache rows). The matcher accepts those observed spellings. Checks on the actual JPEGs confirmed the selected seeds, the removal of sampled gold rim pixels, and the preservation of sampled adjacent Cafeteria print.
+
+The 1600×900 Ubisoft sheets contain eight objective glyphs. The [R6Calls labeled plan](https://r6calls.com/img/maps/labs.svg) independently assigns them to four pairs. In source-sheet pixels (near each glyph):
+
+- B: Tank `(806,511)` and Assembly `(927,556)`.
+- 1F: Cafeteria `(1069,352)` and Kitchen `(1087,406)`; Control `(801,498)` and Storage `(888,543)`.
+- 2F: Command Center `(843,448)` and Servers `(909,507)`.
+
+Projecting the original `pixelToWorld` matrix back to sheet pixels exposed eight matching breakable spans in the old published geometry. Seven closely follow the glyph ink; the Cafeteria span angles from the glyph toward adjacent print. The extractor excludes the glyph ink from its wall masks. Comparing before/after `--keep-registration` trials removed exactly 2, 4, and 2 breakable spans on B, 1F, and 2F, with all other extracted geometry and registration identical. The replay viewer also excludes those legacy spans from rendering and destruction tools when reading an older map. The repeated symbol in the lower-right legend is outside the room markings. This is blueprint and labeled-map evidence, without independent in-game footage; the separate [Kitchen crossing conflict](../REPLAY_SCENES.md#nighthaven-kitchen-wall-conflict) is unrelated.
 
 ## First edge check · 2A
 
@@ -59,6 +73,16 @@ One row per loaded fragment at `ff8ec75`. The box encloses projected cell center
 ## Second review (2026-12-13)
 
 The viewer masks eleven spans and a hatch from the printed Roof key. The proposed 3B fixture had two near-slab samples inside it and stays flat. See [checks and limits](../../BLUEPRINT_PROPS.md).
+
+## Lab stair display review (2026-12-14)
+
+A player-marked 1F Orbit screenshot identified the southwest 1F→2F flight (F3 in the old table) sitting east of the L-shaped stair printed beside the hatch. Its source cells span x 21.5–26.25 and y −19.25…−12.25. The print and saved climbs disagree: the current sidecar records 10 climbs by 8 players across 7 rounds in both build-`10050079` matches, following the same L shape at the original location. A two-match sheet audit measured 19.38 solid-wall crossings per 1,000 steps (18.78 and 19.99 separately), below the 25 gate; this does not resolve the local landmark conflict. No independent in-game footage was checked.
+
+The player explicitly chose the printed landmark after being shown that conflict. `reviewedStairPlacement` therefore moves only this flight's rendered columns and upper-slab opening **24 source pixels west**. It identifies the flight by source bounds, not a generated index. The JSON sidecar, recorded XYZ, support `treads` and rappel exclusion stay at the mined coordinates. Consequently, recorded climbers can be supported away from the visible stair and reach 2F through solid slab; this is a deliberate schematic display override, not a registration correction. A source-sheet before/after crop is in ignored `out/map3d/nighthaven-lab-stair-review.png`. Independent visual review of both 1F and 2F crops found the west leg and short run aligned within the source art's resolution; the south end remains shorter because the saved climbs did not cover the printed extent. The focused regression and TypeScript check passed. Revisit the offset and the separated support when labelled footage shows both landings and the adjoining wall.
+
+## 2F furniture clearance
+
+The 2F `lit-table` trace stays flat: its sheet bounds `(951,358)–(963,363)` touch the full width of solid span 23 in the two-match geometry. The raised west chair and the span are preserved. The registration regression now pins the two-match result (held-out prep containment `0.943`, from a training-only fit); this does not validate the individual wall or table in-game. Revisit when a labelled view shows the adjoining wall and furniture.
 
 ## Return to the reviewer
 

@@ -378,6 +378,18 @@ def fake_round(rec_path, round_json, number, caveats):
 
 
 class HelpersTest(unittest.TestCase):
+    def test_activity_uses_unrounded_group_times_and_never_interpolates_a_raw_gap(self):
+        track = [(9.565, 1, 2, 3), (10.962, 4, 5, 6),
+                 (139.1569088484, 7, 8, 9), (139.772625, 10, 11, 12)]
+        drop = {"tick": 2, "fromT": 139.0, "t": 139.157, "rounds": 1,
+                "timeBasis": "group_tick", "fromTimeBasis": "group_tick"}
+        ammo = {"weapons": [{"owner": "p", "ownerBasis": "inferred", "shots": [
+            {**drop, "tick": 1, "fromT": 9.7, "t": 9.769},
+            drop, {**drop, "fromTimeBasis": "clock_anchor"},
+        ]}]}
+        self.assertEqual(native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get),
+                         [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9}])
+
     def test_prep_poses_keep_only_observed_pairs_near_usable_updates(self):
         positions = {"a": [(t, 2, 3, 4) for t in (1, 2, 3, 4, 5, 45)]}
         yaws = {"a": [(t, 0.0, "b803", "body") for t in (1, 2.02, 3, 4, 5, 45)]}
@@ -595,12 +607,13 @@ class RealMatchSmokeTest(unittest.TestCase):
         self.assertEqual(defense_r5["manAdvantage"]["final"]["score"], "2v1")
         self.assertEqual(defense_r5["manAdvantage"]["final"]["clock"], "0:00")
         r4_death = next(item for item in by_number[4]["deaths"] if item["victim"] == "noSleep_rb6")
-        # The event anchor is the pose used for distance; its age is 0 s. The
-        # older playback sample is reported separately as 2.77 s.
+        kill = next(e for e in payload["rounds"][3]["events"]
+                    if e.get("type") == "kill" and e.get("victim") == "noSleep_rb6")
+        # The event anchor and playback track pose have independent ages.
         self.assertEqual(r4_death["victimPoseSource"], "event")
-        self.assertEqual(r4_death["victimPoseAgeS"], 0.0)
+        self.assertAlmostEqual(r4_death["victimPoseAgeS"], kill["t"] - kill["victimPosT"], places=3)
+        self.assertEqual(r4_death["spacingSampleT"], kill["victimPosT"])
         self.assertAlmostEqual(r4_death["victimTrackPoseAgeS"], 2.77, places=2)
-        self.assertAlmostEqual(r4_death["nearestPoseAgeS"], 1.51, places=2)
         self.assertEqual(r4_death["nearestTeammate"], "PnutdaSqrl")
         self.assertEqual(r4_death["nearestFloor"], "Roof")
 

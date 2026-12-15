@@ -54,6 +54,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence, TypedDict
 
 from review import round_review
+from round_outcome import previous_score_round
 
 __all__ = [
     'AggregateStats',
@@ -300,12 +301,14 @@ def _round_facts(
     player: str,
     round_index: int,
     fallback_round: int,
+    *,
+    previous: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     roster = _roster(raw)
     if player not in roster:
         return None
 
-    review = round_review(dict(raw), player)
+    review = round_review(raw, player, previous=previous)
     feedback = _feedback(raw)
     own_team = roster.get(player)
     round_number = _round_number(raw, fallback_round)
@@ -709,7 +712,8 @@ def build_match_stats(
             continue
         seen_player = True
         try:
-            record = _round_facts(raw, player, index, index + 1)
+            record = _round_facts(raw, player, index, index + 1,
+                                  previous=previous_score_round(raw, rounds))
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             invalid.append(
                 {

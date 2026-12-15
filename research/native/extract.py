@@ -767,6 +767,35 @@ def signed_deg(rad, digits):
     return 180.0 if value == -180 else value
 
 
+def shot_positions(tracks, ammo, time_for_tick):
+    """Sparse activity anchors from accepted pawn poses, with no endpoint hold."""
+    out = []
+    times = {}
+    for weapon in ammo["weapons"]:
+        owner = weapon.get("owner")
+        track = tracks.get(owner)
+        if not track or not weapon.get("ownerBasis"):
+            continue
+        if owner not in times:
+            times[owner] = [p[0] for p in track]
+        for drop in weapon["shots"]:
+            tick, start = drop.get("tick"), drop.get("fromT")
+            if (tick is None or start is None or drop.get("timeUnknown")
+                    or drop.get("timeBasis") != "group_tick" or drop.get("fromTimeBasis") != "group_tick"
+                    or drop.get("rounds", 0) <= 0):
+                continue
+            # Assess *unrounded* elapsed time so an exact group match next to a
+            # gap can never be mistaken for interpolation into that gap.
+            t = time_for_tick(tick)
+            if t is None or not 0 <= start < t or t - start > .8 + 1e-9:
+                continue
+            pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
+            if pos is not None:
+                x, y, z = (round(v, 3) for v in pos)
+                out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z})
+    return out
+
+
 def downsample(track, yaw, step, heading_check):
     """Resample to ``step`` seconds without ever bridging an observed gap.
 
@@ -1365,9 +1394,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             continue
         def pose(name, at):
             return interp_pos(tracks.get(name), at, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
-        kp, vp = pose(killer, anchor), pose(victim, anchor)
+        kp = pose(killer, anchor)
+        vp = interp_pos(tracks.get(victim), anchor, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0)
         ev["killerPos"] = [round(v, 2) for v in kp] if kp else None
         ev["victimPos"] = [round(v, 2) for v in vp] if vp else None
+        if vp is not None:
+            ev["victimPosT"] = min(t, round(anchor, 6))
         ev["distance"] = round(math.dist(kp, vp), 2) if kp and vp else None
         if (killer not in team_by_player or team_by_player[killer] == team_by_player[victim]
                 or anchors_by_victim.get(killer, math.inf) < anchor - 1e-9):
@@ -1461,7 +1493,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         out = downsample(track, [], 0.5, False)
         if len(out) < 3:
             continue
-        gadgets.append({"owner": owner, "kind": "drone/gadget (inferred)", "track": out})
+        gadgets.append({"owner": owner, "kind": "drone/gadget (inferred)", "track": out,
+                        "observedTrack": [[round(t, 6), round(x, 3), round(y, 3), round(z, 3), None]
+                                          for t, x, y, z in track if t >= 0]})
 
     # ---- winner from running score (spec: r6dissect `won` is unreliable)
     result = {
@@ -1526,6 +1560,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                  for event in kill_events],
                 ammo["weapons"])
             result["ammo"] = ammo
+            result["shotPositions"] = shot_positions(tracks, ammo, to_sec)
             if not full:
                 poses = prep_poses(tracks, yaws, ammo)
                 if poses:
@@ -1536,25 +1571,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
 # ---------------------------------------------------------------- main
 
 
-def score_winner(round_json, previous):
-    """The team with the only one-point gain, or None.
-
-    ``previous`` is the last round's score, for output without startingScore.
-    Parser output for builds before Y9S4 writes startingScore as 0 instead of
-    leaving it out, so 0-0 after a scored round also uses ``previous``.
-    """
-    teams = (round_json.get("teams") or [])[:2]
-    current = [team.get("score") for team in teams]
-    start = [team.get("startingScore") for team in teams]
-    if None in start or (start == [0, 0] and previous and previous != [0, 0]):
-        start = previous
-    if len(current) != 2 or len(start) != 2 or None in current or None in start:
-        return None
-    gains = [after - before for after, before in zip(current, start)]
-    return gains.index(1) if sorted(gains) == [0, 1] else None
-
-
 def main():
+    # Keep direct script invocation working alongside python -m.
+    if not __package__:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from round_outcome import previous_score_round, round_winner
+
     if len(sys.argv) < 4:
         raise SystemExit("usage: extract.py <match folder> <r6dissect.json> <out.json>")
     match_dir = sys.argv[1]
@@ -1606,10 +1628,9 @@ def main():
         rounds.append(process_round(rec_path, rj, idx + 1, caveats))
 
     # winners from score deltas; an ambiguous round stays unresolved
-    prev = [0, 0]
-    for r, rj in zip(rounds, rounds_json):
-        r["winner"] = score_winner(rj, prev)
-        prev = [t.get("score") for t in rj["teams"]][:2]
+    decoded_headers = rounds_json[:len(rounds)]
+    for r, rj in zip(rounds, decoded_headers, strict=True):
+        r["winner"] = round_winner(rj, previous_score_round(rj, decoded_headers))
 
     # match-level data
     last = rounds_json[-1]

@@ -114,6 +114,20 @@ Player labels from saved Lair captures; no footage.
 - **Walls.** The only record family new against the intact capture in both opening captures is `3801`, which the hard-wall capture also has. This repeats the [earlier control](../WALL_STATE_RESEARCH.md#hard-wall-and-paper-control--record-presence-is-not-destruction). The comparison is asymmetric: the intact and opening captures count the player's own records as non-pawn and the other two screen them out, so a family the player writes (such as `3806` or `3807`) can drop from the shared list for that reason alone.
 - **Chalet Azami barrier: not run.** The source round has rotated out of the local library. Across the library, the 36-point shape layout occurs on 64 handle-rounds, none classed moving or stationary (63 have one position). A position-span screen does not see this kind of object.
 
+## Drone endings: no destruction record found
+
+2026-12-14, [`drone_end_probe.py`](../../research/native/drone_end_probe.py), every 8th saved file (13 rounds, build `10050079`). It follows the moving `e003`/`c001` handles with one descriptor owner, and counts records of three payload bytes or fewer against each handle's last position.
+
+- **Likely drones.** All 61 tracks belong to attackers, one or two per attacker (22 and 17 attackers). That fits drones but does not label them.
+- **The last position is not the end.** 31 of 61 handles still write records more than 1 s later, so most diamonds vanished because the drone stopped moving.
+- **No record marks an end.** The best candidate, `2020` = `00`, comes before the last position 27 times, within 1 s after it 29 times and later 15 times. With `2020` = `01` (31 before, 0 within 1 s, 7 later) it looks like an on/off flag, perhaps someone using the drone. `8008` alternates between two values before and after.
+
+This does not establish destruction, pickup or drone type. The app therefore holds each diamond at its last recorded position until the round ends. A [labelled capture](../CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14) with one drone shot and one left parked would test `2020`.
+
+```powershell
+python -m research.native.drone_end_probe --parser out/parser-fix/r6d.exe --every 8
+```
+
 ## Static reference against observed change
 
 The probe reads no floor plan, mesh or other reference geometry, and reports **no geometry change**. It only asks whether a resting position repeats, to 5 cm, in another round on the same map.

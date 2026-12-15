@@ -167,6 +167,13 @@ test('findings titles name teams relative to the recorder', () => {
   assert.equal(teamRelation(payload, 1), 'Your team (YOUR TEAM)');
 });
 
+test('the league Fortress id resolves even without a server guess or bomb site', () => {
+  const map = matchMap({match: {map: 'Map(398899676157)'}, rounds: []});
+  assert.equal(map.name, 'Fortress');
+  assert.equal(map.slug, 'fortress');
+  assert.equal(map.inferred, true);
+});
+
 test('an unknown map id is named from the bomb sites', () => {
   const map = matchMap(payload);
   assert.equal(map.name, 'Coastline');
@@ -188,6 +195,13 @@ test('a death tick may hold the last observed pose inside the tolerance', () => 
   assert.equal(held.held, true);
   assert.equal(held.x, 0);
   assert.equal(sampleAtHeld(track, 10, floors), null);
+});
+
+test('a held pose never borrows the next sample inside a gap or before the track', () => {
+  const track = [[18.84, 40, 54, 6.4, null], [23.64, 33.76, 53.07, 6.4, null]];
+  assert.equal(sampleAtHeld(track, 23.54, floors), null);
+  assert.equal(sampleAtHeld(track, 18.74, floors), null);
+  assert.equal(sampleAtHeld(track, 20, floors)?.x, 40);
 });
 
 test('trails split at a real gap and a floor change', () => {

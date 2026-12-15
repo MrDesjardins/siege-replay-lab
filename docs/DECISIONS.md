@@ -2,6 +2,72 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-14 - Hold a likely drone at its last recorded position
+
+- **Choice.** Label each mint diamond **OWNER · drone?** and keep it, dimmed, at its last recorded position until the round ends. This replaces the rule that hid it after a 0.6 s gap.
+- **Rationale.** The player asked for drones to stay until destroyed. Half of the sampled tracks keep writing records after their last position, so the drone is usually parked, not gone. No record marks destruction, so the dimming says the position is old and the help text says why it stays.
+- **Would change if.** A labelled capture identifies a destruction or pickup record. Then remove the diamond at that time. See [the probe](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found).
+
+## 2026-12-14 - Print community callouts on every map
+
+- **Choice.** Use r6calls' word for every room that does not hold a bomb. Bomb rooms keep the game's site name, and the player's own callouts come first. Positions stay RainbowReplays'.
+- **Rationale.** The player asked for community callouts everywhere. This replaces the single-source slang rule below. Site names stay because the decoded site is written with them.
+- **Would change if.** The player corrects a room, or r6calls objects to the use of its names. See [corrected names](research/ROOM_LABELS.md#corrected-names).
+
+## 2026-12-14 - Correct room names by evidence, not by one site's slang
+
+- **Choice.** Trust the player's callouts first, then the game's site names, then spelling fixes, then a name two references agree on. Leave single-source slang out.
+- **Rationale.** The player reported a few wrong callouts. Copying one site wholesale would replace names that are right, including rooms the game itself names, such as Blackjack.
+- **Would change if.** The player prefers community callouts throughout, or corrects a room. See [corrected names](research/ROOM_LABELS.md#corrected-names).
+
+## 2026-12-14 - Show the official sheet on roofs
+
+- **Choice.** In 2D, draw a roof as the official sheet even when the vector plan is chosen. Open on the round's site floor when the followed player's floor is unknown.
+- **Rationale.** The player rejected the vector roof: it traced a few rails and vents and no outline. The sheet shows the whole roof in the same registered frame.
+- **Would change if.** Roof outlines, hatches and edges are traced and reviewed.
+
+## 2026-12-14 - Print RainbowReplays room names, and leave our geometry alone
+
+- **Choice.** Print room names and the round's bomb spots from RainbowReplays in every 2D and 3D map view, stored as official-sheet pixels, with a linked credit wherever they show. Commit derived positions only. Report wall and scale differences without refitting.
+- **Rationale.** The source covers 25 of 27 maps, and its terms allow reuse with credit and a link. Sheet pixels work on unregistered maps and survive a refit. Its drawings are third-party references of unstated build, so they do not override fits that pass the replay wall audit.
+- **Would change if.** The source's terms change, or a measured in-game distance or labelled footage confirms its scale or floor order. See [method and findings](research/ROOM_LABELS.md).
+
+## 2026-12-18 - Default to vector plans across the 2D views
+
+- **Choice.** After the Nighthaven and Chalet pilot, default to vector plans on every map with supported 2D geometry. Keep the official sheet available and preserve existing per-map preferences.
+- **Rationale.** The pilot renderer exports all 103 floors, so the same presentation can be used across the catalogue without changing any registration or estimated scale.
+- **Would change if.** A map's vector coverage makes its floor harder to read than the official sheet. Use the [comparison gallery](research/MAP_SVG_PLAN.md#local-comparison-gallery) to identify the affected floor.
+
+## 2026-12-14 - Draw vector 2D plans in the UI, with sheet hatches and no refit
+
+- **Choice.** Build 2D plans at run time from the same display geometry as the 3D view. Keep the official sheet as a toggle and default to the vector plan on Nighthaven and Chalet until the player reviews it. Draw hatches from the sheet's checker symbol. Keep fitted maps in their registered frame. Use the hatch symbol only as a display scale for unregistered maps, and only where the doorway cue agrees within 25%.
+- **Rationale.** One TypeScript path keeps the wall corrections and stair override in a single place. The published hatch list counts furniture as hatches. The checker symbol predicts fitted scales to within about 25% at worst, which is good enough for a labelled estimate and too weak to override a track fit.
+- **Would change if.** The player prefers the official sheet, a measured in-game distance contradicts a fitted scale, or the extractor's hatches are fixed and verified. See [the plan record](research/MAP_SVG_PLAN.md).
+
+## 2026-12-14 - Align the reported Nighthaven Lab stair to the print only
+
+- **Choice.** Move the southwest 1F→2F flight's rendered columns and slab opening 24 source pixels west to the printed L. Keep its mined sidecar cells, support `treads`, replay XYZ and rappel exclusion unchanged.
+- **Rationale.** The player marked the printed stair as the expected location and explicitly chose it after being told that 10 climbs by 8 players across 7 rounds and two matches support the original rendered position. The current fit passes the two-match wall audit, so neither a global refit nor rewriting the climb evidence is justified. The override is deliberately narrow and survives a sidecar remine by matching source bounds rather than a flight index. Visible treads can now differ from recorded support.
+- **Would change if.** Labelled in-game footage or a surveyed landmark resolves the 4–4.5 m print/track disagreement, or a remine changes the source bounds enough that the override no longer identifies exactly one flight. See the [map review](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14).
+
+## 2026-12-14 - Use adjacent saved scores for legacy round outcomes
+
+Pre-Y9S4 parser output has placeholder starting scores and may carry heuristic winner flags. For later rounds, use a unique immediately preceding header in the same decoded scope with the same match ID, build and ordered team names. Reject ambiguous gains. Modern rounds keep their recorded starting score, and Live Review keeps its single-file publication rule. This avoids manufacturing a win across a gap or from a different perspective. Revisit Live support when complete and truncated legacy containers can be distinguished and a contiguous saved match verifies the fallback. See [fixture results](research/PARSER_RELIABILITY.md#legacy-round-scores).
+
+## 2026-12-14 - Keep public replays as a pinned, local-only test collection
+
+- **Choice.** Track public replay sources in [`research/public_replays.json`](../research/public_replays.json) with page, download URL, byte length and SHA-256, and keep the downloaded recordings, index and derived tracks under ignored `out/public-replays/`. Map `Map(398899676157)` to Fortress. Use the collection to check map corrections, but do not promote the Border or Fortress trial geometry, and do not mix its tracks into the default fit cache.
+- **Rationale.** The files are large (about 1.4 GB downloaded) and not ours to redistribute; hashes make every check reproducible without committing them. Two Ubisoft match pages and the recorded English site names identify the unnamed ID as Fortress. The Fortress trial improved prep containment but raised wall crossings on all four folders, and Border still had one folder over the 25/1000 gate. Lair evidence was independent of the fit and supported one more doorway.
+- **Would change if.** An upstream file changes its hash, Ubisoft removes the downloads, a Fortress or Border refit passes the [alignment audit](research/MAP3D.md#alignment-audit-2026-12-13) on held-out folders, or r6-dissect names the map.
+
+## 2026-12-14 - Separate replay observations, estimates and annotations
+
+[Replay scenes](research/REPLAY_SCENES.md) show timed decreases and short moving tracks as uncertain cues. Smoke and stationary gadget marks require a user annotation because entity class, activation and lifetime are unverified. Revisit with matched, labelled captures and negative controls. Use display-only doorway and edge corrections where traversals contradict the printed wall. Keep saved XYZ intact. Outback replaces a single-band fit because both saved matches improve on containment, band coverage and crossings against the shipped map. A fresh legacy trial has higher prep containment but fails the wall criterion and merges roof with 2F. Reopen with independent room and landing labels or a better comparable fit.
+
+Use accepted source records for Activity rather than 5 Hz playback rows: resampling can make unsupported gaps appear short. Compare coaching geometry on the victim-pose clock and keep the health comparison on the recorded HP clock. Shallow Outback treads and clearance are drawing choices; the mined path remains the input for movement inference. Revisit the timing limits with synchronized gameplay and the tread outline with labelled landings.
+
+Where reviewed full-rate tracks repeatedly contradict a specific solid span, use a dashed, non-occluding guide if the wall's actual structure is unknown. This keeps the blueprint reference visible without presenting a confirmed wall or breach. The first case is [Nighthaven Kitchen](research/REPLAY_SCENES.md#nighthaven-kitchen-wall-conflict); restore or reshape the geometry once labelled landmarks and footage resolve the conflict.
+
 ## 2026-12-14 - Send response-local labels instead of header hashes
 
 [Match metadata](research/MATCH_METADATA.md) keeps the hashed match ID and recording profile ID inside the server. Both hashes are unsalted, so anyone with a candidate ID can confirm it, and they are stable across sessions. The match list sends `P1` perspective labels and `D1` group labels that hold within one response. Metadata and hash caches use their own lock because the library lock is held for a whole decode. A list hashes at most 256 MiB of new duplicate copies and reports the rest as not compared, so a backup of the replay folder inside the root cannot make one request read everything. Revisit if a client needs to recognize a perspective across responses; that would need a per-install secret, not these hashes.

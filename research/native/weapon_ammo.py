@@ -308,6 +308,7 @@ def series_from_rows(rows):
         last_timed_t = None
         last_value = None
         last_time = None
+        last_basis = None
         last_total = None
         for row in items:
             value = row["value"]
@@ -318,6 +319,7 @@ def series_from_rows(rows):
                 unsupported.append(row["offset"])
                 last_value = None
                 last_time = None
+                last_basis = None
                 last_total = None
                 continue
             fields = row.get("fields") or []
@@ -366,12 +368,15 @@ def series_from_rows(rows):
                             samples[-1]["transferState"] = True
                     else:
                         event["rounds"] = last_value - value
+                        event["tick"] = row.get("tick") if at is not None else None
+                        event["fromTimeBasis"] = last_basis
                         shots.append(event)
                 elif value > last_value:
                     event.update({"from": last_value, "to": value})
                     reloads.append(event)
             last_value = value
             last_time = at
+            last_basis = row.get("timeBasis") if at is not None else None
             if total is not None:
                 last_total = total
         weapons.append({"entity": f"{entity:08x}", "samples": samples,

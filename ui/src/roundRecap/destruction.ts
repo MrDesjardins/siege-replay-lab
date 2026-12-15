@@ -1,4 +1,5 @@
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
+import { reviewedPlan } from '../aim/theater/reviewedPlan.ts';
 import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings } from '../aim/theater/mapSurfaces.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
 import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
@@ -34,7 +35,8 @@ function axis(wall: Pick<Map3DWall, 'a' | 'b'>) {
 function softWalls(map: Map3D, floor: Map3DFloor) {
   const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
   const balcony = coastlineBalcony(map, floor);
-  return suppressFloor(floor, masks).walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w));
+  const shown = reviewedPlan(map, floor, suppressFloor(floor, masks));
+  return shown.walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w));
 }
 
 export function wallDistance(wall: Map3DWall, point: Vec2) {
@@ -104,7 +106,7 @@ export function prepActivity(map: Map3D | null, round: RecapRound): WallChange[]
     const soft = new Set(softWalls(map, floor));
     if (!soft.size) continue;
     const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-    const shown = { ...floor, ...suppressFloor(floor, masks) };
+    const shown = { ...floor, ...reviewedPlan(map, floor, suppressFloor(floor, masks)) };
     for (const entity of round.ammo.weapons) {
       const player = round.players.find(p => p.name && p.name === entity.owner && p.side === 'Defense');
       if (!player || !entity.ownerBasis) continue;

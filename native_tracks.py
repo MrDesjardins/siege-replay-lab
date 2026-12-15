@@ -42,9 +42,10 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from research.native import extract as _extract  # noqa: E402
+from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/18"  # 18: observed prep poses alongside the 5 Hz display grid
+EXTRACTOR = "native_tracks/20"  # 20: bound replay activity by accepted position records
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -148,6 +149,8 @@ _MAP_ID_GUESSES = {
     "441825219764": ("Outback", "outback", "player label"),
     # Build Y11S4: "2F Aviator Room, 2F Games Room" (Aviator Room is Villa-only).
     "409325881472": ("Villa", "villa", "bomb sites"),
+    # Public league builds 9883691 and 9901603, including Commander's Office.
+    "398899676157": ("Fortress", "fortress", "bomb sites"),
 }
 _MAP_SITE_HINTS = (
     (re.compile(r"hookah lounge|billiards room|penthouse.*theater|service entrance", re.I),
@@ -250,23 +253,8 @@ def _rounds_stamp(rounds_json: Sequence[Mapping[str, Any]]) -> str:
 
 
 def _assign_winners(rounds: list[dict], rounds_json: Sequence[Mapping[str, Any]]) -> None:
-    previous = None
-    previous_no = None
     for round_record, raw in zip(rounds, rounds_json, strict=True):
-        teams = (raw.get("teams") or [])[:2]
-        current = [team.get("score") for team in teams]
-        start = [team.get("startingScore") for team in teams]
-        number = round_record.get("number")
-        if len(start) != 2 or None in start:
-            start = [0, 0] if number == 1 else previous if previous_no == number - 1 else None
-        winner = None
-        if start is not None and len(start) == len(current) == 2 and None not in start + current:
-            gains = [a - b for a, b in zip(current, start)]
-            if sorted(gains) == [0, 1]:
-                winner = gains.index(1)
-        round_record["winner"] = winner
-        previous = current
-        previous_no = number
+        round_record["winner"] = round_winner(raw, previous_score_round(raw, rounds_json))
 
 
 def _match_meta(rounds_json: Sequence[Mapping[str, Any]], recorder: str | None) -> dict:

@@ -33,6 +33,10 @@ export interface RecapRound {
   prepSeconds?: number;
   prepPoses?: NativeRound['prepPoses'];
   ammo?: NativeRound['ammo'];
+  gadgets?: NativeRound['gadgets'];
+  shotPositions?: NativeRound['shotPositions'];
+  /** Available only on a revision-matched encounter. */
+  effectKey?: string;
   duration: number;
   plantTime: number | null;
   players: RecapPlayer[];
@@ -185,6 +189,8 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
   }
   events.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.order - b.order);
   return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths,
+    ...(native?.gadgets ? { gadgets: native.gadgets } : {}),
+    ...(native?.shotPositions ? { shotPositions: native.shotPositions } : {}),
     ...(native?.ammo ? { ammo: native.ammo, prepSeconds: native.prepSeconds,
       prepPoses: native.trackRate === 'full' ? Object.fromEntries([...players.values()].map(p =>
         [p.name, p.track.filter(row => row[0] < PREP_SECONDS && (row as unknown[])[6] === true && row[4] != null)]))

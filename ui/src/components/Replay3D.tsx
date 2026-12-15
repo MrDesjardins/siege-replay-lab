@@ -7,6 +7,7 @@ import { aimHref } from '../aim/route';
 import type { AimMatch, AimStatus, Map3D, PlayableEngagement } from '../aim/types';
 import { movingActors, replay3DChoices, resolveReplay3DChoice, samePlayer, type Replay3DChoice, type TeammateEncounter } from '../lib/replay3d';
 import type { DecodeEvent, DecodeRound, NativeRound } from '../types';
+import { annotationKey } from '../lib/replayActivity';
 import { buildRecapRound, type RecapRound } from '../roundRecap/model';
 import { RailSection } from './ReviewRail';
 import '../aim/aim.css';
@@ -39,8 +40,9 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
 }) {
   const [index, setIndex] = useState<Index | null>(null);
   const replay = useMemo(() => decoded && nativeRound && nativeRound.number === round && decoded.number === round &&
-    file && fileRevision && mapSlug ? { slug: mapSlug, model: buildRecapRound(decoded, nativeRound) } : null,
-    [decoded, nativeRound, round, file, fileRevision, mapSlug]);
+    file && fileRevision && mapSlug ? { slug: mapSlug, model: { ...buildRecapRound(decoded, nativeRound),
+      effectKey: annotationKey('effect', matchId, round, mapSlug, fileRevision) } } : null,
+    [matchId, decoded, nativeRound, round, file, fileRevision, mapSlug]);
   const [error, setError] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -202,16 +204,17 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
         railHost,
       ) : railCollapsed ? null : encounterBody}
       {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
-        replay={replay} player={player} players={index.status.players} match={match} onRefresh={refresh}
+        replay={replay} player={player} players={index.status.players} match={match}
+        site={(decoded?.number === round && decoded.site?.trim()) || (nativeRound?.number === round && nativeRound.site?.trim()) || null} onRefresh={refresh}
         sharedTime={file && fileRevision ? time ?? null : null} onSharedTime={file && fileRevision ? onTime : undefined}
         floor={floor} onFloor={onFloor} railHost={railHost} railInline={!railCollapsed} />}
     </section>
   );
 }
 
-function IndexedEncounter({ choice, replay, player, players, match, onRefresh, sharedTime, onSharedTime, floor, onFloor, railHost, railInline = true }: {
+function IndexedEncounter({ choice, replay, player, players, match, site, onRefresh, sharedTime, onSharedTime, floor, onFloor, railHost, railInline = true }: {
   replay: { slug: string; model: RecapRound } | null;
-  choice: Replay3DChoice; player: string; players: AimStatus['players']; match: AimMatch; onRefresh: () => void;
+  choice: Replay3DChoice; player: string; players: AimStatus['players']; match: AimMatch; site: string | null; onRefresh: () => void;
   sharedTime: number | null; onSharedTime?: (t: number) => void;
   floor: string | null; onFloor?: (floor: string | null) => void; railHost?: HTMLElement | null; railInline?: boolean;
 }) {
@@ -260,7 +263,7 @@ function IndexedEncounter({ choice, replay, player, players, match, onRefresh, s
     <Theater key={`${teammates.length}:${target?.detail.engagement.id ?? row.id}`} detail={target?.detail ?? detail} match={target?.match ?? match}
       replay={replay && map?.map === replay.slug && (!target || (target.detail.engagement.round === row.round &&
         target.detail.engagement.matchId === row.matchId && target.detail.map === replay.slug)) ? replay.model : null}
-      map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded
+      map={map} players={players} player={target?.player ?? row.playerProfileId ?? player} roundScope={row.round} embedded site={site}
       initialEvent={Boolean(target) || choice.reason === 'selected event'} source={target ? { id: source, chosen: target.chosen } : undefined}
       sharedTime={sharedTime} onSharedTime={onSharedTime}
       floor={floor} onFloor={onFloor} railHost={railHost} railInline={railInline}

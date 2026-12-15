@@ -311,14 +311,23 @@ export function eventHeading(track: NativeSample[] | undefined, t: number, upToE
   return null;
 }
 
-/** Use the subject's own position, never a bystander's or a pose held through a gap. */
+/** A null event anchor is explicitly unavailable. Only legacy, absent fields
+ * may fall back to an in-track sample. Never hold a position into a kill. */
+export function eliminationPoint(round: NativeRound, event: NativeEvent, role: 'killer' | 'victim', floors: NativeFloor[]) {
+  if (!isTrustedEliminationTime(event) || !Number.isFinite(event.t)) return null;
+  const position = role === 'killer' ? event.killerPos : event.victimPos;
+  const name = event[role];
+  return position !== undefined ? eventPosition(position, floors)
+    : name ? sampleAt(round.tracks[name], event.t, floors) : null;
+}
+
 export function nativeEventLocation(round: NativeRound, event: NativeEvent, floors: NativeFloor[]) {
   if (!Number.isFinite(event.t)) return null;
   const isDeath = event.type === 'kill' || event.type === 'death';
-  if (isDeath && !isTrustedEliminationTime(event)) return null;
+  if (isDeath) return eliminationPoint(round, event, 'victim', floors);
   // Plant timestamps can be usable even when the reported planter is wrong.
-  if (!isDeath && event.type !== 'locate') return null;
-  const target = isDeath || Boolean(event.victim);
+  if (event.type !== 'locate') return null;
+  const target = Boolean(event.victim);
   const name = target ? event.victim : event.killer;
   return eventPosition(target ? event.victimPos : event.killerPos, floors)
     ?? (name ? sampleAt(round.tracks[name], event.t, floors) : null);
@@ -393,7 +402,7 @@ export function sampleAtClamped(
 }
 
 /**
- * Exact sample, else the nearest observed pose only when it is within
+ * Supported sample, else the last playback sample only when it is within
  * ``tolerance`` seconds.  Used at a death tick to keep the last known body
  * position visible; the point is flagged ``held`` so the UI can draw it as an
  * estimate and never as a straight-line bridge.
@@ -407,29 +416,17 @@ export function sampleAtHeld(
   const exact = sampleAt(track, t, floors);
   if (exact) return { ...exact, held: false };
   const samples = sampleTrack(track);
-  if (samples.length === 0) return null;
-  if (t < samples[0][0]) {
-    if (samples[0][0] - t > tolerance) return null;
-    const point = inside(samples, samples[0][0]);
-    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
-  }
-  if (t > samples[samples.length - 1][0]) {
-    if (t - samples[samples.length - 1][0] > tolerance) return null;
-    const point = inside(samples, samples[samples.length - 1][0]);
-    return point ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) } : null;
-  }
+  if (!samples.length || t < samples[0][0]) return null;
   let lo = 0;
-  let hi = samples.length - 1;
+  let hi = samples.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (samples[mid][0] < t) lo = mid + 1;
     else hi = mid;
   }
-  const left = samples[Math.max(0, lo - 1)];
-  const right = samples[Math.min(lo, samples.length - 1)];
-  const chosen = t - left[0] <= tolerance ? left : right[0] - t <= tolerance ? right : null;
-  if (!chosen) return null;
-  const point = inside(samples, chosen[0]);
+  const left = samples[lo - 1];
+  if (!left || t - left[0] > tolerance) return null;
+  const point = inside(samples, left[0]);
   return point
     ? { ...holdAt(point, t), floor: floorForZ(point.z, floors) }
     : null;
@@ -543,6 +540,12 @@ export function projectBounds(
 }
 
 /** Stable world bounds for one floor: observed samples plus the footprint cells. */
+/** The floor to open on when the followed player's floor is unknown: the round site, then any indoor floor. */
+export function fallbackFloor(choices: readonly string[], site: string | null | undefined): string | null {
+  const named = site?.trim().split(/\s+/)[0] ?? '';
+  return choices.find(name => name === named) ?? choices.find(name => name !== 'Outside' && name !== 'Roof') ?? choices[0] ?? null;
+}
+
 export function floorBounds(
   payload: NativePayload,
   round: NativeRound | null,

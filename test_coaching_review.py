@@ -565,12 +565,12 @@ class EventPoseTest(unittest.TestCase):
         tracks = {
             "A0": static(46, 240, 40, 40),
             "D0": [[0, 10, 0, 2, 0], [98, 10, 0, 2, 0]],
-            "D1": static(0, 240, 12, 0, z=2.0),
+            "D1": [[99, 12, 0, 2, 0], [100, 18, 0, 2, 0]],
         }
         events = [{
             "t": 100.0, "clock": "2:05", "phase": "action", "type": "kill", "label": "Kill",
             "killer": "A0", "victim": "D0", "headshot": False,
-            "killerTeam": 0, "victimTeam": 1, "victimPos": [10, 0, 2.0],
+            "killerTeam": 0, "victimTeam": 1, "victimPos": [10, 0, 2.0], "victimPosT": 99.0,
         }]
         round_record = make_round(players, tracks, events)
         roster = coaching.roster_of(round_record)
@@ -579,10 +579,27 @@ class EventPoseTest(unittest.TestCase):
         )[0]
         self.assertEqual(death["position"]["source"], "event")
         self.assertEqual(death["position"]["x"], 10.0)
-        # The pose used for distance is the fresh event anchor...
-        self.assertEqual(death["victimPoseAgeS"], 0.0)
-        # ...while the last playback sample is reported separately as its own age.
+        self.assertEqual(death["victimPoseAgeS"], 1.0)
+        self.assertEqual(death["nearestDistance"], 2.0)
+        self.assertEqual(death["spacingSampleT"], 99.0)
         self.assertAlmostEqual(death["victimTrackPoseAgeS"], 2.0, places=2)
+        events[0].pop("victimPosT")
+        old = coaching.deaths_with_spacing(
+            round_record, FLOORS, roster, coaching.kill_list(round_record, roster)
+        )[0]
+        self.assertIsNone(old["victimPoseAgeS"])
+        self.assertIsNone(old["nearestDistance"])
+        events[0]["victimPos"] = None
+        missing = coaching.deaths_with_spacing(
+            round_record, FLOORS, roster, coaching.kill_list(round_record, roster)
+        )[0]
+        self.assertIsNone(missing["position"])
+        self.assertIsNone(missing["isolated"])
+        events[0].pop("victimPos")
+        legacy = coaching.deaths_with_spacing(
+            round_record, FLOORS, roster, coaching.kill_list(round_record, roster)
+        )[0]
+        self.assertEqual(legacy["spacingSampleT"], 98.0)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,39 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Published hatches include furniture
+
+- **Expected:** `floor.hatches` in `research/map3d/<slug>.json` holds only the sheet's checkered floor traps.
+- **Observed:** it also holds rugs, sofas and planters, and misses some real traps. Chalet 1F publishes 12; the sheet detector finds 2, and a visual check of the sheet agrees. Compare `python research/map3d/scale_audit.py` output with the published counts.
+- **Impact:** the 3D view draws false hatch markers, and Team Recap opening estimates can treat furniture as a hatch. The vector 2D plan is unaffected; it reads the sheet symbol.
+- **Next check:** feed a checker detector into the extractor, rebuild, and re-verify the destruction estimates before publishing. That changes inference output, so it is a separate change.
+
+## Sheet hatch detector misses small or covered symbols
+
+- **Expected:** the vector plan draws every printed floor trap.
+- **Observed:** checkers about 12 px wide or partly hidden by walls and furniture are skipped, for example on Villa, Hereford and Nighthaven 2F. Fortress has none detected.
+- **Impact:** some vector plans show fewer hatches than the official sheet. Use the **Official sheet** toggle to confirm.
+- **Next check:** count misses per sheet by eye and add reviewed positions, or detect at a higher sheet resolution.
+
+## Some fitted scales disagree with the hatch symbol
+
+- **Expected:** a floor trap reads about the same size on every fitted map (2.1 m at the median).
+- **Observed:** Lair 2.84 m, Nighthaven 2.76 m and Bank 2.46 m. A [second source](research/ROOM_LABELS.md#what-it-says-about-our-walls) also puts Nighthaven lower (0.139 m/px against our 0.190), but agrees with Lair and Bank within 5%.
+- **Impact:** those maps may be scaled 15% to 35% too large, or their sheets may draw a larger symbol. Their fits pass the wall-crossing audit, so nothing was changed. Whether this relates to the [Nighthaven Lab stair offset](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) has not been checked.
+- **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Nighthaven or Lair.
+
+## Stadium and Kanal floor names look wrong
+
+- **Expected:** a floor name matches the sheet it labels.
+- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F and our 2F (sheet 3) matches its 1F. Swapping them on one saved match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Kanal, our 1F/2F/3F match its Basement/1F/2F, and decoded sites agree ("B1 Kayaks", "2F Server Room").
+- **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
+- **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
+
+## Replay activity and map uncertainty (2026-12-14)
+
+- **Coastline and Outback.** The reported Coastline R4 route should stay in the corridor. At 95.79 s the projection still sits about 0.6 m beyond the printed edge. On Outback R1 at 105.97 s the new 2F scene has a proposed guard and stairs, but their extents remain estimates. Prep containment also falls by 0.31 and 0.63 percentage points against a fresh legacy control. Room labels and apparent occlusion can be wrong. Check a third Outback match and labelled corridor, landing and railing footage against the [recorded points](research/REPLAY_SCENES.md).
+- **Gadgets and smoke.** Expected automatic placement and effect intervals remain unavailable. A likely drone stays at its last recorded position until the round ends, even if it was destroyed or picked up, because [no such record is known](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found). A device that never moved may have no track. Smoke and device marks are manual. Compare the [paired captures](CUSTOM_MATCH_CAPTURE.md) before assigning types or durations.
+
 ## Library metadata is header evidence only (2026-12-14)
 
 - **Expected:** A match list can show format, start time, perspectives and possible duplicate copies without reading whole files, and without treating header capacity as attendance.
@@ -69,12 +102,19 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Impact:** Do not replace feed credit with the counters, and do not treat a zero fourth-field delta as proof that nothing happened. F must flag or suppress counter and feed comparisons for match type 13.
 - **Next check:** Record a kill where one player downs and a teammate finishes, a team kill, and a completed and canceled plant, each with the visible scoreboard before and after. See [the capture checklist](CUSTOM_MATCH_CAPTURE.md). Reproduce with `python -m research.replay_scoreboard_gaps`.
 
-## Older-build replays get no winner after round 1 in the app (2026-12-14)
+## Border and Fortress plans do not fit public league rounds (2026-12-14)
+
+- **Expected:** Published plans keep wall crossings under 25 per 1,000 steps on independent matches.
+- **Observed:** The [held-out trials](research/PUBLIC_REPLAYS.md#held-out-alignment-follow-up) put Border at 25.11 and 26.19 on opposing folders, and Fortress at 50.23 and 44.50 on 8721 after a wider orientation search. Lair, Nighthaven Labs and Villa also scored above 25 before UI corrections.
+- **Impact:** Player positions on Border and Fortress may sit on the wrong side of walls. No trial geometry ships.
+- **Next check:** Confirm corresponding Fortress landmarks and the sheet footprint before a refit. Use a fresh independent match to validate further tuned geometry.
+
+## Legacy outcomes can be unknown when the preceding round is unavailable (2026-12-14)
 
 - **Expected:** Each decoded round names the team that gained the point.
-- **Observed:** Output for builds before Y9S4 carries a starting score of 0-0 and a cumulative score. `native_tracks._assign_winners` and the Live summary in `server.py` compare against that 0-0, so later rounds have no unique gain. Found by code review; predates the replay handoff and was not reproduced on an old replay.
-- **Impact:** The winner is left unknown, never wrong. Only the standalone extractor has the previous-score fallback.
-- **Next check:** Decode a pre-Y9S4 match and apply the extractor's `score_winner` rule in both places if it reproduces.
+- **Observed:** The [nine legacy public fixtures](research/PARSER_RELIABILITY.md#legacy-round-scores) have placeholder starting scores. Match Review and native payloads now resolve an outcome from a unique adjacent header in the decoded scope, covered by synthetic tests. The four later public rounds have no adjacent file and remain unknown. Live Review checks each file independently, and eight legacy fixtures fail its container-completeness check.
+- **Impact:** A later legacy round viewed on its own can show an unknown result even when it has a cumulative score. Live Review may retry on older formats.
+- **Next check:** Obtain consecutive saved pre-Y9S4 rounds to verify recovery end to end. Before extending Live Review to those formats, verify a container-completeness rule on full and deliberately truncated copies.
 
 ## Weapon identity and ammunition field semantics are not decoded
 
@@ -178,7 +218,13 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 ## Floor geometry remains schematic
 
-Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Stair flights are mined from saved climbs on the fitted maps with cached tracks: 12 supported maps have sidecars, and `stairs.py --check` reports 11 current against **Kanal stale** (35 flights/109 climbs in the sidecar; the current cache mines 30 flights/117 climbs after its refit). Kanal was not re-mined in this change; that is pending a reviewed remine. Climb identity is per source cache file and round ordinal, because cached rounds carry a null decoded round; this keeps the same player's climbs in different rounds separate. Evidence is part of the current check, so a sidecar whose counts predate that identity is stale. Outback remains `approximate` with one elevation band and is blocked by the fitted-only gate. Stadium Alpha is `approximate` and has no cached tracks. The 13 unregistered maps have no fitted geometry. A stair no one climbed in a saved replay is still missing, and flight outlines are blocky corridors, not surveyed steps. Oregon's 3F has no elevation band, so no flight may be labelled 2F→Roof across it; the 18 climbs previously stored on seven such `2→4` fragments are rejected, and Oregon now publishes 15 flights/95 climbs. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs).
+Single-floor vectors no longer redraw lower-floor walls, and an isolated upper 3D floor shows only the incoming flight's high treads. Official sheet artwork can itself show rooms below; scans may also have extracted those strokes into the selected floor (the Coastline 2F deck is one reviewed example). Window candidates can still be misclassified or missing, and wall endpoints and the stair silhouette can disagree around landings. For remaining leaks or incorrect openings, compare the same floor in the [vector/official gallery](research/MAP_SVG_PLAN.md#local-comparison-gallery) and the 3D view, then mark the specific sheet strokes or landing for review.
+
+Registered plans approximate elevations. The display clears the fitted slab in the reported Clubhouse 2356 and Coastline 2058 cases. The lift applies only near a fitted surface, so another local elevation mismatch can still clip a figure. Stair flights are mined from saved climbs on the fitted maps with cached tracks: 13 supported maps have sidecars including [Outback](research/REPLAY_SCENES.md). The earlier 12-map `stairs.py --check` reported 11 current against **Kanal stale** (35 flights/109 climbs in the sidecar; the current cache mines 30 flights/117 climbs after its refit). Kanal was not re-mined in this change; that is pending a reviewed remine. Climb identity is per source cache file and round ordinal, because cached rounds carry a null decoded round; this keeps the same player's climbs in different rounds separate. Evidence is part of the current check, so a sidecar whose counts predate that identity is stale. Stadium Alpha is `approximate` and has no cached tracks. The 13 unregistered maps have no fitted geometry. A stair no one climbed in a saved replay is still missing, and flight outlines are blocky corridors, not surveyed steps. Oregon's 3F has no elevation band, so no flight may be labelled 2F→Roof across it; the 18 climbs previously stored on seven such `2→4` fragments are rejected, and Oregon now publishes 15 flights/95 climbs. Broader coverage needs paired floor plans, saved climbs, and footage for local geometry checks. See [map research](research/MAP3D.md#2026-12-13--stair-flights-mined-from-saved-climbs).
+
+On saved Coastline R4 at 95.79 s, the recorder projects about 0.6 m past the printed 1F corridor edge; the low sill is an estimate. Outback R1's stair silhouettes and 2F guard are also schematic even after removing display intersections. On [Nighthaven 1F Kitchen](research/REPLAY_SCENES.md#nighthaven-kitchen-wall-conflict), two disputed spans now appear as dashed guides to avoid occluding replay movement. Their correct structure and the accuracy of the surrounding fit remain unverified. Use the [saved comparison points](research/REPLAY_SCENES.md#coordinate-and-geometry-follow-up) and capture labelled landings, the guard, the corridor edge and the Kitchen wall before asserting exact geometry.
+
+The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) intentionally follows the printed L at the player's request although two matches place saved climbs 4–4.5 m east. Only its visible columns and opening moved; support remains on those climbs. **Expected:** a recorded climb is drawn on the printed stair. **Observed in the render/support data:** support stays about 4.5 m east while the visible flight and its 2F opening move west. **Impact:** a recorded climber can stand on invisible support and reach 2F through solid slab. **Next check:** compare both landings and the adjoining wall in labelled footage, then resolve or explicitly retain the display/track disagreement.
 
 ## Camera, gadget and world state are incomplete
 

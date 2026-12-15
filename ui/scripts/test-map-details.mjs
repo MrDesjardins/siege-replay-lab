@@ -5,7 +5,7 @@ import { furnitureParts, outlineCenter, railParts } from '../src/aim/theater/det
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent, detailSheet } from '../src/aim/theater/details/registry.ts';
 import { interiorReference } from '../src/aim/theater/interiorReference.ts';
-import { blueprintStairs, coastlineBalcony, stairBlocks, stairOpenings } from '../src/aim/theater/mapSurfaces.ts';
+import { blueprintStairs, clearStairTreads, coastlineBalcony, stairBlocks, stairOpenings, stairTread } from '../src/aim/theater/mapSurfaces.ts';
 
 import { Raycaster, Mesh, MeshBasicMaterial, DoubleSide, Vector3, Vector2, Shape, ShapeUtils, ExtrudeGeometry } from 'three';
 import { slabGeometry } from '../src/aim/theater/slabGeometry.ts';
@@ -129,6 +129,38 @@ test('joined stairs cover exactly the same cells at the same elevations on every
   assert.ok(flights > 0 && total < cells);
 });
 
+test('Nighthaven Lab display stair follows the print without moving recorded support', () => {
+  const map = savedMap('nighthaven');
+  map.stairs = savedMap('stairs/nighthaven');
+  const raw = blueprintStairs({ ...map, map: 'nighthaven-source' });
+  const shown = blueprintStairs(map);
+  const index = raw.findIndex(stair => {
+    if (stair.from !== 1 || stair.to !== 2) return false;
+    const xs = stair.columns.map(column => column.x), ys = stair.columns.map(column => column.y);
+    return Math.abs(Math.min(...xs) - 21.5) < 1 && Math.abs(Math.max(...xs) - 26.25) < 1 &&
+      Math.abs(Math.min(...ys) + 19.25) < 1 && Math.abs(Math.max(...ys) + 12.25) < 1;
+  });
+  assert.ok(index >= 0);
+  const before = raw[index], after = shown[index];
+  const [tl, tr] = map.floors[1].imageCorners;
+  const dx = -24 * (tr[0] - tl[0]) / 1600, dy = -24 * (tr[1] - tl[1]) / 1600;
+  assert.equal(after.columns.length, before.columns.length);
+  for (const [i, column] of after.columns.entries()) {
+    assert.ok(Math.abs(column.x - before.columns[i].x - dx) < 1e-9);
+    assert.ok(Math.abs(column.y - before.columns[i].y - dy) < 1e-9);
+    assert.equal(column.top, before.columns[i].top);
+  }
+  assert.equal(after.opening.length, before.opening.length);
+  for (const [i, point] of after.opening.entries()) {
+    assert.ok(Math.abs(point[0] - before.opening[i][0] - dx) < 1e-9);
+    assert.ok(Math.abs(point[1] - before.opening[i][1] - dy) < 1e-9);
+  }
+  assert.deepEqual([...after.treads], [...before.treads]);
+  const sample = before.columns[0];
+  assert.equal(stairTread(after, sample.x, sample.y), stairTread(before, sample.x, sample.y));
+  for (const [i, stair] of raw.entries()) if (i !== index) assert.deepEqual(shown[i].columns, stair.columns);
+});
+
 const soft = { kind: 'breakable', a: [0,0], b: [4,0], thickness: .16 };
 const scene = { registration: { status: 'fitted' }, floors: [{ name: '1F', walls: [soft], zBase: 0, zBand: [-1,1] }] };
 const player = (name, start, x = 2, z = 0, dt = .2) => ({
@@ -234,8 +266,8 @@ test('every published floor has a sourced detail, with unresolved marks left fla
   }
   assert.equal(sheets, 103);
   assert.deepEqual(flatOnly.sort(), ['hereford/Roof', 'kanal/B']);
-  assert.equal(raised, 311);
-  assert.equal(flat, 9);
+  assert.equal(raised, 319);
+  assert.equal(flat, 10);
 });
 
 const poses = [1, 1.2, 1.4].map(t => [t,2,-1,0,90]);
@@ -307,6 +339,39 @@ function separate(a, b) {
     return Math.max(...p) - Math.min(...q) < .001 || Math.max(...q) - Math.min(...p) < .001;
   }));
 }
+
+test('Outback displayed treads clear lower walls and let the high flight pass above the pale counter', () => {
+  const map = savedMap('outback');
+  map.stairs = savedMap('stairs/outback');
+  const lower = map.floors[0];
+  const height = Math.min(2.35, lower.height - .05);
+  const flights = blueprintStairs(map);
+  assert.equal(flights.length, 5);
+  let removed = 0, above = 0;
+  const { furniture } = detailContent('outback', lower);
+  const counter = furniture.find(item => item.id.endsWith('pale-top'));
+  assert.ok(counter);
+  for (const flight of flights) {
+    const trimmed = clearStairTreads(flight, lower.walls, height, furniture);
+    assert.ok(trimmed.columns.length > 0);
+    removed += flight.columns.length - trimmed.columns.length;
+    const walls = lower.walls.filter(w => w.kind === 'solid').map(({a:[x,y],b:[u,v],thickness}) => {
+      const scale = Math.max(.08, thickness) / (2 * Math.hypot(x-u,y-v));
+      const dx = (y-v)*scale, dy = (u-x)*scale;
+      return [[x+dx,y+dy],[u+dx,v+dy],[u-dx,v-dy],[x-dx,y-dy]];
+    });
+    for (const {x,y,bottom,width,depth} of stairBlocks(trimmed)) {
+      const w = width / 2, d = depth / 2;
+      const box = [[x-w,y-d],[x+w,y-d],[x+w,y+d],[x-w,y+d]];
+      if (bottom < lower.zBase + height - .001) assert.ok(walls.every(wall => separate(wall, box)));
+      if (!separate(counter.outline, box)) {
+        assert.ok(bottom >= lower.zBase + counter.heightM);
+        above++;
+      }
+    }
+  }
+  assert.ok(removed > 0 && above > 0);
+});
 
 test('furniture clears displayed span widths, hatch rectangles, stair holes and other traces', () => {
   for (const {slug} of BLUEPRINT_MAPS) {

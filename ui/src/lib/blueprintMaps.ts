@@ -47,7 +47,7 @@ const MAPS: BlueprintMap[] = [
   { slug: 'closequarter', title: 'Close Quarter', native: ['CloseQuarter', 'CloseQuarterY10'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }], props: true },
   { slug: 'emeraldplains', title: 'Emerald Plains', native: ['EmeraldPlains', 'EmeraldPlainsY10'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }, { sheet: 3, floor: 'Roof' }], props: true },
   { slug: 'favela', title: 'Favela', native: ['Favela', 'FavelaY10'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 4, floor: '3F' }, { sheet: 5, floor: 'Roof' }], props: true },
-  { slug: 'fortress', title: 'Fortress', native: ['Fortress', 'FortressY10'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }, { sheet: 3, floor: 'Roof' }], props: true },
+  { slug: 'fortress', title: 'Fortress', native: ['Fortress', 'FortressY10', 'Map(398899676157)'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }, { sheet: 3, floor: 'Roof' }], props: true },
   { slug: 'hereford', title: 'Hereford Base', native: ['HerefordBase', 'HerefordBaseY10', 'Hereford'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 4, floor: '3F' }, { sheet: 5, floor: 'Roof' }], props: true },
   { slug: 'house', title: 'House', native: ['House', 'HouseY10'], sheets: [{ sheet: 1, floor: 'B' }, { sheet: 2, floor: '1F' }, { sheet: 3, floor: '2F' }, { sheet: 4, floor: 'Roof' }], props: true },
   { slug: 'kafe', title: 'Kafe Dostoyevsky', native: ['KafeDostoyevskyY10', 'KafeDostoyevsky', 'Kafe'], sheets: [{ sheet: 1, floor: '1F' }, { sheet: 2, floor: '2F' }, { sheet: 3, floor: '3F' }, { sheet: 4, floor: 'Roof' }], props: true },

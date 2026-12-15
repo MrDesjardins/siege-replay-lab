@@ -2,7 +2,8 @@
 
 import math
 
-from review import round_review
+from review import round_review as review_round
+from round_outcome import round_winner
 
 # The feed's `timeInSeconds` is the HUD countdown. Convert it to round-elapsed
 # seconds so a Live Review link can seek native playback; a plant resets the
@@ -23,16 +24,6 @@ def _elapsed(seconds, plant_elapsed, planted=False):
     return value if math.isfinite(value) and 0 <= value <= ROUND_SECONDS else None
 
 
-def review_round(raw, name):
-    """Adapt headers without starting scores for the legacy review parser."""
-    if all(team.get('startingScore') is not None for team in raw['teams']):
-        return round_review(raw, name)
-    # Equal scores give the legacy parser an explicitly unknown winner. Keep
-    # the actual score and leave the unavailable starting score out of the API.
-    teams = [dict(team, startingScore=team['score']) for team in raw['teams']]
-    return round_review(dict(raw, teams=teams), name)
-
-
 def _attack_spawn(player, team):
     """The recorded spawn name of a known attacker, or None. Never a position.
 
@@ -45,7 +36,7 @@ def _attack_spawn(player, team):
     return label.strip() or None
 
 
-def build_round_lab(raw):
+def build_round_lab(raw, *, previous=None):
     roster = {p['username']: p for p in raw['players']}
     alive = set(roster)
     death_rows = {}
@@ -55,7 +46,7 @@ def build_round_lab(raw):
     planted = False
     moments = []
     deaths = []
-    reports = {name: review_round(raw, name) for name in roster}
+    reports = {name: review_round(raw, name, previous=previous) for name in roster}
 
     def operator(name):
         player = roster.get(name)
@@ -138,9 +129,8 @@ def build_round_lab(raw):
             moments.append({'index': index, 'clock': event.get('time'), 't': elapsed, 'tags': tags,
                             'actor': actor if kind != 'Death' else None, 'victim': victim,
                             'before': before, 'after': after})
-    gains = ([t['score'] - t['startingScore'] for t in teams]
-             if all(t.get('startingScore') is not None for t in teams) else [])
-    return {'teams': [{'side': t.get('role'), 'won': gains[i] == 1 if sorted(gains) == [0, 1] else None,
+    winner = round_winner(raw, previous)
+    return {'teams': [{'side': t.get('role'), 'won': i == winner if winner is not None else None,
                        'players': [name for name, p in roster.items() if p['teamIndex'] == i]}
                       for i, t in enumerate(teams)],
             'moments': moments,

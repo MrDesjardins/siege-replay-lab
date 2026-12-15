@@ -5,11 +5,14 @@ import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
-import { blueprintStairs, coastlineBalcony, overlaps, stairBlocks, stairOpenings, type BlueprintStair } from './mapSurfaces';
+import { reviewedPlan, uncertainWallColor } from './reviewedPlan';
+import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
 import { furnitureParts, outlineCenter, railParts } from './details/build.ts';
 import { suppressFloor } from './details/filter.ts';
+import { FloorLabels } from './FloorLabels';
+import { useBlueprintGlyphImage } from '../../lib/useBlueprintGlyphImage';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 type WallTimeline = { changes: Opening[]; frame: RefObject<{ time: number | null }> };
@@ -20,9 +23,8 @@ const HAZARD = new THREE.Color('#e8a64f');
 function useSafeTexture(url: string | null | undefined): THREE.Texture | null {
   const invalidate = useThree((s) => s.invalidate);
   const gl = useThree((s) => s.gl);
-  const [texture, setTexture] = useState<THREE.Texture | null>(null);
+  const [texture, setTexture] = useState<{ url: string; texture: THREE.Texture } | null>(null);
   useEffect(() => {
-    setTexture(null);
     if (!url) return undefined;
     let live = true;
     const pending = new THREE.TextureLoader().load(
@@ -31,7 +33,7 @@ function useSafeTexture(url: string | null | undefined): THREE.Texture | null {
         if (!live) return;
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
-        setTexture(tex);
+        setTexture({ url, texture: tex });
         invalidate();
       },
       undefined,
@@ -42,7 +44,7 @@ function useSafeTexture(url: string | null | undefined): THREE.Texture | null {
       pending.dispose();
     };
   }, [url, gl, invalidate]);
-  return texture;
+  return url && texture?.url === url ? texture.texture : null;
 }
 
 /** Instance-local caps, seams and breakable-wall markings; no extra geometry or draw calls. */
@@ -226,10 +228,14 @@ type SlabProps = {
   patch?: { image: string; outline: Vec2[] };
   drops?: HatchChange[];
   timeline?: WallTimeline;
+  mapSlug?: string;
+  site?: string | null;
 };
 
-function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, drops }: SlabProps) {
-  const texture = useSafeTexture(floor.imageCorners ? patch?.image ?? floor.image ?? null : null);
+function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, drops, mapSlug, site }: SlabProps) {
+  const imageUrl = useBlueprintGlyphImage(floor.imageCorners ? patch?.image ?? floor.image ?? null : null,
+    mapSlug, floor.sheet, site);
+  const texture = useSafeTexture(imageUrl);
   const ref = useRef<THREE.Mesh>(null);
   // One triangulation per drop, selected synchronously for seeks and export.
   const variants = useMemo(() => Array.from({ length: (drops?.length ?? 0) + 1 }, (_, count) =>
@@ -360,6 +366,17 @@ function WindowFrames({ floor, state }: { floor: Map3DFloor; state: FloorState }
   </group>;
 }
 
+function DoorFrames({ spans, z, height, state }: {
+  spans: Pick<Map3DWall, 'a' | 'b'>[]; z: number; height: number; state: FloorState;
+}) {
+  if (state === 'hidden' || state === 'ghost' || height < 1.6) return null;
+  const head = z + Math.min(height, 2);
+  return <group>{spans.map(({ a, b }, i) => <Line key={i}
+    points={[[...a, z + .04], [...a, head], [...b, head], [...b, z + .04]]}
+    color="#73debc" lineWidth={1.5} transparent opacity={state === 'active' ? .8 : .55}
+    depthWrite={false} raycast={noReferenceRaycast} toneMapped={false} />)}</group>;
+}
+
 const noReferenceRaycast = () => undefined;
 
 function ReferenceObject({ reference, faded }: { reference: ReturnType<typeof interiorReference>[number]; faded: boolean }) {
@@ -476,10 +493,12 @@ function insideQuad(quad: Vec2[], x: number, y: number): boolean {
   return true;
 }
 
-export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, seeThroughFloors, timeline }: {
+export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, seeThroughFloors, timeline, site = null }: {
   timeline?: WallTimeline;
   map: Map3D; floorStates: FloorState[]; cutaway: boolean; geometryRef: RefObject<THREE.Group>; showInterior?: boolean;
   seeThroughFloors?: number[];
+  /** Decoded round site used to gate printed Nighthaven objective glyphs. */
+  site?: string | null;
 }) {
   const stairs = useMemo(() => blueprintStairs(map), [map]);
   const drops = useMemo(() => map.floors.map(floor => timeline?.changes.filter(
@@ -487,7 +506,13 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   const details = useMemo(() => map.floors.map(floor => detailContent(map.map, floor)), [map]);
   const display = useMemo(() => map.floors.map((floor, i) =>
-    suppressFloor(floor, details[i]?.suppress.map(item => item.outline) ?? [])), [map, details]);
+    reviewedPlan(map, floor, suppressFloor(floor, details[i]?.suppress.map(item => item.outline) ?? []))), [map, details]);
+  const visibleStairs = useMemo(() => map.map === 'outback' ? stairs.map(stair =>
+    clearStairTreads(stair, display[stair.from].walls,
+      Math.min(2.35, Math.max(.2, map.floors[stair.from].height - .05)),
+      details[stair.from]?.furniture ?? [])) : stairs, [map, stairs, display, details]);
+  const landings = useMemo(() => visibleStairs.map(stair =>
+    upperStairTreads(stair, map.floors[stair.to].zBase)), [map, visibleStairs]);
   const openings = useMemo(() => map.floors.map((floor, i) => {
     const balcony = balconies[i]?.outline;
     const corners = floor.imageCorners;
@@ -502,38 +527,51 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
         const balcony = balconies[i];
         const seeThrough = Boolean(seeThroughFloors?.includes(i));
         const shown = display[i];
-        const walls = balcony?.walls ?? shown.walls;
-        const windows = balcony ? balcony.windows : shown.windows;
+        const walls = balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls;
+        const windows = balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows;
         const displayFloor = { ...floor, windows, hatches: shown.hatches };
         // Cutaway: walls stop at 2.1 m so fighters stay visible from above (tactical holo-map style).
         const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
           <group key={floor.name}>
-            <BlueprintSlab floor={floor} state={state} timeline={timeline} drops={drops[i]} openings={openings[i]} seeThrough={seeThrough} />
-            {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} />}
-            {stairs.map((stair, k) => {
-              if (stair.from !== i) return null;
-              // Draw a flight whenever either end is shown, so a climb never floats beside a hidden floor.
-              const upper = floorStates[stair.to] ?? 'active';
-              if (state === 'hidden' && upper === 'hidden') return null;
-              const faded = (state === 'ghost' || state === 'hidden') && (upper === 'ghost' || upper === 'hidden');
-              return <StairColumns key={k} stair={stair} faded={faded} />;
-            })}
+            <BlueprintSlab floor={floor} state={state} timeline={timeline} drops={drops[i]} openings={openings[i]} seeThrough={seeThrough}
+              mapSlug={map.map} site={site} />
+            {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} mapSlug={map.map} site={site} />}
             {showInterior && <InteriorReference map={map.map} floor={floor} state={state} />}
             {showInterior && <FurnitureObjects items={details[i]?.furniture ?? []} zBase={floor.zBase} state={state} />}
             <WallSet walls={walls} windows={windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
             <WallSet timeline={timeline} walls={walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />
+            {state !== 'hidden' && shown.uncertain.map(({ a, b }, index) => <Line key={`uncertain-${index}`}
+              points={[[...a, floor.zBase + .045], [...b, floor.zBase + .045]]}
+              color={uncertainWallColor} lineWidth={2} dashed dashSize={.35} gapSize={.22}
+              transparent opacity={state === 'ghost' ? .25 : state === 'below' ? .5 : .95}
+              depthWrite={false} raycast={noReferenceRaycast} />)}
+            {!!shown.rails.length && <RailRun rails={shown.rails} zBase={floor.zBase} height={.92} state={state} />}
+            {!!shown.sills.length && <WallSet walls={shown.sills} zBase={floor.zBase} height={.82} kind="solid" state={state} cutaway={false} />}
             {balcony && <RailRun rails={balcony.rails} zBase={floor.zBase} height={0.85} state={state} />}
             {state !== 'hidden' && shown.hatches.map((hatch, index) => {
               const drop = drops[i].find(c => c.hatch === hatch);
               return <HatchMarker key={index + ':' + Boolean(drop)} hatch={hatch} z={floor.zBase + .03}
                 ghost={state === 'ghost'} timeline={timeline} drop={drop} />;
             })}
+            {state === 'active' && <FloorLabels map={map} floor={floor} site={site} />}
             <WindowFrames floor={displayFloor} state={state} />
+            <DoorFrames spans={shown.doorFrames.filter(span => !balcony?.belowDeck(span))} z={floor.zBase} height={height} state={state} />
             <Footprint floor={floor} state={state} hideEdge={balcony?.belowDeck} />
           </group>
         );
       })}
+      <group>
+        {visibleStairs.map((stair, k) => {
+          const from = floorStates[stair.from] ?? 'active', to = floorStates[stair.to] ?? 'active';
+          const rank = (state: FloorState) => state === 'hidden' ? 0 : state === 'ghost' ? .18 : 1;
+          const [full, landing] = stairDisplayFades(rank(from), rank(to));
+          return <group key={k} userData={{ stairEndpoints: [stair.from, stair.to] }}>
+            <group visible={full > 0}><StairColumns stair={stair} faded={from === 'ghost'} /></group>
+            <group visible={landing > 0}><StairColumns stair={landings[k]} faded={to === 'ghost'} /></group>
+          </group>;
+        })}
+      </group>
     </group>
   );
 }

@@ -215,6 +215,14 @@ def mine(geometry: dict, matches: list[dict]) -> list[dict]:
             rows.append([round(key[1] * CELL, 3), round(key[2] * CELL, 3), round(zs[len(zs) // 2], 2)])
             climbs |= cells[key]["climbs"]
         zs = [row[2] for row in rows]
+        # Outback's roof band also captures exterior ascents and short
+        # furniture hops. Only repeated 1F–2F runs near both landings have
+        # been reviewed here (see docs/research/map-detail/outback.md).
+        if geometry.get("map") == "outback" and (
+                pair != (0, 1) or len(climbs) < 2 or
+                min(zs) > geometry["floors"][0]["zBase"] + .5 or
+                max(zs) < geometry["floors"][1]["zBase"] - .5):
+            continue
         if max(zs) - min(zs) < MIN_RISE:
             continue
         shapes = [geometry["floors"][k].get("footprint") or [] for k in pair]

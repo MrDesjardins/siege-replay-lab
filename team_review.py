@@ -1,6 +1,7 @@
 """Team/opponent review facts from decoded rosters, score deltas and eliminations."""
 
 from review import round_review
+from round_outcome import previous_score_round
 
 
 def build_team_review(raw_rounds, player):
@@ -9,7 +10,7 @@ def build_team_review(raw_rounds, player):
         roster = {p['username']: p for p in raw['players']}
         if player not in roster:
             continue
-        review = round_review(raw, player)
+        review = round_review(raw, player, previous=previous_score_round(raw, raw_rounds))
         own = roster[player]['teamIndex']
         teams = raw['teams']
         members = [[{'name': name, 'operator': p['operator']['name']} for name, p in roster.items()

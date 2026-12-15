@@ -3,18 +3,20 @@ import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@re
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
 import { MapModel, mapBounds } from '../aim/theater/MapModel';
-import { blueprintStairs, visualFootZ } from '../aim/theater/mapSurfaces';
+import { blueprintStairs, stairDisplayFades, visualFootZ } from '../aim/theater/mapSurfaces';
 import type { Opening } from './destruction';
 import type { Map3D, Map3DWall, Vec2 } from '../aim/types';
 import type { NativeFloor } from '../types';
 import { compassAngleDeg, DEG2RAD, MAX_ELEVATION_DEG, MIN_ELEVATION_DEG, RAD2DEG, ROTATE_STEP_DEG, TILT_STEP_DEG, ZOOM_STEP } from '../lib/cameraNav';
 import type { CameraNavActions } from '../components/CameraNavPad';
 import { applyOrbitState, orbitState, type OrbitState } from '../three/cameraOrbit';
+import { Activity3D } from '../three/Activity3D';
+import { replayActivity, type Effect } from '../lib/replayActivity';
 import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import { bodyHeading, STANCE_ANCHOR_HEIGHT } from '../lib/stance';
 import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
-import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, type CameraView, type Vec3 } from './camera';
+import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
@@ -66,7 +68,9 @@ class StageBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   render() { return this.state.failed ? null : this.props.children; }
 }
 
-export function RecapStage({ model, map, floors, frame, changes, markWall, showInterior, rappel, onReady, onFailure, onPivot }: {
+export function RecapStage({ effects, showActivity, model, map, floors, frame, changes, markWall, showInterior, rappel, site, onReady, onFailure, onPivot }: {
+  effects: Effect[];
+  showActivity: boolean;
   model: RecapRound;
   map: Map3D | null;
   floors: NativeFloor[];
@@ -74,6 +78,8 @@ export function RecapStage({ model, map, floors, frame, changes, markWall, showI
   changes: Opening[];
   markWall?: (wall: Map3DWall, point: Vec2) => void;
   showInterior: boolean;
+  /** Decoded round site used to gate printed Nighthaven objective glyphs. */
+  site?: string | null;
   /** Recorded-motion context for inferred rappel poses. */
   rappel?: RappelContext;
   onReady: (stage: StageHandle | null) => void;
@@ -85,7 +91,7 @@ export function RecapStage({ model, map, floors, frame, changes, markWall, showI
     <Canvas orthographic frameloop="demand" dpr={[1, 1.75]}
       gl={{ antialias: true, preserveDrawingBuffer: true, stencil: false }}
       camera={{ up: [0, 0, 1], near: 0.1, far: 1500 }}>
-      <Scene changes={changes} markWall={markWall} model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
+      <Scene effects={effects} showActivity={showActivity} changes={changes} markWall={markWall} model={model} map={map} floors={floors} frame={frame} showInterior={showInterior} rappel={rappel} site={site} onReady={onReady} onFailure={onFailure} onPivot={onPivot} />
     </Canvas>
   </StageBoundary>;
 }
@@ -147,7 +153,8 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
 
 type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrite'>;
 
-function Scene({ model, map, floors, frame, changes, markWall, showInterior, rappel, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+function Scene({ effects, showActivity, model, map, floors, frame, changes, markWall, showInterior, rappel, site, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
+  const signals = useMemo(() => replayActivity(model), [model]);
   const timeline = useMemo(() => ({ frame, changes }), [frame, changes]);
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
@@ -198,6 +205,9 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     // `force` re-frames a selection even when it repeats the previous goal.
     manual: false, goal: null as CameraView | null, snap: true, force: false, overview: null as boolean | null,
     pivot: null as Position | null, explicitOrbit: false,
+    // Floor selection re-centers the view on the new band without changing its
+    // zoom; the held view height lasts until another framing request or reset.
+    floorKey: undefined as string | null | undefined, zoomHold: null as number | null,
     // Identity of the event or cue that seeded `follow`, and one that Reset camera dismissed.
     seed: null as unknown, suppress: null as unknown, lastFocus: null as CameraView | null, lastPoints: [] as Vec3[] });
   const pendingFrame = useRef(0);
@@ -213,7 +223,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
   useEffect(() => () => { cancelAnimationFrame(pendingFrame.current); pendingFrame.current = 0; }, []);
   useEffect(() => {
     follow.current = null;
-    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [], manual: false, goal: null, snap: true, force: false });
+    Object.assign(clock.current, { seed: null, suppress: null, lastFocus: null, lastPoints: [], manual: false, goal: null, snap: true, force: false, floorKey: undefined, zoomHold: null });
   }, [model]);
   useEffect(() => {
     const canvas = state().gl.domElement;
@@ -231,6 +241,9 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     c.maxDistance = 1400;
     c.smoothTime = 0.24;
     c.dollyToCursor = true;
+    // Raise wheel sensitivity without multiplying the two-finger pinch.
+    const touchSpeed = () => { c.dollySpeed = 1; };
+    canvas.addEventListener('touchstart', touchSpeed, { capture: true, passive: true });
     // The default of 2 is a 1:1 grab for Aim's perspective camera but moves an
     // orthographic view twice as far as the pointer.
     c.truckSpeed = 1;
@@ -252,6 +265,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     const stageElement = canvas.parentElement;
     const browserZoom = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) event.stopPropagation();
+      else c.dollySpeed = 3;
     };
     stageElement?.addEventListener('wheel', browserZoom, { capture: true, passive: true });
     // `control` fires on drag moves and wheel steps, not on a plain click, so
@@ -295,6 +309,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       c.removeEventListener('wake', kick);
       c.removeEventListener('transitionstart', kick);
       canvas.removeEventListener('pointerdown', down, true);
+      canvas.removeEventListener('touchstart', touchSpeed, true);
       stageElement?.removeEventListener('wheel', browserZoom, true);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
@@ -350,7 +365,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     return () => { canvas.removeEventListener('webglcontextlost', onLost); onReady(null); };
   }, [state, onReady, onFailure, camera, kick, reducedMotion, compassDirection]);
 
-  useEffect(() => { if (size.width && size.height) state().advance(performance.now() / 1000, false); }, [size.width, size.height, state, map, floors, timeline, showInterior]);
+  useEffect(() => { if (size.width && size.height) state().advance(performance.now() / 1000, false); }, [size.width, size.height, state, map, floors, timeline, showInterior, showActivity, effects, signals]);
 
   useFrame((root: RootState) => {
     const moment = frame.current;
@@ -366,11 +381,19 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     const reelPoints = planPoints ?? cinematic?.roomPoints;
     const floorMode = cinematic ? 'auto' : moment.floorMode ?? 'auto';
     const selectedFloor = typeof floorMode === 'object' ? floorMode.floor : null;
+    const modeKey = typeof floorMode === 'object' ? floorMode.floor : floorMode;
     const camera = root.camera as THREE.OrthographicCamera;
     const now = performance.now() / 1000;
     const exportFrame = Boolean(fixedViewport.current);
     const scripted = Boolean(cinematic) || exportFrame;
     const cam = clock.current;
+    let floorChanged = false;
+    if (!scripted) {
+      if (cam.floorKey === undefined) cam.floorKey = modeKey;
+      else if (cam.floorKey !== modeKey) { cam.floorKey = modeKey; floorChanged = true; }
+    }
+    if (floorChanged) { cam.manual = false; cam.force = true; cam.suppress = null; }
+    const viewKeyChanged = !scripted && (moment.viewKey ?? 0) !== cam.viewKey;
     // After an idle (settled) stretch the first step is one frame, not the idle time.
     const dt = scripted || !cam.at ? 0 : cam.moving ? Math.min(0.05, now - cam.at) : 1 / 60;
     if (!scripted) cam.at = now;
@@ -386,6 +409,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       resetNow = true;
       cam.manual = false;
       cam.force = true;
+      cam.zoomHold = null;
       follow.current = null; cam.lastFocus = null; cam.lastPoints = []; cam.seed = null; cam.suppress = seedKey;
     }
     if (!scripted && (moment.viewKey ?? 0) !== cam.viewKey) {
@@ -396,6 +420,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       cam.force = true;
       // A new selection (not the reset itself) may re-frame a dismissed event or cue.
       if (!resetNow) cam.suppress = null;
+      cam.zoomHold = null;
     }
     const dismissed = seedKey !== null && seedKey === cam.suppress;
     if (seedKey !== null && !dismissed && seedKey !== cam.seed) {
@@ -436,20 +461,24 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     const aspect = Math.max(0.5, width / Math.max(1, height));
     const { to, scratch } = points;
     const wideHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
+    if (floorChanged && !viewKeyChanged) cam.zoomHold = viewHeightAtZoom(wideHeight, camera.zoom);
     let worldHeight = wideHeight;
     const wideDistance = Math.min(650, Math.max(150, mapInfo.span * 1.5));
     let renderCamera: THREE.Camera = camera;
+    const heldHeight = cam.zoomHold;
     let focused = focusFrame(targetPoints, aspect, wideHeight);
+    if (focused && heldHeight !== null) focused = { center: [...focused.center], height: heldHeight };
     // Through a tracking gap (or a floor with none of the followed players)
     // keep the last framed shot instead of falling back to the map.
     // Floor fades keep the held shot's floors too, so upper levels don't return in a gap.
     let floorPoints = targetPoints;
     if (focused) { cam.lastFocus = { center: [...focused.center], height: focused.height }; cam.lastPoints = targetPoints; }
     else if (framing && held && cam.lastFocus) {
-      focused = { center: [...cam.lastFocus.center], height: cam.lastFocus.height };
+      focused = { center: [...cam.lastFocus.center], height: heldHeight ?? cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
-    const target: CameraView = { center: focused ? [...focused.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z], height: focused?.height ?? wideHeight };
+    const target: CameraView = { center: focused ? [...focused.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z],
+      height: heldHeight ?? focused?.height ?? wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
       const sheet = map?.floors.find(f => f.name === selectedFloor);
@@ -479,7 +508,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
     } else if (!scripted && c) {
       const overviewChanged = cam.overview !== overview;
       cam.overview = overview;
-      if (overviewChanged) { cam.manual = false; cam.force = true; }
+      if (overviewChanged) { cam.manual = false; cam.force = true; cam.zoomHold = null; }
       // Double-clicking the map re-pivots the orbit without moving the camera.
       const pivot = moment.pivot ?? null;
       if (pivot !== cam.pivot) {
@@ -511,7 +540,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       if (resuming || c.update(dt)) settled = false;
     }
     if (!cinematic) worldHeight = wideHeight / ortho.zoom;
-    const goal = focused ? focusAmount(worldHeight, wideHeight, focused.height) : focusAmount(worldHeight, wideHeight, MIN_FOCUS_HEIGHT);
+    const goal = focusAmount(worldHeight, wideHeight, focused?.height ?? cam.zoomHold ?? MIN_FOCUS_HEIGHT);
     const ease = dt > 0 ? 1 - Math.exp(-Math.min(0.1, dt) / 0.22) : 1;
     if (!scripted) {
       cam.amount += (goal - cam.amount) * ease;
@@ -588,7 +617,9 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       const active = activeName ? map.floors.find(f => f.name === activeName) : null;
       const lowestVisible = floorMode === 'all' ? Math.min(...map.floors.map(f => f.zBase))
         : relevant?.size ? Math.min(...map.floors.filter(f => relevant.has(f.name)).map(f => f.zBase)) : Infinity;
-      geometry.current.children.forEach((floor, i) => {
+      const floorFades: number[] = [];
+      const groups = geometry.current.children;
+      groups.slice(0, map.floors.length).forEach((floor, i) => {
         const level = map.floors[i];
         if (isolation) {
           // No easing in the reel: the floor set is fixed for the chapter, so
@@ -598,6 +629,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
           const otherFloor = isolation.crossFloor && isolation.other === name;
           const goalFade = subjectFloor ? 1 : otherFloor ? 0.1 : 0;
           floor.visible = goalFade > 0.001;
+          floorFades[i] = goalFade;
           styleFloor(floor, goalFade, subjectFloor, false, false, floorMaterials);
           return;
         }
@@ -610,8 +642,17 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
         if (Math.abs(goalFade - fade) < 0.002) fade = goalFade; else settled = false;
         if (!scripted) cam.fades[i] = fade;
         floor.visible = selectedFloor ? map.floors[i].name === selectedFloor : fade > 0.001;
-        styleFloor(floor, fade, selectedFloor === level.name || activeName === level.name || (amount >= 0.98 && Boolean(relevant?.has(level.name))), !cinematic, seeThrough, floorMaterials);
+        floorFades[i] = selectedFloor ? Number(floor.visible) : fade;
+        styleFloor(floor, floorFades[i], selectedFloor === level.name || activeName === level.name || (amount >= 0.98 && Boolean(relevant?.has(level.name))), !cinematic, seeThrough, floorMaterials);
       });
+      for (const flight of groups[map.floors.length]?.children ?? []) {
+        const [from, to] = flight.userData.stairEndpoints as [number, number];
+        const fades = stairDisplayFades(floorFades[from] ?? 0, floorFades[to] ?? 0);
+        flight.children.forEach((section, i) => {
+          section.visible = fades[i] > .001;
+          if (section.visible) styleFloor(section, fades[i], false, false, false, floorMaterials);
+        });
+      }
     } else if (geometry.current) {
       const band = floors.find(f => f.name === selectedFloor);
       geometry.current.children.forEach(grid => { grid.visible = !selectedFloor || Boolean(band && Math.abs(grid.position.z - (band.zMin - 0.025)) < 1e-6); });
@@ -773,6 +814,13 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
   }, 1);
 
   return <>
+    {showActivity && <Activity3D signals={signals} map={map} floors={floors} effects={effects} overlay
+      cursor={() => {
+        const moment = frame.current;
+        const mode = moment?.floorMode;
+        return { time: moment?.cinematic || fixedViewport.current ? null : moment?.time ?? null,
+          selectedFloor: typeof mode === 'object' && mode ? mode.floor : null };
+      }} />}
     <primitive object={bearing} />
     <color ref={background} attach="background" args={['#0a1322']} />
     <ambientLight ref={reelAmbient} intensity={0} />
@@ -797,7 +845,7 @@ function Scene({ model, map, floors, frame, changes, markWall, showInterior, rap
       event.stopPropagation();
       onPivot([hit.point.x, hit.point.y, hit.point.z]);
     } : undefined}>
-      {map ? <MapModel timeline={timeline} map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} />
+      {map ? <MapModel timeline={timeline} map={map} floorStates={floorStates} geometryRef={geometry} cutaway={false} showInterior={showInterior} site={site} />
         : <group ref={geometry}>{[...new Set(levels)].filter(z => z > mapInfo.ground + 0.4).map(z =>
           <gridHelper key={z} args={[mapInfo.span * 1.06, Math.max(8, Math.round(divisions / 2)), '#354b62', '#23374d']}
             rotation={[Math.PI / 2, 0, 0]} position={[mapInfo.center.x, mapInfo.center.y, z]} />)}</group>}

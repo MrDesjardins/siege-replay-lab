@@ -2,15 +2,15 @@
 
 [Map context](../MAP_DETAIL_QUEUE.md#outback) · [How to read a task](README.md) · [Shared playbook](../MAP_DETAIL_PLAN.md)
 
-**Approximate registration.** Work in original pixels and standalone views. Defer replay placement and connected stairs until a verified fit is available.
+**Fitted registration (2026-12-14).** See the [saved-round review](../REPLAY_SCENES.md) for three elevation bands, the exterior rail hypothesis and five published 1F–2F flights. Require repeated traversals near both landings. Review the fragments near (537,293), (572,252), (882,594), (933,215) and (1012,257).
 
 **Review view.** Stand at the interior elbow and look across the dark lower bay with both sheets aligned. Check that the far end stays open and that the 1F vehicle does not repeat on 2F.
 
-**Watch for errors.** There is only one elevation band in the approximate artifact. All height comparisons across levels wait for a new fit.
+**Watch for errors.** The roof band includes exterior ascents. No connected roof flight has been established. The old packet IDs below predate the refit. Regenerate the packet before using a span number.
 
 ## First edge check · 2A
 
-Compare the end of W14 near x940 with the start of W15 near x957. Verify that opening before adding a guard. Keep the short side W67 separate from the long edge.
+Recheck the gap near x940–957 and its short side separately from the rail at y251. The original packet used W14, W15 and W67.
 
 ## Inspection areas
 

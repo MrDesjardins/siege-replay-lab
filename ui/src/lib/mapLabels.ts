@@ -42,6 +42,8 @@ export const MAP_ID_SLUGS: Record<string, string> = {
   '441825219764': 'outback',
   // Villa on build Y11S4, from its bomb sites (Aviator Room).
   '409325881472': 'villa',
+  // Fortress in the September 2026 league archives.
+  '398899676157': 'fortress',
 };
 
 /** Ids identified by the player rather than from bomb sites. */

@@ -1,5 +1,7 @@
 # Replay reconstruction and aim comparison
 
+When opened from Match Review with a matching replay revision, **Activity** shows the same timed cues and effect marks in the encounter and top-down tracks. See [replay scene checks](research/REPLAY_SCENES.md).
+
 ## Evidence audit
 
 Start with [recording coverage](RECORDING_COVERAGE.md), the [native format notes](research/NATIVE_FORMAT_SPEC.md), [Aim's API contract](AIM_API.md), the [imported encounter contract](ENCOUNTER_IMPORT.md), and the [earlier Aim roadmap](archive/AIM_ANALYSIS_PLAN.md). They describe different evidence sources: native replay records, decoded feed, inferred measurements, and optional imported POV/tracks.
@@ -35,7 +37,7 @@ The embedded **3D & aim** view and an Aim match page (`#aim/match/...`) also sta
 
    The placement panel renders both plots only when a paired reading exists. Empty playheads show a compact fixed-height status with a reason, and at or after an elimination **Show last live placement** seeks to the latest recorded tick before the first elimination that still has paired positions; it never fills or extrapolates a reading. Fighter-floor cards and the availability lines have fixed heights; overflowing text is clamped and kept in full in `title`. Availability renders each fighter's name and HP once. Player rows are compact cards, and repeated visible `Stance unknown` text is condensed while the accessible text remains. Charts show unambiguous values, four elapsed-time ticks ending `s elapsed`, and 160 px plots. The fight brief uses a five-column wide grid for its heading samples, and Measurements lists unavailable facts in a separate muted group below the measured values.
 3. **Comparison.** Compare both players at the same moment on identical scales, or align an engagement by elimination or contact, including across matches. The reference shows when its data is out of range and links to its own encounter.
-4. **Event navigation.** The seekable list labels event provenance. Top-down tracks and Three.js share elapsed time and only show spatial evidence supported by the available tracks. Top-down tracks are available without WebGL.
+4. **Event navigation.** The seekable list labels event provenance. Top-down tracks and Three.js share elapsed time and only show spatial evidence supported by the available tracks. Top-down tracks are available without WebGL, and their **Vector plan** button swaps the official sheet for the generated [vector plan](research/MAP_SVG_PLAN.md).
 5. **Floors and fighter cameras.** **Action floors** shows the supported floor of each fighter and any active event anchor. Upper slabs are translucent when the action spans levels. **All floors** shows the full reference, and a named floor limits the map and fighter markers to that level. The floor choice stays selected when changing camera. Click either fighter's name above the stage to switch to that fighter's POV. Other players require **Show other players** and a supported position at the playhead. The map, markers and guides are schematic review aids.
    When a fighter has no position at the playhead, their floor card links to the next available live position rather than filling the gap. In Lair R4 engagement 4154, the opponent’s track resumes 636 ms before the elimination anchor; his pitch is missing through that lead-in despite the headshot outcome in the feed.
 6. **Review this moment.** The timeline marks the contact anchor, a recorded heading sample when available, and the elimination anchor. Selecting a step pauses and seeks to it, and the matching diamond highlights on the timeline. The fight brief shows additional observed heading rows with paired positions. **Show** on one of those rows moves the heading step to that sample. A fallback contact retains its estimate label.
@@ -90,6 +92,8 @@ Open **Aim → Compare** and add up to four indexed players alongside the primar
 The metric measures recorded heading alignment from mixed detected and fallback anchors in won and lost duels. Sharing a match does not imply sharing rounds or facing equivalent opponents, distances, or sides. See the [saved-index check](reviews/review-5.md#aim-comparison-feasibility-check).
 
 ## Nighthaven Labs R2, engagement 3410
+
+Nighthaven's 3D textures and registered top-down tracks show only the two printed `?` markers for the current round's recognized site pair. When that site is unknown, all objective markers are hidden. See the [blueprint evidence](research/map-detail/nighthaven.md#bomb-site-symbols-2026-12-14).
 
 In the saved Dec 5 match `f0a85b73876efaac` (build `10050079`), engagement 3410 pairs noSleep_rb6 with MyaimisbipoIar. The encounter also carries other round players' tracks. **Show other players on stage** is enabled by default, so Victordasun (Dokkaebi, on MyaimisbipoIar's team) can appear during the fight.
 

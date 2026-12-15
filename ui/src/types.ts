@@ -933,6 +933,7 @@ export interface NativeEvent {
   headshot?: boolean | null;
   killerPos?: [number, number, number] | null;
   victimPos?: [number, number, number] | null;
+  victimPosT?: number;
   distance?: number | null;
   killerHeadingErrorDeg?: number | null;
 }
@@ -941,7 +942,10 @@ export interface NativeGadget {
   owner: string;
   kind: string;
   track: NativeSample[];
+  observedTrack?: NativeSample[];
 }
+
+export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number }
 
 export interface NativeRoundValidation {
   pawnsMapped?: number | null;
@@ -963,6 +967,7 @@ export interface NativeRound {
   health?: HealthTracks;
   ammo?: NativeAmmo;
   gadgets?: NativeGadget[];
+  shotPositions?: NativeShotPosition[];
   events: NativeEvent[];
   validation: NativeRoundValidation;
   ticksPerSecond?: number;

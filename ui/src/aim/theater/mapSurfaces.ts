@@ -1,4 +1,4 @@
-import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
+import type { Map3D, Map3DFloor, Map3DStairFlight, Map3DWall, Vec2 } from '../types';
 import type { FloorMode } from './view';
 
 export function actionFloorStates(count: number, mode: FloorMode, indices: readonly number[]): ('active' | 'ghost' | 'hidden')[] {
@@ -15,8 +15,9 @@ export const STAIR_RISE = 0.2;
 
 /**
  * A display stair flight mined from saved climbs (`research/map3d/stairs.py`).
- * `treads` maps a grid cell to its quantized tread height; `opening` is the
- * upper-slab hole above the flight's high treads, when one is drawable.
+ * `treads` maps a source grid cell to its quantized support height; `opening`
+ * is the upper-slab hole above the flight's high treads, when one is drawable.
+ * Reviewed placement can separate display columns/opening from source support.
  */
 export type BlueprintStair = {
   from: number; to: number; cell: number; rise: number;
@@ -34,6 +35,38 @@ function sheetPoint([tl, tr, , bl]: NonNullable<Map3DFloor['imageCorners']>, [x,
 }
 
 const cellKey = (i: number, j: number) => `${i},${j}`;
+
+/** Trim visual treads against lower-floor obstructions without changing climb evidence. */
+export function clearStairTreads(stair: BlueprintStair, walls: Map3DWall[], height: number,
+  props: { outline: Vec2[]; heightM: number }[]): BlueprintStair {
+  const halfCell = stair.cell / 2;
+  const furniture = props.map(({outline, heightM}) => ({ heightM,
+    x0: Math.min(...outline.map(p => p[0])), x1: Math.max(...outline.map(p => p[0])),
+    y0: Math.min(...outline.map(p => p[1])), y1: Math.max(...outline.map(p => p[1])),
+  }));
+  const spans = walls.filter(w => w.kind === 'solid').flatMap(({a, b, thickness}) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+    if (!len) return [];
+    return [{ x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, u: dx / len, v: dy / len,
+      length: len / 2, width: Math.max(.08, thickness) / 2 }];
+  });
+  const columns = stair.columns.flatMap(column => {
+    const bottom = Math.max(column.bottom, column.top - stair.rise);
+    if (furniture.some(p => bottom < column.bottom + p.heightM &&
+        column.x + halfCell > p.x0 && column.x - halfCell < p.x1 &&
+        column.y + halfCell > p.y0 && column.y - halfCell < p.y1)) return [];
+    const blocked = bottom < column.bottom + height && spans.some(w => {
+      const dx = column.x - w.x, dy = column.y - w.y;
+      const padded = halfCell * (Math.abs(w.u) + Math.abs(w.v));
+      return Math.abs(dx) < halfCell + w.length * Math.abs(w.u) + w.width * Math.abs(w.v) &&
+        Math.abs(dy) < halfCell + w.length * Math.abs(w.v) + w.width * Math.abs(w.u) &&
+        Math.abs(dx * w.u + dy * w.v) < w.length + padded &&
+        Math.abs(-dx * w.v + dy * w.u) < w.width + padded;
+    });
+    return blocked ? [] : [{ ...column, bottom }];
+  });
+  return { ...stair, columns };
+}
 
 /** Join identical treads, never spanning a gap, a change in elevation or another flight. */
 export function stairBlocks({ columns, cell }: BlueprintStair) {
@@ -88,6 +121,26 @@ export function overlaps(a: Vec2[], b: Vec2[]): boolean {
 
 const STAIRS = new WeakMap<Map3D, BlueprintStair[]>();
 
+/** Player-reviewed display alignment; source treads stay on the recorded climb. */
+function reviewedStairPlacement(map: Map3D, flight: Map3DStairFlight, stair: BlueprintStair): BlueprintStair {
+  const corners = map.floors[flight.from]?.imageCorners;
+  if (map.map !== 'nighthaven' || flight.from !== 1 || flight.to !== 2 || !corners || !flight.cells.length) return stair;
+  const xs = flight.cells.map(cell => cell[0]), ys = flight.cells.map(cell => cell[1]);
+  const near = (value: number, expected: number) => Math.abs(value - expected) < 1;
+  // Identify the southwest Lab flight by its source bounds, never a generated index.
+  if (!near(Math.min(...xs), 21.5) || !near(Math.max(...xs), 26.25) ||
+      !near(Math.min(...ys), -19.25) || !near(Math.max(...ys), -12.25)) return stair;
+  // The reported stair is the L drawn 24 source pixels west on the 1F/2F sheets.
+  // Move only visible columns and their slab opening. `treads` deliberately keeps
+  // the saved-climb coordinates for foot placement and rappel exclusion.
+  const origin = sheetPoint(corners, [0, 0]), shifted = sheetPoint(corners, [-24, 0]);
+  const dx = shifted[0] - origin[0], dy = shifted[1] - origin[1];
+  return { ...stair,
+    columns: stair.columns.map(column => ({ ...column, x: column.x + dx, y: column.y + dy })),
+    opening: stair.opening?.map(([x, y]) => [x + dx, y + dy]) ?? null,
+  };
+}
+
 /**
  * Stair flights for a fitted map, mined from saved climbs. Each cell becomes a
  * column from the lower slab up to its tread, quantized to steps between the
@@ -120,11 +173,11 @@ export function blueprintStairs(map: Map3D): BlueprintStair[] {
       }
     }
     if (!treads.size) continue;
-    out.push({
+    out.push(reviewedStairPlacement(map, flight, {
       from: flight.from, to: flight.to, cell, rise, columns, treads,
       opening: high.length >= 3 ? hull(high) : null,
       evidence: { climbs: flight.evidence?.climbs ?? 0, confidence: flight.confidence ?? 'observed' },
-    });
+    }));
   }
   // Slab holes must not overlap or ShapeGeometry cannot triangulate them.
   const kept: BlueprintStair[] = [];
@@ -141,6 +194,19 @@ export function blueprintStairs(map: Map3D): BlueprintStair[] {
 /** Upper-slab holes above the stairs reaching floor `index`. */
 export function stairOpenings(stairs: BlueprintStair[], index: number): Vec2[][] {
   return stairs.filter(stair => stair.to === index && stair.opening).map(stair => stair.opening!);
+}
+
+/** Only treads in the upper slab's headroom, without the columns from the lower floor. */
+export function upperStairTreads(stair: BlueprintStair, zBase: number): BlueprintStair {
+  const columns = stair.columns.filter(({ top }) => top > zBase - 2.2)
+    .map(column => ({ ...column, bottom: Math.max(column.bottom, column.top - stair.rise) }));
+  return { ...stair, columns };
+}
+
+/** Preserve complete flights in a stack, but show just the landing approach from above. */
+export function stairDisplayFades(lower: number, upper: number): [number, number] {
+  // The variants share tread faces; never render both at once.
+  return lower >= upper ? [lower, 0] : [0, upper];
 }
 
 /** The tread under `(x, y)` on a flight, or null outside its cells. */
@@ -183,7 +249,7 @@ export function visualFootZ(map: Map3D | null, floor: number | null, x: number, 
   for (const stair of stairs) {
     const top = stairTread(stair, x, y);
     if (top === null) continue;
-    // Place the feet on the visible tread when the recorded height is near it.
+    // Place the feet on the recorded support tread when the height is near it.
     if (z - top <= 0.4 && top - z <= 1.25) return top + 0.025;
   }
   const sheet = map.floors[floor];

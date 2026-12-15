@@ -324,7 +324,7 @@ def interp(track: Sequence[Mapping[str, Any]], t: float | None,
 def interp_clamped(track: Sequence[Mapping[str, Any]], t: float | None,
                    floors: Sequence[Mapping[str, Any]], tolerance: float = 1.5
                    ) -> dict[str, Any] | None:
-    """Position at ``t``, clamped only within ``tolerance`` of the track ends.
+    """Position at ``t``, with a backward hold limited by ``tolerance``.
 
     Death packets can trail the last victim sample by a fraction of a second on
     this build.  A clamp inside that tolerance is honest for "where the body
@@ -336,28 +336,17 @@ def interp_clamped(track: Sequence[Mapping[str, Any]], t: float | None,
         point = _interp_inside(track, t, floors)
         if point is not None:
             return point
-        # The death tick fell inside a real gap.  Hold the nearest observed
-        # pose only when it is within the death tolerance; otherwise unknown.
+        # A gap can hold a prior playback pose; a future pose is not evidence
+        # for where the player was yet.
         times = [sample["t"] for sample in track]
         index = bisect.bisect_right(times, t)
         left = track[max(0, index - 1)]
-        right = track[min(index, len(track) - 1)]
         if t - left["t"] <= tolerance:
             point = _interp_inside(track, left["t"], floors)
             if point is not None:
                 point.update({"source": "held", "ageS": round(t - left["t"], 2)})
             return point
-        if right["t"] - t <= tolerance:
-            point = _interp_inside(track, right["t"], floors)
-            if point is not None:
-                point.update({"source": "held", "ageS": round(right["t"] - t, 2)})
-            return point
         return None
-    if t < track[0]["t"] and track[0]["t"] - t <= tolerance:
-        point = _interp_inside(track, track[0]["t"], floors)
-        if point is not None:
-            point.update({"source": "held", "ageS": round(track[0]["t"] - t, 2)})
-        return point
     if t > track[-1]["t"] and t - track[-1]["t"] <= tolerance:
         point = _interp_inside(track, track[-1]["t"], floors)
         if point is not None:
@@ -640,7 +629,8 @@ def kill_list(round_record: Mapping[str, Any],
             "killerTeam": roster[killer]["team"],
             "victimTeam": roster[victim]["team"],
             "killerPos": event.get("killerPos"),
-            "victimPos": event.get("victimPos"),
+            **({"victimPos": event["victimPos"]} if "victimPos" in event else {}),
+            "victimPosT": event.get("victimPosT"),
             "feedIndex": event.get("feedIndex"),
             "timestampSource": event.get("timestampSource"),
             "packetBracketed": event.get("packetBracketed"),
@@ -848,13 +838,10 @@ def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[st
         samples = _health_samples(round_record, victim)
         tick_sample = _health_sample_at(samples, kill["t"], CAUGHT_TOGETHER_WINDOW_S)
         tick = tick_sample[0] if tick_sample else kill["t"]
-        # Positions are measured at the kill tick so the spacing matches the
-        # elimination; the HP loss is measured at the health tick.
-        point = (_event_point(kill.get("victimPos"), floors)
-                 or interp_clamped(tracks.get(victim, []), kill["t"], floors,
-                                   tolerance=DEATH_POSITION_TOLERANCE))
+        # Compare geometry on the victim-pose axis; HP stays on its own axis.
+        point, pose_time = _death_pose(kill, tracks.get(victim, []), floors)
         victim_floor = point.get("floor") if point is not None else None
-        if point is None or victim_floor is None:
+        if point is None or victim_floor is None or pose_time is None:
             continue
         for name, player in roster.items():
             if player["team"] != victim_team or name == victim:
@@ -871,7 +858,7 @@ def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[st
             loss = previous[1] - sample[1]
             if loss < CAUGHT_TOGETHER_HP_LOSS:
                 continue
-            other = interp_clamped(tracks.get(name, []), kill["t"], floors,
+            other = interp_clamped(tracks.get(name, []), pose_time, floors,
                                    tolerance=DEATH_POSITION_TOLERANCE)
             if other is None or other.get("floor") != victim_floor:
                 continue
@@ -884,6 +871,7 @@ def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[st
                 "clock": kill["clock"],
                 "phase": kill["phase"],
                 "tick": round(tick, 2),
+                "spacingSampleT": pose_time,
                 "teammateT": round(sample[0], 2),
                 "teammateTRaw": sample[0],
                 "victim": victim,
@@ -1606,7 +1594,7 @@ def round_story(findings: Sequence[Mapping[str, Any]],
 
 
 def _event_point(value: Any, floors: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """An event-anchored pose, when the decoded packet carries one."""
+    """A replay pose associated with the event by the extractor."""
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)) or len(value) < 3:
         return None
     values = [_num(value[index]) for index in range(3)]
@@ -1615,8 +1603,24 @@ def _event_point(value: Any, floors: Sequence[Mapping[str, Any]]) -> dict[str, A
     x, y, z = values
     return {
         "x": x, "y": y, "z": z, "floor": floor_for_z(z, floors),
-        "source": "event", "ageS": 0.0,
+        "source": "event", "ageS": None,
     }
+
+
+def _death_pose(kill, track, floors, *, playback=None):
+    """Return the victim position and its comparison time, if supported."""
+    if "victimPos" not in kill:
+        # Older payloads can omit the field. Only the legacy path can use a
+        # held playback pose, compared at that pose's time.
+        if playback is None:
+            playback = interp_clamped(track, kill["t"], floors, tolerance=DEATH_POSITION_TOLERANCE)
+        return playback, playback["t"] if playback is not None else None
+    point = _event_point(kill["victimPos"], floors)
+    at = _num(kill.get("victimPosT"))
+    if point is None or at is None or not 0 <= at <= kill["t"]:
+        return point, None
+    point["ageS"] = round(kill["t"] - at, 3)
+    return point, at
 
 
 def _pose_unchanged_seconds(track: Sequence[Mapping[str, Any]], t: float,
@@ -1670,7 +1674,7 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
         victim_team = kill["victimTeam"]
         track_pose = interp_clamped(tracks.get(victim, []), kill["t"], floors,
                                     tolerance=DEATH_POSITION_TOLERANCE)
-        point = _event_point(kill.get("victimPos"), floors) or track_pose
+        point, pose_time = _death_pose(kill, tracks.get(victim, []), floors, playback=track_pose)
         victim_floor = point.get("floor") if point is not None else None
         nearest_name = None
         nearest_distance = None
@@ -1680,11 +1684,13 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
         same_distance = None
         same_pose: Mapping[str, Any] | None = None
         for name, player in roster.items():
+            if pose_time is None:
+                break
             if player["team"] != victim_team or name == victim:
                 continue
-            if not alive_at(name, kill["t"]):
+            if not alive_at(name, pose_time):
                 continue
-            other = interp_clamped(tracks.get(name, []), kill["t"], floors,
+            other = interp_clamped(tracks.get(name, []), pose_time, floors,
                                    tolerance=DEATH_POSITION_TOLERANCE)
             if other is None:
                 continue
@@ -1703,6 +1709,7 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
             isolated: bool | None = None
             unknown_reason = (
                 "victim position unavailable" if point is None or victim_floor is None
+                else "victim position time unavailable" if pose_time is None
                 else "no living same-floor teammate sample"
             )
         else:
@@ -1719,9 +1726,9 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
             "victimFloor": victim_floor,
             "position": _point(point),
             "victimPoseSource": (point or {}).get("source"),
-            # Age of the pose actually used for distance: an event anchor is
-            # fresh (0 s); a held track pose carries its own age.
+            # Age at the feed event of the victim pose actually used for spacing.
             "victimPoseAgeS": (point or {}).get("ageS"),
+            "spacingSampleT": pose_time,
             # Separately, the last playback sample age. It can be older than an
             # event anchor and must not be presented as the anchor's age.
             "victimTrackPoseAgeS": (track_pose or {}).get("ageS") if track_pose else None,
@@ -1732,7 +1739,7 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
             "nearestPoseSource": (nearest_pose or {}).get("source"),
             "nearestPoseAgeS": (nearest_pose or {}).get("ageS"),
             "nearestPoseUnchangedS": (
-                _pose_unchanged_seconds(tracks.get(nearest_name, []), kill["t"])
+                _pose_unchanged_seconds(tracks.get(nearest_name, []), pose_time)
                 if nearest_name else None
             ),
             "nearestSameFloorTeammate": same_name,
@@ -2428,6 +2435,7 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
              "teammateT": item["teammateT"],
              "hpLoss": item["hpLoss"], "previousHp": item["previousHp"], "teammateHp": item["teammateHp"],
              "distanceM": item["distance"], "floor": item["floor"],
+             "spacingSampleT": item.get("spacingSampleT"),
              "victimPoseSource": item.get("victimPoseSource"),
              "teammatePoseSource": item.get("teammatePoseSource"),
              "posthumous": context is not None,
@@ -2532,6 +2540,7 @@ def _round_findings(round_number: int | None, roster: Mapping[str, Mapping[str, 
              "victimFloor": death.get("victimFloor"),
              "victimPoseSource": death.get("victimPoseSource"),
              "victimPoseAgeS": death.get("victimPoseAgeS"),
+             "spacingSampleT": death.get("spacingSampleT"),
              "victimTrackPoseAgeS": death.get("victimTrackPoseAgeS"),
              "victimPoseUnchangedS": death.get("victimPoseUnchangedS"),
              "nearestSameFloorTeammate": same_name,
