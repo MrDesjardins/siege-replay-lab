@@ -379,7 +379,7 @@ Trial comparisons need comparable inputs, sheet masks, measured coverage and no 
 regressions; multi-match comparisons also need equivalent fit-input provenance and a named
 training-only holdout (`--hold-out NAME`, prep inside at least 0.85). Holdout fitting learns its
 transform and bands on training rows only, even when the all-data trial uses a published seed.
-The development import auto-builder is a separate path with its existing staging/status check.
+The development import auto-builder never publishes; see [saved candidates](#saved-re-fit-candidates).
 
 **Saved-match evidence.** On the audit worktree, `r6d-fixed.exe` and `native_tracks/17` yielded
 99 positioned rounds from 108 `.rec` files across 30 folders; the Dec 12 standard replays were
@@ -418,6 +418,27 @@ With the re-fits in place, two UI tests and three Python tests fail: the Chalet 
 scale check, and the pinned Chalet metrics, Villa flight count and Border status. A clean export of
 `main` passed all 367 UI tests and `test_map3d` (32 tests, two skipped). Chalet is the candidate worth
 a provenance-checked trial. This compares schematic plans and does not verify in-game geometry.
+
+The published files were restored on 2026-12-16. The re-fits and their audits are kept as candidates.
+
+## Saved re-fit candidates
+
+Since 2026-12-16, `map_autobuild.py` only saves. Each build goes into a new folder,
+`out/map3d/refits/<slug>/<time>-<hash>/`, with the geometry, its stair sidecar, preview and build log.
+No candidate is overwritten or deleted, and `research/map3d` changes only through a reviewed commit.
+A match already in the newest candidate does not trigger another build. `out/` is ignored by Git, so
+candidates exist only on the machine that built them.
+
+Audit a candidate from the repo root, writing the report beside it:
+
+```powershell
+$c = "out/map3d/refits/chalet/<folder>"
+python research/map3d/audit_alignment.py --decode --cache out/map3d/audit-tracks --slug chalet --baseline-dir research/map3d --geometry-dir $c --out "$c/audit"
+```
+
+To publish one, copy its geometry and stair sidecar together, update the pinned tests, and commit the
+audit result with them. Git keeps the replaced version. The gate currently
+[cannot pass a better fit over a single-match baseline](../KNOWN_ISSUES.md#better-map-re-fits-cannot-pass-the-comparison-gate-2026-12-16).
 
 ## Sheet scale cues and vector plans (2026-12-14)
 

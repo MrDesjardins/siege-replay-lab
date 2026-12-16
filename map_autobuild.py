@@ -8,19 +8,22 @@ decoded, then queues a build when the map needs one:
 
 * no published ``research/map3d/<slug>.json``, or only an ``unregistered``
   (extraction-only) one: build it from the cached matches of that map;
-* a registration from a single match, and this match is not part of it:
-  re-fit with both (cheap enough: one background build of a few minutes).
+* a registration from a single match, and this match is in neither it nor the
+  newest saved candidate: re-fit with every cached match of the map.
 
 Builds run one at a time on a daemon thread, each in a child process
 (``build_map3d.py <slug> --no-scan --trial <staging dir>``), so the CPU-bound
-fit never holds the server's GIL. The result is published (JSON and preview
-replaced atomically, overlays copied) unless it would replace a ``fitted``
-registration with a worse one. Build state is kept in memory for the API:
+fit never holds the server's GIL. A result is never published. It is kept as a
+candidate in its own new folder, ``out/map3d/refits/<slug>/<time>-<hash>/``,
+and no candidate is overwritten or deleted. Changing the published geometry
+takes an alignment audit and a reviewed commit (docs/research/MAP3D.md,
+"Saved re-fit candidates"). Build state is kept in memory for the API:
 ``queued``, ``building``, ``failed`` (with the reason) or ``ready``.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -42,12 +45,12 @@ BUILD_SCRIPT = ROOT / "research" / "map3d" / "build_map3d.py"
 STAIRS_SCRIPT = ROOT / "research" / "map3d" / "stairs.py"
 TRACK_CACHE = app_paths.track_cache_dir()
 DEBUG_DIR = app_paths.map3d_debug_dir()
+REFIT_DIR = DEBUG_DIR / "refits"
 BUILD_TIMEOUT_S = 45 * 60
 UNAVAILABLE_REASON = (
     "Map auto-build is unavailable in the installed app. Bundled map geometry "
     "is used when present."
 )
-_STATUS_RANK = {"unregistered": 0, "approximate": 1, "fitted": 2}
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -95,8 +98,14 @@ def write_track_cache(payload: Mapping[str, Any], match_name: str, slug: str | N
     return target
 
 
-def build_reason(slug: str, match_name: str | None, geometry: Mapping[str, Any] | None) -> str | None:
-    """Why ``slug`` needs a (re)build after importing ``match_name``, or ``None``."""
+def build_reason(slug: str, match_name: str | None, geometry: Mapping[str, Any] | None,
+                 candidate: Mapping[str, Any] | None = None) -> str | None:
+    """Why ``slug`` needs a (re)build after importing ``match_name``, or ``None``.
+
+    ``candidate`` is the newest saved re-fit; a match it already used adds nothing.
+    """
+    if candidate and match_name in ((candidate.get("registration") or {}).get("matches") or []):
+        return None
     if geometry is None:
         return "first match on this map"
     reg = geometry.get("registration") or {}
@@ -123,9 +132,9 @@ def run_build(slug: str, staging: Path) -> None:
 
 
 def run_stairs(slug: str, geometry_path: Path, cache_dir: Path, out_dir: Path) -> None:
-    """Re-mine a published map's stair sidecar from the cached tracks.
+    """Mine a map's stair sidecar from the cached tracks.
 
-    ``geometry_path`` is the geometry just published, so the miner never falls
+    ``geometry_path`` is the candidate just built, so the miner never falls
     back to whichever file the global ``map_path`` resolves.
     """
     cmd = [sys.executable, str(STAIRS_SCRIPT), slug, "--cache", str(cache_dir),
@@ -145,17 +154,16 @@ class MapAutoBuilder:
 
     def __init__(self, *, runner: Callable[[str, Path], None] = run_build,
                  stairs_runner: Callable[[str, Path, Path, Path], None] = run_stairs,
-                 data_dir: Path | None = None, cache_dir: Path = TRACK_CACHE,
+                 refit_dir: Path | None = None, cache_dir: Path = TRACK_CACHE,
                  debug_dir: Path = DEBUG_DIR, loader: Callable[[str], dict | None] | None = None,
                  log: Callable[[str], None] | None = None, available: bool | None = None,
                  unavailable_reason: str | None = None) -> None:
         self.runner = runner
         self.stairs_runner = stairs_runner
-        default_data = app_paths.writable_map3d_dir() if app_paths.is_frozen() else map3d.DATA_DIR
-        self.data_dir = Path(data_dir) if data_dir is not None else default_data
+        self.refit_dir = Path(refit_dir) if refit_dir is not None else REFIT_DIR
         self.cache_dir = Path(cache_dir)
         self.debug_dir = Path(debug_dir)
-        self.loader = loader or self._load
+        self.loader = loader or map3d.load_map
         self.log = log or (lambda msg: print(f"[map3d] {msg}", file=sys.stderr, flush=True))
         self.available = (not app_paths.is_frozen()) if available is None else available
         self.unavailable_reason = unavailable_reason or UNAVAILABLE_REASON
@@ -167,15 +175,16 @@ class MapAutoBuilder:
         self._idle = threading.Event()
         self._idle.set()
 
-    def _load(self, slug: str) -> dict | None:
-        if self.data_dir in (map3d.DATA_DIR, map3d.WRITABLE_DATA_DIR):
-            return map3d.load_map(slug)
-        path = self.data_dir / f"{slug}.json"
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        return data if isinstance(data, dict) and data.get("schema") == map3d.SCHEMA else None
+    def latest_candidate(self, slug: str) -> dict | None:
+        """The newest readable candidate geometry saved for ``slug``."""
+        for path in sorted((self.refit_dir / slug).glob(f"[0-9]*/{slug}.json"), reverse=True):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("schema") == map3d.SCHEMA:
+                return data
+        return None
 
     # -- hook -------------------------------------------------------------
 
@@ -191,7 +200,7 @@ class MapAutoBuilder:
                 return None
             if payload is not None:
                 write_track_cache(payload, match_name, slug, self.cache_dir)
-            reason = build_reason(slug, match_name, self.loader(slug))
+            reason = build_reason(slug, match_name, self.loader(slug), self.latest_candidate(slug))
             if reason:
                 self.enqueue(slug, reason)
             return reason
@@ -259,72 +268,63 @@ class MapAutoBuilder:
                     self._state[slug] = {"state": "queued", "reason": "more matches arrived", "since": time.time()}
                     self._queue.append(slug)
 
-    def _publish_stairs(self, slug: str, staging: Path) -> str:
-        """Mine stairs into ``staging``, validate, then atomically replace the sidecar.
-
-        A missing/empty/invalid result raises or reports that the existing
-        sidecar was kept; nothing is removed on failure.
-        """
+    def _mine_stairs(self, slug: str, staging: Path, floors: list) -> str:
+        """Mine the candidate's stairs into ``staging``; drop an unusable sidecar."""
         out = staging / "stairs"
-        geometry = self.data_dir / f"{slug}.json"
-        self.stairs_runner(slug, geometry, self.cache_dir, out)
         source = out / f"{slug}.json"
         try:
+            self.stairs_runner(slug, staging / f"{slug}.json", self.cache_dir, out)
             data = json.loads(source.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"the stair miner wrote no sidecar ({exc})") from exc
-        if not isinstance(data, dict) or data.get("schema") != map3d.STAIRS_SCHEMA:
-            raise RuntimeError("the stair miner wrote an unexpected schema")
-        flights = data.get("flights")
-        if not isinstance(flights, list):
-            raise RuntimeError("the stair miner wrote no flights list")
-        if not flights:
-            return "stairs kept (the miner found no new flights)"
+            flights = data.get("flights") if isinstance(data, dict) else None
+            if not isinstance(flights, list) or data.get("schema") != map3d.STAIRS_SCHEMA:
+                raise RuntimeError("the stair miner wrote an unexpected document")
+            if not flights:
+                raise RuntimeError("the miner found no flights")
+            accepted = map3d.validated_stairs(data, floors)
+            if accepted is None or len(accepted["flights"]) != len(flights):
+                raise RuntimeError("the stair miner wrote flights rejected by the runtime contract")
+            return f"{len(flights)} stair flights"
+        except Exception as exc:  # noqa: BLE001 - stairs are display-only, never fail the candidate
+            self.log(f"stair mining failed for {slug}: {exc}")
+            shutil.rmtree(out, ignore_errors=True)
+            return f"no stairs ({exc})"
+
+    def _save_candidate(self, slug: str, staging: Path, built: bytes) -> Path:
+        """Copy ``staging`` into a folder that did not exist before."""
+        stamp = time.strftime("%Y%m%dT%H%M%S") + "-" + hashlib.sha256(built).hexdigest()[:8]
+        parent = self.refit_dir / slug
+        parent.mkdir(parents=True, exist_ok=True)
+        # Hidden until complete, so a partial copy is never read as a candidate.
+        partial = Path(tempfile.mkdtemp(prefix=".partial-", dir=parent))
         try:
-            published = json.loads(geometry.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"the published geometry is unreadable ({exc})") from exc
-        accepted = map3d.validated_stairs(data, published.get("floors") or [])
-        if accepted is None or len(accepted["flights"]) != len(flights):
-            raise RuntimeError("the stair miner wrote flights rejected by the runtime contract")
-        target = self.data_dir / "stairs" / f"{slug}.json"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        try:
-            shutil.copyfile(source, tmp)
-            os.replace(tmp, target)
+            shutil.copytree(staging, partial, dirs_exist_ok=True, ignore=shutil.ignore_patterns("*.png"))
+            number = 1
+            while True:
+                target = parent / (stamp if number == 1 else f"{stamp}-{number}")
+                if not target.exists():
+                    partial.rename(target)
+                    return target
+                number += 1
         finally:
-            tmp.unlink(missing_ok=True)
-        return f"stairs regenerated ({len(flights)} flights)"
+            shutil.rmtree(partial, ignore_errors=True)
 
     def _build(self, slug: str) -> str:
         with tempfile.TemporaryDirectory(prefix=f"map3d-{slug}-") as tmp:
             staging = Path(tmp)
             self.runner(slug, staging)
-            built = staging / f"{slug}.json"
             try:
-                doc = json.loads(built.read_text(encoding="utf-8"))
+                built = (staging / f"{slug}.json").read_bytes()
+                doc = json.loads(built)
             except (OSError, ValueError) as exc:
                 raise RuntimeError(f"the build wrote no geometry ({exc})") from exc
-            if doc.get("schema") != map3d.SCHEMA:
+            if not isinstance(doc, dict) or doc.get("schema") != map3d.SCHEMA:
                 raise RuntimeError("the build wrote an unexpected schema")
-            new = (doc.get("registration") or {}).get("status", "unregistered")
-            old_doc = self.loader(slug)
-            old = (old_doc.get("registration") or {}).get("status") if old_doc else None
-            if old == "fitted" and _STATUS_RANK.get(new, 0) < _STATUS_RANK["fitted"]:
-                return f"kept the published fitted geometry; the re-fit was only {new}"
-            self.data_dir.mkdir(parents=True, exist_ok=True)
-            preview = staging / f"preview_{slug}.svg"
-            if preview.is_file():
-                _atomic_write(self.data_dir / preview.name, preview.read_text(encoding="utf-8"))
-            _atomic_write(self.data_dir / f"{slug}.json", built.read_text(encoding="utf-8"))
+            status = (doc.get("registration") or {}).get("status", "unregistered")
+            stair_note = self._mine_stairs(slug, staging, doc.get("floors") or [])
+            target = self._save_candidate(slug, staging, built)
             self.debug_dir.mkdir(parents=True, exist_ok=True)
             for png in staging.glob("*.png"):
                 shutil.copyfile(png, self.debug_dir / png.name)
-            self.log(f"published {slug}: {new}")
-            try:
-                stair_note = self._publish_stairs(slug, staging)
-            except Exception as exc:  # noqa: BLE001 - stairs are display-only, never fail the publish
-                self.log(f"stairs regeneration failed for {slug}: {exc}")
-                return f"built from your replays: {new}; stairs not regenerated ({exc})"
-            return f"built from your replays: {new}; {stair_note}"
+            self.log(f"saved {slug} candidate ({status}): {target}")
+            return (f"a candidate alignment from your replays was saved for review ({status}; {stair_note}); "
+                    "the published map is unchanged")

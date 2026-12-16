@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Save map re-fits as candidates, never publish them automatically
+
+- **Choice.** Imports save every re-fit in its own ignored folder and leave `research/map3d` alone. This replaces automatic publishing in a source checkout. A first import on an unaligned map therefore no longer aligns it on screen.
+- **Rationale.** The player wants accuracy to improve over time without losing earlier research. The old path overwrote three researched maps, and Villa measured worse. See [the comparison](research/MAP3D.md#auto-built-re-fits-held-back-2026-12-15).
+- **Would change if.** The audit can accept or reject a candidate on its own with held-out matches. Then accepted candidates could be shown automatically.
+
 ## 2026-12-14 - Hold a likely drone at its last recorded position
 
 - **Choice.** Label each mint diamond **OWNER · drone?** and keep it, dimmed, at its last recorded position until the round ends. This replaces the rule that hid it after a 0.6 s gap.

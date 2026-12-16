@@ -2356,7 +2356,7 @@ class AimService:
             reason = ("queued to build from your replays" if status["state"] == "queued"
                       else "building from your replays now (this takes a few minutes)")
             if registered:
-                reason = "re-fitting with your newest match; the current geometry stays until it is done"
+                reason = "building a candidate re-fit with your newest match; the published geometry does not change"
             return {"state": status["state"], "reason": reason}
         if registered:
             return {"state": "ready"}
