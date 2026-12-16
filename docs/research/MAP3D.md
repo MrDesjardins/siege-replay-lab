@@ -401,6 +401,24 @@ available cache. The full audit against `main` timed out. All three published ar
 The separate `local/test-build` experimental fits remain in Git; they regress expected Kafe, Kanal
 and Oregon fit metrics, and changing Kanal or Oregon requires rechecking the stair sidecars.
 
+## Auto-built re-fits held back (2026-12-15)
+
+Importing saved matches in a source checkout let `map_autobuild.py` overwrite the tracked Border,
+Chalet and Villa artifacts and their stair sidecars. `audit_alignment.py --decode` compared them with
+the published files on the local replays (30 folders, 134 files; four files failed to parse or extract).
+All three comparisons returned FAIL, so none was committed.
+
+| Map | Matches audited | Mean crossings/1,000, published to re-fit | Result |
+|---|---:|---|---|
+| Chalet | 4 | 13.30 to 8.84 | Better on crossings, but prep containment is 0.8796 (gate 0.90) on the one match outside the fit; fit provenance is unverified |
+| Villa | 2 | 29.89 to 30.95 | Worse, and over the 25 gate |
+| Border | 1 | no baseline to 24.22 | Single-match fit with no holdout |
+
+With the re-fits in place, two UI tests and three Python tests fail: the Chalet rappel check, the Border
+scale check, and the pinned Chalet metrics, Villa flight count and Border status. A clean export of
+`main` passed all 367 UI tests and `test_map3d` (32 tests, two skipped). Chalet is the candidate worth
+a provenance-checked trial. This compares schematic plans and does not verify in-game geometry.
+
 ## Sheet scale cues and vector plans (2026-12-14)
 
 `scale_audit.py` measures three cues on the official sheets (local copies from `fetch_blueprints.py`, not tied to a game build, so every result here is sheet-level) and predicts each fitted map's scale from the other fitted maps. The printed hatch checker was the only usable one: 7% median and 27% worst error, tuned on these sheets. Window width (20% median) and doorway gap (25% median, 60% worst) are a **failed probe** as scale sources; the gap cue is kept only to confirm a hatch estimate. None of this changes a registration or a published map. It feeds the [vector 2D plans](MAP_SVG_PLAN.md), where the per-map table lives.

@@ -102,6 +102,13 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Impact:** Do not replace feed credit with the counters, and do not treat a zero fourth-field delta as proof that nothing happened. F must flag or suppress counter and feed comparisons for match type 13.
 - **Next check:** Record a kill where one player downs and a teammate finishes, a team kill, and a completed and canceled plant, each with the visible scoreboard before and after. See [the capture checklist](CUSTOM_MATCH_CAPTURE.md). Reproduce with `python -m research.replay_scoreboard_gaps`.
 
+## Importing matches rewrites tracked map geometry (2026-12-15)
+
+- **Expected:** A re-fit replaces published geometry only after it passes the alignment audit.
+- **Observed:** In a source checkout, `map_autobuild.py` publishes over tracked `research/map3d/*.json` and stair sidecars after its own status check, without the audit. Importing matches on 2026-12-15 replaced Border, Chalet and Villa; [all three failed the comparison](research/MAP3D.md#auto-built-re-fits-held-back-2026-12-15).
+- **Impact:** The local app shows unaudited geometry, the checkout becomes dirty, and geometry tests fail until the files are restored.
+- **Next check:** Decide whether auto-builds should publish to an ignored local override instead, and run a provenance-checked Chalet trial.
+
 ## Border and Fortress plans do not fit public league rounds (2026-12-14)
 
 - **Expected:** Published plans keep wall crossings under 25 per 1,000 steps on independent matches.
