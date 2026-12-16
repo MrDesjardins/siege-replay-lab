@@ -272,6 +272,8 @@
 
 ## Verification
 
+- **Aim Shift+drag pan (2026-12-15).** Shift+left-drag in **Orbit** and **Tactical** sometimes did nothing: the pan mode followed Shift key events, so a missed keydown or releasing Shift mid-drag left the drag with no action. `CameraRig` now chooses pan or orbit from the pointer press. Reproduced and rechecked in headless Edge on the synthetic Aim fixture in Orbit: missed keydown, Shift released after the press and halfway through, the whole page selected, pan after a Chase hand-off, and normal orbit. Saved matches, Tactical and touch were not checked for this change. See [Aim walkthrough](AIM_REVIEW.md#how-to-test).
+
 - **Aim Theater camera (2026-12-13).** Fixed follow-view cleanup disabling Orbit/Tactical, anchored mouse drag and wheel zoom to the map point under the pointer, and corrected double-click centering to use the front map hit. The UI suite passed 221 tests, including five cursor-pivot cases, and the production build passed with the existing chunk-size warning. Desktop Edge checks used saved Clubhouse R1, engagement `3229`; touch and the embedded entry remain unverified for this change. See [Aim walkthrough](AIM_REVIEW.md#how-to-test).
 
 - **Earlier Recap camera probe (2026-12-13).** On saved Chalet `301e7c0da5a7d3d1` R6, prototype camera-controls zoom held the point under the cursor within 0.2 px, orbit held the center floor point within 0.1 px before and after pan, and a 25 × 12 px drag moved the map by 25 × 12 px. Rotate right turned 45° around the target. Event selection reframed; full-round playback held the manual view; reel preview took control and pause restored manual input. Touch and Custom 3D were not checked.

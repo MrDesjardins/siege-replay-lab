@@ -860,7 +860,7 @@ function CameraRig({
   const aspect = useThree(({ size }) => size.width / Math.max(1, size.height));
   const skipFrame = useRef<CameraPreset | null>(null);
   const handoff = useRef(false);
-  const shiftHeld = useRef(false);
+  const panDrag = useRef(false);
   const onPresetRef = useRef(onPreset);
   onPresetRef.current = onPreset;
   const followPreset = preset === 'pov' || preset === 'enemy' || preset === 'chase';
@@ -979,7 +979,6 @@ function CameraRig({
       if (!event.isPrimary || event.button < 0 || event.button > 2) return;
       pending = { id: event.pointerId, x: event.clientX, y: event.clientY };
       if (!c) return;
-      shiftHeld.current = event.shiftKey;
       handoffDrag.current = true;
       applyButtons();
       c.enabled = true;
@@ -1019,7 +1018,7 @@ function CameraRig({
     if (!c) return;
     const ownRotate = followPresetRef.current || handoffDrag.current;
     c.mouseButtons = {
-      left: shiftHeld.current ? CameraControlsImpl.ACTION.TRUCK : ownRotate ? CameraControlsImpl.ACTION.ROTATE : CameraControlsImpl.ACTION.NONE,
+      left: panDrag.current ? CameraControlsImpl.ACTION.TRUCK : ownRotate ? CameraControlsImpl.ACTION.ROTATE : CameraControlsImpl.ACTION.NONE,
       middle: CameraControlsImpl.ACTION.TRUCK,
       right: CameraControlsImpl.ACTION.TRUCK,
       wheel: CameraControlsImpl.ACTION.NONE,
@@ -1027,23 +1026,20 @@ function CameraRig({
   };
   useLayoutEffect(applyButtons, [followPreset]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = true; applyButtons(); } };
-    const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shiftHeld.current = false; applyButtons(); } };
-    const blur = () => { shiftHeld.current = false; applyButtons(); };
+    // Pan or orbit is decided by the press itself and held until release. Key
+    // events can be missed (focus elsewhere) or arrive mid-drag, which left the
+    // drag with neither the truck action nor the pivot orbit below.
+    const down = (event: PointerEvent) => { panDrag.current = event.shiftKey; applyButtons(); };
     const release = () => { if (handoffDrag.current) { handoffDrag.current = false; applyButtons(); } };
-    window.addEventListener('keydown', keydown);
-    window.addEventListener('keyup', keyup);
-    window.addEventListener('blur', blur);
+    canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
     return () => {
-      window.removeEventListener('keydown', keydown);
-      window.removeEventListener('keyup', keyup);
-      window.removeEventListener('blur', blur);
+      canvas.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', release);
       window.removeEventListener('pointercancel', release);
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const pickPoint = (clientX: number, clientY: number): Vec3 => {
