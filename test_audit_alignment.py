@@ -263,6 +263,46 @@ class CandidateComparisonTests(unittest.TestCase):
                 self.assertFalse(result["accepted"])
                 self.assertTrue(any(reason in failure for failure in result["failures"]))
 
+    def unseen_pair(self, before=30, after=27, extra=("c", "d")):
+        """A baseline fitted on ``a`` alone against a candidate fitted on ``a`` and ``b``."""
+        baseline, candidate = self.artifact(before), self.artifact(after)
+        for entry in (baseline, candidate):
+            rate = entry["matches"][0]["crossingsPer1000"]
+            entry["matches"] += [{**entry["matches"][0], "match": name, "source": {"revision": name},
+                                  "crossingsPer1000": rate} for name in extra]
+        baseline.update(publishedMatches=["a"], fitSources={}, registrationDetails={},
+                        publishedMetrics={"heldOutInsideRatio": None})
+        return baseline, candidate
+
+    def test_different_fits_are_scored_only_on_matches_neither_used(self):
+        result = audit.compare_candidate(*self.unseen_pair())
+        self.assertEqual(result["failures"], [])
+        self.assertEqual((result["basis"], result["scoredMatches"]), ("unseen", ["c", "d"]))
+
+        # Gains on the candidate's own fit matches do not count.
+        baseline, candidate = self.unseen_pair()
+        for row in candidate["matches"][2:]:
+            row["crossingsPer1000"] = 30
+        result = audit.compare_candidate(baseline, candidate)
+        self.assertIn("mean crossings did not fall on the comparable cohort", result["failures"])
+
+    def test_different_fits_still_need_enough_unseen_matches_and_no_regression(self):
+        result = audit.compare_candidate(*self.unseen_pair(extra=("c",)))
+        self.assertTrue(any("neither fit used; found 1" in failure for failure in result["failures"]))
+
+        for change, reason in (
+            (lambda d: d["matches"][0].update(crossingsPer1000=31), "a: crossings rose"),
+            (lambda d: d["matches"][2].update(insideRatio=0.9), "c: prep containment fell"),
+            (lambda d: d["fitSources"].update(b=None), "candidate fit inputs"),
+            (lambda d: d.update(status="approximate"), "downgraded registration status"),
+        ):
+            with self.subTest(reason=reason):
+                baseline, candidate = self.unseen_pair()
+                change(candidate)
+                result = audit.compare_candidate(baseline, candidate)
+                self.assertFalse(result["accepted"])
+                self.assertTrue(any(reason in failure for failure in result["failures"]), result["failures"])
+
 
 class AuditMatchTests(unittest.TestCase):
     def geometry(self):

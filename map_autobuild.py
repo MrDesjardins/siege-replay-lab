@@ -14,8 +14,9 @@ decoded, then queues a build when the map needs one:
 Builds run one at a time on a daemon thread, each in a child process
 (``build_map3d.py <slug> --no-scan --trial <staging dir>``), so the CPU-bound
 fit never holds the server's GIL. A result is never published. It is kept as a
-candidate in its own new folder, ``out/map3d/refits/<slug>/<time>-<hash>/``,
-and no candidate is overwritten or deleted. Changing the published geometry
+candidate in its own new folder,
+``research/map3d/candidates/<slug>/<time>-<hash>/``, ready to commit, and no
+candidate is overwritten or deleted. Changing the published geometry
 takes an alignment audit and a reviewed commit (docs/research/MAP3D.md,
 "Saved re-fit candidates"). Build state is kept in memory for the API:
 ``queued``, ``building``, ``failed`` (with the reason) or ``ready``.
@@ -45,7 +46,7 @@ BUILD_SCRIPT = ROOT / "research" / "map3d" / "build_map3d.py"
 STAIRS_SCRIPT = ROOT / "research" / "map3d" / "stairs.py"
 TRACK_CACHE = app_paths.track_cache_dir()
 DEBUG_DIR = app_paths.map3d_debug_dir()
-REFIT_DIR = DEBUG_DIR / "refits"
+REFIT_DIR = ROOT / "research" / "map3d" / "candidates"
 BUILD_TIMEOUT_S = 45 * 60
 UNAVAILABLE_REASON = (
     "Map auto-build is unavailable in the installed app. Bundled map geometry "

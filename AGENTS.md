@@ -6,7 +6,7 @@
 - Update the relevant docs as part of every change that affects behavior, an API, a workflow, or what we know. Reconcile the active priorities with the implementation before handoff: mark what landed, cite how it was checked, and name what is still pending. Remove duplicate or stale instructions and fix links when moving files.
 - Record consequential choices in [Decisions](docs/DECISIONS.md): date, rationale, and what would change the decision. Record unresolved bugs and limitations in [Known issues](docs/KNOWN_ISSUES.md): expected vs. observed behavior, repro or source, impact, and next check. When resolved, record the fix and verification in the relevant doc and close the active entry.
 - Put discoveries (including failed probes) in the relevant research page. Include game build, source/fixture, method, sample size or coverage, and what the result does and does not establish. Clearly distinguish implemented, automated-tested, observed on saved matches, and verified against independently labeled in-game footage. Keep [the Custom match checklist](docs/CUSTOM_MATCH_CAPTURE.md) current as captures are requested or checked.
-- Before handoff, check touched local Markdown links and document the verification actually run. Keep raw `.rec` files, footage, private notes, and derived local captures out of Git; use ignored `out/` for local artifacts.
+- Before handoff, check touched local Markdown links and document the verification actually run. Keep raw `.rec` files, footage, private notes, and derived local captures out of Git; use ignored `out/` for local artifacts. Exception: commit saved map re-fits in `research/map3d/candidates/` (geometry, stairs, audits; not build logs), and never delete them.
 
 ## Replay evidence rules
 

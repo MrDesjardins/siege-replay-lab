@@ -5,6 +5,7 @@
 /upstream/
 /research/scan_output.json
 /research/map3d/preview_*.svg
+/research/map3d/candidates/**/build.log
 /ui/public/blueprints/
 /ui/public/operators/
 __pycache__/

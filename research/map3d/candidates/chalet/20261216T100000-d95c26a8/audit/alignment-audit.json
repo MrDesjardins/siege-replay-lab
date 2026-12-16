@@ -1,0 +1,479 @@
+{
+  "schema": "map3d-alignment-audit/2",
+  "generated": "2026-12-16",
+  "cache": {
+    "path": "out\\map3d\\audit-tracks",
+    "exists": true,
+    "tracks": 30,
+    "maps": 11,
+    "skipped": [],
+    "decodeFailures": [],
+    "roundGaps": [
+      {
+        "match": "Match-2026-12-06_19-51-24-55884",
+        "file": "Match-2026-12-06_19-51-24-55884-R01.rec",
+        "status": "extractor failed",
+        "error": "Round 1: extended Custom Match countdown is not calibrated for native playback."
+      },
+      {
+        "match": "Match-2026-12-12_15-09-38-73672",
+        "file": "Match-2026-12-12_15-09-38-73672-R03.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      },
+      {
+        "match": "Match-2026-12-12_18-50-35-72232",
+        "file": "Match-2026-12-12_18-50-35-72232-R01.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      },
+      {
+        "match": "Match-2026-12-12_19-00-07-72232",
+        "file": "Match-2026-12-12_19-00-07-72232-R01.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      }
+    ]
+  },
+  "thresholds": {
+    "crossingsPer1000": 25.0,
+    "unseenRateFactor": 1.5,
+    "unseenRateMin": 15.0,
+    "insideRatio": 0.9,
+    "unbandedShare": 0.05,
+    "maxStepSeconds": 0.5,
+    "minStepM": 0.02
+  },
+  "unresolvedMapLabels": [
+    {
+      "match": "Match-2026-12-12_18-50-35-72232",
+      "map": null,
+      "decodedRounds": 0
+    },
+    {
+      "match": "Match-2026-12-12_19-00-07-72232",
+      "map": null,
+      "decodedRounds": 0
+    }
+  ],
+  "maps": {
+    "chalet": {
+      "status": "approximate",
+      "publishedMetrics": {
+        "insideRatio": 0.9449,
+        "wallHitRatio": 0.0369,
+        "heldOutInsideRatio": 0.8353
+      },
+      "registrationDetails": {
+        "insideSamples": 7027,
+        "indoorSamples": 34649,
+        "heldOutMatch": "Match-2026-12-15_19-49-11-15556",
+        "heldOutMethod": "training-only fit and floor bands"
+      },
+      "publishedMatches": [
+        "Match-2026-12-12_20-09-36-72232",
+        "Match-2026-12-15_19-49-11-15556"
+      ],
+      "fitSources": {
+        "Match-2026-12-12_20-09-36-72232": {
+          "extractor": "native_tracks/20",
+          "rate": "5hz",
+          "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+          "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+          "records": [
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R01.rec",
+              "size": 8099260,
+              "sha256": "ff816431a4972fbfe1483cf9faee0aaed3ec0fe05f7508713568128e6680575d"
+            },
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R02.rec",
+              "size": 10207627,
+              "sha256": "5b4a3554714e7031976027770dccc66d21defba1c4731ba83a8f674ca9b34e45"
+            },
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R03.rec",
+              "size": 7037803,
+              "sha256": "fa20f3504888e0057dc71a06515ee3246a552672ff7353c3eb6d73374fc50054"
+            },
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R04.rec",
+              "size": 7330279,
+              "sha256": "31751c707943d1a2910ce1d5679a86ee864b2f550a54bad8a8d70cf8050dc7d1"
+            },
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R05.rec",
+              "size": 9759986,
+              "sha256": "354bd4c03530113c020e24c50c5fddc9e5f462e07dc69ac92e61a5b540e2420d"
+            },
+            {
+              "name": "Match-2026-12-12_20-09-36-72232-R06.rec",
+              "size": 8814458,
+              "sha256": "b33b2a572f80593f2475d44e827c29c633335ae307c9a86184c3a17261a785c4"
+            }
+          ]
+        },
+        "Match-2026-12-15_19-49-11-15556": {
+          "extractor": "native_tracks/20",
+          "rate": "5hz",
+          "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+          "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+          "records": [
+            {
+              "name": "Match-2026-12-15_19-49-11-15556-R01.rec",
+              "size": 9035779,
+              "sha256": "10b5bf59578a755b11a3e12dfbda01a3fb970dcf08f7f262101ecfa21eff9fa7"
+            },
+            {
+              "name": "Match-2026-12-15_19-49-11-15556-R02.rec",
+              "size": 6683145,
+              "sha256": "afc25d800efbf19e503a24be88ddcb29dd7c5d7b776e30418d56c74035f5d72e"
+            },
+            {
+              "name": "Match-2026-12-15_19-49-11-15556-R03.rec",
+              "size": 6888119,
+              "sha256": "1e24e5ab57060db2c829f787e9010d2e7c0940b3295786dc4e0415b748e45345"
+            },
+            {
+              "name": "Match-2026-12-15_19-49-11-15556-R04.rec",
+              "size": 7777027,
+              "sha256": "55431534eae2a4eb0d51d89353c40a3661aa333e0e26730e9b13c96536de3acc"
+            },
+            {
+              "name": "Match-2026-12-15_19-49-11-15556-R05.rec",
+              "size": 9506817,
+              "sha256": "c7da383babe8647f424b66bd6a2d52c012f5e27cf0f1aa8840e4a7ae5add547d"
+            }
+          ]
+        }
+      },
+      "bandedFloors": [
+        "B",
+        "1F",
+        "2F"
+      ],
+      "footprintMode": "sheets",
+      "matches": [
+        {
+          "match": "Match-2026-12-12_20-09-36-72232",
+          "samples": 27130,
+          "steps": 22214,
+          "crossings": 250,
+          "crossingsPer1000": 11.25,
+          "prepSamples": 3997,
+          "insideRatio": 0.9087,
+          "spawnSamples": 714,
+          "spawnOutsideRatio": 1.0,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 8301,
+            "1F": 5662,
+            "2F": 13167,
+            "Roof": 0
+          },
+          "roundGaps": [],
+          "sourceAvailable": true,
+          "source": {
+            "extractor": "native_tracks/20",
+            "rate": "5hz",
+            "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+            "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+            "records": [
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R01.rec",
+                "size": 8099260,
+                "sha256": "ff816431a4972fbfe1483cf9faee0aaed3ec0fe05f7508713568128e6680575d"
+              },
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R02.rec",
+                "size": 10207627,
+                "sha256": "5b4a3554714e7031976027770dccc66d21defba1c4731ba83a8f674ca9b34e45"
+              },
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R03.rec",
+                "size": 7037803,
+                "sha256": "fa20f3504888e0057dc71a06515ee3246a552672ff7353c3eb6d73374fc50054"
+              },
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R04.rec",
+                "size": 7330279,
+                "sha256": "31751c707943d1a2910ce1d5679a86ee864b2f550a54bad8a8d70cf8050dc7d1"
+              },
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R05.rec",
+                "size": 9759986,
+                "sha256": "354bd4c03530113c020e24c50c5fddc9e5f462e07dc69ac92e61a5b540e2420d"
+              },
+              {
+                "name": "Match-2026-12-12_20-09-36-72232-R06.rec",
+                "size": 8814458,
+                "sha256": "b33b2a572f80593f2475d44e827c29c633335ae307c9a86184c3a17261a785c4"
+              }
+            ]
+          }
+        },
+        {
+          "match": "Match-2026-12-15_19-49-11-15556",
+          "samples": 21251,
+          "steps": 18281,
+          "crossings": 211,
+          "crossingsPer1000": 11.54,
+          "prepSamples": 3030,
+          "insideRatio": 0.9927,
+          "spawnSamples": 482,
+          "spawnOutsideRatio": 1.0,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 4349,
+            "1F": 6074,
+            "2F": 10828,
+            "Roof": 0
+          },
+          "roundGaps": [],
+          "sourceAvailable": true,
+          "source": {
+            "extractor": "native_tracks/20",
+            "rate": "5hz",
+            "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+            "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+            "records": [
+              {
+                "name": "Match-2026-12-15_19-49-11-15556-R01.rec",
+                "size": 9035779,
+                "sha256": "10b5bf59578a755b11a3e12dfbda01a3fb970dcf08f7f262101ecfa21eff9fa7"
+              },
+              {
+                "name": "Match-2026-12-15_19-49-11-15556-R02.rec",
+                "size": 6683145,
+                "sha256": "afc25d800efbf19e503a24be88ddcb29dd7c5d7b776e30418d56c74035f5d72e"
+              },
+              {
+                "name": "Match-2026-12-15_19-49-11-15556-R03.rec",
+                "size": 6888119,
+                "sha256": "1e24e5ab57060db2c829f787e9010d2e7c0940b3295786dc4e0415b748e45345"
+              },
+              {
+                "name": "Match-2026-12-15_19-49-11-15556-R04.rec",
+                "size": 7777027,
+                "sha256": "55431534eae2a4eb0d51d89353c40a3661aa333e0e26730e9b13c96536de3acc"
+              },
+              {
+                "name": "Match-2026-12-15_19-49-11-15556-R05.rec",
+                "size": 9506817,
+                "sha256": "c7da383babe8647f424b66bd6a2d52c012f5e27cf0f1aa8840e4a7ae5add547d"
+              }
+            ]
+          }
+        },
+        {
+          "match": "Match-2026-12-15_21-03-17-15556",
+          "samples": 19532,
+          "steps": 16781,
+          "crossings": 206,
+          "crossingsPer1000": 12.28,
+          "prepSamples": 3031,
+          "insideRatio": 0.9492,
+          "spawnSamples": 601,
+          "spawnOutsideRatio": 1.0,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 4205,
+            "1F": 4461,
+            "2F": 10866,
+            "Roof": 0
+          },
+          "roundGaps": [],
+          "sourceAvailable": true,
+          "source": {
+            "extractor": "native_tracks/20",
+            "rate": "5hz",
+            "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+            "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+            "records": [
+              {
+                "name": "Match-2026-12-15_21-03-17-15556-R01.rec",
+                "size": 7973072,
+                "sha256": "545e738e9a65bcb1b2c6a888a5700fbc034e9663bf993f788e5caf587f6aa5ce"
+              },
+              {
+                "name": "Match-2026-12-15_21-03-17-15556-R02.rec",
+                "size": 7725788,
+                "sha256": "445e77ce4179ef3f170a47b9f528f61fbf6413a26926728bc1833e8391223b67"
+              },
+              {
+                "name": "Match-2026-12-15_21-03-17-15556-R03.rec",
+                "size": 7903675,
+                "sha256": "b55698b24f27be140ac57e29e2254d4316330540cfde8c1cc8e11bd3f2aeb54a"
+              },
+              {
+                "name": "Match-2026-12-15_21-03-17-15556-R04.rec",
+                "size": 8706242,
+                "sha256": "a331374f46329008cb28701df2fb600ae52d421018180128f6bec1cac0d1c727"
+              },
+              {
+                "name": "Match-2026-12-15_21-03-17-15556-R05.rec",
+                "size": 5674605,
+                "sha256": "37e6d89dcf6616cb7f59c113f41e90656c71548230d2073d2fd3c5da2f60decf"
+              }
+            ]
+          }
+        },
+        {
+          "match": "Match-2026-12-15_21-26-48-15556",
+          "samples": 27701,
+          "steps": 23692,
+          "crossings": 302,
+          "crossingsPer1000": 12.75,
+          "prepSamples": 4278,
+          "insideRatio": 0.8836,
+          "spawnSamples": 791,
+          "spawnOutsideRatio": 1.0,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 8357,
+            "1F": 5567,
+            "2F": 13777,
+            "Roof": 0
+          },
+          "roundGaps": [],
+          "sourceAvailable": true,
+          "source": {
+            "extractor": "native_tracks/20",
+            "rate": "5hz",
+            "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+            "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+            "records": [
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R01.rec",
+                "size": 9335056,
+                "sha256": "577ab02c621819461c0dedad60a6534bc6f4f8c439e863e5da291b0aaecbc6ac"
+              },
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R02.rec",
+                "size": 8531284,
+                "sha256": "b72f026499284eefc87924038ec5f28235aae0a4cdb18d63259c0751e20377b4"
+              },
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R03.rec",
+                "size": 12043818,
+                "sha256": "b3abc90908c76b456801cc4b179086b8d8fc192212ec0b6bf634cbf4c7e897d3"
+              },
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R04.rec",
+                "size": 9836147,
+                "sha256": "4d0474278f194f4be65afce0818337232145bc457d1a723130f2f9bef4ed137a"
+              },
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R05.rec",
+                "size": 8579423,
+                "sha256": "bb840c0c9edf32d7d2ecf13002c14e379767f35a9cca1543b92bb4ac65baea19"
+              },
+              {
+                "name": "Match-2026-12-15_21-26-48-15556-R06.rec",
+                "size": 6978401,
+                "sha256": "dd2bd98de12b1bceb06c750c98dcbee2ac064803fc520c42167e8e0e3d1c9b96"
+              }
+            ]
+          }
+        }
+      ],
+      "cohortMeanCrossingsPer1000": 11.955,
+      "verdict": {
+        "label": "FLAG",
+        "sufficientEvidence": true,
+        "incompleteMatches": [],
+        "provisionalFootprints": false,
+        "flagged": true,
+        "flags": [
+          {
+            "code": "inside",
+            "match": "Match-2026-12-15_21-26-48-15556",
+            "detail": "0.8836 < 0.9"
+          },
+          {
+            "code": "status",
+            "match": null,
+            "detail": "registration status is approximate"
+          }
+        ],
+        "approximate": true,
+        "fittedMeanCrossingsPer1000": 11.39
+      }
+    }
+  },
+  "replays": {
+    "path": "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\Tom Clancy's Rainbow Six Siege X\\MatchReplay",
+    "exists": true,
+    "folders": 30,
+    "files": 134,
+    "missingCaches": [],
+    "unversionedCaches": [],
+    "cacheOnly": []
+  },
+  "comparison": {
+    "accepted": false,
+    "failures": [
+      "missing or downgraded registration status"
+    ],
+    "comparableMatches": [
+      "Match-2026-12-12_20-09-36-72232",
+      "Match-2026-12-15_19-49-11-15556",
+      "Match-2026-12-15_21-03-17-15556",
+      "Match-2026-12-15_21-26-48-15556"
+    ],
+    "basis": "unseen",
+    "scoredMatches": [
+      "Match-2026-12-15_21-03-17-15556",
+      "Match-2026-12-15_21-26-48-15556"
+    ],
+    "meanBefore": 14.06,
+    "meanAfter": 12.515,
+    "absoluteVerdict": {
+      "label": "FLAG",
+      "sufficientEvidence": true,
+      "incompleteMatches": [],
+      "provisionalFootprints": false,
+      "flagged": true,
+      "flags": [
+        {
+          "code": "inside",
+          "match": "Match-2026-12-15_21-26-48-15556",
+          "detail": "0.8836 < 0.9"
+        },
+        {
+          "code": "status",
+          "match": null,
+          "detail": "registration status is approximate"
+        }
+      ],
+      "approximate": true,
+      "fittedMeanCrossingsPer1000": 11.39
+    },
+    "eligibleSteps": [
+      {
+        "match": "Match-2026-12-12_20-09-36-72232",
+        "before": 22214,
+        "after": 22214
+      },
+      {
+        "match": "Match-2026-12-15_19-49-11-15556",
+        "before": 18281,
+        "after": 18281
+      },
+      {
+        "match": "Match-2026-12-15_21-03-17-15556",
+        "before": 16781,
+        "after": 16781
+      },
+      {
+        "match": "Match-2026-12-15_21-26-48-15556",
+        "before": 23692,
+        "after": 23692
+      }
+    ]
+  }
+}

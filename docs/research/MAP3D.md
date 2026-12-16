@@ -424,21 +424,43 @@ The published files were restored on 2026-12-16. The re-fits and their audits ar
 ## Saved re-fit candidates
 
 Since 2026-12-16, `map_autobuild.py` only saves. Each build goes into a new folder,
-`out/map3d/refits/<slug>/<time>-<hash>/`, with the geometry, its stair sidecar, preview and build log.
-No candidate is overwritten or deleted, and `research/map3d` changes only through a reviewed commit.
-A match already in the newest candidate does not trigger another build. `out/` is ignored by Git, so
-candidates exist only on the machine that built them.
+`research/map3d/candidates/<slug>/<time>-<hash>/`, with the geometry, its stair sidecar, preview and build log.
+No candidate is overwritten or deleted, and published geometry changes only through a reviewed commit.
+A match already in the newest candidate does not trigger another build. Candidates are tracked in Git
+as a backup: commit new folders when they appear in `git status`. Build logs stay local, and the app
+and installer never load this folder.
 
 Audit a candidate from the repo root, writing the report beside it:
 
 ```powershell
-$c = "out/map3d/refits/chalet/<folder>"
+$c = "research/map3d/candidates/chalet/<folder>"
 python research/map3d/audit_alignment.py --decode --cache out/map3d/audit-tracks --slug chalet --baseline-dir research/map3d --geometry-dir $c --out "$c/audit"
 ```
 
 To publish one, copy its geometry and stair sidecar together, update the pinned tests, and commit the
-audit result with them. Git keeps the replaced version. The gate currently
-[cannot pass a better fit over a single-match baseline](../KNOWN_ISSUES.md#better-map-re-fits-cannot-pass-the-comparison-gate-2026-12-16).
+audit result with them. Git keeps the replaced version.
+
+**Comparing fits made from different matches.** Two fits on the same match list still need one shared
+training-only holdout. When the lists differ, the mean is scored only on matches neither fit used, with
+at least two of them. A regression on any comparable match still fails, and the candidate's own inputs
+must match the audited replay revisions. An undecodable match with no rounds is listed but no longer
+blocks every map.
+
+### Chalet trials (2026-12-16)
+
+Tracks came from `native_tracks/20` at 5 Hz. The plan, fixed before scoring, fitted Dec 12 and Dec 15
+19:49 and scored Dec 15 21:03 and 21:26. The first build rated `approximate` on its own data, so the
+seeded build was added before any audit ran. The three-match builds were added after seeing those scores.
+
+| Trial | Builder status | Crossings/1,000 on unseen matches, published to trial | Gate |
+|---|---|---|---|
+| 2 matches, full search | approximate | 14.06 to 37.49 | FAIL, much worse |
+| 2 matches, `--seed-published` | approximate (held-out 0.8353, needs 0.85) | 14.06 to 12.52 | FAIL on status only |
+| 3 matches, full search | approximate | 13.46 to 47.22 (one match) | FAIL, much worse |
+| 3 matches, `--seed-published` | fitted | 13.46 to 11.27 (one match) | FAIL, containment fell 0.0021 and 0.0035 (limit 0.002) and one unseen match |
+
+Nothing was published. A full search on two or three matches can settle on a wrong alignment, so seed from the
+published fit when one exists. Both seeded trials are saved as candidates. See [the open item](../KNOWN_ISSUES.md#the-better-chalet-re-fit-is-not-yet-accepted-2026-12-16).
 
 ## Sheet scale cues and vector plans (2026-12-14)
 

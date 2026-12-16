@@ -1,0 +1,186 @@
+{
+  "schema": "map3d-alignment-audit/2",
+  "generated": "2026-12-16",
+  "cache": {
+    "path": "out\\map3d\\audit-tracks",
+    "exists": true,
+    "tracks": 30,
+    "maps": 11,
+    "skipped": [],
+    "decodeFailures": [],
+    "roundGaps": [
+      {
+        "match": "Match-2026-12-06_19-51-24-55884",
+        "file": "Match-2026-12-06_19-51-24-55884-R01.rec",
+        "status": "extractor failed",
+        "error": "Round 1: extended Custom Match countdown is not calibrated for native playback."
+      },
+      {
+        "match": "Match-2026-12-12_15-09-38-73672",
+        "file": "Match-2026-12-12_15-09-38-73672-R03.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      },
+      {
+        "match": "Match-2026-12-12_18-50-35-72232",
+        "file": "Match-2026-12-12_18-50-35-72232-R01.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      },
+      {
+        "match": "Match-2026-12-12_19-00-07-72232",
+        "file": "Match-2026-12-12_19-00-07-72232-R01.rec",
+        "status": "parser failed",
+        "error": "exit 2; panic: runtime error: index out of range [-1]"
+      }
+    ]
+  },
+  "thresholds": {
+    "crossingsPer1000": 25.0,
+    "unseenRateFactor": 1.5,
+    "unseenRateMin": 15.0,
+    "insideRatio": 0.9,
+    "unbandedShare": 0.05,
+    "maxStepSeconds": 0.5,
+    "minStepM": 0.02
+  },
+  "unresolvedMapLabels": [
+    {
+      "match": "Match-2026-12-12_18-50-35-72232",
+      "map": null
+    },
+    {
+      "match": "Match-2026-12-12_19-00-07-72232",
+      "map": null
+    }
+  ],
+  "maps": {
+    "border": {
+      "status": "fitted",
+      "publishedMetrics": {
+        "insideRatio": 0.9468,
+        "wallHitRatio": 0.0433,
+        "heldOutInsideRatio": null
+      },
+      "registrationDetails": {
+        "insideSamples": 4324,
+        "indoorSamples": 20932
+      },
+      "publishedMatches": [
+        "Match-2026-12-15_20-33-20-15556"
+      ],
+      "fitSources": {
+        "Match-2026-12-15_20-33-20-15556": null
+      },
+      "bandedFloors": [
+        "1F",
+        "2F"
+      ],
+      "footprintMode": "sheets",
+      "matches": [
+        {
+          "match": "Match-2026-12-15_20-33-20-15556",
+          "samples": 27886,
+          "steps": 24068,
+          "crossings": 583,
+          "crossingsPer1000": 24.22,
+          "prepSamples": 4567,
+          "insideRatio": 0.9439,
+          "spawnSamples": 558,
+          "spawnOutsideRatio": 1.0,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "1F": 9734,
+            "2F": 18152,
+            "Roof": 0
+          },
+          "roundGaps": [],
+          "sourceAvailable": true,
+          "source": {
+            "extractor": "native_tracks/20",
+            "rate": "5hz",
+            "parser": "C:\\code\\siege-replay-lab\\r6d.exe",
+            "parserSha256": "98f0e4da29f3fa9268b64e123ffdf8add1fe817709390b14ce4f215208e1b1cb",
+            "records": [
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R01.rec",
+                "size": 8860647,
+                "sha256": "a99942b1517965b0ec936f27f1fc63dbf93d33cb5df768834261798b391adc46"
+              },
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R02.rec",
+                "size": 10973793,
+                "sha256": "44ed92f85fdb6cbc9abb1579df836d6ead7f8256cedc3890607cd6adeb61e657"
+              },
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R03.rec",
+                "size": 9403665,
+                "sha256": "71505cc2cee14c8484fa2934a5df11e310a656214880e42652094b1a5d8b222b"
+              },
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R04.rec",
+                "size": 8130067,
+                "sha256": "136eea5846f05beed871ab9bb90664a06475fced51697f7c051a9788a367b0bd"
+              },
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R05.rec",
+                "size": 8430762,
+                "sha256": "dd440d81e7b1ff4649b95b01cac8b7507e89d938c9cd6db071762b5e41ac25a1"
+              },
+              {
+                "name": "Match-2026-12-15_20-33-20-15556-R06.rec",
+                "size": 10584972,
+                "sha256": "b43f1d10e290f12a032066bd513869ced21b52b7417cb1019c3d28d9e279e286"
+              }
+            ]
+          }
+        }
+      ],
+      "cohortMeanCrossingsPer1000": 24.22,
+      "verdict": {
+        "label": "OK",
+        "sufficientEvidence": true,
+        "incompleteMatches": [],
+        "provisionalFootprints": false,
+        "flagged": false,
+        "flags": [],
+        "approximate": false,
+        "fittedMeanCrossingsPer1000": 24.22
+      }
+    }
+  },
+  "replays": {
+    "path": "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\Tom Clancy's Rainbow Six Siege X\\MatchReplay",
+    "exists": true,
+    "folders": 30,
+    "files": 134,
+    "missingCaches": [],
+    "unversionedCaches": [],
+    "cacheOnly": []
+  },
+  "comparison": {
+    "accepted": false,
+    "failures": [
+      "Match-2026-12-15_20-33-20-15556: incomplete evidence",
+      "mean crossings did not fall on the comparable cohort",
+      "at least one previously banded floor lost its band",
+      "candidate fit inputs do not match the audited replay revisions",
+      "current replay cache coverage is unverified or incomplete"
+    ],
+    "comparableMatches": [],
+    "meanBefore": null,
+    "meanAfter": null,
+    "absoluteVerdict": {
+      "label": "OK",
+      "sufficientEvidence": true,
+      "incompleteMatches": [],
+      "provisionalFootprints": false,
+      "flagged": false,
+      "flags": [],
+      "approximate": false,
+      "fittedMeanCrossingsPer1000": 24.22
+    },
+    "eligibleSteps": []
+  }
+}

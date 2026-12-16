@@ -62,6 +62,7 @@ CROSSINGS_FLAG = 25.0          # crossings per 1000 steps on any match
 UNSEEN_RATE_FACTOR = 1.5       # unseen match vs mean of the fitted matches
 UNSEEN_RATE_MIN = 15.0         # ... and above this absolute rate
 INSIDE_FLAG = 0.90             # defender-preparation insideRatio
+MIN_UNSEEN_MATCHES = 2  # comparison cohort when the two fits used different matches
 UNBANDED_FLAG = 0.05           # share of samples in no published floor band
 
 WALL_CELL_M = 2.0
@@ -453,7 +454,8 @@ def build_audit(cache: Path = CACHE, maps_dir: Path = HERE, slug_filter=None,
         slug = track_doc.get("slug") or map3d.slug_for_native(track_doc.get("map"))
         if slug is None:
             unresolved.append({"match": track_doc.get("match", path.stem),
-                               "map": track_doc.get("map")})
+                               "map": track_doc.get("map"),
+                               "decodedRounds": len(track_doc["rounds"])})
             continue
         published.setdefault(slug, []).append((path, track_doc))
 
@@ -527,7 +529,14 @@ def build_audit(cache: Path = CACHE, maps_dir: Path = HERE, slug_filter=None,
 
 
 def compare_candidate(base: dict, trial: dict) -> dict:
-    """Relative gates on an identical match cohort, independent of audit flags."""
+    """Relative gates on an identical match cohort, independent of audit flags.
+
+    Two fits on the same matches are compared on all of them and on one shared
+    training-only holdout. Fits on different matches have no shared holdout, so
+    the mean is scored only on matches that neither fit used, and at least
+    ``MIN_UNSEEN_MATCHES`` of those are required. Per-match regressions count on
+    every comparable match in both cases.
+    """
     failures = []
     before = {r["match"]: r for r in base.get("matches", [])}
     after = {r["match"]: r for r in trial.get("matches", [])}
@@ -552,8 +561,14 @@ def compare_candidate(base: dict, trial: dict) -> dict:
             failures.append(f"{name}: prep containment fell by more than 0.002")
         if b["bandCoverage"] < a["bandCoverage"]:
             failures.append(f"{name}: band coverage fell")
-    old_mean = _mean([a["crossingsPer1000"] for a, _ in pairs])
-    new_mean = _mean([b["crossingsPer1000"] for _, b in pairs])
+    base_inputs, trial_inputs = (set(entry.get("publishedMatches", [])) for entry in (base, trial))
+    unseen_mode = bool(base_inputs) and base_inputs != trial_inputs
+    scored = [(a, b) for a, b in pairs
+              if not unseen_mode or a["match"] not in base_inputs | trial_inputs]
+    if unseen_mode and len(scored) < MIN_UNSEEN_MATCHES:
+        failures.append(f"needs at least {MIN_UNSEEN_MATCHES} matches that neither fit used; found {len(scored)}")
+    old_mean = _mean([a["crossingsPer1000"] for a, _ in scored])
+    new_mean = _mean([b["crossingsPer1000"] for _, b in scored])
     if old_mean is None or new_mean >= old_mean:
         failures.append("mean crossings did not fall on the comparable cohort")
     rank = {"unregistered": 0, "approximate": 1, "fitted": 2}
@@ -563,7 +578,8 @@ def compare_candidate(base: dict, trial: dict) -> dict:
     if not base.get("bandedFloors") or not set(base["bandedFloors"]) <= set(trial.get("bandedFloors", [])):
         failures.append("at least one previously banded floor lost its band")
     for label, entry in (("candidate", trial), ("baseline", base)):
-        if label == "baseline" and len(pairs) < 2:
+        # With different fits the baseline's match names are enough to exclude its inputs.
+        if label == "baseline" and (len(pairs) < 2 or unseen_mode):
             continue
         sources = entry.get("fitSources", {})
         inputs = set(entry.get("publishedMatches", []))
@@ -571,7 +587,7 @@ def compare_candidate(base: dict, trial: dict) -> dict:
                 name not in after or not after[name].get("source") or sources[name] != after[name]["source"]
                 for name in inputs):
             failures.append(f"{label} fit inputs do not match the audited replay revisions")
-    if len(pairs) > 1:
+    if len(pairs) > 1 and not unseen_mode:
         old, new = (entry.get("publishedMetrics") or {} for entry in (base, trial))
         old_details, new_details = (entry.get("registrationDetails", {}) for entry in (base, trial))
         holdout = new_details.get("heldOutMatch")
@@ -586,6 +602,7 @@ def compare_candidate(base: dict, trial: dict) -> dict:
         elif score is None or score < old["heldOutInsideRatio"]:
             failures.append("holdout containment fell")
     return {"accepted": not failures, "failures": failures, "comparableMatches": [a["match"] for a, _ in pairs],
+            "basis": "unseen" if unseen_mode else "shared-holdout", "scoredMatches": [a["match"] for a, _ in scored],
             "meanBefore": old_mean, "meanAfter": new_mean, "absoluteVerdict": trial.get("verdict"),
             "eligibleSteps": [{"match": a["match"], "before": a["steps"], "after": b["steps"]} for a, b in pairs]}
 
@@ -742,7 +759,8 @@ def main(argv=None) -> int:
         comparison = compare_candidate(baseline["maps"][slug], report["maps"][slug])
         if (failed or not report["replays"]["folders"] or report["replays"]["missingCaches"] or
                 report["replays"]["unversionedCaches"] or report["cache"]["skipped"] or
-                report["unresolvedMapLabels"]):
+                # A match with no decoded round holds no evidence for any map; the report still lists it.
+                any(item["decodedRounds"] for item in report["unresolvedMapLabels"])):
             comparison["failures"].append("current replay cache coverage is unverified or incomplete")
             comparison["accepted"] = False
         report["comparison"] = comparison
