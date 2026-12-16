@@ -2,6 +2,8 @@
 and replay-root routes, the session-token guard, shutdown, and index-token
 injection."""
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -545,7 +547,7 @@ class MapAutoBuildCandidateTest(unittest.TestCase):
                               {"name": "2F", "zBase": 3, "zBand": [3, 6]}]}
             (staging / f"{slug}.json").write_text(json.dumps(doc), encoding="utf-8")
 
-        return MapAutoBuilder(runner=runner, stairs_runner=stairs_runner, refit_dir=root / "refits",
+        return MapAutoBuilder(runner=runner, stairs_runner=stairs_runner, refit_dir=root / "refits", archive_dir=root / "archive",
                               cache_dir=root / "tracks", debug_dir=root / "debug",
                               loader=lambda slug: None, available=True)
 
@@ -606,6 +608,63 @@ class MapAutoBuildCandidateTest(unittest.TestCase):
         self.assertIsNotNone(build_reason("villa", "B", published))
         self.assertIsNone(build_reason("villa", "B", published, candidate))
         self.assertIsNotNone(build_reason("villa", "C", published, candidate))
+
+    def test_partial_import_rebuilds_once_the_match_has_more_rounds(self):
+        from map_autobuild import build_reason
+
+        early, late = {"records": ["R01"]}, {"records": ["R01", "R02"]}
+        published = {"registration": {"status": "fitted", "matches": ["A"]}}
+        candidate = {"registration": {"matches": ["A", "B"], "fitSources": {"B": early}}}
+        self.assertIsNone(build_reason("villa", "B", published, candidate, early))
+        self.assertIn("new rounds", build_reason("villa", "B", published, candidate, late))
+
+    def test_archive_never_loses_rounds_and_round_trips(self):
+        import map_autobuild as auto
+
+        def doc(rounds, samples, source=None):
+            rows = [{"round": n, "players": {}, "tracks": {"p": [[0.2 * i, 1, 2, 3] for i in range(samples)]}}
+                    for n in range(rounds)]
+            return {"match": "Match-A", "map": "Villa", "rounds": rows, **({"source": source} if source else {})}
+
+        source = {"records": [{"name": "R01.rec"}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "archive"
+            target = archive / "Match-A.json.gz"
+            full = doc(5, 100)
+            self.assertTrue(auto.archive_tracks(full, archive))
+            kept = target.read_bytes()
+            for lesser in (doc(3, 500, source), doc(5, 50, source), doc(5, 99), full, doc(0, 0)):
+                self.assertFalse(auto.archive_tracks(lesser, archive))
+                self.assertEqual(target.read_bytes(), kept)
+            self.assertTrue(auto.archive_tracks(doc(5, 95, source), archive))  # same rounds, now with hashes
+            self.assertFalse(auto.archive_tracks(doc(5, 100), archive))
+            self.assertTrue(auto.archive_tracks(doc(6, 100), archive))
+
+            cache = Path(tmp) / "cache"
+            with contextlib.redirect_stdout(io.StringIO()):
+                auto.main(["restore", "--cache", str(cache), "--archive", str(archive)])
+            self.assertEqual(json.loads((cache / "Match-A.json").read_text(encoding="utf-8")), doc(6, 100))
+
+            target.write_bytes(b"damaged")
+            with self.assertRaises(OSError):
+                auto.archive_tracks(full, archive)
+            self.assertEqual(target.read_bytes(), b"damaged")
+
+    def test_import_source_rejects_files_that_changed(self):
+        from types import SimpleNamespace
+        from map_autobuild import import_source
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rec, parser = Path(tmp) / "R01.rec", Path(tmp) / "r6d.exe"
+            rec.write_bytes(b"replay")
+            parser.write_bytes(b"parser")
+            info = rec.stat()
+            item = SimpleNamespace(path=rec, size=info.st_size, mtime_ns=info.st_mtime_ns)
+            source = import_source([item], parser)
+            self.assertEqual([row["name"] for row in source["records"]], ["R01.rec"])
+            self.assertNotIn(tmp, json.dumps(source))
+            rec.write_bytes(b"replay with more rounds")
+            self.assertIsNone(import_source([item], parser))
 
     def test_real_miner_uses_the_given_geometry_and_cache(self):
         from map_autobuild import run_stairs

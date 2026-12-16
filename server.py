@@ -2268,15 +2268,17 @@ class AimService:
         record.setdefault("meta", {})["excludedKills"] = built.get("excluded", [])
         record["meta"]["feedResults"] = built.get("results", [])
         self.store.import_match(record, built["rounds"], built["engagements"], built["round_players"])
-        self._after_import(record, match, payload)
+        self._after_import(record, match, payload, files)
         return True
 
-    def _after_import(self, record: dict, match: Match, payload: dict) -> None:
+    def _after_import(self, record: dict, match: Match, payload: dict, files) -> None:
         """Hand the stored match to the map auto-builder; never fails the import."""
         if self.map_builder is None:
             return
         try:
-            self.map_builder.on_import(record.get("map"), match.name, payload)
+            from map_autobuild import import_source
+            source = import_source(files, self.library.parser) if self.map_builder.available else None
+            self.map_builder.on_import(record.get("map"), match.name, payload, source)
         except Exception:  # noqa: BLE001 - geometry is optional
             traceback.print_exc()
 

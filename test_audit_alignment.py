@@ -226,9 +226,14 @@ class AuditCliTests(unittest.TestCase):
                     self.assertIn("Insufficient evidence", audit.render_markdown(report))
 
 
+def replay_source(name, **changes):
+    return {"extractor": "native_tracks/1", "rate": "5hz", "parser": "r6d.exe", "parserSha256": "p",
+            "records": [{"name": f"{name}-R01.rec", "size": 1, "sha256": name}], **changes}
+
+
 class CandidateComparisonTests(unittest.TestCase):
     def artifact(self, rate):
-        sources = {name: {"revision": name} for name in ("a", "b")}
+        sources = {name: replay_source(name) for name in ("a", "b")}
         return {
             "status": "fitted", "footprintMode": "sheets", "bandedFloors": ["1F"],
             "publishedMatches": list(sources), "fitSources": sources,
@@ -250,10 +255,11 @@ class CandidateComparisonTests(unittest.TestCase):
         for change, reason in (
             (lambda d: d.update(footprintMode="polygon"), "sheet-backed"),
             (lambda d: d["matches"][0].update(roundGaps=["bad.rec"]), "incomplete evidence"),
-            (lambda d: d["matches"][0].update(sourceAvailable=False), "incomplete evidence"),
+            (lambda d: d["matches"][0].update(sourceAvailable=False, source=None), "incomplete evidence"),
             (lambda d: d["matches"][0].update(bandCoverage=0.95), "band coverage fell"),
             (lambda d: d["matches"].pop(), "different match cohort"),
-            (lambda d: d["fitSources"].update(b={"revision": "old"}), "audited replay revisions"),
+            (lambda d: d["fitSources"].update(b=replay_source("old")), "audited replay revisions"),
+            (lambda d: d["fitSources"].update(b=replay_source("b", parserSha256="old")), "audited replay revisions"),
             (lambda d: d["registrationDetails"].update(heldOutMatch="a"), "same measured training-only holdout"),
         ):
             with self.subTest(reason=reason):
@@ -263,12 +269,20 @@ class CandidateComparisonTests(unittest.TestCase):
                 self.assertFalse(result["accepted"])
                 self.assertTrue(any(reason in failure for failure in result["failures"]))
 
+    def test_deleted_replays_count_when_their_hashes_were_recorded(self):
+        baseline, candidate = self.artifact(30), self.artifact(27)
+        for entry in (baseline, candidate):
+            entry["matches"][0]["sourceAvailable"] = False
+        # An import and a direct decode label the same replay files differently.
+        candidate["fitSources"]["a"] = replay_source("a", rate="full thinned to 5hz", parser="C:/r6d.exe")
+        self.assertEqual(audit.compare_candidate(baseline, candidate)["failures"], [])
+
     def unseen_pair(self, before=30, after=27, extra=("c", "d")):
         """A baseline fitted on ``a`` alone against a candidate fitted on ``a`` and ``b``."""
         baseline, candidate = self.artifact(before), self.artifact(after)
         for entry in (baseline, candidate):
             rate = entry["matches"][0]["crossingsPer1000"]
-            entry["matches"] += [{**entry["matches"][0], "match": name, "source": {"revision": name},
+            entry["matches"] += [{**entry["matches"][0], "match": name, "source": replay_source(name),
                                   "crossingsPer1000": rate} for name in extra]
         baseline.update(publishedMatches=["a"], fitSources={}, registrationDetails={},
                         publishedMetrics={"heldOutInsideRatio": None})

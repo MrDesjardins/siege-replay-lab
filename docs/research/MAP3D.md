@@ -446,7 +446,29 @@ at least two of them. A regression on any comparable match still fails, and the 
 must match the audited replay revisions. An undecodable match with no rounds is listed but no longer
 blocks every map.
 
-### Chalet trials (2026-12-16)
+**Replay revisions.** An import stores the name, size and SHA-256 of each replay file it parsed, with the
+parser hash and extractor version. The gate compares those, not the parser path or sampling label. A
+match whose replay the game has deleted still counts if its revision was recorded. A match imported
+while it was being played triggers a new build once it has more rounds.
+
+## Track archive
+
+The game deletes old replays, so every import also writes its positions and player nicknames to
+`research/map3d/tracks/<match>.json.gz`, tracked in Git. A copy is replaced only by one with more
+positioned rounds, or with the same rounds and newly recorded revisions or more samples. On 2026-12-16 it
+held 45 matches (6.3 MB): 18 have no replay left in the game folder and no revision. Matches without positions are
+not archived. Commit new files when they appear in `git status`.
+
+```powershell
+python map_autobuild.py archive   # add local caches, for example after an audit --decode
+python map_autobuild.py restore   # recreate missing caches in out/map3d/tracks
+```
+
+**Check.** A real import of Chalet `Match-2026-12-15_21-03-17-15556` in a temporary data folder built and saved
+a candidate, with a seeded build in place of the default full search. It archived 5 rounds, and the
+recorded revision equalled a direct decode's.
+
+## Chalet trials (2026-12-16)
 
 Tracks came from `native_tracks/20` at 5 Hz. The plan, fixed before scoring, fitted Dec 12 and Dec 15
 19:49 and scored Dec 15 21:03 and 21:26. The first build rated `approximate` on its own data, so the

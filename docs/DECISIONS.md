@@ -2,11 +2,17 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Archive match positions in Git
+
+- **Choice.** Track compressed positions for every imported match, nicknames included, in the public repository. Accept a deleted replay as audit evidence when its file hashes were recorded at decode time.
+- **Rationale.** The game had already deleted the replays behind 22 of 46 cached matches, and map fits cannot be reproduced without them. The player confirmed that public nicknames are fine.
+- **Would change if.** The archive grows too large for the repository, or a player asks to be removed. See [the archive](research/MAP3D.md#track-archive).
+
 ## 2026-12-16 - Save map re-fits as candidates, never publish them automatically
 
 - **Choice.** Imports save every re-fit in its own folder under `research/map3d/candidates` and leave the published files alone. Candidates are committed as a backup, an exception to keeping derived captures out of Git that the player approved. Build logs stay out. This replaces automatic publishing in a source checkout. A first import on an unaligned map therefore no longer aligns it on screen.
 - **Rationale.** The player wants accuracy to improve over time without losing earlier research. The old path overwrote three researched maps, and Villa measured worse. See [the comparison](research/MAP3D.md#auto-built-re-fits-held-back-2026-12-15).
-- **Would change if.** Imports record replay revisions, so the audit can judge a candidate on its own. Then accepted candidates could be shown automatically.
+- **Would change if.** The audit runs on each new candidate by itself and has proved reliable. Then accepted candidates could be shown automatically.
 
 ## 2026-12-14 - Hold a likely drone at its last recorded position
 

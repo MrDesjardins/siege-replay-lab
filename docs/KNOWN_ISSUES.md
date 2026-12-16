@@ -105,9 +105,9 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 ## The better Chalet re-fit is not yet accepted (2026-12-16)
 
 - **Expected:** The re-fit that lowers Chalet wall crossings replaces the published fit once the evidence supports it.
-- **Observed:** The saved four-match candidate `20261215T210000-ac0baa96` lowered crossings on all four audited matches (mean 13.30 to 8.84) with no per-match regression over the gate. Only one audited match is outside its fit, and the gate needs two. Its import-time inputs carry no replay revisions, and the replay for its oldest match (`Match-2026-12-01_21-46-12-25504`) is no longer in the replay folder. [Fresh trials](research/MAP3D.md#chalet-trials-2026-12-16) also failed.
-- **Impact:** Chalet keeps the published one-match fit. Any candidate saved by an import fails the revision check until it is rebuilt from `out/map3d/audit-tracks`.
-- **Next check:** Audit the candidate again after one more Chalet match. Record replay revisions in import-time tracks, and decide how to treat an input whose replay has been deleted.
+- **Observed:** The saved four-match candidate `20261215T210000-ac0baa96` lowered crossings on all four audited matches (mean 13.30 to 8.84) with no per-match regression over the gate. Only one audited match is outside its fit, and the gate needs two. It was built before imports recorded replay revisions, and the replay for its oldest match (`Match-2026-12-01_21-46-12-25504`) is no longer in the replay folder. [Fresh trials](research/MAP3D.md#chalet-trials-2026-12-16) also failed.
+- **Impact:** Chalet keeps the published one-match fit, and this candidate cannot pass the revision check as saved.
+- **Next check:** After one more Chalet match, build a new candidate from tracks with revisions and audit it. Decide whether the Dec 1 tracks, which have no revision, may be a fit input.
 
 ## Border and Fortress plans do not fit public league rounds (2026-12-14)
 

@@ -1,5 +1,12 @@
 """Build or re-fit a map's 3D geometry when a match on it is imported.
 
+Every imported match's positions are also archived in Git-tracked
+``research/map3d/tracks/<match>.json.gz``, because the game deletes old replays.
+The archive keeps the most complete copy of each match. Maintenance:
+
+    python map_autobuild.py archive   # add the local track caches to the archive
+    python map_autobuild.py restore   # recreate missing caches from the archive
+
 The server's aim import calls :meth:`MapAutoBuilder.on_import` after a match was
 stored. That step is cheap and never raises: it caches the match's positions
 (5 Hz, ``out/map3d/tracks/<match>.json``, the format of
@@ -24,6 +31,8 @@ takes an alignment audit and a reviewed commit (docs/research/MAP3D.md,
 
 from __future__ import annotations
 
+import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -46,6 +55,7 @@ BUILD_SCRIPT = ROOT / "research" / "map3d" / "build_map3d.py"
 STAIRS_SCRIPT = ROOT / "research" / "map3d" / "stairs.py"
 TRACK_CACHE = app_paths.track_cache_dir()
 DEBUG_DIR = app_paths.map3d_debug_dir()
+TRACK_ARCHIVE = ROOT / "research" / "map3d" / "tracks"
 REFIT_DIR = ROOT / "research" / "map3d" / "candidates"
 BUILD_TIMEOUT_S = 45 * 60
 UNAVAILABLE_REASON = (
@@ -61,7 +71,82 @@ def _atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def track_cache_doc(payload: Mapping[str, Any], match_name: str, slug: str | None = None) -> dict:
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def import_source(files, parser: Path) -> dict | None:
+    """Replay revisions behind an import, or ``None`` if a file has changed since.
+
+    ``files`` are the parsed replay files (``path``, ``size``, ``mtime_ns``). The
+    alignment audit matches the records, parser hash and extractor version.
+    """
+    import native_tracks
+
+    try:
+        records = [{"name": Path(item.path).name, "size": item.size, "sha256": _sha256(item.path)}
+                   for item in sorted(files, key=lambda item: Path(item.path).name)]
+        for item in files:
+            info = Path(item.path).stat()
+            if (info.st_size, info.st_mtime_ns) != (item.size, item.mtime_ns):
+                return None
+        return {"extractor": native_tracks.EXTRACTOR, "rate": "full thinned to 5hz",
+                "parser": Path(parser).name, "parserSha256": _sha256(parser), "records": records}
+    except OSError:
+        return None
+
+
+def _track_size(doc: Mapping[str, Any]) -> tuple[int, int]:
+    """Rounds with positions, and position samples."""
+    counts = [sum(len(track) for track in (rnd.get("tracks") or {}).values()) for rnd in doc["rounds"]]
+    return sum(count > 0 for count in counts), sum(counts)
+
+
+def _more_useful(new: Mapping[str, Any], old: Mapping[str, Any]) -> bool:
+    """Whether ``new`` may replace ``old`` without losing recorded positions."""
+    (new_rounds, new_samples), (old_rounds, old_samples) = _track_size(new), _track_size(old)
+    if new_rounds != old_rounds:
+        return new_rounds > old_rounds
+    if bool(new.get("source")) != bool(old.get("source")):
+        # Sampling differs by about 5% between an import and a 5 Hz decode.
+        return bool(new.get("source")) and new_samples >= 0.9 * old_samples
+    return new_samples > old_samples
+
+
+def read_archive(path: Path) -> dict | None:
+    try:
+        doc = json.loads(gzip.decompress(Path(path).read_bytes()))
+    except (OSError, EOFError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("rounds"), list) else None
+
+
+def archive_tracks(doc: Mapping[str, Any], archive: Path = TRACK_ARCHIVE) -> bool:
+    """Keep ``doc`` if it adds to the archive. Returns whether a file was written."""
+    if not _track_size(doc)[1]:
+        return False
+    target = Path(archive) / f"{doc['match']}.json.gz"
+    if target.exists():
+        old = read_archive(target)
+        if old is None:
+            raise OSError(f"unreadable track archive left untouched: {target}")
+        if not _more_useful(doc, old):
+            return False
+    # A fixed mtime keeps identical content byte-identical in Git.
+    data = gzip.compress(json.dumps(doc, separators=(",", ":")).encode("utf-8"), 9, mtime=0)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+    return True
+
+
+def track_cache_doc(payload: Mapping[str, Any], match_name: str, slug: str | None = None,
+                    source: Mapping[str, Any] | None = None) -> dict:
     """The map3d track-cache document for a native payload (any track rate).
 
     Full-rate tracks are thinned to one sample per 0.2 s, matching the 5 Hz
@@ -89,24 +174,25 @@ def track_cache_doc(payload: Mapping[str, Any], match_name: str, slug: str | Non
     doc = {"match": match_name, "map": (payload.get("match") or {}).get("map"), "rounds": rounds}
     if slug:
         doc["slug"] = slug
+    if source:
+        doc["source"] = dict(source)
     return doc
 
 
-def write_track_cache(payload: Mapping[str, Any], match_name: str, slug: str | None = None,
-                      cache_dir: Path = TRACK_CACHE) -> Path:
-    target = Path(cache_dir) / f"{match_name}.json"
-    _atomic_write(target, json.dumps(track_cache_doc(payload, match_name, slug), separators=(",", ":")))
-    return target
-
-
 def build_reason(slug: str, match_name: str | None, geometry: Mapping[str, Any] | None,
-                 candidate: Mapping[str, Any] | None = None) -> str | None:
+                 candidate: Mapping[str, Any] | None = None,
+                 source: Mapping[str, Any] | None = None) -> str | None:
     """Why ``slug`` needs a (re)build after importing ``match_name``, or ``None``.
 
     ``candidate`` is the newest saved re-fit; a match it already used adds nothing.
     """
-    if candidate and match_name in ((candidate.get("registration") or {}).get("matches") or []):
-        return None
+    fit = (candidate or {}).get("registration") or {}
+    if match_name in (fit.get("matches") or []):
+        # A match imported while it was still being played gains rounds later.
+        used = (fit.get("fitSources") or {}).get(match_name)
+        if not source or not used or used.get("records") == source.get("records"):
+            return None
+        return "a match in the newest candidate has new rounds: re-fit"
     if geometry is None:
         return "first match on this map"
     reg = geometry.get("registration") or {}
@@ -156,6 +242,7 @@ class MapAutoBuilder:
     def __init__(self, *, runner: Callable[[str, Path], None] = run_build,
                  stairs_runner: Callable[[str, Path, Path, Path], None] = run_stairs,
                  refit_dir: Path | None = None, cache_dir: Path = TRACK_CACHE,
+                 archive_dir: Path = TRACK_ARCHIVE,
                  debug_dir: Path = DEBUG_DIR, loader: Callable[[str], dict | None] | None = None,
                  log: Callable[[str], None] | None = None, available: bool | None = None,
                  unavailable_reason: str | None = None) -> None:
@@ -163,6 +250,7 @@ class MapAutoBuilder:
         self.stairs_runner = stairs_runner
         self.refit_dir = Path(refit_dir) if refit_dir is not None else REFIT_DIR
         self.cache_dir = Path(cache_dir)
+        self.archive_dir = Path(archive_dir)
         self.debug_dir = Path(debug_dir)
         self.loader = loader or map3d.load_map
         self.log = log or (lambda msg: print(f"[map3d] {msg}", file=sys.stderr, flush=True))
@@ -189,19 +277,27 @@ class MapAutoBuilder:
 
     # -- hook -------------------------------------------------------------
 
-    def on_import(self, slug: str | None, match_name: str, payload: Mapping[str, Any] | None) -> str | None:
-        """Cache the match's positions and queue a build if needed. Never raises.
+    def on_import(self, slug: str | None, match_name: str, payload: Mapping[str, Any] | None,
+                  source: Mapping[str, Any] | None = None) -> str | None:
+        """Cache and archive the match's positions and queue a build if needed. Never raises.
 
         Returns the build reason when a build was queued.
         """
         if not self.available:
             return None
         try:
-            if not slug or slug not in map3d.MAPS:
-                return None
+            known = slug if slug in map3d.MAPS else None
             if payload is not None:
-                write_track_cache(payload, match_name, slug, self.cache_dir)
-            reason = build_reason(slug, match_name, self.loader(slug), self.latest_candidate(slug))
+                doc = track_cache_doc(payload, match_name, known, source)
+                try:
+                    archive_tracks(doc, self.archive_dir)
+                except OSError as exc:
+                    self.log(f"could not archive {match_name}: {exc}")
+                if known:
+                    _atomic_write(self.cache_dir / f"{match_name}.json", json.dumps(doc, separators=(",", ":")))
+            if not known:
+                return None
+            reason = build_reason(slug, match_name, self.loader(slug), self.latest_candidate(slug), source)
             if reason:
                 self.enqueue(slug, reason)
             return reason
@@ -329,3 +425,34 @@ class MapAutoBuilder:
             self.log(f"saved {slug} candidate ({status}): {target}")
             return (f"a candidate alignment from your replays was saved for review ({status}; {stair_note}); "
                     "the published map is unchanged")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Maintain the Git-tracked track archive.")
+    ap.add_argument("command", choices=("archive", "restore"))
+    ap.add_argument("--cache", type=Path, action="append",
+                    help="track cache directory (default: the import and audit caches; repeatable)")
+    ap.add_argument("--archive", type=Path, default=TRACK_ARCHIVE)
+    args = ap.parse_args(argv)
+    caches = args.cache or [TRACK_CACHE, DEBUG_DIR / "audit-tracks"]
+    count = 0
+    if args.command == "archive":
+        for cache in caches:
+            for path in sorted(cache.glob("*.json")):
+                count += archive_tracks(json.loads(path.read_text(encoding="utf-8")), args.archive)
+        print(f"archived {count} new or more complete tracks in {args.archive}")
+    else:
+        for path in sorted(args.archive.glob("*.json.gz")):
+            target = caches[0] / path.name.removesuffix(".gz")
+            doc = read_archive(path)
+            if doc is None:
+                print(f"  ! unreadable archive: {path.name}", file=sys.stderr)
+            elif not target.exists():
+                _atomic_write(target, json.dumps(doc, separators=(",", ":")))
+                count += 1
+        print(f"restored {count} missing tracks to {caches[0]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

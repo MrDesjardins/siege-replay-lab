@@ -528,6 +528,17 @@ def build_audit(cache: Path = CACHE, maps_dir: Path = HERE, slug_filter=None,
     return report
 
 
+def source_revision(source) -> dict | None:
+    """What identifies decoded tracks: replay files, parser and extractor.
+
+    The parser's path and the sampling label differ between an import and a
+    direct decode of the same files, so they are left out.
+    """
+    if not isinstance(source, dict) or not source.get("records"):
+        return None
+    return {key: source.get(key) for key in ("extractor", "parserSha256", "records")}
+
+
 def compare_candidate(base: dict, trial: dict) -> dict:
     """Relative gates on an identical match cohort, independent of audit flags.
 
@@ -550,7 +561,8 @@ def compare_candidate(base: dict, trial: dict) -> dict:
     for name in sorted(before.keys() & after.keys()):
         a, b = before[name], after[name]
         if (a.get("roundGaps") or b.get("roundGaps") or
-                a.get("sourceAvailable") is False or b.get("sourceAvailable") is False or
+                # The game deletes old replays; hashes recorded at decode time still identify one.
+                any(row.get("sourceAvailable") is False and not source_revision(row.get("source")) for row in (a, b)) or
                 any(row.get(field) is None for row in (a, b) for field in fields)):
             failures.append(f"{name}: incomplete evidence")
             continue
@@ -584,7 +596,8 @@ def compare_candidate(base: dict, trial: dict) -> dict:
         sources = entry.get("fitSources", {})
         inputs = set(entry.get("publishedMatches", []))
         if not inputs or inputs != sources.keys() or any(
-                name not in after or not after[name].get("source") or sources[name] != after[name]["source"]
+                name not in after or not source_revision(after[name].get("source")) or
+                source_revision(sources[name]) != source_revision(after[name]["source"])
                 for name in inputs):
             failures.append(f"{label} fit inputs do not match the audited replay revisions")
     if len(pairs) > 1 and not unseen_mode:
