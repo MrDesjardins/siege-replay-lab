@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 
 from . import gadget_evidence as ge
+from . import setup_scan
 
 LOADOUTS = json.loads((Path(__file__).with_name("gadget_loadouts.json")).read_text(encoding="utf8"))
 norm = ge.normalized
@@ -19,10 +20,15 @@ CLAYMORE = {norm(n) for n in LOADOUTS["claymore"]["operators"]}
 CLAYMORE_LAYOUT = "c01f.46.cc00"
 
 
+def _scan_row(row):
+    if "error" in row:
+        return isinstance(row.get("error"), str)
+    return all(key in row for key in ("source", "build", "players", "hits", "handles", "tracks"))
+
+
 def load(path):
-    with open(path, encoding="utf8") as f:
-        header = json.loads(f.readline())
-        return header, [row for row in map(json.loads, f) if "error" not in row]
+    """Read a complete setup scan, keeping explicit error rows for summarize()."""
+    return setup_scan.read_scan(path, schema=setup_scan.SCHEMA, row_valid=_scan_row)
 
 
 def conflict(player):

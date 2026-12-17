@@ -6,7 +6,8 @@ import { gadgetIcon } from '../lib/gadgetIcons';
 import { blueprintMap } from '../lib/blueprintMaps';
 import { planSvg, planView } from '../lib/vectorPlan';
 import {
-  NO_FILTERS, UNPLACED, filterPoints, labelCounts, parseSetupsHash, sampleText, setupsHref, sideCounts, siteCounts, spots,
+  NO_FILTERS, UNPLACED, defaultFloor, filterPoints, isOffPlan, labelCounts, parseSetupsHash, sampleText, setupsHref,
+  sideCounts, siteCounts, spots,
   type SetupFilters, type SetupPhase, type SetupSide, type Spot, type SetupsIndex, type SetupsMap,
 } from '../lib/typicalSetups';
 import { useLightScheme } from '../lib/usePlanArt';
@@ -52,6 +53,12 @@ export default function TypicalSetups({ hash }: { hash: string }) {
           {m.title} · {m.points.toLocaleString('en-US')} observations · {m.rounds.toLocaleString('en-US')} round files
         </option>)}
       </select></label>
+      {index.data.totals && <p className="setups-coverage" aria-label="Public corpus coverage">
+        {index.data.totals.attempted.toLocaleString('en-US')} round files attempted
+        {' · '}{index.data.totals.rounds.toLocaleString('en-US')} read successfully
+        {' · '}{index.data.totals.failed.toLocaleString('en-US')} failed
+        {index.data.totals.duplicate > 0 && <> · {index.data.totals.duplicate.toLocaleString('en-US')} duplicate recordings skipped</>}
+      </p>}
       {slug ? <MapView key={slug} slug={slug} /> : <p className="setups-empty">No map has any observation.</p>}
       <Limits limits={index.data.limits} builtAt={index.data.builtAt} source={index.data.source} />
     </>}
@@ -99,16 +106,15 @@ function MapView({ slug }: { slug: string }) {
   const data = load.state === 'ready' ? load.data : null;
   const all = data?.points ?? [];
   const floors = data?.floors ?? [];
-  // Open on the floor with the most observations, not the lowest one.
-  const busiest = floors.reduce<string | null>((best, name) =>
-    best === null || all.filter(p => p.floor === name).length > all.filter(p => p.floor === best).length ? name : best, null);
-  const floor = filters.floor ?? busiest;
-  const unplaced = all.filter(p => !p.floor).length;
-  // Counts on the floor tabs and kind chips follow the other filters.
-  const without = (patch: Partial<SetupFilters>) => filterPoints(all, { ...filters, ...patch });
+  // Open on the floor with the most observations, or Off plan when nothing is placed.
+  const floor = filters.floor ?? defaultFloor(all, floors);
+  const unplaced = all.filter(isOffPlan).length;
+  // Counts on the floor tabs and kind chips follow the other filters, including the effective floor.
+  const without = (patch: Partial<SetupFilters>) => filterPoints(all, { ...filters, floor, ...patch });
   const visible = useMemo(() => filterPoints(all, { ...filters, floor }), [all, filters, floor]);
   const clusters = useMemo(() => spots(visible, 2), [visible]);
-  const ranked = clusters.filter(s => s.rounds >= minRounds);
+  // Off-plan points have no canvas or dots, so the round threshold must not hide them.
+  const ranked = floor === UNPLACED ? clusters : clusters.filter(s => s.rounds >= minRounds);
   const sites = Object.keys(data?.sites ?? {});
 
   const vector = useMemo(() => {
@@ -134,11 +140,12 @@ function MapView({ slug }: { slug: string }) {
   return <div className="setups-grid">
     <section className="panel setups-plan" aria-label={`${data.title} plan with observed placements`}>
       <div className="setups-sample" role="status">
-        <strong>{sampleText(visible, data.rounds)}</strong> on {floor === UNPLACED ? 'no registered floor' : `floor ${floor}`}
+        <strong>{sampleText(visible, data.rounds)}</strong> on {floor === UNPLACED ? 'no registered floor' : floor === null ? 'no floor' : `floor ${floor}`}
         {' · '}{sampleText(all, data.rounds)} on the whole map
       </div>
+      {data.status === 'stale' && <p className="setups-banner" role="status">{data.reason}</p>}
       <p className="setups-coverage" aria-label="Map coverage">
-        {data.rounds?.toLocaleString('en-US')} round files read
+        {data.rounds?.toLocaleString('en-US')} round files read successfully for this map
         {data.timedRounds !== undefined && <> · {data.timedRounds.toLocaleString('en-US')} with a usable clock</>}
         {data.roundsWithPoints !== undefined && <> · {data.roundsWithPoints.toLocaleString('en-US')} with at least one observation</>}
       </p>
@@ -147,11 +154,13 @@ function MapView({ slug }: { slug: string }) {
           aria-pressed={floor === name} onClick={() => setFilters(f => ({ ...f, floor: name }))}>
           {name} <small>{without({ floor: name }).length}</small></button>)}
         {unplaced > 0 && <button type="button" className={`floor-tab${floor === UNPLACED ? ' is-active' : ''}`}
-          aria-pressed={floor === UNPLACED} title="No registered floor band holds these points"
+          aria-pressed={floor === UNPLACED} title="No registered floor band or sheet position holds these points"
           onClick={() => setFilters(f => ({ ...f, floor: UNPLACED }))}>Off plan <small>{without({ floor: UNPLACED }).length}</small></button>}
       </div>
-      {floor === UNPLACED ? <p className="setups-empty">These observations fall outside every registered floor band
-        of this map, so they have no place on the plan. They are listed on the right.</p> :
+      {floor === UNPLACED ? <p className="setups-empty">These observations fall outside every registered floor band or
+        the map sheet, or this map has no registered plan, so they have no place on the plan. All are listed on the right
+        regardless of the round threshold.</p> :
+        floor === null ? <p className="setups-empty">No observations on this map.</p> :
         <div className="setups-canvas">
           <img src={vector?.src ?? `/blueprints/${slug}-${sheet ?? 1}.jpg`} alt={`${data.title} ${floor} plan`} draggable={false} />
           <svg viewBox={view.join(' ')} preserveAspectRatio="xMidYMid meet" role="img"
@@ -162,12 +171,12 @@ function MapView({ slug }: { slug: string }) {
               onSelect={() => setSelected(s.key === selected ? null : s.key)} />)}
           </svg>
         </div>}
-      <div className="setups-legend">
+      {floor !== UNPLACED && <div className="setups-legend">
         <label>Show spots seen in at least <select value={minRounds} onChange={e => setMinRounds(Number(e.target.value))}>
           {[1, 2, 3, 5, 8].map(n => <option key={n} value={n}>{n} round file{n === 1 ? '' : 's'}</option>)}</select></label>
         <label><input type="checkbox" checked={dots} onChange={e => setDots(e.target.checked)} /> Every observation</label>
         <span>Circle size = round files with something in the same 2 m cell. Icon = most common tentative label there.</span>
-      </div>
+      </div>}
     </section>
 
     <aside className="setups-side">
@@ -176,26 +185,28 @@ function MapView({ slug }: { slug: string }) {
         <div role="group" aria-label="Tentative kind" className="setups-chips">
           {labelCounts(without({ labels: new Set() })).map(([label, n]) =>
             <button type="button" key={label} aria-pressed={filters.labels.has(label)} onClick={() => toggleLabel(label)}>
-              <GadgetGlyph label={label} /> {label.replace('?', '')} <small>{n}</small></button>)}
+              <GadgetGlyph label={label} /> {label} <small>{n}</small></button>)}
         </div>
         <label>Side <select value={filters.side ?? ''} onChange={e => setFilters(f => ({ ...f, side: e.target.value as SetupSide | 'any' }))}>
           {SIDES.map(([v, t]) => <option key={v} value={v ?? ''}>{t}</option>)}</select></label>
         <label>Time <select value={filters.phase} onChange={e => setFilters(f => ({ ...f, phase: e.target.value as SetupPhase | 'any' }))}>
           {PHASES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
-        {sites.length > 0 && <label>Bomb site (round files) <select value={filters.site} onChange={e => setFilters(f => ({ ...f, site: e.target.value }))}>
+        {sites.length > 0 && <label>Bomb site (parser label) <select value={filters.site} onChange={e => setFilters(f => ({ ...f, site: e.target.value }))}>
           <option value="any">Every site</option>
-          {sites.map(s => <option key={s} value={s}>{s} ({data.sites![s]} files)</option>)}</select></label>}
+          {sites.map(s => <option key={s} value={s}>{s} ({data.sites![s]} round files)</option>)}</select></label>}
         <button type="button" className="btn btn--ghost btn--compact" onClick={() => { setFilters(NO_FILTERS); setSelected(null); }}>Clear filters</button>
       </fieldset>
       <section aria-label="Most repeated spots">
         <h2>Most repeated spots</h2>
         {ranked.length === 0 ? <p className="setups-empty">
-          {visible.length === 0 ? 'No observation matches these filters.' : `No spot repeats in ${minRounds} or more round files. Lower the threshold above.`}
+          {visible.length === 0 ? 'No observation matches these filters.' :
+            floor === UNPLACED ? 'No off-plan observation matches these filters.' :
+            `No spot repeats in ${minRounds} or more round files. Lower the threshold above.`}
         </p> : <ol className="setups-list">
           {ranked.slice(0, 40).map(s => <li key={s.key}>
             <button type="button" aria-pressed={s.key === selected} onClick={() => setSelected(s.key === selected ? null : s.key)}>
               <GadgetGlyph label={s.label} />
-              <span><strong>{s.label.replace('?', '')}?</strong> · {s.floor ?? 'off plan'}
+              <span><strong>{s.label}</strong> · {s.floor ?? 'off plan'}
                 <small> {s.rounds} of {data.rounds} round files · {s.count} observation{s.count === 1 ? '' : 's'}</small></span>
             </button>
           </li>)}
@@ -205,7 +216,9 @@ function MapView({ slug }: { slug: string }) {
       <section className="setups-scope" aria-label="Build scope and coverage">
         <h2>Scope &amp; coverage</h2>
         <p>By side (observations): {sideCounts(all).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none'}</p>
-        <p>By bomb site (observations): {siteCounts(all).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none'}</p>
+        <p>By bomb site (observations, parser labels): {siteCounts(all).map(([k, n]) => `${k} ${n}`).join(' · ') || 'none'}</p>
+        <p className="setups-note">Bomb site strings come from the parser and may be localised or combined. The site filter keeps
+          observations carrying that parser string; option counts are round files.</p>
         <ul className="setups-builds">
           {Object.entries(data.builds ?? {}).map(([build, c]) =>
             <li key={build}><strong>{build}</strong> {c.rounds} files · {c.timedRounds} timed · {c.roundsWithPoints} with observations · {c.points} observations</li>)}
@@ -245,7 +258,8 @@ function SpotDetail({ spot, rounds }: { spot: Spot; rounds: number }) {
     <p>Labels: {list(spot.labels)}</p>
     <p>Operators: {list(spot.operators)}</p>
     <p>Side: {list(sides)} · Bomb site: {list(sites)}</p>
-    <p>First record {times[0]?.toFixed(0)}–{times[times.length - 1]?.toFixed(0)} s into the round</p>
-    <p className="setups-note">Position is where the record first appeared. It does not show that the device stayed, worked or was seen.</p>
+    <p>First roster-linked position {times[0]?.toFixed(0)}–{times[times.length - 1]?.toFixed(0)} s into the round</p>
+    <p className="setups-note">Position is the first positioned record whose roster reference resolved to one player.
+      It does not show that the device stayed, worked or was seen.</p>
   </div>;
 }

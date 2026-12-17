@@ -15,6 +15,8 @@ datas = [
     (str(ROOT / "ui" / "dist"), "ui/dist"),
     (str(ROOT / "licenses"), "licenses"),
 ]
+for research_file in ("public_replays.json", "public_rounds.json"):
+    datas.append((str(ROOT / "research" / research_file), "research"))
 for map_file in sorted((ROOT / "research" / "map3d").glob("*.json")):
     datas.append((str(map_file), "research/map3d"))
 for stair_file in sorted((ROOT / "research" / "map3d" / "stairs").glob("*.json")):
@@ -54,6 +56,7 @@ a = Analysis(
     datas=datas,
     hiddenimports=[
         "map_autobuild",
+        "typical_setups",
         "research.native",
         "research.native.extract",
         "research.native.gadget_evidence",

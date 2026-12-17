@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  NO_FILTERS, filterPoints, isSetupsHash, labelCounts, parseSetupsHash, sampleText, setupsHref, sideCounts, siteCounts, spots,
+  NO_FILTERS, UNPLACED, defaultFloor, filterPoints, isOffPlan, isSetupsHash, labelCounts, parseSetupsHash, pointFloor,
+  sampleText, setupsHref, sideCounts, siteCounts, spots,
 } from '../src/lib/typicalSetups.ts';
 
 const p = (round, label, x, y, extra = {}) => ({
@@ -41,6 +42,24 @@ test('a spot with no placed point keeps its world position and has no pixel', ()
   assert.equal(lone.u, null);
   assert.equal(lone.floor, null);
   assert.equal(lone.x, 10);
+});
+
+test('out-of-sheet points count as Off plan even when the cache still names a floor', () => {
+  const outside = p(5, 'Claymore?', 50, 50, { floor: '1F', u: null, v: null });
+  assert.equal(pointFloor(outside), null);
+  assert.equal(isOffPlan(outside), true);
+  assert.deepEqual(filterPoints([...points, outside], { ...NO_FILTERS, floor: UNPLACED }).map(x => x.label),
+    ['Gas?', 'Claymore?']);
+  const [spot] = spots([outside], 2);
+  assert.equal(spot.floor, null);
+  assert.equal(spot.u, null);
+});
+
+test('default floor picks the busiest placed floor and falls back to Off plan', () => {
+  assert.equal(defaultFloor(points, ['1F', '2F']), '1F');
+  assert.equal(defaultFloor(points, ['2F', '3F']), UNPLACED);
+  assert.equal(defaultFloor([points[4]], ['1F', '2F']), UNPLACED);
+  assert.equal(defaultFloor([], ['1F', '2F']), null);
 });
 
 test('cells never merge across floors', () => {

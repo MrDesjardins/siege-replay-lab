@@ -34,6 +34,45 @@ INVENTORY_KINDS = (b"\xc0\x1f", b"\xe0\x1f", b"\xf0\x1f")
 MOVE_M = 1.5
 
 
+def write_scan(path, rows, expected, *, schema=SCHEMA):
+    """Write a JSONL scan atomically; a short or empty result keeps the old file."""
+    with atomic_output(path) as f:
+        print(json.dumps(dict(schema=schema, expected=expected)), file=f)
+        count = 0
+        for row in rows:
+            print(json.dumps(row, allow_nan=False), file=f)
+            count += 1
+        if not expected or count != expected:
+            raise ValueError(f"Incomplete scan ({count}/{expected} rows). Rescan the replay roots.")
+
+
+def read_scan(path, *, schema=SCHEMA, row_valid=None):
+    """Read a scan only when its header and expected row count are complete.
+
+    Error rows are retained as rows so summaries can report them.
+    """
+    try:
+        with open(path, encoding="utf8") as f:
+            header = json.loads(f.readline())
+            if not isinstance(header, dict) or header.get("schema") != schema:
+                raise ValueError("unsupported scan format")
+            expected = header.get("expected")
+            rows = []
+            for line in f:
+                if not line.strip():
+                    continue
+                rows.append(json.loads(line))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot use saved scan ({exc}). Rescan without --summarize.") from exc
+    if type(expected) is not int or not expected or len(rows) != expected:
+        raise ValueError("missing or incomplete scan rows; rescan without --summarize")
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError("unsupported scan rows")
+    if row_valid is not None and any(not row_valid(row) for row in rows):
+        raise ValueError("unsupported scan rows")
+    return header, rows
+
+
 def horizontal_range(points):
     xs, ys = [p[0] for p in points], [p[1] for p in points]
     return max(max(xs) - min(xs), max(ys) - min(ys))
@@ -180,10 +219,8 @@ def main():
     parser = str(args.parser.resolve(strict=True))
     jobs = [(parser, str(p), s, g) for p, s, g in inventory(roots) if p.parent.name not in args.exclude_match]
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with ProcessPoolExecutor(args.jobs) as pool, atomic_output(args.out) as f:
-        print(json.dumps(dict(schema=SCHEMA, expected=len(jobs))), file=f)
-        for row in pool.map(inspect, jobs, chunksize=4):
-            print(json.dumps(row, allow_nan=False), file=f)
+    with ProcessPoolExecutor(args.jobs) as pool:
+        write_scan(args.out, pool.map(inspect, jobs, chunksize=4), len(jobs))
     print(len(jobs), "inputs")
 
 

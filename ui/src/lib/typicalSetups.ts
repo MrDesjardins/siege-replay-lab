@@ -32,7 +32,8 @@ export interface SetupsIndex {
   source?: string;
   limits: string[];
   cellMetres?: number;
-  totals?: { rounds: number; points: number };
+  totals?: { attempted: number; rounds: number; failed: number; duplicate: number; points: number };
+  failures?: Record<string, number>;
   maps: { slug: string; title: string; rounds: number; timedRounds: number; roundsWithPoints: number; points: number }[];
 }
 
@@ -52,6 +53,8 @@ export interface SetupsMap {
   source?: string;
   limits: string[];
   cellMetres?: number;
+  totals?: { attempted: number; rounds: number; failed: number; duplicate: number; points: number };
+  failures?: Record<string, number>;
   slug: string;
   title: string;
   rounds?: number;
@@ -76,13 +79,40 @@ export const NO_FILTERS: SetupFilters = { labels: new Set(), side: 'any', phase:
 
 export const UNPLACED = '';
 
+/** A point is on a floor only when it also has a sheet pixel; otherwise it is Off plan. */
+export function pointFloor(p: SetupPoint): string | null {
+  return p.floor !== null && p.u !== null && p.v !== null ? p.floor : null;
+}
+
+export function isOffPlan(p: SetupPoint): boolean {
+  return pointFloor(p) === null;
+}
+
+/** The floor to open on: busiest registered floor with points, else Off plan when points exist. */
+export function defaultFloor(points: readonly SetupPoint[], floors: readonly string[]): string | null {
+  const counts = new Map<string, number>(floors.map(name => [name, 0]));
+  let offPlan = 0;
+  for (const p of points) {
+    const name = pointFloor(p);
+    if (name !== null && counts.has(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    else offPlan++;
+  }
+  let best: string | null = null;
+  let bestCount = 0;
+  for (const name of floors) {
+    const count = counts.get(name) ?? 0;
+    if (count > bestCount) { best = name; bestCount = count; }
+  }
+  return best ?? (offPlan > 0 ? UNPLACED : null);
+}
+
 export function filterPoints(points: readonly SetupPoint[], f: SetupFilters): SetupPoint[] {
   return points.filter(p =>
     (!f.labels.size || f.labels.has(p.label))
     && (f.side === 'any' || p.side === f.side)
     && (f.phase === 'any' || p.phase === f.phase)
     && (f.site === 'any' || p.site === f.site)
-    && (f.floor === null || (p.floor ?? UNPLACED) === f.floor));
+    && (f.floor === null || (pointFloor(p) ?? UNPLACED) === f.floor));
 }
 
 export interface Spot {
@@ -112,7 +142,7 @@ const top = (counts: Record<string, number>) =>
 export function spots(points: readonly SetupPoint[], cell = 2): Spot[] {
   const cells = new Map<string, SetupPoint[]>();
   for (const p of points) {
-    const key = `${p.floor ?? UNPLACED}|${Math.floor(p.x / cell)}|${Math.floor(p.y / cell)}`;
+    const key = `${pointFloor(p) ?? UNPLACED}|${Math.floor(p.x / cell)}|${Math.floor(p.y / cell)}`;
     const list = cells.get(key);
     if (list) list.push(p); else cells.set(key, [p]);
   }
@@ -123,10 +153,10 @@ export function spots(points: readonly SetupPoint[], cell = 2): Spot[] {
       labels[p.label] = (labels[p.label] ?? 0) + 1;
       operators[p.operator] = (operators[p.operator] ?? 0) + 1;
     }
-    const placed = list.filter(p => p.u !== null && p.v !== null);
+    const placed = list.filter(p => pointFloor(p) !== null);
     const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
     out.push({
-      key, floor: list[0].floor, x: mean(list.map(p => p.x)), y: mean(list.map(p => p.y)),
+      key, floor: pointFloor(list[0]), x: mean(list.map(p => p.x)), y: mean(list.map(p => p.y)),
       u: placed.length ? mean(placed.map(p => p.u as number)) : null,
       v: placed.length ? mean(placed.map(p => p.v as number)) : null,
       count: list.length, rounds: new Set(list.map(p => p.round)).size,

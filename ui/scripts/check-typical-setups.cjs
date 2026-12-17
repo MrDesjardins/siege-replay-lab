@@ -1,5 +1,5 @@
 // Desktop browser check of the Typical setups page against a running server
-// whose cache holds typical-setups-1.json (python typical_setups.py build).
+// whose cache holds typical-setups-2.json (python typical_setups.py build).
 //   node scripts/check-typical-setups.cjs http://127.0.0.1:18942 ../out/gadgets/shots
 // Pass --empty to check the empty state against a server with no cache file.
 const assert = require('node:assert/strict');

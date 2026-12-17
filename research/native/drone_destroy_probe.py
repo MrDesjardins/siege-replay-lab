@@ -21,10 +21,22 @@ import struct
 import subprocess
 
 from . import extract, scene_probe, weapon_ammo
-from .gadget_probe import atomic_output
-from .setup_scan import inventory
+from .setup_scan import inventory, read_scan, write_scan
 
+SCHEMA = "drone-end-scan/1"
 SMALL_PAYLOAD = 24  # keep readable flag-sized payloads; larger ones only by kind and length
+
+
+def _scan_row(row):
+    if "error" in row:
+        return isinstance(row.get("error"), str)
+    return isinstance(row.get("drones"), list)
+
+
+def load_scan(path):
+    """Read a complete scan, retaining explicit error rows for summarize()."""
+    _, rows = read_scan(path, schema=SCHEMA, row_valid=_scan_row)
+    return rows
 
 
 def inspect(job):
@@ -174,17 +186,20 @@ def main():
     ap.add_argument("--summarize", type=Path, help="print counts for an existing JSONL scan")
     args = ap.parse_args()
     if args.summarize:
-        print(json.dumps(summarize([json.loads(line) for line in args.summarize.open(encoding="utf8") if line.strip()]),
-                         indent=1))
+        try:
+            rows = load_scan(args.summarize)
+        except ValueError as exc:
+            ap.error(str(exc))
+        print(json.dumps(summarize(rows), indent=1))
         return
     if not (args.parser and args.league and args.out):
         ap.error("--parser, --league and --out are required unless --summarize is given")
     roots = [("league", args.league)] + ([("local", args.local)] if args.local else [])
     parser = str(args.parser.resolve(strict=True))
     jobs = [(parser, str(p), s, g) for p, s, g in inventory(roots) if p.parent.name not in args.exclude_match]
-    with ProcessPoolExecutor(args.jobs) as pool, atomic_output(args.out) as f:
-        for row in pool.map(inspect, jobs, chunksize=4):
-            print(json.dumps(row, allow_nan=False), file=f)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(args.jobs) as pool:
+        write_scan(args.out, pool.map(inspect, jobs, chunksize=4), len(jobs), schema=SCHEMA)
     print(len(jobs), "inputs")
 
 

@@ -26,11 +26,35 @@ import struct
 import subprocess
 
 from . import extract, gadget_evidence as ge, scene_probe
-from .gadget_probe import atomic_output
-from .setup_scan import inventory
+from .setup_scan import inventory, read_scan, write_scan
 
+SCHEMA = "ownership-scan/1"
 NEAR_WINDOW_S = .5
 NEAR_RADIUS_M = 3.0
+
+
+def link_status(refs):
+    """Return (link, rawRef) for a handle's raw reference slots.
+
+    Unmatched references (slot -1) are recorded as rawRef only; they are not
+    several conflicting links. ``many`` means multiple distinct matched slots.
+    """
+    refs = set(refs)
+    matched = sorted(slot for slot in refs if slot >= 0)
+    link = matched[0] if len(matched) == 1 else ("many" if len(matched) > 1 else None)
+    return link, bool(refs) and not matched
+
+
+def _scan_row(row):
+    if "error" in row:
+        return isinstance(row.get("error"), str)
+    return isinstance(row.get("objects"), list)
+
+
+def load_scan(path):
+    """Read a complete scan, retaining explicit error rows for summarize()."""
+    _, rows = read_scan(path, schema=SCHEMA, row_valid=_scan_row)
+    return rows
 
 
 def inspect(job):
@@ -80,7 +104,7 @@ def inspect(job):
         for handle, (tick, xyz) in first.items():
             if handle not in init or handle in pawns:
                 continue
-            linked = {s for s in link.get(handle, ()) if s >= 0}
+            link_value, raw_ref = link_status(link.get(handle, ()))
             near = {}
             for ph, (ticks, ss) in poses.items():
                 i = bisect_right(ticks, tick) - 1
@@ -93,8 +117,7 @@ def inspect(job):
             order = min(((abs(handle - ph), slot_by_name[owners[ph]]) for ph in poses), default=(None, None))
             out.append(dict(
                 sig=f"{init[handle][0]}.{init[handle][1]}.{init[handle][2]}",
-                link=sorted(linked)[0] if len(linked) == 1 else (None if not link.get(handle) else "many"),
-                rawRef=handle in link and not linked, near=nearest, nearUnique=unique,
+                link=link_value, rawRef=raw_ref, near=nearest, nearUnique=unique,
                 nearDist=round(ranked[0][1], 2) if ranked else None,
                 vote=voted[0][0] if voted and (len(voted) == 1 or voted[0][1] > voted[1][1]) else None,
                 orderSlot=order[1], orderGap=order[0]))
@@ -161,17 +184,20 @@ def main():
     ap.add_argument("--summarize", type=Path, help="print agreement counts for an existing JSONL scan")
     args = ap.parse_args()
     if args.summarize:
-        print(json.dumps(summarize([json.loads(line) for line in args.summarize.open(encoding="utf8") if line.strip()]),
-                         indent=1))
+        try:
+            rows = load_scan(args.summarize)
+        except ValueError as exc:
+            ap.error(str(exc))
+        print(json.dumps(summarize(rows), indent=1))
         return
     if not (args.parser and args.league and args.out):
         ap.error("--parser, --league and --out are required unless --summarize is given")
     roots = [("league", args.league)] + ([("local", args.local)] if args.local else [])
     parser = str(args.parser.resolve(strict=True))
     jobs = [(parser, str(p), s, g) for p, s, g in inventory(roots) if p.parent.name not in args.exclude_match]
-    with ProcessPoolExecutor(args.jobs) as pool, atomic_output(args.out) as f:
-        for row in pool.map(inspect, jobs, chunksize=4):
-            print(json.dumps(row, allow_nan=False), file=f)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(args.jobs) as pool:
+        write_scan(args.out, pool.map(inspect, jobs, chunksize=4), len(jobs), schema=SCHEMA)
     print(len(jobs), "inputs")
 
 
