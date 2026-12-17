@@ -1,6 +1,6 @@
 # zstandard 0.26 and Pillow 13 require Python 3.11+. Python 3.10 resolves the
 # newest releases that still support it (checked 2026-12-17 on CPython 3.10.21:
-# full unit-test run passes). The installer and CI build with Python 3.12.
+# dependency install succeeds). The installer and CI build with Python 3.12.
 zstandard==0.26.0; python_version >= "3.11"
 zstandard==0.25.0; python_version < "3.11"
 Pillow==13.0.0; python_version >= "3.11"

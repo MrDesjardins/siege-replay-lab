@@ -324,6 +324,18 @@ class CliTests(unittest.TestCase):
             self.assertIn("valid UTF-8 CSV", stderr.getvalue())
             self.assertNotIn(str(labels), stderr.getvalue())
 
+    def test_payload_cli_rejects_malformed_rounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = write_labels(tmp, [["clock_event", "3", "", "2:05", "action", "P2", "kill", ""]])
+            for rounds in (None, {}, 3, [None], ["round"]):
+                with self.subTest(rounds=rounds):
+                    payload = self.write_payload(tmp, {"rounds": rounds})
+                    stderr = io.StringIO()
+                    with redirect_stderr(stderr), self.assertRaises(SystemExit) as stopped:
+                        fc.main([str(labels), "--payload", str(payload), "--round", "3"])
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("rounds must be an array of objects", stderr.getvalue())
+
     def test_payload_cli_round_selection_and_cross_round_refusal(self):
         other = {**record(), "number": 2}
         with tempfile.TemporaryDirectory() as tmp:

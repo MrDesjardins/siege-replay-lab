@@ -102,6 +102,12 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(slug, "kanal")
         self.assertEqual(run.call_count, 2)
 
+    def test_map_detection_skips_non_object_parser_output(self):
+        bad = mock.Mock(stdout=b"null")
+        good = mock.Mock(stdout=b'{"map":{"name":"Kanal"}}')
+        with mock.patch.object(probe.subprocess, "run", side_effect=[bad, good]):
+            self.assertEqual(probe.map_slug([Path("first.rec"), Path("second.rec")], Path("r6d.exe")), "kanal")
+
     def test_all_readable_rounds_of_a_folder_are_queued_after_a_bad_first(self):
         captured = []
 

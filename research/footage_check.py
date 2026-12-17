@@ -540,7 +540,7 @@ def load_record(args: argparse.Namespace) -> Mapping[str, Any]:
             raise SourceError("payload is not valid JSON") from None
         if not isinstance(payload, Mapping):
             raise SourceError("payload is not a JSON object")
-        rounds = payload.get("rounds") or []
+        rounds = payload.get("rounds", [])
     else:
         import subprocess
 
@@ -571,7 +571,9 @@ def load_record(args: argparse.Namespace) -> Mapping[str, Any]:
             raise SourceError("extended Custom Match countdown is not supported by this comparison") from None
         except Exception as error:  # keep messages free of parser paths and private values
             raise SourceError(f"could not decode round ({type(error).__name__})") from None
-        rounds = payload.get("rounds") or []
+        rounds = payload.get("rounds", [])
+    if not isinstance(rounds, list) or any(not isinstance(row, Mapping) for row in rounds):
+        raise SourceError("payload rounds must be an array of objects")
     if args.round is not None:
         rounds = [r for r in rounds if r.get("number") == args.round]
     if len(rounds) != 1:
