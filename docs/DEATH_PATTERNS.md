@@ -14,8 +14,10 @@ training run or cache migration is involved.
   include the player, how many eligible deaths have a timed position on a
   registered floor, and what was left out (`noTimedPosition`,
   `noSupportedFloor`, `onUnregisteredMaps`). Pending matches offer **Analyse**;
-  a running walk shows progress and keeps results for next time. Failed matches
-  and files are listed under **Left out**.
+  a running walk shows progress and keeps results for next time. **Left out**
+  lists excluded matches and files. Transient analysis failures are counted
+  separately and leave their matches pending. An unresolved profile can still
+  start analysis; pattern results require a verified identity.
 - **Near an earlier placement.** Deaths grouped by map, floor and side where
   at least three deaths in at least two distinct real matches each had an
   earlier stationary placement within 5 m horizontally on the same floor.

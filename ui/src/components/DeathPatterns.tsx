@@ -126,7 +126,8 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
     setStarting(true);
     try {
       await startDeathPatterns();
-      if (view.current !== capturedView || currentKey.current !== capturedKey || !current.current.active) return;
+      // The POST starts a library-wide job. Refresh the current view even
+      // if its player changed while the request was pending.
       await load(true);
     } catch (failure) {
       if (view.current === capturedView && currentKey.current === capturedKey && current.current.active) {
@@ -141,18 +142,13 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
   };
 
   if (!player) return <p className="rail-note">Pick a player to group their deaths across matches.</p>;
-  if (response && response.identity?.status === 'ambiguous') {
-    return (
-      <div className="death-patterns">
-        <p className="rail-note" role="alert" data-testid="death-patterns-identity">{identityNotice(response.identity)}</p>
-      </div>
-    );
-  }
   if (shownError && !response) return <div className="rail-note" role="alert">Death patterns failed: {shownError}
     <button type="button" className="btn btn--ghost btn--compact" onClick={() => void load(true)}>Retry</button></div>;
   if (!response) return <p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading death patterns…</p>;
 
   const { matches, deaths, thresholds, job } = response;
+  const failureCount = job.errorCount ?? job.errors.length;
+  const ambiguous = response.identity?.status === 'ambiguous';
   const near = response.patterns.filter(pattern => pattern.kind === 'setup');
   const areas = response.patterns.filter(pattern => pattern.kind !== 'setup');
   const maps = new Set(response.patterns.map(patternMap));
@@ -162,6 +158,7 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
   };
   return (
     <div className="death-patterns">
+      {ambiguous && <p className="rail-note" role="alert" data-testid="death-patterns-identity">{identityNotice(response.identity)}</p>}
       <p className="coach-note" data-testid="death-patterns-coverage">
         {matches.analysed} of {matches.total} matches analysed · {matches.considered} include {response.player} ·{' '}
         {deaths.eligible} deaths with a timed position on a registered floor
@@ -184,9 +181,10 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
         </div>
       )}
       {shownError && <p className="rail-note" role="alert">Refresh failed: {shownError}</p>}
-      {job.errors.length > 0 && <p className="rail-note" role="alert">
-        {job.errors.length} {job.errors.length === 1 ? 'match' : 'matches'} could not be analysed just now and will be retried on the next run.</p>}
+      {failureCount > 0 && <p className="rail-note" role="alert">
+        {failureCount} {failureCount === 1 ? 'match' : 'matches'} could not be analysed just now and will be retried on the next run.</p>}
 
+      {!ambiguous && <>
       <section aria-labelledby="death-patterns-near">
         <h3 className="coach-section-title" id="death-patterns-near">Near an earlier placement</h3>
         {near.length ? <ul className="death-patterns__list">{near.map(pattern =>
@@ -199,6 +197,7 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
           <PatternCard key={pattern.id} pattern={pattern} onOpen={open} player={response.player} />)}</ul>
           : <p className="coach-note">No floor, side or printed room name has {thresholds.minDeaths} or more deaths across {thresholds.minMatches} or more matches yet.</p>}
       </section>
+      </>}
 
       <details className="coach-subsections">
         <summary>How to read this</summary>

@@ -1695,6 +1695,7 @@ export interface DeathPatternJob {
   state: 'idle' | 'running' | 'done';
   done: number;
   total: number;
+  errorCount?: number;
   errors: { matchId: string; name: string; reason: string }[];
 }
 

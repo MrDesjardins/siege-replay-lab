@@ -81,7 +81,7 @@ class DeathPatternService:
         self._inventory: dict[str, dict] = {}
         self._inventory_signature: tuple | None = None
         self._inventory_real_matches: dict[str, set[str]] = {}
-        self._job: dict[str, Any] = {"state": "idle", "done": 0, "total": 0, "errors": [],
+        self._job: dict[str, Any] = {"state": "idle", "done": 0, "total": 0, "errors": [], "errorCount": 0,
                                     "startedAt": None, "finishedAt": None}
 
     # -- cache ---------------------------------------------------------------
@@ -141,7 +141,7 @@ class DeathPatternService:
             self._inventory = {}
             self._inventory_signature = None
             self._inventory_real_matches = {}
-            self._job = {"state": "idle", "done": 0, "total": 0, "errors": [],
+            self._job = {"state": "idle", "done": 0, "total": 0, "errors": [], "errorCount": 0,
                          "startedAt": None, "finishedAt": None}
 
     def _scan_matches(self):
@@ -383,7 +383,7 @@ class DeathPatternService:
                     and self._thread_generation == self._generation):
                 return self.status()
             self._job = {"state": "running" if pending else "done", "done": 0, "total": len(pending),
-                         "errors": [], "startedAt": time.time(),
+                         "errors": [], "errorCount": 0, "startedAt": time.time(),
                          "finishedAt": None if pending else time.time()}
             if pending:
                 generation = self._generation
@@ -415,6 +415,7 @@ class DeathPatternService:
                 with self._lock:
                     if generation != self._generation:
                         return
+                    self._job["errorCount"] += 1
                     if len(self._job["errors"]) < ERROR_LIMIT:
                         self._job["errors"].append({"matchId": match.id, "name": match.name, "reason": reason})
             with self._lock:
