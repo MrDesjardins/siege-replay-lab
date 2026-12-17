@@ -78,6 +78,7 @@ export function headshotLabel(headshot: boolean | null | undefined): string {
 
 /** "body-layout record b803", "view-layout record b801" or "heading (record unknown)". */
 export function headingSourceText(record: string | null | undefined): string {
+  if (record === 'steady') return 'steady heading between two matching records';
   const kind = headingKind(record);
   if (kind === 'unknown') return record ? `heading (record ${record})` : 'heading (record unknown)';
   return `${kind} record ${record}${kind === 'body-layout' ? ' (may hold a view-rotation fallback)' : ''}`;

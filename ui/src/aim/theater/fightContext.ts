@@ -1,5 +1,5 @@
 import type { PlayableEngagement } from '../types';
-import { deathTime, gapThreshold, sampleLivePose, yawError, type Pose } from './sample.ts';
+import { deathTime, gapThreshold, measuredPose, yawError, type Pose } from './sample.ts';
 
 export interface FightSample {
   /** Timestamp of the observed victim heading row. */
@@ -31,7 +31,7 @@ export function fightContext(detail: PlayableEngagement) {
   const victim = e.playerKilled && !e.playerDied ? enemy : e.playerDied && !e.playerKilled ? player : null;
   const killer = victim === enemy ? player : enemy;
   if (!victim || !killer || victim.team === killer.team) return null;
-  const live = (actor: typeof victim, time: number) => sampleLivePose(actor.track, time, deathTime(detail, actor), gapThreshold(actor.track));
+  const live = (actor: typeof victim, time: number) => measuredPose(actor.track, time, deathTime(detail, actor), gapThreshold(actor.track));
 
   // Only observed victim yaw rows inside the window, paired with a live opponent pose.
   const headingRows = victim.track.flatMap(row => {

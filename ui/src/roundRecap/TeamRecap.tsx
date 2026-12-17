@@ -799,7 +799,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
                   {life.label}
                 </span>
                 {pose?.ghost && <span className="recap-life recap-life--gap">
-                  No position (gap {pose.lastSeenAge?.toFixed(1)} s)
+                  Last known position, {pose.lastSeenAge?.toFixed(1)} s ago
                 </span>}
               </li>;
             })}</ul>

@@ -79,7 +79,19 @@ test('theater pitch uses close bracketed samples and never projects through a pi
   assert.equal(samplePose(rows, .08).pitch, 20);
   assert.equal(samplePose(rows, .16).pitch, null);
   assert.equal(samplePose(rows, .47).pitch, null);
-  assert.equal(samplePose(rows, 1), null);
+  // Across a gap the camera may use the last pitch, but no reading does.
+  const held = samplePose(rows, 1);
+  assert.deepEqual([held.pitch, held.lastPitch, held.x, held.positionEvidence], [null, 35, 1, 'held']);
+});
+
+test('decoder rows tagged held are drawn as the last known pose, with its age', () => {
+  const rows = [[0, 1, 2, 3, 10], [1, 1, 2, 3, 10, 'held'], [2, 1, 2, 3, 10, 'held'], [2.2, 5, 2, 3, 40]];
+  for (const t of [1, 1.5, 2.1]) {
+    const pose = sampleAt(rows, t, []);
+    assert.deepEqual([pose.x, pose.heading, pose.positionSource, pose.held, pose.t], [1, 10, 'held', true, 0]);
+  }
+  assert.equal(sampleAt(rows, 2.2, []).positionSource, 'observed');
+  assert.equal(sampleAt([[0, 1, 2, 3, 10], [1, 1, 2, 3, 10, 'still']], 1, []).positionSource, 'observed');
 });
 
 test('estimates and missing or legacy measurements are visibly distinct', () => {

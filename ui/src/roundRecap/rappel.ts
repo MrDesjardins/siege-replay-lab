@@ -9,7 +9,7 @@ import { blueprintStairs, stairTread, type BlueprintStair } from '../aim/theater
 import type { Map3D } from '../aim/types';
 
 /** Any replay row with at least t/x/y/z: native tuples and typed Aim tracks. */
-export type RappelSample = readonly (number | boolean | null | undefined)[];
+export type RappelSample = readonly (number | boolean | string | null | undefined)[];
 
 export const RAPPEL = {
   /** A run of samples this long is considered a sustained pose. */
@@ -120,7 +120,7 @@ interface Run {
 }
 
 function num(row: RappelSample, index: number): number {
-  const value = (row as readonly (number | boolean | null | undefined)[])[index];
+  const value = (row as readonly (number | boolean | string | null | undefined)[])[index];
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN;
 }
 
@@ -141,6 +141,8 @@ function runs(track: RappelSample[]): Run[] {
   };
   for (const row of track) {
     if ([0, 1, 2, 3].some((index) => !Number.isFinite(num(row, index)))) { flush(); continue; }
+    // A held pose is not evidence that the player stayed there.
+    if (row[5] === 'held' || row[6] === 'held') { flush(); continue; }
     const previous = current[current.length - 1];
     if (!previous) { current = [row]; continue; }
     const dt = num(row, 0) - num(previous, 0);

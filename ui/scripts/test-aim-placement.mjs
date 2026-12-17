@@ -3,7 +3,7 @@ import test from 'node:test';
 import { demoMap, engagements, fixtureMatch, fixtureOverview } from '../src/aim/fixtures.ts';
 import { activeReplayEvent, eventContext, replayEvents } from '../src/aim/theater/events.ts';
 import { alignMoment, comparisonMoment, createPlacementModel } from '../src/aim/theater/placement.ts';
-import { liveSeries, sampleLivePose, samplePose } from '../src/aim/theater/sample.ts';
+import { liveSeries, measuredPose, sampleLivePose, samplePose, yawError } from '../src/aim/theater/sample.ts';
 import { fightContext } from '../src/aim/theater/fightContext.ts';
 
 test('fight context distinguishes a brief behind-heading sample from defender spacing', () => {
@@ -77,19 +77,30 @@ test('placement never extrapolates, crosses position gaps, or displays the final
   assert.ok(model.history().player.vertical.some(([t, v]) => t > 0 && t < .08 && v === null));
 });
 
-test('yaw follows the shortest arc, with an explicit bounded hold and no backward borrowing', () => {
+test('yaw follows the shortest arc, with an explicit hold and no backward borrowing', () => {
   const turn = [[0, 0, 0, 0, 179], [.08, 1, 0, 0, -179], [.19, 1, 0, 0, null], [.24, 1, 0, 0, null], [.4, 1, 0, 0, 0]];
   assert.equal(samplePose(turn, .04).yaw, 180);
   assert.equal(samplePose(turn, .04).yawEvidence, 'interpolated');
   assert.equal(samplePose(turn, .08).yawEvidence, 'sample');
   assert.equal(samplePose(turn, .19).yawEvidence, 'held');
-  assert.equal(samplePose(turn, .24).yaw, null);
+  // The last known yaw stays on screen, but no measurement uses it.
+  assert.deepEqual([samplePose(turn, .24).yaw, samplePose(turn, .24).yawEvidence, samplePose(turn, .24).stale], [-179, 'held', true]);
+  assert.equal(measuredPose(turn, .24, null, .15).yaw, null);
+  assert.equal(yawError(samplePose(turn, .24), samplePose(turn, .08)), null);
   assert.equal(samplePose(turn, .40).yaw, 0);
   const sparse = [[0, 0, 0, 0, null], [.1, 0, 0, 0, 0]];
   assert.equal(samplePose(sparse, .09).yaw, null);
-  assert.equal(samplePose([[0, 0, 0, 0, 0], [.7, 0, 0, 0, 5]], .5), null);
+  const gap = [[0, 1, 2, 3, 4], [.7, 0, 0, 0, 5]];
+  assert.equal(measuredPose(gap, .5, null), null);
+  const held = samplePose(gap, .5);
+  assert.deepEqual([held.x, held.y, held.z, held.yaw, held.positionEvidence, held.stale], [1, 2, 3, 4, 'held', true]);
+  assert.equal(samplePose(gap, .8).positionEvidence, 'held');
+  assert.equal(samplePose(gap, -.1), null);
+  assert.equal(samplePose([[0, 1, 2, 3, 4, null, 'still'], [.1, 1, 2, 3, 4, null, true]], .05).positionEvidence, 'still');
   assert.equal(sampleLivePose([[0, 0, 0, 0, 0], [.1, 0, 0, 0, 90]], .04, .1).yawEvidence, 'held');
-  assert.equal(sampleLivePose([[0, 0, 0, 0, 0], [.1, 0, 0, 0, 90]], .04, .09), null);
+  assert.equal(measuredPose([[0, 0, 0, 0, 0], [.1, 0, 0, 0, 90]], .04, .09), null);
+  // Rows after a death never reach back before it.
+  assert.equal(sampleLivePose([[0, 0, 0, 0, 0], [.1, 9, 0, 0, 90]], .04, .09).x, 0);
 });
 
 test('placement adapts its heading gap to a sparse actor’s sampling rate', () => {

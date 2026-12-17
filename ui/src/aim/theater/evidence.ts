@@ -1,5 +1,5 @@
 import type { EngagementSummary, PlayableEngagement, PositionSample, SeriesPoint, TrackSample } from '../types';
-import { gapThreshold, hasPosition, yawSpans, type YawSpan } from './sample.ts';
+import { gapThreshold, isSupported, yawSpans, type YawSpan } from './sample.ts';
 
 const EPS = 1e-9;
 const MAX_POSITION_GAP = 0.5 + EPS;
@@ -118,7 +118,7 @@ export interface TurnEvidence {
 /** Fastest observed heading change between two adjacent yaw samples. */
 export function headingTurnEvidence(track: TrackSample[], from: number, to: number): TurnEvidence | null {
   const rows = track
-    .filter((row): row is PositionSample => hasPosition(row) && row[4] !== null && row[0] >= from - EPS && row[0] <= to + EPS)
+    .filter((row): row is PositionSample => isSupported(row) && row[4] !== null && row[0] >= from - EPS && row[0] <= to + EPS)
     .sort((a, b) => a[0] - b[0]);
   let best: TurnEvidence | null = null;
   for (let i = 1; i < rows.length; i++) {
@@ -209,7 +209,7 @@ export function overshootEvidence(yawPoints: SeriesPoint[], distancePoints: Seri
 // ---------------------------------------------------------------------------
 // Timeline coverage strip.
 
-export type PositionCoverageKind = 'observed' | 'interpolated' | 'unknown';
+export type PositionCoverageKind = 'observed' | 'still' | 'interpolated' | 'unknown';
 
 export interface PositionCoverageSpan {
   a: number;
@@ -238,15 +238,16 @@ export function coverageBands(track: TrackSample[], t0: number, t1: number, deat
   const positionTicks: number[] = [];
   let previous: PositionSample | null = null;
   for (const row of rows) {
-    if (!hasPosition(row)) {
+    if (!isSupported(row)) {
       previous = null;
       continue;
     }
     positionTicks.push(row[0]);
     if (previous && row[0] - previous[0] <= MAX_POSITION_GAP) {
       const observed = previous[6] === true && row[6] === true;
+      const still = previous[6] === 'still' || row[6] === 'still';
       const last = position[position.length - 1];
-      const kind: PositionCoverageKind = observed ? 'observed' : previous[6] == null || row[6] == null ? 'unknown' : 'interpolated';
+      const kind: PositionCoverageKind = observed ? 'observed' : still ? 'still' : previous[6] == null || row[6] == null ? 'unknown' : 'interpolated';
       if (last && last.kind === kind && previous[0] <= last.b + EPS) last.b = row[0];
       else position.push({ a: previous[0], b: row[0], kind });
     }
@@ -273,7 +274,7 @@ export function coverageBands(track: TrackSample[], t0: number, t1: number, deat
     cursor = Math.max(cursor, span.b);
   }
   if (cursor < end - EPS) yawLive.push({ a: cursor, b: end });
-  const pitchTicks = rows.filter((row) => hasPosition(row) && row[5] != null && (death === null || row[0] < death)).map((row) => row[0]);
+  const pitchTicks = rows.filter((row) => isSupported(row) && row[5] != null && (death === null || row[0] < death)).map((row) => row[0]);
   return {
     position,
     positionTicks,

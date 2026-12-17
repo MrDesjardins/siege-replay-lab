@@ -1753,6 +1753,7 @@ const CoverageStrip = memo(function CoverageStrip({ detail, t0, t1 }: {
   return <div className="aim-coverage" aria-label="Per-fighter evidence coverage on the shared timeline">
     <div className="aim-coverage__legend">
       <span><i className="aim-coverage__key is-observed" /> Observed row</span>
+      <span><i className="aim-coverage__key is-still" /> Standing still</span>
       <span><i className="aim-coverage__key is-interpolated" /> Interpolated</span>
       <span><i className="aim-coverage__key is-live" /> Heading live</span>
       <span><i className="aim-coverage__key is-held" /> Held heading</span>
@@ -1767,7 +1768,7 @@ const CoverageStrip = memo(function CoverageStrip({ detail, t0, t1 }: {
           <div className="aim-coverage__lane aim-coverage__lane--position">
             {coverage.position.map((span) => <span key={`${span.a}-${span.kind}`}
               className={`aim-coverage__seg is-${span.kind}`} style={{ left: pct(span.a), width: `calc(${pct(span.b)} - ${pct(span.a)})` }}
-              title={`${span.kind === 'unknown' ? 'Position provenance unknown' : span.kind === 'observed' ? 'Observed endpoint rows' : 'Interpolated or resampled positions'} · ${span.a.toFixed(3)}–${span.b.toFixed(3)} s`} />)}
+              title={`${span.kind === 'unknown' ? 'Position provenance unknown' : span.kind === 'observed' ? 'Observed endpoint rows' : span.kind === 'still' ? 'Standing still: no new record until the next one at the same spot' : 'Interpolated or resampled positions'} · ${span.a.toFixed(3)}–${span.b.toFixed(3)} s`} />)}
             {coverage.positionTicks.map((t, i) => <span key={`${t}-${i}`} className="aim-coverage__tick" style={{ left: pct(t) }} />)}
             {coverage.gaps.map(([a, b]) => <span key={`gap-${a}`} className="aim-coverage__seg is-gap"
               style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} title={`Position gap ${a.toFixed(3)}–${b.toFixed(3)} s`} />)}

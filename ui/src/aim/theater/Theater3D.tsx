@@ -1187,7 +1187,7 @@ function CameraRig({
         p.x + fx * 5.5, p.y + fy * 5.5, p.z + EYE_HEIGHT, !reduced);
     } else {
       const ez = p.z + EYE_HEIGHT;
-      const pitch = THREE.MathUtils.degToRad(p.yawGap ? 0 : p.pitch ?? 0);
+      const pitch = THREE.MathUtils.degToRad(p.pitch ?? p.lastPitch ?? 0);
       const dx = fx * Math.cos(pitch), dy = fy * Math.cos(pitch), dz = Math.sin(pitch);
       void c.setLookAt(p.x + dx * 0.07, p.y + dy * 0.07, ez + dz * 0.07,
         p.x + dx * 10, p.y + dy * 10, ez + dz * 10, !reduced);
