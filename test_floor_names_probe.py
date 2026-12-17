@@ -23,6 +23,8 @@ class FloorNamesProbeTests(unittest.TestCase):
         return {"prepSeconds": 45,
                 "players": [{"name": "d1", "side": "Defense"}, {"name": "a1", "side": "Attack"}],
                 "tracks": {"d1": [[1.0, 5, 5, 7.4], [30.0, 5, 6, 7.5], [44.0, 5, 6, 7.4],
+                                  [20.0, 5, 6, 0.6, None, "still"],   # added still row: ignored
+                                  [25.0, 5, 6, 0.6, None, "held"],    # added held row: ignored
                                   [46.0, 5, 6, 0.6],        # after prep: ignored
                                   [10.0, 0, 0, 7.4],        # no position: ignored
                                   [11.0, 5, 5, None]],      # no height: ignored
@@ -58,6 +60,28 @@ class FloorNamesProbeTests(unittest.TestCase):
                 code = probe.main(["Match-test", "--root", tmp, "--parser", "r6d.exe", "--slug", "kanal"])
         self.assertEqual(code, 0)
         self.assertIn("Match-test-R01.rec: unreadable (CalledProcessError)", output.getvalue())
+
+    def test_an_extractor_failure_is_reported_and_the_next_round_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            match = Path(tmp) / "Match-test"
+            match.mkdir()
+            (match / "Match-test-R01.rec").write_bytes(b"bad")
+            (match / "Match-test-R02.rec").write_bytes(b"good")
+            good = {"number": 2, "site": "B1 Kayaks, B1 Supply Room", "prepSeconds": 45,
+                    "players": [{"name": "d1", "side": "Defense"}],
+                    "tracks": {"d1": [[1.0, 5, 5, 0.6]]}}
+            completed = mock.Mock(stdout=b'{"players": [], "matchFeedback": []}')
+            output = io.StringIO()
+            with mock.patch.object(probe.subprocess, "run", return_value=completed), \
+                    mock.patch.object(probe.native_tracks, "build_payload",
+                                      side_effect=[RuntimeError("extended"), {"rounds": [good]}]), \
+                    redirect_stdout(output):
+                code = probe.main(["Match-test", "--root", tmp, "--parser", "r6d.exe", "--slug", "kanal"])
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("Match-test-R01.rec: unreadable (RuntimeError)", text)
+        self.assertIn("Match-test R2 site='B1 Kayaks, B1 Supply Room'", text)
+        self.assertIn("floor=B1", text)
 
 
 if __name__ == "__main__":

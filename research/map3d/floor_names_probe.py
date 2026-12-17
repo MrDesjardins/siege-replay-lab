@@ -29,17 +29,19 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import native_tracks  # noqa: E402
+
 BIN = 0.5  # metres
 
 
 def defender_prep_heights(record: dict, prep_seconds: float | None = None) -> list[float]:
-    """Heights of every positioned defender sample at or before the end of preparation."""
+    """Heights of every positioned recorded defender sample at or before the end of preparation."""
     prep = float(prep_seconds if prep_seconds is not None else (record.get("prepSeconds") or 45))
     names = [p.get("name") for p in record.get("players", ())
              if str(p.get("side", "")).lower().startswith("def")]
     heights: list[float] = []
     for name in names:
-        for row in record.get("tracks", {}).get(name, ()):
+        for row in native_tracks.recorded_rows(record, name):
             if len(row) >= 4 and row[3] is not None and row[0] <= prep and (row[1] or row[2]):
                 heights.append(float(row[3]))
     return heights
@@ -94,13 +96,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 raw = json.loads(subprocess.run([str(args.parser), str(rec)], capture_output=True,
                                                 check=True, timeout=120).stdout)
-            except (subprocess.SubprocessError, ValueError, OSError) as error:
+                raw.setdefault("matchFeedback", [])
+                payload = native_tracks.build_payload(folder, [raw], round_pairs=[(rec, raw)],
+                                                      match_id=folder.name)
+                record, = payload["rounds"]
+            except Exception as error:  # keep the scan going; only the type is kept (messages can quote paths)
                 print(f"{name} {rec.name}: unreadable ({type(error).__name__})", flush=True)
                 continue
-            raw.setdefault("matchFeedback", [])
-            payload = native_tracks.build_payload(folder, [raw], round_pairs=[(rec, raw)],
-                                                  match_id=folder.name)
-            record, = payload["rounds"]
             info = summarize(defender_prep_heights(record))
             print(f"{name} R{record['number']} site={record.get('site')!r} "
                   f"samples={info['samples']} median_z={info['median']} bins={info['bins']} "

@@ -1,11 +1,18 @@
 """Synthetic tests for research/native/wall_lifecycle_probe.py (no replay needed)."""
+import io
+import json
+import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO / "research" / "map3d"))
 
+from research.native import extract  # noqa: E402
 from research.native import wall_lifecycle_probe as probe  # noqa: E402
 import audit_alignment as audit  # noqa: E402
 
@@ -66,12 +73,64 @@ class GeometryTests(unittest.TestCase):
                    2: {"types": {"3801": 1}, "first": 40, "last": 100, "cls": "unpositioned_changing"},
                    3: {"types": {"8003": 5}, "first": 0, "last": 60, "cls": "stationary"},
                    4: {"types": {"c003": 2}, "first": 0, "last": 100, "cls": "moving"}}
-        counts = probe.lifecycle_counts(handles, 0, 100, ("b803",), lambda e: e["cls"])
+        counts = probe.lifecycle_counts(handles, 0, 100, {1}, lambda e: e["cls"])
         self.assertEqual(counts["handles"], 3)
         self.assertEqual(counts["born"], 1)
         self.assertEqual(counts["born.unpositioned_changing"], 1)
         self.assertEqual(counts["gone"], 1)
         self.assertEqual(counts["gone.stationary"], 1)
+
+    def test_pawn_exclusion_matches_the_entity_probe_screen(self):
+        handles = {
+            1: {"types": {"b803": 51}, "first": 0, "last": 100, "cls": "x"},
+            2: {"types": {"b803": 50}, "first": 0, "last": 100, "cls": "x"},
+            3: {"types": {"b003": 100}, "first": 0, "last": 100, "cls": "x"},
+            4: {"types": {"b003": 1, "b801": 51}, "first": 0, "last": 100, "cls": "x"},
+        }
+        pawns = set(extract.pawn_handles({h: e["types"] for h, e in handles.items()}))
+        self.assertEqual(pawns, {1, 4})
+        self.assertEqual(probe.lifecycle_counts(handles, 0, 100, pawns, lambda e: e["cls"])["handles"], 2)
+
+
+class FolderTests(unittest.TestCase):
+    def test_map_detection_tries_the_next_file_after_a_bad_first(self):
+        recs = [Path("first.rec"), Path("second.rec")]
+        bad = subprocess.CalledProcessError(2, "r6d.exe")
+        good = mock.Mock(stdout=json.dumps({"map": {"name": "Kanal"}}).encode())
+        with mock.patch.object(probe.subprocess, "run", side_effect=[bad, good]) as run:
+            slug = probe.map_slug(recs, Path("r6d.exe"))
+        self.assertEqual(slug, "kanal")
+        self.assertEqual(run.call_count, 2)
+
+    def test_all_readable_rounds_of_a_folder_are_queued_after_a_bad_first(self):
+        captured = []
+
+        class Pool:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def map(self, fn, work):
+                captured.extend(work)
+                return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Match-test"
+            folder.mkdir()
+            (folder / "Match-test-R01.rec").write_bytes(b"bad")
+            (folder / "Match-test-R02.rec").write_bytes(b"good")
+            with mock.patch.object(probe, "map_slug", return_value="kanal"), \
+                    mock.patch.object(probe, "ProcessPoolExecutor", Pool), \
+                    redirect_stdout(io.StringIO()):
+                code = probe.main(["--root", tmp, "--parser", "r6d.exe", "--jobs", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(captured), 2)
+        self.assertEqual([item[0].name for item in captured], ["Match-test-R01.rec", "Match-test-R02.rec"])
 
 
 if __name__ == "__main__":

@@ -59,11 +59,17 @@ def breakable_panels_crossed(tracks, floors, band_index, step_ok, crosses) -> in
     return len(found)
 
 
-def lifecycle_counts(handles, first_tick, last_tick, pawn_types, classify) -> dict:
-    """Counts of non-pawn handles by class, born after the first snapshot and gone before the last."""
+def lifecycle_counts(handles, first_tick, last_tick, pawns, classify) -> dict:
+    """Counts of non-pawn handles by class, born after the first snapshot and gone before the last.
+
+    ``pawns`` is the handle set excluded by the same screen as ``entity_probe.Pawns``:
+    ``extract.pawn_handles`` (more than 50 records of a pawn type), not any
+    intersection with ``PAWN_POS_TYPES``.
+    """
     out = Counter()
-    for entry in handles.values():
-        if set(entry["types"]) & set(pawn_types):
+    pawns = set(pawns)
+    for handle, entry in handles.items():
+        if handle in pawns:
             continue
         kind = classify(entry)
         out["handles"] += 1
@@ -96,7 +102,8 @@ def job(args):
         if not frames:
             return {"failed": "no_snapshot_frames"}
         handles, _ = entity_probe.collect(stream, frames)
-        counts = lifecycle_counts(handles, frames[0][1], frames[-1][1], extract.PAWN_POS_TYPES, entity_probe.classify)
+        pawns = set(extract.pawn_handles({handle: entry["types"] for handle, entry in handles.items()}))
+        counts = lifecycle_counts(handles, frames[0][1], frames[-1][1], pawns, entity_probe.classify)
         panels = breakable_panels_crossed(tracks, doc["floors"], audit.band_index, audit.step_ok,
                                           lambda p, q, r, s: audit.segments_properly_cross(p, q, r, s))
         return {"slug": slug, "duration": record.get("durationSeconds"), "samples": sum(map(len, tracks.values())),
@@ -167,6 +174,23 @@ def analyse(rows):
     return report
 
 
+def map_slug(recs, parser):
+    """Map slug from the first readable round in a folder, trying later files after a bad one."""
+    import map3d
+
+    for rec in recs:
+        try:
+            label = json.loads(subprocess.run([str(parser), str(rec)], capture_output=True, check=True,
+                                              timeout=120).stdout).get("map")
+        except (subprocess.SubprocessError, ValueError, OSError):
+            continue
+        name = label.get("name") if isinstance(label, dict) else label
+        slug = map3d.slug_for_native(name)
+        if slug:
+            return slug
+    return None
+
+
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--parser", type=Path, default=ROOT / "r6d.exe")
@@ -185,13 +209,7 @@ def main(argv=None):
         recs = sorted(folder.glob("*.rec"))
         if not recs:
             continue
-        try:
-            label = json.loads(subprocess.run([str(args.parser), str(recs[0])], capture_output=True, check=True,
-                                              timeout=120).stdout).get("map")
-        except (subprocess.SubprocessError, ValueError, OSError):
-            continue
-        name = label.get("name") if isinstance(label, dict) else label
-        slug = map3d.slug_for_native(name)
+        slug = map_slug(recs, args.parser)
         doc = map3d.load_map(slug) if slug else None
         if doc and (doc.get("registration") or {}).get("status") in ("fitted", "approximate"):
             work.extend((rec, args.parser, slug) for rec in recs)

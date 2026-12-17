@@ -1,9 +1,17 @@
 """Synthetic tests for research/footage_check.py: a labels file and a round record, no replay."""
+import argparse
 import csv
+import io
+import json
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import native_tracks
 from research import footage_check as fc
 
 HEADER = ["check", "round", "video_s", "hud_clock", "phase", "player", "value", "note"]
@@ -23,7 +31,8 @@ def record():
     pitch_rows = ([[t / 10, 0, 0, 3, 90.0, "b803", True, 0.5] for t in range(600, 625)]      # ~60 s: level
                   + [[t / 10, 0, 0, 3, 90.0, "b803", True, 38.0] for t in range(800, 825)]   # ~80 s: up
                   + [[t / 10, 0, 0, 3, 90.0, "b803", True, -41.0] for t in range(1000, 1025)])  # ~100 s: down
-    return {"prepSeconds": 45,
+    return {"number": 3,
+            "prepSeconds": 45,
             "tracks": {"P1": pitch_rows},
             "health": {"P1": {"scale": 150, "samples": [[44.7, 100, 10, False], [100.0, 66, 20, False],
                                                         [130.0, 0, 30, False]]}},
@@ -57,6 +66,30 @@ class ParseTests(unittest.TestCase):
             path = write_labels(tmp, [["anchor", "", "", "2:00", "action", "", "", ""]])
             with self.assertRaisesRegex(fc.LabelError, "anchor rows need video_s"):
                 fc.read_labels(path)
+
+    def test_phase_victim_and_round_are_required(self):
+        cases = [
+            (["hp", "", "", "0:35", "", "P1", "100", ""], "rows with hud_clock need a phase"),
+            (["hp", "", "", "0:35", "lobby", "P1", "100", ""], "phase must be one of"),
+            (["clock_event", "", "", "2:05", "action", "", "kill", ""], "victim's player name"),
+            (["anchor", "", "40", "0:30", "postplant", "", "", ""], "anchor rows need hud_clock and phase prep or action"),
+            (["clock_event", "", "", "0:45", "prep", "", "plant", ""], "plant clock_event rows need phase action or postplant"),
+            (["hp", "0", "", "0:35", "prep", "P1", "100", ""], "round must be a positive integer"),
+        ]
+        for row, message in cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
+                path = write_labels(tmp, [row])
+                with self.assertRaisesRegex(fc.LabelError, message):
+                    fc.read_labels(path)
+
+    def test_postplant_rows_parse_without_a_phase_clock_mapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = fc.read_labels(write_labels(tmp, [
+                ["hp", "", "", "0:30", "postplant", "P1", "100", ""],
+                ["clock_event", "", "150", "0:30", "postplant", "", "plant", ""],
+            ]))
+        self.assertEqual([r["phase"] for r in rows], ["postplant", "postplant"])
+        self.assertEqual(rows[1]["video_s"], 150.0)
 
 
 class AlignmentTests(unittest.TestCase):
@@ -178,6 +211,195 @@ class CompareTests(unittest.TestCase):
                          ["agree", "disagree", "no decoded value", "no decoded value", "no decoded value"])
         self.assertIn("raw ticks only", out[4]["reason"])
         self.assertIn("initial stance", out[2]["reason"])
+
+    def test_round_mismatch_and_mixed_rounds_are_refused(self):
+        rows = [["clock_event", "2", "", "2:05", "action", "P2", "kill", ""]]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        with self.assertRaisesRegex(fc.LabelError, "round 2 does not match decoded round 3"):
+            fc.compare(labels, record())
+        with tempfile.TemporaryDirectory() as tmp:
+            mixed = fc.read_labels(write_labels(tmp, [
+                ["anchor", "3", "100", "2:05", "action", "", "", ""],
+                ["clock_event", "", "", "2:05", "action", "P2", "kill", ""],
+            ]))
+        with self.assertRaisesRegex(fc.LabelError, "round is blank"):
+            fc.compare(mixed, record())
+        no_number = {k: v for k, v in record().items() if k != "number"}
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, [
+                ["clock_event", "3", "", "2:05", "action", "P2", "kill", ""]]))
+        with self.assertRaisesRegex(fc.LabelError, "decoded round has no round number"):
+            fc.compare(labels, no_number)
+        matching = self.run_compare([["clock_event", "3", "", "2:05", "action", "P2", "kill", ""]])
+        self.assertEqual(matching["clock_event"]["results"][0]["result"], "agree")
+
+    def test_death_is_an_elimination_and_named_kill_wins(self):
+        rows = [["clock_event", "", "", "2:05", "action", "P2", "kill", ""]]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+
+        def report(events):
+            return fc.compare(labels, {**record(), "events": events})["clock_event"]["results"][0]
+
+        standalone = report([{"type": "death", "t": 100.4, "victim": "P2", "timestampSource": "feed_clock"}])
+        self.assertEqual(standalone["result"], "agree")
+        self.assertEqual(standalone["eventType"], "death")
+        named = report([{"type": "death", "t": 105.0, "victim": "P2", "feedIndex": 0},
+                        {"type": "kill", "t": 100.4, "victim": "P2", "killer": "P1", "feedIndex": 1,
+                         "timestampSource": "packet"}])
+        self.assertEqual((named["result"], named["eventType"], named["decodedT"]), ("agree", "kill", 100.4))
+        duplicate = report([{"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 0},
+                            {"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 1}])
+        self.assertEqual(duplicate["result"], "agree")
+        ambiguous = report([{"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 0},
+                            {"type": "kill", "t": 102.0, "victim": "P2", "feedIndex": 1}])
+        self.assertEqual(ambiguous["result"], "no decoded value")
+        self.assertIn("ambiguous", ambiguous["reason"])
+        deaths = report([{"type": "death", "t": 100.4, "victim": "P2", "feedIndex": 0},
+                         {"type": "death", "t": 102.0, "victim": "P2", "feedIndex": 1}])
+        self.assertEqual(deaths["result"], "no decoded value")
+        self.assertIn("ambiguous", deaths["reason"])
+
+    def test_clock_event_compares_before_rounding(self):
+        rows = [["clock_event", "", "", "2:05", "action", "P2", "kill", ""]]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        events = [{"type": "kill", "t": 101.0004, "victim": "P2", "timestampSource": "packet"}]
+        result = fc.compare(labels, {**record(), "events": events}, tolerance=1.0)["clock_event"]["results"][0]
+        self.assertEqual(result["result"], "disagree")
+        self.assertEqual(result["differenceS"], 1.0)
+
+    def test_postplant_hud_is_not_given_a_fake_elapsed_time(self):
+        rows = [
+            ["anchor", "", "100", "2:05", "action", "", "", ""],
+            ["anchor", "", "130", "1:35", "action", "", "", ""],
+            ["clock_event", "", "150", "0:30", "postplant", "", "plant", ""],
+            ["clock_event", "", "", "0:30", "postplant", "", "plant", ""],
+            ["hp", "", "", "0:30", "postplant", "P1", "100", ""],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        rec = {**record(), "events": [{"type": "plant", "t": 150.0, "timestampSource": "clock_reset"}]}
+        results = fc.compare(labels, rec)["clock_event"]["results"]
+        self.assertEqual(results[0]["result"], "agree")
+        self.assertEqual(results[0]["basis"], "video")
+        self.assertEqual(results[1]["result"], "no decoded value")
+        self.assertIn("postplant HUD", results[1]["reason"])
+        hp = fc.compare(labels, rec)["hp"]["results"][0]
+        self.assertEqual(hp["result"], "no decoded value")
+        self.assertIn("postplant HUD", hp["reason"])
+
+    def test_pitch_uses_the_hud_tolerance_window(self):
+        self.assertEqual(fc.pitch_near([(168.5, 30.0)], 168.0), [30.0])
+        rec = {**record(), "tracks": {"P1": [[168.5, 0, 0, 3, 90.0, "b803", True, 30.0]]}}
+        rows = [["pitch", "", "", "0:57", "action", "P1", "up", ""]]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        result = fc.compare(labels, rec)["pitch"]["labels"][0]
+        self.assertEqual(result["result"], "decoded")
+        self.assertEqual(result["medianPitchDeg"], 30.0)
+
+
+class CliTests(unittest.TestCase):
+    def write_payload(self, directory, payload):
+        path = Path(directory) / "payload.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_payload_cli_round_selection_and_cross_round_refusal(self):
+        other = {**record(), "number": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = self.write_payload(tmp, {"rounds": [other, record()]})
+            labels = write_labels(tmp, [["clock_event", "3", "", "2:05", "action", "P2", "kill", ""]])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                code = fc.main([str(labels), "--payload", str(payload), "--round", "3", "--json"])
+            self.assertEqual(code, 0)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["clock_event"]["results"][0]["result"], "agree")
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                fc.main([str(labels), "--payload", str(payload)])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("expected exactly one round, found 2", err.getvalue())
+            wrong = write_labels(tmp, [["clock_event", "2", "", "2:05", "action", "P2", "kill", ""]])
+            err = io.StringIO()
+            with redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                fc.main([str(wrong), "--payload", str(payload), "--round", "3"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("round 2 does not match decoded round 3", err.getvalue())
+
+    def test_rec_cli_uses_a_temporary_cache_and_bounds_the_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Match-test"
+            folder.mkdir()
+            rec = folder / "Match-test-R01.rec"
+            rec.write_bytes(b"replay")
+            labels = write_labels(tmp, [["clock_event", "1", "", "2:05", "action", "P2", "kill", ""]])
+            prod_cache = Path(tmp) / "prod-native"
+            prod_cache.mkdir()
+            sentinel = prod_cache / "Match-test-full-keep.json"
+            sentinel.write_text("keep", encoding="utf-8")
+            seen = {}
+
+            def build(match_dir, rounds, **kwargs):
+                seen.update(kwargs)
+                cache = Path(kwargs["cache_dir"])
+                (cache / "temporary.json").write_text("{}", encoding="utf-8")
+                return {"rounds": [{**record(), "number": 1}]}
+
+            completed = SimpleNamespace(stdout=b'{"players": [], "matchFeedback": []}')
+            with mock.patch("subprocess.run", return_value=completed) as run, \
+                    mock.patch.object(native_tracks, "build_payload", side_effect=build), \
+                    mock.patch.object(native_tracks, "DEFAULT_CACHE_DIR", prod_cache), \
+                    redirect_stdout(io.StringIO()):
+                code = fc.main([str(labels), "--rec", str(rec), "--parser", "fake-parser.exe", "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(run.call_args.kwargs["timeout"], fc.PARSER_TIMEOUT_S)
+            self.assertTrue(run.call_args.kwargs["check"])
+            self.assertNotEqual(Path(seen["cache_dir"]), prod_cache)
+            self.assertFalse(Path(seen["cache_dir"]).exists())
+            self.assertEqual(list(prod_cache.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+
+    def test_parser_failures_are_sanitized_and_extended_custom_is_explained(self):
+        args = argparse.Namespace(payload=None, rec=Path("round.rec"), parser=Path(r"C:\secret\r6d.exe"), round=None)
+        bad = subprocess.CalledProcessError(2, r"C:\secret\r6d.exe")
+        with mock.patch("subprocess.run", side_effect=bad) as run:
+            with self.assertRaises(fc.SourceError) as raised:
+                fc.load_record(args)
+        self.assertIn("parser failed (CalledProcessError)", str(raised.exception))
+        self.assertNotIn("secret", str(raised.exception))
+        self.assertEqual(run.call_args.kwargs["timeout"], fc.PARSER_TIMEOUT_S)
+        with mock.patch("subprocess.run", side_effect=subprocess.TimeoutExpired("x", 1)):
+            with self.assertRaisesRegex(fc.SourceError, "timed out after 120 s"):
+                fc.load_record(args)
+        with mock.patch("subprocess.run", return_value=SimpleNamespace(stdout=b"not json")):
+            with self.assertRaisesRegex(fc.SourceError, "parser output is not valid JSON"):
+                fc.load_record(args)
+        good = SimpleNamespace(stdout=b'{"players": [], "matchFeedback": []}')
+        with mock.patch("subprocess.run", return_value=good), \
+                mock.patch.object(native_tracks, "build_payload",
+                                  side_effect=native_tracks.UnsupportedRoundClock("Round 1: extended Custom Match")):
+            with self.assertRaises(fc.SourceError) as raised:
+                fc.load_record(args)
+        self.assertIn("extended Custom Match countdown is not supported", str(raised.exception))
+        self.assertNotIn("secret", str(raised.exception))
+        with mock.patch("subprocess.run", return_value=good), \
+                mock.patch.object(native_tracks, "build_payload", side_effect=RuntimeError(r"C:\secret\path")):
+            with self.assertRaises(fc.SourceError) as raised:
+                fc.load_record(args)
+        self.assertEqual(str(raised.exception), "could not decode round (RuntimeError)")
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = write_labels(tmp, [["clock_event", "", "", "2:05", "action", "P2", "kill", ""]])
+            err = io.StringIO()
+            with mock.patch("subprocess.run", side_effect=bad), redirect_stderr(err), \
+                    self.assertRaises(SystemExit) as raised:
+                fc.main([str(labels), "--rec", "round.rec", "--parser", r"C:\secret\r6d.exe"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("parser failed (CalledProcessError)", err.getvalue())
+            self.assertNotIn("secret", err.getvalue())
 
 
 if __name__ == "__main__":

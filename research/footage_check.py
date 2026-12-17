@@ -7,33 +7,45 @@ You record and label in-game footage; this script reads your CSV (template:
 ``research/footage_labels_template.csv``) and prints, per check, whether each
 label agrees with the decoded value at the same elapsed time. It never fills in
 a missing decode: a label with nothing decoded around it is reported as
-``no decoded value``. Read only; output holds no paths. Keep label files, footage
-and `.rec` files out of Git (use the ignored ``out/`` folder). Player names in a
-labels file stay local.
+``no decoded value``. Output holds no paths. The ``--rec`` path decodes into a
+temporary cache and removes it, so it never touches production native caches;
+keep label files, footage and `.rec` files out of Git (use the ignored ``out/``
+folder). Player names in a labels file stay local.
 
 Columns (header row required, extra columns ignored):
 
     check      anchor | clock_event | pitch | hp | stance
-    round      round number in the file name, 1-based (blank when the file is a single round)
+    round      round number in the file name, 1-based (blank only in a single-round labels file)
     video_s    seconds into the footage, decimal (required for anchor rows)
-    hud_clock  the HUD countdown as shown, m:ss (required for anchor and clock_event rows)
-    phase      prep | action | postplant (the HUD phase the clock belongs to)
-    player     the player's name as in the roster (victim for a kill clock_event)
+    hud_clock  the HUD countdown as shown, m:ss
+    phase      prep | action | postplant (required whenever hud_clock is given)
+    player     the player's name as in the roster (required for kill clock_event and
+               for hp, pitch and stance rows)
     value      anchor: blank. clock_event: kill | plant.  pitch: level | up | down.
                hp: the integer on the HUD.  stance: standing | crouched | prone
     note       free text, ignored
 
 Three times stay separate (see docs/research/TICK_CLOCK.md): the HUD clock you
 read, the video time, and the decoded elapsed seconds since prep began. Anchor
-rows tie the first two together; ``elapsed_from_hud`` ties the HUD to elapsed
-for a **standard** clock only (45 s prep, 180 s action). A Custom match with the
-extended countdown is not supported.
+rows tie the first two together and must be ``prep`` or ``action``;
+``elapsed_from_hud`` ties the HUD to elapsed for a **standard** clock only
+(45 s prep, 180 s action). A Custom match with the extended countdown is not
+supported. The ``postplant`` HUD is the 45 s defuse countdown, not round elapsed:
+a postplant row with only ``hud_clock`` has no elapsed time and is reported as
+``no decoded value``. Give ``video_s`` and at least two prep/action anchors to
+place a postplant label on the round clock. Labels that name a round must match
+the decoded round; a labels file cannot be compared across rounds.
 
 What agreement means, and what it does not:
 
-* clock_event: decoded event ``t`` minus the elapsed the HUD implies. The HUD
-  shows whole seconds, so the default tolerance is one second; the signed
-  differences are printed so a constant offset can be told from noise.
+* clock_event: decoded event ``t`` minus the elapsed time. Kill rows name the
+  victim and match decoded ``kill`` events or a trusted standalone ``death``
+  event for that victim. A named kill wins over a death for the same victim;
+  identical duplicate events are collapsed and conflicting timed events are
+  reported as ambiguous. Plant rows use the decoded plant event. The HUD shows
+  whole seconds, so the default tolerance is one second; the raw difference is
+  compared before display rounding and the signed differences are printed so a
+  constant offset can be told from noise.
 * hp: the decoded value in force at the label's elapsed time (HP is written when
   it changes), or any value in force within the tolerance window. A sample marked
   ``onlyAt`` is valid only at its exact row; an untimed change follows it, so it
@@ -42,7 +54,9 @@ What agreement means, and what it does not:
   The script reports the median decoded pitch per label group and whether
   ``up > level > down`` (as decoded), reversed, or neither. Observed pitch is
   read from full-rate ``tracks`` rows and from ``rotationOnly`` rows, so a
-  stationary hold whose rotation has no position row is still decoded.
+  stationary hold whose rotation has no position row is still decoded. Samples
+  within the tolerance window (default one second, the HUD's resolution) are
+  used.
 * stance: 0 standing, 1 crouched, 2 prone. Only timed transitions are compared;
   a round that exposes raw ticks only has no decoded value here.
 
@@ -54,8 +68,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import statistics
 import sys
+import tempfile
 from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -63,7 +79,8 @@ from typing import Any, Iterable, Mapping, Sequence
 PREP_SECONDS = 45.0
 ACTION_SECONDS = 180.0
 DEFAULT_TOLERANCE_S = 1.0
-PITCH_WINDOW_S = 0.25
+PARSER_TIMEOUT_S = 120.0
+PHASES = ("prep", "action", "postplant")
 STANCE_VALUES = {"standing": 0, "crouched": 1, "prone": 2}
 CHECKS = ("anchor", "clock_event", "pitch", "hp", "stance")
 PITCH_GROUPS = ("up", "level", "down")
@@ -71,6 +88,10 @@ PITCH_GROUPS = ("up", "level", "down")
 
 class LabelError(ValueError):
     """A labels row that cannot be used. The message names the row, never a value of a player."""
+
+
+class SourceError(ValueError):
+    """A label source that cannot be decoded. The message never contains a path or command."""
 
 
 def parse_hud_clock(text: str) -> float:
@@ -118,25 +139,41 @@ def read_labels(path: Path | str) -> list[dict[str, Any]]:
             row: dict[str, Any] = {"line": number, "check": check, "player": raw.get("player", ""),
                                    "value": raw.get("value", "").lower(), "phase": raw.get("phase", "").lower(),
                                    "round": None, "video_s": None, "remaining_s": None}
+            if row["phase"] and row["phase"] not in PHASES:
+                raise LabelError(f"row {number}: phase must be one of {', '.join(PHASES)}")
             for key in ("round", "video_s"):
                 if raw.get(key):
                     try:
                         row[key] = int(raw[key]) if key == "round" else float(raw[key])
                     except ValueError:
                         raise LabelError(f"row {number}: {key} is not a number") from None
+            if row["round"] is not None and row["round"] <= 0:
+                raise LabelError(f"row {number}: round must be a positive integer")
+            if row["video_s"] is not None and not math.isfinite(row["video_s"]):
+                raise LabelError(f"row {number}: video_s must be finite")
             if raw.get("hud_clock"):
                 try:
                     row["remaining_s"] = parse_hud_clock(raw["hud_clock"])
                 except ValueError as error:
                     raise LabelError(f"row {number}: hud_clock {error}") from None
-            if check in ("anchor", "clock_event") and (row["remaining_s"] is None or row["phase"] not in ("prep", "action")):
-                raise LabelError(f"row {number}: {check} rows need hud_clock and phase prep or action")
+            if row["remaining_s"] is not None and not row["phase"]:
+                raise LabelError(f"row {number}: rows with hud_clock need a phase")
+            if check == "anchor" and (row["remaining_s"] is None or row["phase"] not in ("prep", "action")):
+                raise LabelError(f"row {number}: anchor rows need hud_clock and phase prep or action")
             if check == "anchor" and row["video_s"] is None:
                 raise LabelError(f"row {number}: anchor rows need video_s")
+            if check == "clock_event" and (row["remaining_s"] is None and row["video_s"] is None):
+                raise LabelError(f"row {number}: clock_event rows need hud_clock or video_s")
             if check != "anchor" and row["remaining_s"] is None and row["video_s"] is None:
                 raise LabelError(f"row {number}: give hud_clock (with phase) or video_s")
             if check in ("pitch", "hp", "stance") and not row["player"]:
                 raise LabelError(f"row {number}: {check} rows need a player")
+            if check == "clock_event" and row["value"] not in ("kill", "plant"):
+                raise LabelError(f"row {number}: clock_event value must be kill or plant")
+            if check == "clock_event" and row["value"] == "kill" and not row["player"]:
+                raise LabelError(f"row {number}: kill clock_event rows need the victim's player name")
+            if check == "clock_event" and row["value"] == "plant" and row["phase"] == "prep":
+                raise LabelError(f"row {number}: plant clock_event rows need phase action or postplant")
             if check == "hp":
                 try:
                     row["hp"] = int(row["value"])
@@ -146,10 +183,26 @@ def read_labels(path: Path | str) -> list[dict[str, Any]]:
                 raise LabelError(f"row {number}: pitch value must be up, level or down")
             if check == "stance" and row["value"] not in STANCE_VALUES:
                 raise LabelError(f"row {number}: stance value must be standing, crouched or prone")
-            if check == "clock_event" and row["value"] not in ("kill", "plant"):
-                raise LabelError(f"row {number}: clock_event value must be kill or plant")
             rows.append(row)
     return rows
+
+
+def validate_rounds(labels: Sequence[Mapping[str, Any]], record_number: Any) -> None:
+    """Refuse a labels file that names another round or mixes named and blank rounds."""
+    explicit = [row for row in labels if row.get("round") is not None]
+    if not explicit:
+        return
+    if record_number is None:
+        raise LabelError("decoded round has no round number; pass --round N matching the labels")
+    try:
+        decoded = int(record_number)
+    except (TypeError, ValueError):
+        raise LabelError("decoded round number is not an integer") from None
+    for row in labels:
+        if row.get("round") is None:
+            raise LabelError(f"row {row['line']}: round is blank while other rows name round {decoded}")
+        if row["round"] != decoded:
+            raise LabelError(f"row {row['line']}: round {row['round']} does not match decoded round {decoded}")
 
 
 def align_video(anchors: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -192,28 +245,111 @@ def label_elapsed(row: Mapping[str, Any], alignment: Mapping[str, Any]) -> tuple
     return None, "none"
 
 
+def elapsed_missing_reason(row: Mapping[str, Any], alignment: Mapping[str, Any]) -> str:
+    """Why a row has no elapsed time, without inventing a postplant mapping."""
+    if row.get("remaining_s") is not None and row.get("phase") == "postplant":
+        if row.get("video_s") is None:
+            return "postplant HUD is the 45 s defuse countdown; add video_s with at least two anchors"
+        if alignment.get("offset") is None:
+            return "postplant HUD is the 45 s defuse countdown; video_s needs at least two valid anchors"
+        return "no elapsed time for the label"
+    if row.get("remaining_s") is not None and row.get("phase") in ("prep", "action"):
+        return "HUD reading outside the phase"
+    return "no elapsed time for the label"
+
+
+def _event_time(event: Mapping[str, Any]) -> float | None:
+    value = event.get("t")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)):
+        return float(value)
+    return None
+
+
+def _feed_order(event: Mapping[str, Any], index: int) -> tuple[Any, int]:
+    order = event.get("feedIndex")
+    return (order if isinstance(order, int) and not isinstance(order, bool) else index, index)
+
+
+def _one_timed_event(events: Sequence[Mapping[str, Any]], kind: str) -> tuple[Mapping[str, Any] | None, str | None]:
+    """One timed event after deduplication, or an ambiguity reason."""
+    timed = [event for event in events if _event_time(event) is not None]
+    if not timed:
+        return None, f"no timed decoded {kind} event"
+    times = sorted({round(_event_time(event), 3) for event in timed})
+    if len(times) > 1:
+        return None, f"ambiguous decoded {kind} events"
+    ordered = sorted(enumerate(timed), key=lambda pair: _feed_order(pair[1], pair[0]))
+    return ordered[0][1], None
+
+
+def decoded_eliminations(events: Sequence[Mapping[str, Any]]) -> dict[str, tuple[Mapping[str, Any] | None, str | None]]:
+    """One trusted elimination per victim.
+
+    A named ``kill`` beats a standalone ``death`` for the same victim. Identical
+    timed duplicates collapse; conflicting times for the same victim are
+    rejected as ambiguous rather than picking one.
+    """
+    by_victim: dict[str, list[Mapping[str, Any]]] = {}
+    for index, event in enumerate(events):
+        if not isinstance(event, Mapping):
+            continue
+        kind = event.get("type")
+        if kind not in ("kill", "death"):
+            continue
+        victim = event.get("victim")
+        if kind == "death" and not victim:
+            victim = event.get("killer")
+        if not victim:
+            continue
+        by_victim.setdefault(str(victim), []).append(event)
+    result: dict[str, tuple[Mapping[str, Any] | None, str | None]] = {}
+    for victim, found in by_victim.items():
+        named = [event for event in found if event.get("type") == "kill"]
+        pool = named or found
+        event, reason = _one_timed_event(pool, "elimination")
+        if event is None and reason == "no timed decoded elimination event" and named:
+            # An untimed named kill may borrow the time of its standalone death.
+            event, reason = _one_timed_event(found, "elimination")
+        result[victim] = (event, reason)
+    return result
+
+
+def decoded_plant(events: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, str | None]:
+    plants = [event for event in events if isinstance(event, Mapping) and event.get("type") == "plant"]
+    return _one_timed_event(plants, "plant")
+
+
 def _verdict(kind: str, row: Mapping[str, Any], **fields: Any) -> dict[str, Any]:
     return {"check": row["check"], "line": row["line"], "result": kind, **fields}
 
 
 def check_clock_events(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any],
-                       tolerance: float) -> list[dict[str, Any]]:
+                       alignment: Mapping[str, Any], tolerance: float) -> list[dict[str, Any]]:
     out = []
     events = [e for e in record.get("events", ()) if isinstance(e, Mapping)]
+    eliminations = decoded_eliminations(events)
+    plant, plant_reason = decoded_plant(events)
     for row in rows:
-        want = elapsed_from_hud(row["phase"], row["remaining_s"])
-        kind = "kill" if row["value"] == "kill" else "plant"
-        pool = [e for e in events if e.get("type") == kind and
-                (kind != "kill" or not row["player"] or e.get("victim") == row["player"])]
-        timed = [e for e in pool if isinstance(e.get("t"), (int, float)) and not isinstance(e.get("t"), bool)]
-        if want is None or not timed:
-            out.append(_verdict("no decoded value", row, labeledElapsed=want,
-                                reason="no timed decoded event of that type" if want is not None else "HUD reading outside the phase"))
+        elapsed, basis = label_elapsed(row, alignment)
+        if elapsed is None:
+            out.append(_verdict("no decoded value", row, labeledElapsed=None, basis=basis,
+                                reason=elapsed_missing_reason(row, alignment)))
             continue
-        best = min(timed, key=lambda e: abs(e["t"] - want))
-        diff = round(best["t"] - want, 3)
-        out.append(_verdict("agree" if abs(diff) <= tolerance else "disagree", row, labeledElapsed=round(want, 3),
-                            decodedT=best["t"], differenceS=diff, timestampSource=best.get("timestampSource")))
+        if row["value"] == "kill":
+            event, reason = eliminations.get(row["player"], (None, "no timed decoded elimination for that victim"))
+        else:
+            event, reason = plant, plant_reason
+        if event is None:
+            out.append(_verdict("no decoded value", row, labeledElapsed=round(elapsed, 3), basis=basis,
+                                reason=reason))
+            continue
+        decoded_t = _event_time(event)
+        raw_diff = decoded_t - elapsed
+        diff = round(raw_diff, 3)
+        out.append(_verdict("agree" if abs(raw_diff) <= tolerance else "disagree", row,
+                            labeledElapsed=round(elapsed, 3), basis=basis, decodedT=decoded_t,
+                            differenceS=diff, timestampSource=event.get("timestampSource"),
+                            eventType=event.get("type")))
     return out
 
 
@@ -259,7 +395,8 @@ def check_hp(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], align
         elapsed, basis = label_elapsed(row, alignment)
         samples = (health.get(row["player"]) or {}).get("samples")
         if elapsed is None or not samples:
-            out.append(_verdict("no decoded value", row, reason="no elapsed time for the label" if elapsed is None
+            out.append(_verdict("no decoded value", row, basis=basis,
+                                reason=elapsed_missing_reason(row, alignment) if elapsed is None
                                 else "no decoded health for that player"))
             continue
         values, reason = hp_in_force(samples, elapsed, tolerance)
@@ -293,21 +430,24 @@ def pitch_observations(record: Mapping[str, Any], player: str) -> list[tuple[flo
 
 
 def pitch_near(observations: Sequence[tuple[float, float]], t: float,
-               window: float = PITCH_WINDOW_S) -> list[float]:
+               window: float = DEFAULT_TOLERANCE_S) -> list[float]:
     """Observed pitch degrees within ``window`` of ``t``."""
     return [value for at, value in observations if abs(at - t) <= window]
 
 
-def check_pitch(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], alignment: Mapping[str, Any]) -> dict[str, Any]:
+def check_pitch(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], alignment: Mapping[str, Any],
+                tolerance: float = DEFAULT_TOLERANCE_S) -> dict[str, Any]:
     per_label = []
     groups: dict[str, list[float]] = {name: [] for name in PITCH_GROUPS}
     for row in rows:
         elapsed, basis = label_elapsed(row, alignment)
         observations = pitch_observations(record, row["player"])
-        values = pitch_near(observations, elapsed) if elapsed is not None else []
+        values = pitch_near(observations, elapsed, window=tolerance) if elapsed is not None else []
         if not values:
+            reason = (elapsed_missing_reason(row, alignment) if elapsed is None
+                      else "no observed pitch near the label (needs a full-rate payload)")
             per_label.append(_verdict("no decoded value", row, labeledElapsed=None if elapsed is None else round(elapsed, 3),
-                                      reason="no observed pitch near the label (needs a full-rate payload)"))
+                                      basis=basis, reason=reason))
             continue
         median = round(statistics.median(values), 2)
         groups[row["value"]].append(median)
@@ -345,7 +485,8 @@ def check_stance(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], a
         entry = stance.get(row["player"]) or {}
         timed = entry.get("timed")
         if elapsed is None or not timed:
-            out.append(_verdict("no decoded value", row, reason="no elapsed time for the label" if elapsed is None else
+            out.append(_verdict("no decoded value", row, basis=basis,
+                                reason=elapsed_missing_reason(row, alignment) if elapsed is None else
                                 ("no timed stance (raw ticks only, clock not validated)" if entry else "no decoded stance for that player")))
             continue
         value, reason = stance_at(timed, elapsed)
@@ -367,18 +508,19 @@ def summarize(results: Iterable[Mapping[str, Any]]) -> dict[str, int]:
 def compare(labels: Sequence[Mapping[str, Any]], record: Mapping[str, Any], *,
             tolerance: float = DEFAULT_TOLERANCE_S) -> dict[str, Any]:
     """Run every check present in ``labels`` against one decoded round record."""
+    validate_rounds(labels, record.get("number"))
     by_check = {name: [r for r in labels if r["check"] == name] for name in CHECKS}
     alignment = align_video(by_check["anchor"])
     report: dict[str, Any] = {"alignment": alignment, "toleranceS": tolerance,
                               "labelCounts": {name: len(rows) for name, rows in by_check.items()}}
     if by_check["clock_event"]:
-        results = check_clock_events(by_check["clock_event"], record, tolerance)
+        results = check_clock_events(by_check["clock_event"], record, alignment, tolerance)
         report["clock_event"] = {"results": results, "summary": summarize(results)}
     if by_check["hp"]:
         results = check_hp(by_check["hp"], record, alignment, tolerance)
         report["hp"] = {"results": results, "summary": summarize(results)}
     if by_check["pitch"]:
-        pitch = check_pitch(by_check["pitch"], record, alignment)
+        pitch = check_pitch(by_check["pitch"], record, alignment, tolerance)
         report["pitch"] = {**pitch, "summary": summarize(pitch["labels"])}
     if by_check["stance"]:
         results = check_stance(by_check["stance"], record, alignment)
@@ -389,7 +531,16 @@ def compare(labels: Sequence[Mapping[str, Any]], record: Mapping[str, Any], *,
 def load_record(args: argparse.Namespace) -> Mapping[str, Any]:
     """The decoded round record from a payload file or by decoding one .rec at full rate."""
     if args.payload:
-        payload = json.loads(Path(args.payload).read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(Path(args.payload).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise SourceError("payload file not found") from None
+        except OSError as error:
+            raise SourceError(f"could not read payload ({type(error).__name__})") from None
+        except ValueError:
+            raise SourceError("payload is not valid JSON") from None
+        if not isinstance(payload, Mapping):
+            raise SourceError("payload is not a JSON object")
         rounds = payload.get("rounds") or []
     else:
         import subprocess
@@ -397,15 +548,35 @@ def load_record(args: argparse.Namespace) -> Mapping[str, Any]:
         import native_tracks
 
         rec = Path(args.rec)
-        raw = json.loads(subprocess.run([str(args.parser), str(rec)], capture_output=True, check=True).stdout)
+        try:
+            completed = subprocess.run([str(args.parser), str(rec)], capture_output=True, check=True,
+                                       timeout=PARSER_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise SourceError(f"parser timed out after {PARSER_TIMEOUT_S:g} s") from None
+        except subprocess.CalledProcessError:
+            raise SourceError("parser failed (CalledProcessError)") from None
+        except OSError as error:
+            raise SourceError(f"could not run parser ({type(error).__name__})") from None
+        try:
+            raw = json.loads(completed.stdout)
+        except ValueError:
+            raise SourceError("parser output is not valid JSON") from None
+        if not isinstance(raw, dict):
+            raise SourceError("parser output is not a JSON object")
         raw.setdefault("matchFeedback", [])
-        payload = native_tracks.build_payload(rec.parent, [raw], round_pairs=[(rec, raw)], match_id=rec.parent.name,
-                                              rate="full")
+        try:
+            with tempfile.TemporaryDirectory(prefix="footage-check-") as cache:
+                payload = native_tracks.build_payload(rec.parent, [raw], round_pairs=[(rec, raw)],
+                                                      match_id=rec.parent.name, rate="full", cache_dir=cache)
+        except native_tracks.UnsupportedRoundClock:
+            raise SourceError("extended Custom Match countdown is not supported by this comparison") from None
+        except Exception as error:  # keep messages free of parser paths and private values
+            raise SourceError(f"could not decode round ({type(error).__name__})") from None
         rounds = payload.get("rounds") or []
     if args.round is not None:
         rounds = [r for r in rounds if r.get("number") == args.round]
     if len(rounds) != 1:
-        raise SystemExit(f"expected exactly one round, found {len(rounds)}; pass --round N")
+        raise SourceError(f"expected exactly one round, found {len(rounds)}; pass --round N")
     return rounds[0]
 
 
@@ -425,11 +596,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.path.insert(0, str(root))
     try:
         labels = read_labels(args.labels)
-    except LabelError as error:
+        report = compare(labels, load_record(args), tolerance=args.tolerance)
+    except OSError as error:
+        cli.error(f"could not read labels ({type(error).__name__})")
+    except (LabelError, SourceError) as error:
         cli.error(str(error))
-    if args.round is not None:
-        labels = [r for r in labels if r["round"] in (None, args.round)]
-    report = compare(labels, load_record(args), tolerance=args.tolerance)
     if args.json:
         print(json.dumps(report, indent=2))
         return 0

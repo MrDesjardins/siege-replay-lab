@@ -4,14 +4,14 @@ Record consequential choices with a date, rationale, and what would change the d
 
 ## 2026-12-17 - Name Kanal floors from decoded sites and leave Stadium open
 
-- **Choice.** Rename Kanal's sheets 2, 3 and 4 from 1F/2F/3F to **B1/1F/2F**, matching the game's site names. Keep sheet 1 as provisional **B**. Do not change Stadium Alpha or Bravo's floor order or names until a site name or labelled footage settles them.
+- **Choice.** Rename Kanal's sheets 2, 3 and 4 from 1F/2F/3F to **B1/1F/2F**, matching the game's site names. Keep sheet 1 as provisional **B**. Keep sheet 2 as the explicit registration `referenceSheet` for future refits and align the held-out floor keys with the new names. Do not change Stadium Alpha or Bravo's floor order or names until a site name or labelled footage settles them.
 - **Rationale.** On one saved Kanal match, every `2F` site round had its defenders at a median height of 7.4 m and every `B1` site round at 0.6 m, which places them on our sheets 4 and 2. RainbowReplays' Basement, 1F and 2F drawings match those same sheets. Stadium's only local Alpha match is a Quick Match with no site name; its four readable rounds alternate between the two current bands, so the probe cannot tell which is the game's 1F or 2F. See [Kanal floor names](research/MAP3D.md#kanal-floor-names-2026-12-17) and [the Stadium issue](KNOWN_ISSUES.md#stadium-floor-names-and-stacking-look-wrong).
 - **Would change if.** A Kanal site round on the 1F sheet or a standard/Custom Stadium round names a site that disagrees with these heights, or labelled footage shows the floor order.
 
 ## 2026-12-17 - Keep wall and hatch state out of production from handle lifecycle counts
 
 - **Choice.** Do not emit wall or hatch state from snapshot non-pawn handle counts. Keep the [wall lifecycle probe](WALL_STATE_RESEARCH.md#record-lifecycle-against-crossed-panels-2026-12-17-negative) as research only.
-- **Rationale.** On 147 local rounds, no non-pawn handle count correlated with the number of breakable panels crossed (all 23 correlations failed the multiple-comparison threshold; total handles ρ −0.02, born −0.02, gone −0.04). The proxy is the app's own geometry and tracks, so a positive result would not have proved destruction, but the absent result rules out this coarse snapshot count as a usable signal. Hatches were not tested because the published hatch list is known to include furniture.
+- **Rationale.** On 147 local rounds, no non-pawn handle count correlated with the number of breakable panels crossed (all 23 correlations failed the multiple-comparison threshold; total handles ρ −0.02, born −0.02, gone −0.04). Pawn exclusion uses the same screen as the entity probe (`extract.pawn_handles`). The proxy is the app's own geometry and tracks, so a positive result would not have proved destruction, but the absent result rules out this coarse snapshot count as a usable signal. Hatches were not tested because the published hatch list is known to include furniture.
 - **Would change if.** A labelled intact/damaged panel pair shows a handle count or field that separates them, or a verified record-to-tick link exposes a wall or hatch state field.
 
 ## 2026-12-17 - Keep Python 3.10 with version-marked pins

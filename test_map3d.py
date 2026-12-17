@@ -106,6 +106,10 @@ class SchemaTests(unittest.TestCase):
                         self.assertNotEqual(window["a"], window["b"])
                         self.assertTrue(_finite(window["thickness"]) and window["thickness"] > 0)
                     self.assertTrue(all(_point(p) for p in floor["footprint"]))
+                for entry in reg.get("details", {}).get("heldOut") or []:
+                    if isinstance(entry, dict) and isinstance(entry.get("floors"), dict):
+                        self.assertTrue(set(entry["floors"]) <= {f["name"] for f in doc["floors"]},
+                                        f"stale held-out floor keys for {slug}")
                 self.assertIn("zBase", doc["outside"])
                 self.assertTrue(all(isinstance(c, str) for c in doc["caveats"]))
 
@@ -264,6 +268,16 @@ class KanalFloorNameTests(unittest.TestCase):
         self.assertTrue(stairs)
         pairs = {tuple(flight["floors"]) for flight in stairs["flights"]}
         self.assertEqual(pairs, {("B1", "1F"), ("1F", "2F"), ("2F", "Roof")})
+
+    def test_reference_sheet_and_held_out_keys_follow_the_rename(self):
+        doc = map3d.load_map("kanal")
+        registration = doc["registration"]
+        self.assertEqual(registration.get("referenceSheet"), 2)
+        reference = next(f for f in doc["floors"] if f["sheet"] == 2)
+        self.assertEqual(registration["pixelToWorld"], reference["pixelToWorld"])
+        self.assertEqual(registration["metersPerPixel"], reference["metersPerPixel"])
+        for entry in registration["details"]["heldOut"]:
+            self.assertEqual(list(entry["floors"]), ["B", "B1", "1F", "2F", "Roof"])
 
 
 class ClimbRegressionTests(unittest.TestCase):

@@ -132,6 +132,16 @@ class KeepRegistrationTests(unittest.TestCase):
 
 
 class SoftWallTransformTests(unittest.TestCase):
+    def test_overlay_wanted_includes_b1_floors(self):
+        from validate_softwalls import overlay_wanted
+        rows = [{"map": "kanal", "inkPixels": 1000, "afterCoverage": 0.1,
+                 "floors": [{"floor": "B1"}, {"floor": "Roof"}]},
+                {"map": "a", "inkPixels": 1000, "afterCoverage": 0.2, "floors": [{"floor": "1F"}]},
+                {"map": "b", "inkPixels": 1000, "afterCoverage": 0.3, "floors": [{"floor": "2F"}]}]
+        wanted = overlay_wanted(rows)
+        self.assertIn(("kanal", "B1"), wanted)
+        self.assertNotIn(("kanal", "Roof"), wanted)
+
     def test_each_artifact_projects_with_its_own_registration(self):
         # A new fit's metres-per-pixel must not project the old, unregistered
         # drawing's walls: the baseline keeps its own 0.08 m/px transform.
