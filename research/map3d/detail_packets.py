@@ -76,7 +76,7 @@ def stair_color(z, zmin, zmax):
 
 
 def geometry(model, floor, box):
-    matrix = map3d.invert(model["registration"]["pixelToWorld"])
+    matrix = map3d.invert(map3d.floor_matrix(model, floor))
 
     def pixel(x, y):
         return map3d.pixel_to_world(matrix, x, y)

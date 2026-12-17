@@ -22,7 +22,7 @@ import { actionFloorStates, blueprintStairs, visualFootZ } from './mapSurfaces';
 import { useClock, type PlaybackClock } from './clock';
 import type { Opening } from '../../roundRecap/destruction';
 import type { EventContext } from './events';
-import { FloorGrids, MapModel, mapBounds, type FloorState } from './MapModel';
+import { FloorGrids, builtBounds, MapModel, mapBounds, type FloorState } from './MapModel';
 import {
   EYE_HEIGHT,
   bearing,
@@ -136,11 +136,14 @@ export default function Theater3D(props: TheaterProps) {
   };
 
   const bounds = useMemo(() => {
-    const fromMap = usableMap(map) ? mapBounds(map) : null;
-    if (fromMap) return fromMap;
-    const xs: number[] = [];
-    const ys: number[] = [];
+    // Frame the building and everyone in this engagement, not the sheet's margin.
+    const built = usableMap(map) ? builtBounds(map) : null;
+    const xs: number[] = built ? [built[0], built[2]] : [];
+    const ys: number[] = built ? [built[1], built[3]] : [];
     detail.actors.forEach((a) => a.track.forEach((s) => { if (hasPosition(s)) { xs.push(s[1]); ys.push(s[2]); } }));
+    if (built) return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const;
+    const sheet = usableMap(map) ? mapBounds(map) : null;
+    if (sheet) return sheet;
     return xs.length ? [Math.min(...xs) - 10, Math.min(...ys) - 10, Math.max(...xs) + 10, Math.max(...ys) + 10] as const : [-10, -10, 10, 10] as const;
   }, [map, detail]);
 
@@ -205,7 +208,7 @@ export default function Theater3D(props: TheaterProps) {
       >
         <color attach="background" args={['#070a0f']} />
         <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />
-        <fog attach="fog" args={['#121e2b', 18, Math.max(68, span * 1.15)]} />
+        <fog attach="fog" args={['#121e2b', 18, Math.max(110, span * 1.15)]} />
         <hemisphereLight args={['#b8d4ff', '#344759', 1.65]} />
         <directionalLight position={[cx - 18, cy - 25, 36]} color="#effaff" intensity={2.4} />
         <directionalLight position={[cx + 15, cy + 10, 19]} color="#f7caa8" intensity={0.75} />

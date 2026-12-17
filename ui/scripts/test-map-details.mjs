@@ -8,6 +8,7 @@ import { interiorReference } from '../src/aim/theater/interiorReference.ts';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, stairBlocks, stairOpenings, stairTread } from '../src/aim/theater/mapSurfaces.ts';
 
 import { Raycaster, Mesh, MeshBasicMaterial, DoubleSide, Vector3, Vector2, Shape, ShapeUtils, ExtrudeGeometry } from 'three';
+import { sheetHatches } from '../src/aim/theater/sheetHatches.ts';
 import { slabGeometry } from '../src/aim/theater/slabGeometry.ts';
 import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
@@ -16,13 +17,13 @@ import { automaticOpenings, hatchEstimates, crossingEstimates, openingExtent, pa
 const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
 
 test('only the eight reviewed keys lose their spurious wall and hatch samples', () => {
-  for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,12,12]], ['nighthaven',[0,0,0,11]], ['closequarter',[0,0]]]) {
+  for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,0,0]], ['nighthaven',[0,0,0,11]], ['closequarter',[0,0]]]) {
     for (const floor of savedMap(slug).floors) {
       const masks = detailContent(slug, floor)?.suppress.map(item => item.outline) ?? [];
       const kept = suppressFloor(floor, masks);
       const count = counts[floor.sheet - 1];
       assert.equal(floor.walls.length - kept.walls.length, count, slug + floor.name);
-      assert.equal(floor.hatches.length - kept.hatches.length, count ? 1 : 0);
+      assert.equal(floor.hatches.length - kept.hatches.length, count || (slug === 'fortress' && floor.sheet === 2) ? 1 : 0);
       assert.deepEqual(kept.windows, floor.windows);
       if (slug === 'hereford' && floor.name === 'Roof') assert.equal(kept.walls.length, 0);
       if (slug === 'hereford' && floor.name === '3F') assert.ok(kept.walls.length > 0);
@@ -91,7 +92,7 @@ test('reviewed props replace only the eight small Chalet dining spans and keep l
   assert.equal(furniture.filter(f => f.profile === 'seat').length, 6);
   assert.equal(furniture.filter(f => f.profile === 'table').length, 1);
   const masked = suppressFloor(floor, suppress.map(f => f.outline));
-  assert.deepEqual(floor.walls.flatMap((w, i) => masked.walls.includes(w) ? [] : [i]), [19,20,53,54,55,106,107,108]);
+  assert.deepEqual(floor.walls.flatMap((w, i) => masked.walls.includes(w) ? [] : [i]), [18,19,48,49,50,91,92,93]);
   const long = { a: [-1,1], b: [3,1] };
   assert.deepEqual(suppressFloor({ walls: [long], hatches: [] }, [[[0,0],[2,0],[2,2],[0,2]]]).walls, [long]);
   for (const [slug, count] of [['bank',12], ['chalet',17], ['oregon',8], ['kafe',13], ['coastline',9]]) {
@@ -459,6 +460,21 @@ test('nearby parallel faces count once without backdating cuts or combining floo
   assert.equal(passageCount([...both, {...second, floor:'2F'}]), 2);
   assert.equal(passageCount([...both, {...first, wall:{...soft, a:[2,-2], b:[2,2]}}]), 2);
   assert.equal(passageCount([...both, {...first, source:'marked'}]), 1);
+});
+
+test('3D hatches are the printed squares at the game hatch size, with stable identity', () => {
+  const sizes = {};
+  for (const slug of ['bank', 'border', 'chalet', 'clubhouse', 'consulate', 'kafe', 'kanal', 'oregon', 'villa']) {
+    const map = savedMap(slug);
+    const found = map.floors.flatMap(floor => {
+      assert.equal(sheetHatches(map, floor), sheetHatches(map, floor));
+      return sheetHatches(map, floor);
+    }).map(({ size: [w, h] }) => Math.sqrt(w * h)).sort((a, b) => a - b);
+    sizes[slug] = found[Math.floor(found.length / 2)];
+    assert.ok(sizes[slug] > 1.8 && sizes[slug] < 2.45, slug + ' ' + sizes[slug]);
+  }
+  const other = { ...savedMap('chalet').floors[1], image: null };
+  assert.equal(sheetHatches({ map: 'chalet' }, other), other.hatches);
 });
 
 test('a continuous hatch drop opens a slab hole after a stable landing and closes on rewind', () => {

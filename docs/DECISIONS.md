@@ -2,7 +2,22 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Place each map with one overhead camera and publish eleven maps
+
+- **Choice.** A map has one camera: no rotation, and a scale that shrinks steadily with floor height. Each floor has its own `pixelToWorld`. Bank, Border, Chalet, Clubhouse, Consulate, Fortress, Kafe, Kanal, Lair, Oregon and Villa now ship this way. Walls within 4° of an axis are made exactly straight. A traced wall is opened where players of at least three matches walk through it.
+- **Rationale.** Players slide along game walls at exactly 0° or 90°, and free fits of single floors showed the same shrinking scale on 10 of 11 maps. Crossings fell on matches the fit had not seen. See [the method and results](research/MAP3D.md#overhead-camera-fit-2026-12-16).
+- **Scope.** Publishing was a reviewed step after the audit. Imports still only save candidates, and a map placed this way no longer triggers automatic re-fits.
+- **Would change if.** A new match scores above 25 crossings per 1,000 steps, a distance measured in game disagrees, or Ubisoft redraws a sheet.
+
+## 2026-12-16 - Draw the last known pose in every view, and never measure from it
+
+- **Choice.** Where a replay has no data, views keep the last position and facing, marked as held. Standing still and steady facing count as data everywhere, aim measurements included. Coaching, aim metrics, map fitting and the exported reel skip held positions.
+- **Rationale.** The player asked for both. The first is a drawing aid; the second has [evidence](research/STILL_POSITIONS.md). Mixing them would turn missing data into findings.
+- **Would change if.** Footage shows a player moving inside a filled silence.
+
 ## 2026-12-16 - Treat a silence at one spot as standing still, except in aim measurements
+
+**Superseded the same day** by the entry above: the player accepted re-measured aim statistics, and row tags replaced `stillRows`.
 
 - **Choice.** 5 Hz tracks hold a position or facing across a silence whose two ends match, and list the added position rows in `stillRows`. Shots no longer depend on the age of the previous counter reading. Full-rate tracks stay as recorded.
 - **Rationale.** These records are written on change, and [held values point at the victim as well as fresh ones](research/STILL_POSITIONS.md). Aim stays separate because the rule would cut its encounter count by 30% and rewrite past statistics.

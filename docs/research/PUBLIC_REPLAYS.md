@@ -1,10 +1,10 @@
 # Public replay test collection
 
-Collected 2026-12-14 from Ubisoft league match downloads and the [r6-dissect fixture tree](https://github.com/redraskal/r6-dissect/tree/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays). The [source catalog](../../research/public_replays.json) pins each public page, download URL, byte length, SHA-256, input class and expected map counts. The [collection tool](../../research/public_replays.py) keeps the downloaded files, names, per-file hashes and derived cases under ignored `out/`. No existing game folder or app configuration needs to change.
+Collected 2026-12-14, extended 2026-12-16, from Ubisoft league match downloads and the [r6-dissect fixture tree](https://github.com/redraskal/r6-dissect/tree/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays). The [source catalog](../../research/public_replays.json) pins each public page, download URL, byte length, SHA-256, input class and expected map counts. The [collection tool](../../research/public_replays.py) keeps the downloaded files, names, per-file hashes and derived cases under ignored `out/`. No existing game folder or app configuration needs to change.
 
 ## Use the collection
 
-From the repository root on a fresh machine, fetch all sources once. They total 1,409,533,105 bytes before extraction. The local collection with expanded recordings, reports and trial data takes about 2.8 GB, plus the standard native cache. To try one download first, use `python -m research.public_replays fetch --source 8600`.
+From the repository root on a fresh machine, fetch all sources once. They total 6,659,857,050 bytes before extraction; allow about twice that once expanded. To try one download first, use `python -m research.public_replays fetch --source 8600`.
 
 ```powershell
 python -m research.public_replays fetch
@@ -24,6 +24,27 @@ python research/map3d/audit_alignment.py --decode --parser r6d.exe --replays out
 python research/map3d/doorway_crossings.py lair --cache out/public-replays/tracks
 ```
 
+## Added on 2026-12-16
+
+The player approved more downloads to improve the maps. The catalogue gained 32 league sources from April to October 2026: 66 folders and 627 round files on 11 builds from `9598646` to `9950954`. They fed the [overhead camera fit](MAP3D.md#overhead-camera-fit-2026-12-16), which registered Border and Fortress for the first time.
+
+| Map | Files | Ubisoft match sources |
+|---|---:|---|
+| Chalet | 104 | [8301](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8301), [8380](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8380), [8490](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8490), [8691](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8691), [8712](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8712), [8736](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8736), [8810](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8810), [8811](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8811), [8829](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8829), [8839](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8839) |
+| Clubhouse | 95 | [8342](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8342), [8364](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8364), [8365](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8365), [8380](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8380), [8626](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8626), [8827](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8827), [8829](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8829), [8839](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8839) |
+| Kafe Dostoyevsky | 83 | [8184](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8184), [8329](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8329), [8356](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8356), [8364](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8364), [8365](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8365), [8827](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8827), [8835](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8835) |
+| Lair | 74 | [8201](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8201), [8342](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8342), [8356](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8356), [8691](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8691), [8712](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8712), [8736](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8736), [8833](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8833) |
+| Bank | 60 | [8246](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8246), [8342](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8342), [8807](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8807), [8810](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8810), [8827](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8827) |
+| Nighthaven Labs | 53 | [8199](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8199), [8329](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8329), [8490](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8490), [8807](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8807), [8811](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8811) |
+| Fortress | 45 | [8249](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8249), [8364](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8364), [8614](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8614), [8833](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8833) |
+| Border | 43 | [8356](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8356), [8380](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8380), [8598](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8598), [8618](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8618) |
+| Villa | 40 | [8159](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8159), [8169](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8169), [8626](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8626), [8835](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8835) |
+| Consulate | 30 | [8654](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8654), [8656](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8656), [8811](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8811) |
+
+- All 627 files decoded to positions. The `index` and `list` commands were not rerun on them, so the case counts below cover the first collection only.
+- Two further downloads [cannot be used](../KNOWN_ISSUES.md#two-public-downloads-cannot-be-used-2026-12-16): 8539 crashes the parser and 8734 repeats 11 files in two folders, which the tool refuses.
+- None of these builds is checked for shots, HP, pitch or stance.
+
 ## Coverage and useful cases
 
 The 14 September 2026 downloads contained 17 folders and **168 distinct round files**. They include interrupted rounds. They are not 168 guaranteed completed rounds. Build `9879602` contributed 55 files, `9883691` 80 and `9901603` 33. The parser reported 146 online Custom and 22 local Custom files. The same 5 Hz extractor used by the app (`native_tracks/18`) yielded 936,573 player samples and 1,178 events. All had positions, 166 had ten tracked players and two had eight.
@@ -40,7 +61,7 @@ The 14 September 2026 downloads contained 17 folders and **168 distinct round fi
 | Villa | 9 | [8602](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8602) | Flagged, 34.94 |
 | Chalet | 8 | [8584](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8584) | Passed, 11.65 |
 
-Values are mean solid-wall crossings per 1,000 eligible steps across recording folders, before UI corrections. The [alignment audit](MAP3D.md#alignment-audit-2026-12-13) flags individual folders above 25. Passing establishes consistency with these tracks only. Different builds, plan revisions and incomplete tracks can affect these checks.
+Values are mean solid-wall crossings per 1,000 eligible steps across recording folders, before UI corrections. The [alignment audit](MAP3D.md#alignment-audit-2026-12-13) flags individual folders above 25. The scores are for the plans published on 2026-12-14; eight of these nine maps have since been [placed again](MAP3D.md#results-1). Passing establishes consistency with these tracks only. Different builds, plan revisions and incomplete tracks can affect these checks.
 
 | Filter for `list --case` | Files | Regression example |
 |---|---:|---|

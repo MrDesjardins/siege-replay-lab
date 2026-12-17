@@ -321,6 +321,15 @@ def world_to_pixel(matrix: Matrix, x: float, y: float) -> tuple[float, float]:
     return pixel_to_world(invert(matrix), x, y)
 
 
+def floor_matrix(geometry: Mapping[str, Any], floor: Mapping[str, Any] | None = None) -> Matrix:
+    """``pixelToWorld`` of one sheet.
+
+    Camera-fitted maps place every floor with its own scale; older fits share
+    the registration's matrix.
+    """
+    return (floor or {}).get("pixelToWorld") or geometry["registration"]["pixelToWorld"]
+
+
 def floor_for_z(geometry: Mapping[str, Any], z: float) -> dict | None:
     """The floor whose ``zBand`` contains ``z`` (or ``None``)."""
     for floor in geometry.get("floors", []):

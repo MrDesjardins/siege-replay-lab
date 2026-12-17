@@ -1,0 +1,186 @@
+"""Camera registration, wall contacts and passages on synthetic plans."""
+import math
+import random
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "research" / "map3d"))
+import map3d  # noqa: E402
+import map_autobuild  # noqa: E402
+import passages  # noqa: E402
+import plan_camera as camera  # noqa: E402
+import wall_contacts  # noqa: E402
+
+
+def wall(ax, ay, bx, by, kind="solid"):
+    return {"a": [ax, ay], "b": [bx, by], "thickness": 0.3, "kind": kind}
+
+
+def walk(x0, y0, x1, y1, t0=0.0, z=0.0, step=0.5):
+    n = max(1, round(math.hypot(x1 - x0, y1 - y0) / step))
+    return [[t0 + 0.2 * i, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, z] for i in range(n + 1)]
+
+
+def match(name, *tracks):
+    return {"match": name, "rounds": [{"round": 1, "players": {f"p{i}": "Defense" for i in range(len(tracks))},
+                                       "tracks": {f"p{i}": t for i, t in enumerate(tracks)}}]}
+
+
+class WallContactTests(unittest.TestCase):
+    def test_slide_along_a_wall_is_one_run(self):
+        rows = [(i * 0.05, 3.2, i * 0.2, 1.0) for i in range(12)]
+        self.assertEqual(wall_contacts.runs(rows), [[0, 3.2, 0.0, 2.2, 1.0]])
+
+    def test_diagonal_pauses_and_climbs_are_not_contacts(self):
+        diagonal = [(i * 0.05, i * 0.1, i * 0.2, 1.0) for i in range(12)]
+        pauses = [(i * 0.5, 3.2, i * 0.2, 1.0) for i in range(12)]
+        stairs = [(i * 0.05, 3.2, i * 0.2, 1.0 + i * 0.15) for i in range(12)]
+        for rows in (diagonal, pauses, stairs):
+            self.assertEqual(wall_contacts.runs(rows), [])
+
+
+class StraightenTests(unittest.TestCase):
+    def test_near_axis_walls_become_exact_and_share_a_line(self):
+        a, b, far = camera.straighten([wall(0, 1.00, 4, 1.05), wall(4, 1.08, 6, 1.08), wall(0, 1.5, 4, 1.5)])
+        self.assertEqual(a["a"][1], a["b"][1])
+        self.assertEqual(a["a"][1], b["a"][1])
+        self.assertEqual(far["a"][1], 1.5)
+
+    def test_diagonals_and_separate_walls_stay(self):
+        walls = [wall(0, 0, 3, 3), wall(0, 1.0, 2, 1.0), wall(9, 1.1, 12, 1.1)]
+        self.assertEqual(camera.straighten(walls), walls)
+
+    def test_outline_edges(self):
+        out = camera.square_outline([[0, 0.02], [10, 0], [10.03, 5], [7, 8], [0.01, 8.02]])
+        self.assertEqual(out[0][1], out[1][1])
+        self.assertEqual(out[1][0], out[2][0])
+        self.assertEqual(out[0][0], out[4][0])
+        self.assertEqual(out[2][1], 5)
+
+
+class CameraTests(unittest.TestCase):
+    def test_higher_floors_have_fewer_metres_per_pixel_around_one_centre(self):
+        c = {"m0": 0.1, "slope": 0.01, "x": 5.0, "y": -3.0, "z0": 0.0}
+        low, high = camera.floor_matrix(c, -4), camera.floor_matrix(c, 8)
+        self.assertAlmostEqual(low[0][0], 0.104)
+        self.assertAlmostEqual(high[0][0], 0.092)
+        for matrix in (low, high):
+            for value, expected in zip(map3d.pixel_to_world(matrix, 800, 450), (5, -3)):
+                self.assertAlmostEqual(value, expected)
+
+    def test_search_variables_round_trip(self):
+        sheets = SimpleNamespace(mid=[30.0, -12.0], z0=2.0)
+        for extra in ({}, {"centre": [400.0, 300.0]}):
+            c = {"m0": 0.1, "slope": 0.006, "x": 5.0, "y": -3.0, "z0": 2.0, **extra}
+            back = camera._pack(sheets, camera._unpack(sheets, c))
+            for key in ("m0", "slope", "x", "y"):
+                self.assertAlmostEqual(back[key], c[key])
+            self.assertEqual(back.get("centre"), c.get("centre"))
+
+    def test_fit_recovers_the_camera_from_contacts_and_steps(self):
+        truth = {"m0": 0.1, "slope": 0.008, "x": 0.0, "y": 0.0, "z0": 2.0}
+        rng = random.Random(3)
+        floors, rounds, contacts = [], {}, []
+        for k, z in enumerate((0.0, 4.0)):
+            matrix = camera.floor_matrix(truth, z)
+            walls = []
+            for i in range(14):
+                u, v = rng.randrange(650, 950), rng.randrange(330, 570)
+                ends = ((u, v, u + 40, v), (u, v, u, v + 40))[i % 2]
+                (ax, ay), (bx, by) = (map3d.pixel_to_world(matrix, *ends[n:n + 2]) for n in (0, 2))
+                walls.append(wall(ax, ay, bx, by))
+                axis = 1 - i % 2
+                along = sorted(((ax, bx), (ay, by))[1 - axis])
+                for side in (-1, 1):
+                    contacts.append([axis, (ax, ay)[axis] + side * camera.WALL_OFFSET_M, *along, z, 0])
+            floors.append({"name": f"{k + 1}F", "zBase": z, "zBand": [z - 2, z + 2], "walls": walls})
+        shifted = {**truth, "m0": 0.102, "slope": 0.0, "x": 0.25, "y": -0.2}
+        doc = {"floors": [{**f, "walls": [dict(w, a=list(map3d.pixel_to_world(camera.floor_matrix(shifted, f["zBase"]), *p)),
+                                               b=list(map3d.pixel_to_world(camera.floor_matrix(shifted, f["zBase"]), *q)))
+                                          for w in f["walls"]
+                                          for inverse in [map3d.invert(camera.floor_matrix(truth, f["zBase"]))]
+                                          for p, q in [(map3d.pixel_to_world(inverse, *w["a"]),
+                                                        map3d.pixel_to_world(inverse, *w["b"]))]]} for f in floors],
+               "registration": {"pixelToWorld": camera.floor_matrix(shifted, 0), "metersPerPixel": 0.102}}
+        grid = bytes([1]) * (800 * 450)
+        foot = SimpleNamespace(foot=[grid, grid], gw=800, gh=450, inside=lambda *_: 1)
+        real = camera.audit.FootprintSet
+        camera.audit.FootprintSet = lambda *_: SimpleNamespace(scorer=foot)
+        try:
+            sheets = camera.Sheets("chalet", doc)
+        finally:
+            camera.audit.FootprintSet = real
+        evidence = camera.Evidence(sheets, [{"match": "m", "rounds": [{"players": rounds, "tracks": {}, "contacts": contacts}]}])
+        start = {**shifted, "z0": sheets.z0}
+        found = camera.search(evidence, evidence, log=lambda *_, **__: None)[0][1]
+        self.assertLess(evidence.agreement(start), 0.5)
+        self.assertGreater(evidence.agreement(found), 0.9)
+        self.assertAlmostEqual(found["m0"], 0.1, delta=0.0006)
+        self.assertAlmostEqual(found["slope"], 0.008, delta=0.003)
+
+    def test_camera_maps_are_not_rebuilt_by_imports(self):
+        geometry = {"registration": {"status": "fitted", "camera": {"m0": 0.1}, "matches": ["one"]}}
+        self.assertIsNone(map_autobuild.build_reason("chalet", "two", geometry))
+
+
+class PassageTests(unittest.TestCase):
+    doc = {"floors": [{"name": "1F", "zBand": [-1, 2], "zBase": 0, "pixelToWorld": [[0.1, 0, 0], [0, -0.1, 0]],
+                       "walls": [wall(0, 0, 10, 0), wall(0, 3, 1.5, 3)]}],
+           "registration": {"pixelToWorld": [[0.1, 0, 0], [0, -0.1, 0]]}}
+
+    def through(self, x, count=3, players=2, **kw):
+        return [match(f"m{i}", *(walk(x + 0.1 * p, -1.6, x + 0.1 * p, 1.5, **kw) for p in range(players)))
+                for i in range(count)]
+
+    def test_a_used_doorway_is_opened_and_the_rest_of_the_wall_stays(self):
+        out, report = passages.open_walls(self.doc, passages.passes(self.doc, self.through(4)))
+        self.assertEqual(len(report), 1)
+        self.assertEqual((report[0]["matches"], report[0]["passes"]), (3, 6))
+        first, second = out["floors"][0]["walls"][:2]
+        self.assertEqual(first["a"], [0, 0])
+        self.assertTrue(3.4 < first["b"][0] < 4 < 4.2 < second["a"][0] < 4.8)
+        self.assertEqual(second["b"], [10, 0])
+
+    def test_too_few_matches_slides_and_vaults_do_not_open_a_wall(self):
+        slide = [match(f"m{i}", *([[0.2 * k, 1 + 0.4 * k, 0.1 * (-1) ** k, 0] for k in range(20)] for _ in range(2)))
+                 for i in range(3)]
+        vault = self.through(4)
+        for m in vault:
+            for track in m["rounds"][0]["tracks"].values():
+                for row in track:
+                    row[3] = 0.5 if row[2] > 0 else 0
+        for found in (self.through(4, count=2), slide, vault):
+            out, report = passages.open_walls(self.doc, passages.passes(self.doc, found))
+            self.assertEqual((out["floors"], report), (self.doc["floors"], []))
+
+    def test_mostly_crossed_wall_is_dropped(self):
+        found = []
+        for i in range(3):
+            found.append(match(f"m{i}", *(walk(x, 1.9, x, 4) for x in (0.3, 0.6, 0.9, 1.2))))
+        out, report = passages.open_walls(self.doc, passages.passes(self.doc, found))
+        self.assertTrue(report[0]["whole"])
+        self.assertEqual(out["floors"][0]["walls"], self.doc["floors"][0]["walls"][:1])
+
+    def test_tidy_keeps_columns_and_anchored_breakables(self):
+        floor = {**self.doc["floors"][0], "walls": [
+            wall(0, 0, 10, 0), wall(5, 5, 5.6, 5), wall(2, 0.1, 2, 3, "breakable"), wall(7, 4, 8, 4, "breakable"),
+            wall(20, -20, 21, -20), wall(120, -80, 121, -80)]}
+        false = [{"floor": "1F", "a": [20.5, -20.5], "b": [20.5, -19.5], "whole": True}]
+        out, counts = passages.tidy({**self.doc, "floors": [floor]}, false)
+        self.assertEqual(out["floors"][0]["walls"], floor["walls"][:3])
+        self.assertEqual(counts, {"nearFalse": 1, "floatingBreakable": 1, "key": 1, "terrain": 0})
+
+    def test_tidy_drops_roof_terrain_but_not_the_roof(self):
+        roof = {**self.doc["floors"][0], "name": "Roof", "walls": [wall(1, 1, 9, 1), wall(60, -40, 80, -40)],
+                "hatches": [{"center": [5, 5], "size": [2, 2]}, {"center": [70, 5], "size": [11, 5]}],
+                "footprintParts": [[[60, 0], [70, 0], [70, 9]], [[0, 0], [10, 0], [10, 9]]]}
+        out, counts = passages.tidy({**self.doc, "floors": [self.doc["floors"][0], roof]}, [])
+        self.assertEqual(counts["terrain"], 3)
+        self.assertEqual((len(out["floors"][1]["walls"]), len(out["floors"][1]["hatches"])), (1, 1))
+        self.assertEqual(out["floors"][1]["footprint"], roof["footprintParts"][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

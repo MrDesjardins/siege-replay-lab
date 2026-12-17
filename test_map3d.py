@@ -21,21 +21,21 @@ MAX_BYTES = 1_500_000
 # Recorded metrics from the local replay cache. Change deliberately on rebuild.
 RECORDED = {
     # insideRatio, wallHitRatio, heldOutInsideRatio
-    "bank": (0.9939, 0.0336, None),
-    "chalet": (0.9382, 0.0342, None),
-    "clubhouse": (0.9669, 0.0327, 0.9735),
-    "coastline": (0.9977, 0.0251, 0.9962),
-    "kafe": (0.9919, 0.0199, None),
-    "lair": (1.0, 0.0454, 1.0),
-    "oregon": (0.9897, 0.0427, None),
+    "bank": (0.9796, 0.0109, 0.9796),
+    "border": (0.9963, 0.0064, 0.9964),
     "calypso": (1.0, 0.0014, None),
-    "consulate": (0.9944, 0.022, None),
+    "chalet": (1.0, 0.0032, 1.0),
+    "clubhouse": (0.9746, 0.0059, 0.9748),
+    "coastline": (0.9977, 0.0251, 0.9962),
+    "consulate": (1.0, 0.0032, 1.0),
+    "fortress": (0.9972, 0.0052, 0.9961),
+    "kafe": (1.0, 0.0063, 1.0),
+    "kanal": (0.9921, 0.0014, 0.9882),
+    "lair": (1.0, 0.0087, 1.0),
     "nighthaven": (0.9964, 0.0361, 0.943),
+    "oregon": (1.0, 0.0085, 1.0),
+    "villa": (1.0, 0.0093, 1.0),
 }
-# Kanal is intentionally absent: its registration refit is unpromoted
-# (docs/KNOWN_ISSUES.md), so pinning either the committed or the local metric
-# would fail the other tree. SchemaTests still require a finite, internally
-# consistent registration for every map.
 METRIC_TOLERANCE = 0.01
 
 
@@ -119,8 +119,8 @@ class SchemaTests(unittest.TestCase):
 
     def test_image_corners_follow_transform(self):
         for slug, doc in self.docs.items():
-            matrix = doc["registration"]["pixelToWorld"]
             for floor in doc["floors"]:
+                matrix = map3d.floor_matrix(doc, floor)
                 tl = map3d.pixel_to_world(matrix, 0, 0)
                 with self.subTest(map=slug, floor=floor["name"]):
                     self.assertAlmostEqual(floor["imageCorners"][0][0], tl[0], delta=0.02)
@@ -156,7 +156,7 @@ class WindowRegressionTests(unittest.TestCase):
     def test_clubhouse_first_floor_window(self):
         doc = map3d.load_map("clubhouse")
         floor = next(f for f in doc["floors"] if f["sheet"] == 2)
-        matrix = doc["registration"]["pixelToWorld"]
+        matrix = map3d.floor_matrix(doc, floor)
         spans = [(map3d.world_to_pixel(matrix, *window["a"]),
                   map3d.world_to_pixel(matrix, *window["b"])) for window in floor["windows"]]
         self.assertTrue(any(math.dist(a, (590, 291.5)) < 0.2 and math.dist(b, (609, 291.5)) < 0.2
@@ -165,7 +165,7 @@ class WindowRegressionTests(unittest.TestCase):
     def test_clubhouse_second_floor_windows_replace_solid_wall(self):
         doc = map3d.load_map("clubhouse")
         floor = next(f for f in doc["floors"] if f["name"] == "2F")
-        matrix = doc["registration"]["pixelToWorld"]
+        matrix = map3d.floor_matrix(doc, floor)
 
         def spans(items):
             return [(map3d.world_to_pixel(matrix, *item["a"]),
@@ -438,7 +438,7 @@ class MinedStairTests(unittest.TestCase):
             cache = self._cache(root / "tracks")
             sidecars = root / "sidecars"
             sidecars.mkdir()
-            blocked = self.stairs._audit_map("border", cache, sidecars)
+            blocked = self.stairs._audit_map("tower", cache, sidecars)
             self.assertEqual(blocked["status"], "blocked")
             self.assertIn("unregistered", blocked["reason"])
             missing = self.stairs._audit_map("villa", cache, sidecars, geometry_path)
