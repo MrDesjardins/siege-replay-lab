@@ -91,8 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     for name in args.match:
         folder = Path(root) / name
         for rec in sorted(folder.glob("*.rec")):
-            raw = json.loads(subprocess.run([str(args.parser), str(rec)], capture_output=True,
-                                            check=True).stdout)
+            try:
+                raw = json.loads(subprocess.run([str(args.parser), str(rec)], capture_output=True,
+                                                check=True, timeout=120).stdout)
+            except (subprocess.SubprocessError, ValueError, OSError) as error:
+                print(f"{name} {rec.name}: unreadable ({type(error).__name__})", flush=True)
+                continue
             raw.setdefault("matchFeedback", [])
             payload = native_tracks.build_payload(folder, [raw], round_pairs=[(rec, raw)],
                                                   match_id=folder.name)

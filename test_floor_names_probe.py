@@ -1,7 +1,12 @@
 """Synthetic tests for research/map3d/floor_names_probe.py (no replay needed)."""
 import importlib.util
+import io
+import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent
 _SPEC = importlib.util.spec_from_file_location(
@@ -41,6 +46,18 @@ class FloorNamesProbeTests(unittest.TestCase):
         self.assertEqual(probe.site_floor_prefix("B1 Kayaks, B1 Supply Room"), "B1")
         self.assertIsNone(probe.site_floor_prefix(""))
         self.assertIsNone(probe.site_floor_prefix(None))
+
+    def test_an_unreadable_round_is_reported_and_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            match = Path(tmp) / "Match-test"
+            match.mkdir()
+            (match / "Match-test-R01.rec").write_bytes(b"not a replay")
+            output = io.StringIO()
+            with mock.patch.object(probe.subprocess, "run", side_effect=subprocess.CalledProcessError(2, "r6d.exe")), \
+                    redirect_stdout(output):
+                code = probe.main(["Match-test", "--root", tmp, "--parser", "r6d.exe", "--slug", "kanal"])
+        self.assertEqual(code, 0)
+        self.assertIn("Match-test-R01.rec: unreadable (CalledProcessError)", output.getvalue())
 
 
 if __name__ == "__main__":

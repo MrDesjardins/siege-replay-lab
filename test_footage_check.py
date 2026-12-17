@@ -136,6 +136,35 @@ class CompareTests(unittest.TestCase):
         report = self.run_compare([["pitch", "", "", "2:45", "action", "P1", "level", ""]])
         self.assertTrue(report["pitch"]["decodedOrdering"].startswith("unknown"))
 
+    def test_pitch_reads_rotation_only_rows_for_a_stationary_hold(self):
+        stationary = {"tracks": {"P1": [[60.0, 0, 0, 3, 90.0, "b803", True, None]]},
+                      "rotationOnly": {"columns": ["tick", "t", "yaw", "yawType", "yawField", "pitch", "reason"],
+                                       "players": {"P1": {"rows": [
+                                           [1, 60.0, 90.0, "b802", "body", 0.25, "no_position"],
+                                           [2, 80.0, 90.0, "b802", "body", 37.5, "no_position"],
+                                           [3, 100.0, 90.0, "b802", "body", -39.0, "no_position"]]}}}}
+        rows = [["pitch", "", "", "2:45", "action", "P1", "level", ""],
+                ["pitch", "", "", "2:25", "action", "P1", "up", ""],
+                ["pitch", "", "", "2:05", "action", "P1", "down", ""]]
+        with tempfile.TemporaryDirectory() as tmp:
+            report = fc.compare(fc.read_labels(write_labels(tmp, rows)), stationary)
+        self.assertEqual(report["pitch"]["summary"]["decoded"], 3)
+        self.assertEqual(report["pitch"]["medianPitchDegByLabel"], {"up": 37.5, "level": 0.25, "down": -39.0})
+        self.assertEqual(report["pitch"]["decodedOrdering"], "up > level > down")
+
+    def test_hp_only_at_sample_is_not_carried_across_an_untimed_change(self):
+        values, reason = fc.hp_in_force([[50.0, 100, 0, True], [70.0, 60, 0, False]], 60.0, 1.0)
+        self.assertEqual(values, [])
+        self.assertIn("untimed change", reason)
+        values, reason = fc.hp_in_force([[50.0, 100, 0, True], [70.0, 60, 0, False]], 50.0, 1.0)
+        self.assertEqual(values, [100])
+        self.assertIsNone(reason)
+        values, reason = fc.hp_in_force([[50.0, 100, 0, False], [60.0, 80, 0, True], [70.0, 60, 0, False]], 66.0, 1.0)
+        self.assertEqual(values, [])
+        self.assertIn("untimed change", reason)
+        values, reason = fc.hp_in_force([[50.0, 100, 0, False], [60.0, 80, 0, True], [70.0, 60, 0, False]], 60.0, 1.0)
+        self.assertEqual(values, [100, 80])
+
     def test_stance_compares_timed_transitions_only(self):
         report = self.run_compare([
             ["stance", "", "", "2:05", "action", "P1", "crouched", ""],      # elapsed 100: 1 (from 70 s)

@@ -2,11 +2,23 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Name Kanal floors from decoded sites and leave Stadium open
+
+- **Choice.** Rename Kanal's sheets 2, 3 and 4 from 1F/2F/3F to **B1/1F/2F**, matching the game's site names. Keep sheet 1 as provisional **B**. Do not change Stadium Alpha or Bravo's floor order or names until a site name or labelled footage settles them.
+- **Rationale.** On one saved Kanal match, every `2F` site round had its defenders at a median height of 7.4 m and every `B1` site round at 0.6 m, which places them on our sheets 4 and 2. RainbowReplays' Basement, 1F and 2F drawings match those same sheets. Stadium's only local Alpha match is a Quick Match with no site name; its four readable rounds alternate between the two current bands, so the probe cannot tell which is the game's 1F or 2F. See [Kanal floor names](research/MAP3D.md#kanal-floor-names-2026-12-17) and [the Stadium issue](KNOWN_ISSUES.md#stadium-floor-names-and-stacking-look-wrong).
+- **Would change if.** A Kanal site round on the 1F sheet or a standard/Custom Stadium round names a site that disagrees with these heights, or labelled footage shows the floor order.
+
+## 2026-12-17 - Keep wall and hatch state out of production from handle lifecycle counts
+
+- **Choice.** Do not emit wall or hatch state from snapshot non-pawn handle counts. Keep the [wall lifecycle probe](WALL_STATE_RESEARCH.md#record-lifecycle-against-crossed-panels-2026-12-17-negative) as research only.
+- **Rationale.** On 147 local rounds, no non-pawn handle count correlated with the number of breakable panels crossed (all 23 correlations failed the multiple-comparison threshold; total handles ρ −0.02, born −0.02, gone −0.04). The proxy is the app's own geometry and tracks, so a positive result would not have proved destruction, but the absent result rules out this coarse snapshot count as a usable signal. Hatches were not tested because the published hatch list is known to include furniture.
+- **Would change if.** A labelled intact/damaged panel pair shows a handle count or field that separates them, or a verified record-to-tick link exposes a wall or hatch state field.
+
 ## 2026-12-17 - Keep Python 3.10 with version-marked pins
 
 - **Choice.** `requirements.txt` pins `zstandard==0.26.0` and `Pillow==13.0.0` for Python 3.11+, and `zstandard==0.25.0` and `Pillow==12.3.0` for 3.10 using `python_version` markers. `research/public_replays.py` reads files in chunks instead of `hashlib.file_digest` (3.11+). CI runs the unit tests on 3.10 and 3.12. The README keeps "3.10 or newer".
-- **Evidence.** On CPython 3.10.21 (uv-managed), the old file failed to resolve (`zstandard==0.26.0` needs Python 3.11+, and so does `Pillow==13.0.0`, which the first error hid). With the markers both pins installed on 3.10.21 and 3.11.16. The full `python -m unittest discover` on 3.10.21 ran 943 tests with 2 errors, both `hashlib.file_digest` in `test_public_replays`; after the change those two pass. `pip download --python-version 3.10 --only-binary=:all:` also finds `pyinstaller==6.22.3` for 3.10.
-- **Limits.** Python 3.10 reached end of life in October 2026, so this is a courtesy, not a promise. The UI tests and the installer build were not run on 3.10, and the 3.10 pins are older releases than the ones CI and releases use on 3.12. The 3.10 run was in the worktree without the local replay cache, so tests that need saved replays skipped (11 skips, against 7 in the usual checkout).
+- **Evidence.** On CPython 3.10.21 (uv-managed), the old file failed to resolve (`zstandard==0.26.0` needs Python 3.11+, and so does `Pillow==13.0.0`, which the first error hid). With the markers, `python -m pip install -r requirements.txt` succeeds in fresh environments on 3.10.21 (`zstandard` 0.25.0, Pillow 12.3.0), 3.11.16, 3.12.10 and 3.13.5 (`zstandard` 0.26.0, Pillow 13.0.0). `requirements-build.txt` (`pyinstaller==6.22.3`) also installs on 3.10.21 and downloads with `pip download --python-version 3.10 --only-binary=:all:`. The full `python -m unittest discover` ran 971 tests with 11 skips and no failures on 3.10.21, 3.12.10 and 3.13.5. Before the chunked digest change, the 3.10.21 run had 2 errors, both `hashlib.file_digest` in `test_public_replays`.
+- **Limits.** Python 3.10 reached end of life in October 2026, so this is a courtesy, not a promise. The UI tests and the installer build were not run on 3.10, and the 3.10 pins are older releases than the ones CI and releases use on 3.12. The 3.10, 3.12 and 3.13 runs were made in a worktree with no local replay archive, blueprint pack or symlink permission, so all three skip the same 11 tests (7 in the usual checkout); those tests did not run on 3.10 here.
 - **Would change if.** A 3.10-only failure appears that is not cheap to fix, `pip` can no longer resolve the older pins, or CI on 3.10 starts costing more than it saves. Then declare 3.11+ in the README, `RELEASING.md` and this file, and drop the markers.
 
 ## 2026-12-17 - Desktop first; phone layout is best effort

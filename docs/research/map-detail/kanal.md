@@ -1,6 +1,6 @@
 # Kanal detail assignments
 
-> **Floor names changed 2026-12-17.** The tables below were generated with the old names. Read old 1F as **B1**, old 2F as **1F** and old 3F as **2F**; sheet numbers did not change. [Why](../MAP3D.md#kanal-floor-names-2026-12-17).
+> **Floor names changed 2026-12-17.** The inspection-area rows below use the new names for sheets 2, 3 and 4: **B1**, **1F** and **2F**. Sheet numbers did not change. The published stair-fragment table and the record indexes at `ff8ec75` keep the old names: read old 1F as **B1**, old 2F as **1F** and old 3F as **2F**. [Why](../MAP3D.md#kanal-floor-names-2026-12-17).
 
 [Map context](../MAP_DETAIL_QUEUE.md#kanal) · [How to read a task](README.md) · [Shared playbook](../MAP_DETAIL_PLAN.md)
 
@@ -20,14 +20,14 @@ Run `python research/map3d/detail_packets.py kanal` from the repository root. Ad
 
 | Task | Floor | Box (px) | Action and check |
 |---|---|---|---|
-| 1A | B | 878,408,43,99 | Check the top cap and the two long parallel sides. Compare their alignment against the left wing on 1F. |
+| 1A | B | 878,408,43,99 | Check the top cap and the two long parallel sides. Compare their alignment against the left wing on B1. |
 | 1B | B | 897,481,68,57 | Trace the two small steps in the L outline. Leave each as an edge until there is evidence of a height change. |
-| 2A | 1F | 1065,477,60,83 | Check the narrow lower projection of the east wing for a tread pattern. Keep the white outer loop separate. |
-| 2B | 1F | 1021,419,62,59 | Trace the diagonal dark block in the red west-facing room. Do not extend it through the connector gap. |
-| 3A | 2F | 950,513,105,55 | Split each bridge side at both thresholds. Check continuity with the narrow strip inside the left building. |
-| 3B | 2F | 854,494,52,50 | Inspect the round feature in the left red bay and exclude the gold symbol and stripe pattern. |
-| 4A | 3F | 954,389,109,57 | Identify both returns of the upper connector. Check its east entrance against the bent gray shape. |
-| 4B | 3F | 1048,423,101,79 | Separate the parallel dark banks from the short pale elbow. Keep the hatch clear. |
+| 2A | B1 | 1065,477,60,83 | Check the narrow lower projection of the east wing for a tread pattern. Keep the white outer loop separate. |
+| 2B | B1 | 1021,419,62,59 | Trace the diagonal dark block in the red west-facing room. Do not extend it through the connector gap. |
+| 3A | 1F | 950,513,105,55 | Split each bridge side at both thresholds. Check continuity with the narrow strip inside the left building. |
+| 3B | 1F | 854,494,52,50 | Inspect the round feature in the left red bay and exclude the gold symbol and stripe pattern. |
+| 4A | 2F | 954,389,109,57 | Identify both returns of the upper connector. Check its east entrance against the bent gray shape. |
+| 4B | 2F | 1048,423,101,79 | Separate the parallel dark banks from the short pale elbow. Keep the hatch clear. |
 | 5A | Roof | 956,407,94,155 | Trace both short roof links and preserve the dark opening between them. Check the ends against the two bridge floors. |
 | 5B | Roof | 1125,413,85,87 | Isolate the large pale circular cap and red rim. Keep the dark lower-right shadow flat. |
 

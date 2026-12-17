@@ -35,10 +35,14 @@ What agreement means, and what it does not:
   shows whole seconds, so the default tolerance is one second; the signed
   differences are printed so a constant offset can be told from noise.
 * hp: the decoded value in force at the label's elapsed time (HP is written when
-  it changes), or any value in force within the tolerance window.
+  it changes), or any value in force within the tolerance window. A sample marked
+  ``onlyAt`` is valid only at its exact row; an untimed change follows it, so it
+  is not carried into the gap before the next timed sample.
 * pitch: the sign convention is not established, so labels are not classified.
   The script reports the median decoded pitch per label group and whether
-  ``up > level > down`` (as decoded), reversed, or neither.
+  ``up > level > down`` (as decoded), reversed, or neither. Observed pitch is
+  read from full-rate ``tracks`` rows and from ``rotationOnly`` rows, so a
+  stationary hold whose rotation has no position row is still decoded.
 * stance: 0 standing, 1 crouched, 2 prone. Only timed transitions are compared;
   a round that exposes raw ticks only has no decoded value here.
 
@@ -216,21 +220,35 @@ def check_clock_events(rows: Iterable[Mapping[str, Any]], record: Mapping[str, A
 def hp_in_force(samples: Sequence[Sequence[Any]], t: float, tolerance: float) -> tuple[list[int], str | None]:
     """HP values decoded as in force at any time in ``[t - tolerance, t + tolerance]``.
 
-    HP is recorded when it changes, so the value in force at a time is the last
-    sample at or before it. Returns ``([], reason)`` when no sample precedes the window.
+    HP is recorded when it changes, so a sample without ``onlyAt`` is in force
+    until the next sample. A sample flagged ``onlyAt`` is valid only at its
+    exact row: an untimed change follows it, so the value is not carried into
+    the gap before the next timed sample. Returns ``([], reason)`` when no
+    sample is in force in the window.
     """
-    timed = sorted((float(s[0]), int(s[1])) for s in samples
-                   if len(s) >= 2 and isinstance(s[0], (int, float)) and isinstance(s[1], (int, float)))
+    timed = []
+    for sample in samples:
+        if len(sample) >= 2 and isinstance(sample[0], (int, float)) and isinstance(sample[1], (int, float)) \
+                and not isinstance(sample[0], bool) and not isinstance(sample[1], bool):
+            timed.append((float(sample[0]), int(sample[1]), bool(sample[3]) if len(sample) >= 4 else False))
     if not timed:
         return [], "no health samples"
-    times = [x[0] for x in timed]
-    first = bisect_right(times, t - tolerance) - 1
-    if first < 0:
-        if times[0] > t + tolerance:
-            return [], "first decoded sample is after the label"
-        first = 0
-    last = bisect_right(times, t + tolerance) - 1
-    return [timed[i][1] for i in range(first, last + 1)], None
+    timed.sort(key=lambda row: row[0])
+    start, end = t - tolerance, t + tolerance
+    values = []
+    for index, (at, value, only_at) in enumerate(timed):
+        if only_at:
+            if start <= at <= end:
+                values.append(value)
+            continue
+        next_at = timed[index + 1][0] if index + 1 < len(timed) else None
+        if at <= end and (next_at is None or next_at > start):
+            values.append(value)
+    if values:
+        return values, None
+    if timed[0][0] > end:
+        return [], "first decoded sample is after the label"
+    return [], "no decoded value in force in the window (an untimed change follows the earlier sample)"
 
 
 def check_hp(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], alignment: Mapping[str, Any],
@@ -253,14 +271,31 @@ def check_hp(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], align
     return out
 
 
-def pitch_near(rows: Sequence[Sequence[Any]], t: float, window: float = PITCH_WINDOW_S) -> list[float]:
-    """Observed pitch degrees (row[7] of a full-rate track row) within ``window`` of ``t``."""
-    found = []
-    for row in rows:
-        if len(row) >= 8 and isinstance(row[7], (int, float)) and not isinstance(row[7], bool):
-            if isinstance(row[0], (int, float)) and abs(row[0] - t) <= window:
-                found.append(float(row[7]))
+def pitch_observations(record: Mapping[str, Any], player: str) -> list[tuple[float, float]]:
+    """Observed pitch ``(elapsed, degrees)`` from full-rate tracks and rotationOnly rows."""
+    found: list[tuple[float, float]] = []
+    for row in (record.get("tracks") or {}).get(player) or []:
+        if len(row) >= 8 and isinstance(row[0], (int, float)) and isinstance(row[7], (int, float)) \
+                and not isinstance(row[0], bool) and not isinstance(row[7], bool):
+            found.append((float(row[0]), float(row[7])))
+    rotation = record.get("rotationOnly") or {}
+    columns = rotation.get("columns") or []
+    if "t" in columns and "pitch" in columns:
+        t_index, pitch_index = columns.index("t"), columns.index("pitch")
+    else:
+        t_index, pitch_index = 1, 5
+    for row in ((rotation.get("players") or {}).get(player) or {}).get("rows") or []:
+        if len(row) > max(t_index, pitch_index) and isinstance(row[t_index], (int, float)) \
+                and isinstance(row[pitch_index], (int, float)) \
+                and not isinstance(row[t_index], bool) and not isinstance(row[pitch_index], bool):
+            found.append((float(row[t_index]), float(row[pitch_index])))
     return found
+
+
+def pitch_near(observations: Sequence[tuple[float, float]], t: float,
+               window: float = PITCH_WINDOW_S) -> list[float]:
+    """Observed pitch degrees within ``window`` of ``t``."""
+    return [value for at, value in observations if abs(at - t) <= window]
 
 
 def check_pitch(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], alignment: Mapping[str, Any]) -> dict[str, Any]:
@@ -268,8 +303,8 @@ def check_pitch(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], al
     groups: dict[str, list[float]] = {name: [] for name in PITCH_GROUPS}
     for row in rows:
         elapsed, basis = label_elapsed(row, alignment)
-        track = (record.get("tracks") or {}).get(row["player"]) or []
-        values = pitch_near(track, elapsed) if elapsed is not None else []
+        observations = pitch_observations(record, row["player"])
+        values = pitch_near(observations, elapsed) if elapsed is not None else []
         if not values:
             per_label.append(_verdict("no decoded value", row, labeledElapsed=None if elapsed is None else round(elapsed, 3),
                                       reason="no observed pitch near the label (needs a full-rate payload)"))
