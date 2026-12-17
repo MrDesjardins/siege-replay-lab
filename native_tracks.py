@@ -45,7 +45,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/22"  # 22: hold still players and steady facings at 5 Hz, keep the first shot of a burst
+EXTRACTOR = "native_tracks/23"  # 23: standing still and steady facing at full rate, last known value held at 5 Hz
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -54,6 +54,7 @@ DEFUSE_SECONDS = 45
 # between two observed samples is a gap, never a straight line.
 MAX_GAP_SECONDS = 1.5
 MAX_AIM_POSITION_GAP_SECONDS = _extract.MAX_AIM_POSITION_GAP_SECONDS
+STILL, STEADY, HELD = _extract.STILL, _extract.STEADY, _extract.HELD
 NativeDependencyError = _extract.NativeDependencyError
 UnsupportedRoundClock = _extract.UnsupportedRoundClock
 _CACHE_WRITES = threading.Lock()
@@ -289,15 +290,13 @@ def _match_meta(rounds_json: Sequence[Mapping[str, Any]], recorder: str | None) 
 
 
 def recorded_rows(round_record: Mapping[str, Any], name: str) -> list:
-    """A player's rows without standing-still filling.
+    """A player's rows without added rows.
 
     Floor bands, the defender footprint and map fitting count rows, so a player
     holding one spot for a minute must not outweigh the places others walked.
     """
     rows = round_record.get("tracks", {}).get(name) or []
-    skip = {i for first, last in (round_record.get("stillRows") or {}).get(name, ())
-            for i in range(first, last + 1)}
-    return [row for i, row in enumerate(rows) if i not in skip]
+    return [row for row in rows if not any(value in (STILL, HELD) for value in row[5:7])]
 
 
 def _bounds(rounds: Sequence[dict]) -> dict:

@@ -523,8 +523,11 @@ def audit_report(cache: Path = TRACKS, sidecar_dir: Path = OUT_DIR) -> dict:
 
 
 def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR,
-          geometry_path: Path | None = None) -> dict | None:
+          geometry_path: Path | None = None, min_climbs: int = 1, min_rise: float = 0.0) -> dict | None:
     """Mine one map and publish its sidecar atomically.
+
+    With many matches, rare vaults and rope landings also look like climbs;
+    ``min_climbs`` and ``min_rise`` keep only the flights people really use.
 
     ``geometry_path`` lets a caller (the auto-builder) mine the geometry it just
     published rather than whichever file the global ``map_path`` resolves. An
@@ -538,7 +541,8 @@ def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR,
     if (geometry.get("registration") or {}).get("status") != "fitted":
         return None
     docs = track_docs(slug, cache)
-    flights = mine(geometry, docs)
+    flights = [f for f in mine(geometry, docs) if f["evidence"]["climbs"] >= min_climbs
+               and f["zRange"][1] - f["zRange"][0] >= min_rise]
     doc = {
         "schema": SCHEMA,
         "map": slug,
@@ -547,7 +551,8 @@ def build(slug: str, cache: Path = TRACKS, out_dir: Path = OUT_DIR,
                    f"|dz|/path in [{SLOPE[0]:g}, {SLOPE[1]:g}] between adjacent floor levels; "
                    f"corridor +/-{HALF_WIDTH:g} m painted into {CELL:g} m cells; cell height is the median; "
                    f"a flight is kept when {INSIDE_SHARE:.0%} of its cells lie inside the floor footprints or its median "
-                   f"distance to a blueprint wall is at most {WALL_DISTANCE:g} m; open outdoor slopes are dropped as terrain."),
+                   f"distance to a blueprint wall is at most {WALL_DISTANCE:g} m; open outdoor slopes are dropped as terrain."
+                   + (f" Flights need {min_climbs} climbs and {min_rise:g} m of rise." if min_climbs > 1 or min_rise else "")),
         "sources": sorted(d.get("match") for d in docs),
         "flights": flights,
         "caveats": [
@@ -576,6 +581,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=OUT_DIR, help=f"sidecar directory (default: {OUT_DIR})")
     ap.add_argument("--geometry", type=Path, metavar="PATH",
                     help="geometry JSON to mine (default: whichever file map_path resolves for the slug)")
+    ap.add_argument("--min-climbs", type=int, default=1, help="drop flights with fewer climbs")
+    ap.add_argument("--min-rise", type=float, default=0.0, metavar="METRES", help="drop flights with less height change")
     ap.add_argument("--strict", action="store_true", help="fail stale supported sidecars as well as missing ones")
     args = ap.parse_args(argv)
     if args.check:
@@ -601,7 +608,8 @@ def main(argv=None) -> int:
     if args.geometry is not None and len(args.slugs) != 1:
         ap.error("--geometry requires exactly one slug")
     for slug in args.slugs or sorted(map3d.MAPS):
-        doc = build(slug, cache=args.cache, out_dir=args.out, geometry_path=args.geometry)
+        doc = build(slug, cache=args.cache, out_dir=args.out, geometry_path=args.geometry,
+                    min_climbs=args.min_climbs, min_rise=args.min_rise)
         if doc is None:
             continue
         flights = doc["flights"]

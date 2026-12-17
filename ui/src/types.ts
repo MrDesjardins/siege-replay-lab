@@ -890,7 +890,8 @@ export interface EncounterResponse {
  * Validation is attached to every round and to the match.
  * ------------------------------------------------------------------------- */
 
-export type NativeSample = [number, number, number, number, number | null];
+/** The sixth value marks an added row: standing still, or the last known pose held. */
+export type NativeSample = [number, number, number, number, number | null, ('still' | 'held')?];
 
 /**
  * Candidate stance transitions for one player. `raw` is always present and in

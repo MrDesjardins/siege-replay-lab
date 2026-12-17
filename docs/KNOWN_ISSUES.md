@@ -12,9 +12,9 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Published hatches include furniture
 
 - **Expected:** `floor.hatches` in `research/map3d/<slug>.json` holds only the sheet's checkered floor traps.
-- **Observed:** it also holds rugs, sofas and planters, and misses some real traps. Chalet 1F publishes 12; the sheet detector finds 2, and a visual check of the sheet agrees. Compare `python research/map3d/scale_audit.py` output with the published counts.
-- **Impact:** the 3D view draws false hatch markers, and Team Recap opening estimates can treat furniture as a hatch. The vector 2D plan is unaffected; it reads the sheet symbol.
-- **Next check:** feed a checker detector into the extractor, rebuild, and re-verify the destruction estimates before publishing. That changes inference output, so it is a separate change.
+- **Observed:** it also holds rugs, sofas and planters, and misses some real traps. Since 2026-12-16 the 3D views and drop estimates use the printed checkers, as the 2D plan already did. The published field is unchanged.
+- **Impact:** only floors with no sheet data, and other readers of the JSON, still see furniture. Fortress now shows no hatches, because none are detected on its sheets. Drop estimates were not recounted on saved matches.
+- **Next check:** count drop estimates before and after on saved rounds, then replace the published field.
 
 ## Sheet hatch detector misses small or covered symbols
 
@@ -23,11 +23,11 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** some vector plans show fewer hatches than the official sheet. Use the **Official sheet** toggle to confirm.
 - **Next check:** count misses per sheet by eye and add reviewed positions, or detect at a higher sheet resolution.
 
-## Some fitted scales disagree with the hatch symbol
+## Some hatch symbols measure larger than others
 
-- **Expected:** a floor trap reads about the same size on every fitted map (2.1 m at the median).
-- **Observed:** Lair 2.84 m, Nighthaven 2.76 m and Bank 2.46 m. A [second source](research/ROOM_LABELS.md#what-it-says-about-our-walls) also puts Nighthaven lower (0.139 m/px against our 0.190), but agrees with Lair and Bank within 5%.
-- **Impact:** those maps may be scaled 15% to 35% too large, or their sheets may draw a larger symbol. Their fits pass the wall-crossing audit, so nothing was changed. Whether this relates to the [Nighthaven Lab stair offset](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) has not been checked.
+- **Expected:** a floor trap reads about the same size on every fitted map.
+- **Observed (2026-12-16):** medians are 1.9 to 2.35 m on nine re-fitted maps. Border went from 2.76 to 2.11 m. Lair still reads 2.71 m and Nighthaven 2.76 m. Changing Lair's scale by 5% either way [doubles its crossings](research/MAP3D.md#is-the-scale-right), so its scale is kept and its symbol is probably larger. Nighthaven could not be re-fitted, and a [second source](research/ROOM_LABELS.md#what-it-says-about-our-walls) also puts it lower.
+- **Impact:** Nighthaven may be drawn 15% to 35% too large.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Nighthaven or Lair.
 
 ## Stadium and Kanal floor names look wrong
@@ -109,19 +109,26 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Impact:** Do not replace feed credit with the counters, and do not treat a zero fourth-field delta as proof that nothing happened. F must flag or suppress counter and feed comparisons for match type 13.
 - **Next check:** Record a kill where one player downs and a teammate finishes, a team kill, and a completed and canceled plant, each with the visible scoreboard before and after. See [the capture checklist](CUSTOM_MATCH_CAPTURE.md). Reproduce with `python -m research.replay_scoreboard_gaps`.
 
-## The better Chalet re-fit is not yet accepted (2026-12-16)
+## Some maps were not improved by the new placement (2026-12-16)
 
-- **Expected:** The re-fit that lowers Chalet wall crossings replaces the published fit once the evidence supports it.
-- **Observed:** The saved four-match candidate `20261215T210000-ac0baa96` lowered crossings on all four audited matches (mean 13.30 to 8.84) with no per-match regression over the gate. Only one audited match is outside its fit, and the gate needs two. It was built before imports recorded replay revisions, and the replay for its oldest match (`Match-2026-12-01_21-46-12-25504`) is no longer in the replay folder. [Fresh trials](research/MAP3D.md#chalet-trials-2026-12-16) also failed.
-- **Impact:** Chalet keeps the published one-match fit, and this candidate cannot pass the revision check as saved.
-- **Next check:** After one more Chalet match, build a new candidate from tracks with revisions and audit it. Decide whether the Dec 1 tracks, which have no revision, may be a fit input.
+- **Expected:** every fitted map gains from the [overhead camera fit](research/MAP3D.md#overhead-camera-fit-2026-12-16).
+- **Observed:** Nighthaven's scale could not be pinned down. Outback showed no clear gain. Coastline's wall contacts agreed better but its crossings did not fall. Stadium Alpha has one match and stayed over the gate (27.6). Calypso has no new match. All five keep their earlier plan. Maps with no saved match remain unregistered.
+- **Impact:** on those maps players can still cross drawn walls, Nighthaven most of all.
+- **Next check:** repeat the fit when two more matches of one of these maps are saved. For Nighthaven, start with the in-game scale check.
 
-## Border and Fortress plans do not fit public league rounds (2026-12-14)
+## Re-fitted maps keep tracing errors (2026-12-16)
 
-- **Expected:** Published plans keep wall crossings under 25 per 1,000 steps on independent matches.
-- **Observed:** The [held-out trials](research/PUBLIC_REPLAYS.md#held-out-alignment-follow-up) put Border at 25.11 and 26.19 on opposing folders, and Fortress at 50.23 and 44.50 on 8721 after a wider orientation search. Lair, Nighthaven Labs and Villa also scored above 25 before UI corrections.
-- **Impact:** Player positions on Border and Fortress may sit on the wrong side of walls. No trial geometry ships.
-- **Next check:** Confirm corresponding Fortress landmarks and the sheet footprint before a refit. Use a fresh independent match to validate further tuned geometry.
+- **Expected:** every drawn wall exists in game and every game wall is drawn.
+- **Observed:** Bank 2F lacks a diagonal outside wall. On Lair 2F, outdoor diagonals are traced as straight strokes. Some large furniture is still traced as wall. Oregon still crosses walls 8 to 17 times per 1,000 steps on unseen matches, against 0.1 to 9.3 elsewhere. Kanal was fitted on one match, so only other rounds of it could be held out, and no wall was opened.
+- **Impact:** a player can look blocked where they were not, or visible through a missing wall. Do not use the plan as line-of-sight evidence.
+- **Next check:** compare the Oregon basement and Bank 2F with labelled footage, then correct the strokes.
+
+## Two public downloads cannot be used (2026-12-16)
+
+- **Expected:** every Ubisoft league download unpacks and decodes.
+- **Observed:** all 12 rounds of [8539](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8539) crash the parser (`PlayerStats`, index out of range), so its map is unconfirmed; it was picked as Fortress. [8734](https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8734) holds the same 11 files in two folders, one named for the Lab and one for Bank, and the collection tool refuses repeated round names.
+- **Impact:** both are left out of the catalogue and of every map result.
+- **Next check:** guard the empty list in the parser's `stats.go`. Let the tool skip a repeated round when its content is identical, then see which map those 11 rounds are.
 
 ## Legacy outcomes can be unknown when the preceding round is unavailable (2026-12-14)
 
@@ -307,12 +314,12 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Impact:** The unregistered standalone drawing has false roof geometry away from the building in the published data; the viewer no longer draws it. No fitted replay effect was established.
 - Run [pilot X1](research/MAP_DETAIL_PLAN.md#x1--hereford-printed-key) before changing extraction. Compare registration and nearby genuine features on all eight sheets, keeping Close Quarter as an unmasked control.
 
-## Lair refit overlaps mined stairs
+## Mined stairs were not re-checked against the new plans
 
-- **Expected:** A trial registration should keep mined treads aligned with the published floor geometry before promotion.
-- **Observed:** On the audit worktree, the Lair 1F-to-2F flight near `(41.75, 14.75)` had 15 tread-center overlaps with solid walls under the published fit and 28 under the trial. Re-mining on that worktree produced the same flights. See the [audit](research/MAP3D.md#alignment-audit-2026-12-13).
-- **Impact:** The trial is unpromoted. The probe cannot establish which surfaces match the game.
-- **Next check:** Compare synchronized footage for that flight, then verify all 25 flights against the candidate plan.
+- **Expected:** stair treads stay clear of solid walls after a plan moves.
+- **Observed:** Border and Fortress flights were mined with the new plans. The other nine maps keep earlier flights, which are stored in game coordinates and did not move with the walls. An older Lair trial overlapped its 1F-to-2F flight near `(41.75, 14.75)`. Mining Lair again from all matches gave noisier flights, so it was not used.
+- **Impact:** a flight can touch a wall on screen.
+- **Next check:** count tread overlaps per map with the published plans, then compare that Lair flight with footage.
 
 ## Chalet balcony wall placement is unverified
 

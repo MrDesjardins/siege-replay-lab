@@ -338,7 +338,7 @@ export function recapPoses(
     const pose = sampleAt(player.track, time, []);
     if (pose) {
       return [{ player, point: [pose.x, pose.y, pose.z], heading: recapHeading(player.track, time), stance,
-        ghost: false, lastSeenAge: null, life: life.state, rappel: reading }];
+        ghost: Boolean(pose.held), lastSeenAge: pose.held ? Math.max(0, time - pose.t) : null, life: life.state, rappel: reading }];
     }
     // Never silently drop a living player whose 5 Hz track has a real gap: hold
     // the last observed pose as a ghost. The position is evidence of that

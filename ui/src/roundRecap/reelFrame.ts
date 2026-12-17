@@ -1,4 +1,4 @@
-import { MAX_GAP_SECONDS, eventHeading, recapHeading, sampleAt, sampleAtHeld, sampleTrack } from '../lib/nativeTracks.ts';
+import { MAX_GAP_SECONDS, eventHeading, measuredTrack, recapHeading, sampleAt, sampleAtHeld, sampleTrack } from '../lib/nativeTracks.ts';
 import { stanceAt, stanceText } from '../lib/stance.ts';
 import type { CoachChapter } from './coachReel.ts';
 import type { Position, RecapRound } from './model.ts';
@@ -53,7 +53,7 @@ function stanceCaption(chapter: CoachChapter, featured: string, opponent: string
 
 function povFor(shot: ReelShot, replayTime: number, model: RecapRound, frozen: boolean): ReelCamera['pov'] {
   if (shot.mode === 'orbit' || !shot.povName) return undefined;
-  const full = model.players.find((player) => player.name === shot.povName)?.track;
+  const full = measuredTrack(model.players.find((player) => player.name === shot.povName)?.track);
   // A victim camera only uses samples up to the elimination. The frozen frame
   // holds the last recorded pose instead of interpolating across the death
   // toward a post-death sample, which would borrow a later position and yaw.

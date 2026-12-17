@@ -62,7 +62,7 @@ The 7% is not a held-out figure: the detector's thresholds and same-size filter 
 
 **Correction to the first proposal.** It said the hatch symbol was a fixed-size icon reading 0.98 m to 3.91 m. That was wrong. The spread came from the extractor counting rugs, sofas and planters as hatches. The printed symbol itself scales with the sheet.
 
-**What this says about the fitted maps.** Most sheets are roughly to scale. **Lair, Nighthaven and Bank** read their hatches 15% to 35% larger than the other maps do (2.84 m, 2.76 m and 2.46 m). Either those sheets draw a bigger symbol or those fitted scales are too high. Their fits pass the wall-crossing audit, so nothing was refit. See [Known issues](../KNOWN_ISSUES.md#some-fitted-scales-disagree-with-the-hatch-symbol).
+**What this says about the fitted maps.** Most sheets are roughly to scale. **Lair, Nighthaven and Bank** read their hatches 15% to 35% larger than the other maps do (2.84 m, 2.76 m and 2.46 m). Either those sheets draw a bigger symbol or those fitted scales are too high. Their fits pass the wall-crossing audit, so nothing was refit then. The 2026-12-16 refit brought Bank to 2.35 m and kept Lair. See [Known issues](../KNOWN_ISSUES.md#some-hatch-symbols-measure-larger-than-others).
 
 **Unregistered maps.** Nine get an estimate because the hatch and doorway cues agree within 25%: Emerald Plains, Favela, Hereford, House, Plane, Skyscraper, Stadium Bravo, Theme Park and Tower. Hereford and Plane come out near 0.2 m/px, so their 0.08 placeholder was about 2.5 times too small. Border, Close Quarter, Fortress and Yacht stay **Scale unknown**. Emerald Plains rests on a single hatch.
 

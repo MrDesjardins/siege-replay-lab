@@ -42,6 +42,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from native_tracks import (
     CELL_SIZE,
     DEFUSE_SECONDS,
+    HELD,
     MAX_GAP_SECONDS,
     PREP_SECONDS,
     ROUND_SECONDS,
@@ -288,10 +289,16 @@ def _sample(sample: Any) -> dict[str, Any] | None:
 
 
 def clean_track(track: Iterable[Any] | None) -> list[dict[str, Any]]:
-    """Valid, finite, time-ordered samples.  Non-increasing time is dropped."""
+    """Valid, finite, time-ordered samples.  Non-increasing time is dropped.
+
+    A merely held position is for drawing: counting it would turn missing data
+    into standing still, so those rows stay a gap here.
+    """
     out: list[dict[str, Any]] = []
     last_t = -math.inf
     for raw in track or []:
+        if isinstance(raw, (list, tuple)) and len(raw) > 5 and raw[5] == HELD:
+            continue
         sample = _sample(raw)
         if sample is None or sample["t"] <= last_t:
             continue

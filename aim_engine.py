@@ -48,10 +48,10 @@ from typing import Any, Iterable, Mapping, Sequence
 import aim_stats
 import coaching
 import map3d as _map3d
-from native_tracks import MAX_AIM_POSITION_GAP_SECONDS, floor_for_z, validation_summary
+from native_tracks import HELD, MAX_AIM_POSITION_GAP_SECONDS, STEADY, floor_for_z, validation_summary
 
-ENGINE_VERSION = "aim_engine/8"
-METRIC_VERSION = "tierA/8"
+ENGINE_VERSION = "aim_engine/9"
+METRIC_VERSION = "tierA/9"
 
 # WP2.1 engagement builder
 CONTACT_DIST_M = 30.0
@@ -327,10 +327,13 @@ class Track:
         self.death_t = t_end
         self.yt: list[float] = []
         self.yv: list[float] = []
+        self.recorded_yt: list[float] = []  # without facings filled into a steady silence
         for s in rows:
             if len(s) >= 5 and s[4] is not None and self.pos(float(s[0])) is not None:
                 self.yt.append(float(s[0]))
                 self.yv.append(wrap_deg(float(s[4])))
+                if len(s) < 6 or s[5] != STEADY:
+                    self.recorded_yt.append(float(s[0]))
         self.pt: list[float] = []
         self.pv: list[float] = []
         for s in rows:
@@ -383,13 +386,17 @@ class Track:
         return self.pos(t, 0.0)
 
     def yaw_near(self, t: float, max_dt: float) -> tuple[float, float] | None:
-        """Nearest yaw sample ``(t, yaw)`` within ``max_dt`` seconds."""
-        j = _nearest_index(self.yt, t, max_dt)
+        """Nearest yaw sample ``(t, yaw)`` within ``max_dt`` seconds, recorded ones first."""
+        j = _nearest_index(self.recorded_yt, t, max_dt)
+        j = (_nearest_index(self.yt, t, max_dt) if j is None
+             else bisect.bisect_right(self.yt, self.recorded_yt[j]) - 1)
         return None if j is None else (self.yt[j], self.yv[j])
 
     def yaw_at_or_before(self, t: float, max_dt: float) -> tuple[float, float] | None:
-        """Latest yaw sample ``(t, yaw)`` at or before ``t``, at most ``max_dt`` earlier."""
-        k = bisect.bisect_right(self.yt, t) - 1
+        """Latest yaw sample ``(t, yaw)`` at or before ``t``, at most ``max_dt`` earlier, recorded ones first."""
+        k = bisect.bisect_right(self.recorded_yt, t) - 1
+        k = bisect.bisect_right(self.yt, self.recorded_yt[k] if k >= 0 and t - self.recorded_yt[k] <= max_dt + 1e-9
+                                else t) - 1
         if k < 0 or t - self.yt[k] > max_dt + 1e-9:
             return None
         return self.yt[k], self.yv[k]
@@ -469,12 +476,25 @@ class Track:
         return [round((max(t0, a) + min(t1, b)) / 2, 3)
                 for a, b in zip(self.gap_starts[lo:hi], self.gap_ends[lo:hi])]
 
+    def _held_start(self, t0):
+        """The last known row before ``t0`` when nothing supports a position there.
+
+        For drawing only: it is tagged ``held`` and no metric reads it.
+        """
+        k = bisect.bisect_left(self.t, t0 - 1e-9) - 1
+        if k < 0 or self.pos(t0, 0.0) is not None or (self.death_t is not None and t0 >= self.death_t):
+            return None
+        j = bisect.bisect_right(self.yt, t0) - 1
+        return [round(t0, 3), self.x[k], self.y[k], self.z[k], self.yv[j] if j >= 0 else None, None, HELD]
+
     def _window(self, t0, t1):
         lo = bisect.bisect_left(self.t, t0 - 1e-9)
         hi = bisect.bisect_right(self.t, t1 + 1e-9)
         rows = [(list(s[:4]) + [wrap_deg(s[4]) if len(s) >= 5 and s[4] is not None else None,
                                 s[7] if len(s) > 7 else None, self._observed_position(s)],
                   s[5] if len(s) >= 6 else None) for s in self.samples[lo:hi] if self.pos(s[0]) is not None]
+        if held := self._held_start(t0):
+            rows.insert(0, (held, None))
         breaks = self.break_times(t0, t1)
         if breaks:
             rows.extend(([t, None, None, None, None, None], None) for t in breaks)
@@ -524,6 +544,8 @@ class Track:
                 out = [row for row in out if row[0] < t]
                 yaw = wrap_deg(s[4]) if len(s) >= 5 and s[4] is not None else None
                 out.append([t, *s[1:4], yaw, None, self._observed_position(s)])
+        if held := self._held_start(t0):
+            out.append(held)
         out.extend([t, None, None, None, None, None] for t in self.break_times(t0, t1))
         return sorted(out, key=lambda row: row[0])
 
@@ -1353,7 +1375,7 @@ def _window_playable(samples: Mapping[str, Any]) -> bool:
         death = math.inf if death is None else float(death)
         track = actor.get("track") or []
         for row, nxt in zip(track, track[1:]):
-            if len(row) < 4 or len(nxt) < 4:
+            if len(row) < 4 or len(nxt) < 4 or (len(row) > 6 and row[6] == HELD):
                 continue
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (*row[:4], *nxt[:4])):
                 continue

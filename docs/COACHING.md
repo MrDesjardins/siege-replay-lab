@@ -341,7 +341,8 @@ round, `t`, clock and players, so the UI can seek and highlight.
    than `1.5 s` between observed poses is kept as a gap by resampling,
    interpolation, trails and coaching, and is never drawn as a straight line.
    A gap whose ends are [at the same spot](research/STILL_POSITIONS.md) is filled
-   as standing still, so it counts as covered and stationary time. At
+   as standing still, so it counts as covered and stationary time. Rows that
+   only hold a last known position are skipped and stay a gap. At
    a death tick the last observed pose may be held for up to `3 s` and is marked
    as held, not interpolated.
 8. **Tempo checkpoints are review targets**, not pro benchmarks. Contact can

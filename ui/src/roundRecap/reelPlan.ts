@@ -5,7 +5,7 @@
 import type { NativeFloor, NativeSample } from '../types.ts';
 import type { CoachChapter } from './coachReel.ts';
 import { recapFloor, type Position, type RecapRound } from './model.ts';
-import { MAX_GAP_SECONDS, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
+import { MAX_GAP_SECONDS, measuredTrack, sampleAt, sampleTrack } from '../lib/nativeTracks.ts';
 import { inferRappelAt, type RappelContext, type RappelReading } from './rappel.ts';
 
 /** Reference ramp retained for calculating the replay coverage window. */
@@ -235,7 +235,7 @@ function focusPoint(chapter: CoachChapter, eventT: number | null, model: RecapRo
   const names = [event?.actor, event?.target, chapter.featured].filter((name): name is string => Boolean(name));
   for (const name of names) {
     if (eventT !== null) {
-      const point = sampleAt(model.players.find((player) => player.name === name)?.track, eventT, floors);
+      const point = sampleAt(measuredTrack(model.players.find((player) => player.name === name)?.track), eventT, floors);
       if (point) return [point.x, point.y, point.z];
     }
   }
@@ -279,8 +279,8 @@ function chooseMode(chapter: CoachChapter, eventT: number | null, model: RecapRo
   ];
   for (const candidate of candidates) {
     if (!candidate.name) continue;
-    const full = model.players.find((player) => player.name === candidate.name)?.track;
-    if (!full?.length) continue;
+    const full = measuredTrack(model.players.find((player) => player.name === candidate.name)?.track);
+    if (!full.length) continue;
     const death = model.deaths.get(candidate.name) ?? Infinity;
     const victim = candidate.mode === 'victim';
     const coverageTo = victim ? Math.min(endReplay, eventT) : endReplay;
@@ -324,7 +324,7 @@ export function buildReelPlan(
     for (const participant of model.players) {
       if (!participants.has(participant.name)) continue;
       const end = Math.min(choice.endReplay, model.deaths.get(participant.name) ?? Infinity);
-      for (const [t, x, y, z] of sampleTrack(participant.track)) {
+      for (const [t, x, y, z] of measuredTrack(participant.track)) {
         if (t >= choice.startReplay && t <= end) planPoints.push([x, y, z]);
       }
     }

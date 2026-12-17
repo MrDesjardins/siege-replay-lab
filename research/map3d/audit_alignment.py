@@ -195,9 +195,9 @@ class WallIndex:
         return False
 
 
-def similarity_from_registration(doc: dict) -> builder.Similarity:
+def similarity_from_registration(doc: dict, floor: dict | None = None) -> builder.Similarity:
     """Rebuild the builder's ``Similarity`` from a published ``pixelToWorld``."""
-    return builder.similarity_from_published(doc)
+    return builder.similarity_from_published({"registration": {"pixelToWorld": map3d.floor_matrix(doc, floor)}})
 
 
 class FootprintSet:
@@ -217,7 +217,7 @@ class FootprintSet:
                          for floor in self.floors]
         self.mode = "polygon"
         self.scorer = None
-        self.similarity = None
+        self.similarities = []
         if not use_sheets:
             return
         try:
@@ -241,24 +241,20 @@ class FootprintSet:
         scorer = builder.Scorer(sheets, sheets[0].w, sheets[0].h)
         if len(scorer.foot) != len(self.floors):
             raise ValueError("sheet and published floor counts differ")
-        self.similarity = similarity_from_registration(doc)
+        self.similarities = [similarity_from_registration(doc, floor) for floor in self.floors]
         self.scorer = scorer
         self.mode = "sheets"
 
-    def _cell(self, x, y):
-        u, v = self.similarity.to_px(x, y)
-        return u, v
-
     def inside(self, floor: int, x: float, y: float) -> bool:
         if self.scorer is not None and 0 <= floor < len(self.scorer.foot):
-            u, v = self._cell(x, y)
+            u, v = self.similarities[floor].to_px(x, y)
             return bool(self.scorer.inside(self.scorer.foot[floor], u, v))
         return point_inside_any(x, y, self.polygons[floor])
 
     def outside_union(self, x: float, y: float) -> bool:
         if self.scorer is not None:
-            u, v = self._cell(x, y)
-            return not self.scorer.inside(self.scorer.union, u, v)
+            return not any(self.scorer.inside(foot, *similarity.to_px(x, y))
+                           for foot, similarity in zip(self.scorer.foot, self.similarities))
         return not any(point_inside_any(x, y, parts) for parts in self.polygons)
 
 

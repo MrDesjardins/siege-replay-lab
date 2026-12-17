@@ -1,6 +1,6 @@
 import { healthAt, type HealthReading } from '../../lib/health.ts';
 import type { EngagementActor, PlayableEngagement, TrackSample } from '../types';
-import { deathTime, eliminationRecorded, gapThreshold, hasPosition, sampleLivePose, type Pose } from './sample.ts';
+import { deathTime, eliminationRecorded, gapThreshold, hasPosition, isSupported, measuredPose, sampleLivePose, type Pose } from './sample.ts';
 
 const EPS = 1e-9;
 
@@ -54,7 +54,7 @@ export interface ActorAvailability {
   deathT: number | null;
   eliminated: boolean;
   health: HealthReading | null;
-  /** Live pose at the playhead; null across a gap or after elimination. */
+  /** Pose drawn at the playhead, last known across a gap; null before the first row or after elimination. */
   pose: Pose | null;
   state: 'tracked' | 'eliminated' | 'reported' | 'gap' | 'before-first' | 'after-last';
   /** The feed records an elimination but no supported replay time places it. */
@@ -79,14 +79,14 @@ export function actorAvailability(detail: PlayableEngagement, actor: EngagementA
   const later = nextObservedAfter(actor.track, t);
   const next = later !== null && (deathT === null || later < deathT) ? later : null;
   const span = observedSpan(actor.track);
-  const supported = actor.track.filter(hasPosition);
+  const supported = actor.track.filter(isSupported);
   const first = supported[0]?.[0];
   const lastRow = supported.at(-1)?.[0];
   const outside = actor.nextObservedT ?? actor.nextSampleT;
   const nextSample = outside != null && outside > t + EPS && (deathT === null || outside < deathT) ? outside : null;
   const state: ActorAvailability['state'] = eliminated ? 'eliminated'
     : reported && deathT === null ? 'reported'
-      : pose ? 'tracked'
+      : pose && pose.positionEvidence !== 'held' ? 'tracked'
         : first === undefined || t < first ? 'before-first'
           : t > (lastRow ?? -Infinity) ? 'after-last' : 'gap';
   return {
@@ -163,7 +163,10 @@ export function followViewStatus(
       banner: `${label} view paused — ${actor.name} was eliminated${at}; showing from above.` };
   }
   if (availability.pose && availability.pose.yaw !== null) {
-    return { role, name: actor.name, mode: 'first-person', reason: 'ok', banner: null, gap: null, firstUsableT: first };
+    const held = availability.pose.positionEvidence === 'held';
+    const age = held && availability.lastObservedT !== null ? ` from ${availability.lastObservedT.toFixed(1)} s` : '';
+    return { role, name: actor.name, mode: 'first-person', reason: 'ok', gap: null, firstUsableT: first,
+      banner: held ? `${label} view held — last known position of ${actor.name}${age}.` : null };
   }
   if (availability.pose) {
     return { role, name: actor.name, mode: 'above', reason: 'no-heading', gap: null, firstUsableT: first,
@@ -201,7 +204,7 @@ export function followCoverage(detail: PlayableEngagement, role: 'player' | 'ene
   let count = 0, samples = 0;
   for (let t = window.t0; t <= window.t1 + EPS; t += step) {
     samples += 1;
-    const pose = sampleLivePose(actor.track, t, death, gap);
+    const pose = measuredPose(actor.track, t, death, gap);
     if (pose && pose.yaw !== null) count += 1;
   }
   return { recordedSeconds: Math.round((count / Math.max(1, samples)) * windowSeconds * 10) / 10, windowSeconds: Math.round(windowSeconds * 10) / 10 };
@@ -230,7 +233,7 @@ export function availabilityDetail(availability: ActorAvailability): string {
   } else {
     pieces.push('no later observed position identified in this payload');
   }
-  return `no live pose here — ${pieces.join('; ')}.`;
+  return `${availability.pose ? 'shown at the last known position' : 'no live pose here'} — ${pieces.join('; ')}.`;
 }
 
 /** Name plus the state sentence, without the HP note (HP renders as its own bar). */
