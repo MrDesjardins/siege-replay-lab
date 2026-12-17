@@ -53,15 +53,9 @@ import { isLiveHash } from './live/poller';
 import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
-import { MatchPicker } from './components/MatchPicker';
-import { MatchGallery } from './components/MatchGallery';
 import { groupMatches } from './lib/matchLibrary';
 import { nextFileSelection } from './lib/fileSelection';
-import { EventTimeline } from './components/EventTimeline';
-import { PovWatchlist } from './components/PovWatchlist';
-import { EventDetail, type EventDetailOverride } from './components/EventDetail';
-import { RoundPlayback } from './components/RoundPlayback';
-import { NativeReplay } from './components/NativeReplay';
+import type { EventDetailOverride } from './components/EventDetail';
 import { HeatmapControls } from './components/HeatmapControls';
 import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
 import { ReviewHeader, type WorkspaceTab } from './components/ReviewHeader';
@@ -78,8 +72,6 @@ import {
 import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
 import { stanceAt, timedStance } from './lib/stance';
 import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewDecode } from './lib/roundReadiness';
-import { PracticeNotebook } from './components/PracticeNotebook';
-import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
 import { ReplayTransport } from './components/MatchStrip';
 import { ErrorBanner } from './components/Feedback';
@@ -106,6 +98,15 @@ const NativeTeamComparison = lazy(() => import('./components/NativeTeamCompariso
 const MatchBriefing = lazy(() => import('./components/MatchBriefing').then(m => ({ default: m.MatchBriefing })));
 const panelLoading = <p className="inline-status" role="status">Loading…</p>;
 const TeamBriefing = lazy(() => import('./components/TeamBriefing').then(m => ({ default: m.TeamBriefing })));
+const NativeReplay = lazy(() => import('./components/NativeReplay').then(m => ({ default: m.NativeReplay })));
+const MatchPicker = lazy(() => import('./components/MatchPicker').then(m => ({ default: m.MatchPicker })));
+const MatchGallery = lazy(() => import('./components/MatchGallery').then(m => ({ default: m.MatchGallery })));
+const EventTimeline = lazy(() => import('./components/EventTimeline').then(m => ({ default: m.EventTimeline })));
+const EventDetail = lazy(() => import('./components/EventDetail').then(m => ({ default: m.EventDetail })));
+const RoundPlayback = lazy(() => import('./components/RoundPlayback').then(m => ({ default: m.RoundPlayback })));
+const PovWatchlist = lazy(() => import('./components/PovWatchlist').then(m => ({ default: m.PovWatchlist })));
+const PracticeNotebook = lazy(() => import('./components/PracticeNotebook').then(m => ({ default: m.PracticeNotebook })));
+const PracticeCues = lazy(() => import('./components/PracticeCues').then(m => ({ default: m.PracticeCues })));
 
 const EMPTY_EVENTS: DecodeEvent[] = [];
 const EMPTY_PERSONAL: PersonalEvent[] = [];
@@ -1315,6 +1316,7 @@ export default function App() {
 
   const handleWorkspace = (mode: ReviewMode) => {
     if (mode === reviewMode) return;
+    setSetupCueSeed(null);
     if ((mode === 'Replay' || mode === 'Coaching') && setupReturn && setupReturn.round === decodeRound) {
       const back = setupReturn;
       setSetupReturn(null);
@@ -1535,7 +1537,8 @@ export default function App() {
   useEffect(() => {
     if (!setupCueSeed) return;
     if (decode?.id !== setupCueSeed.matchId || !nativeRound) return;
-    if (nativeRound.number !== setupCueSeed.round || decodeRound?.fileRevision !== setupCueSeed.revision)
+    // A decode that is still loading has no round yet; only a loaded, different one cancels it.
+    if (nativeRound.number !== setupCueSeed.round || (decodeRound && decodeRound.fileRevision !== setupCueSeed.revision))
       setSetupCueSeed(null);
   }, [setupCueSeed, decode?.id, nativeRound, decodeRound?.fileRevision]);
 
@@ -1928,7 +1931,7 @@ export default function App() {
 
 
   const matchPicker = (
-    <MatchPicker
+    <Suspense fallback={panelLoading}><MatchPicker
       matches={matches}
       loading={matchesLoading}
       error={matchesError}
@@ -1951,7 +1954,7 @@ export default function App() {
       onAllFiles={(selected) => setSelectedFiles(new Set(selected ? (selectedMatch?.files ?? []) : []))}
       onDecode={() => void handleDecode()}
       onIndexed={() => void loadMatches()}
-    />
+    /></Suspense>
   );
 
   const saveBeforeFollowingLink = (event: MouseEvent<HTMLDivElement>) => {
@@ -2078,7 +2081,7 @@ export default function App() {
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
           {showGallery ? (
-            <MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} />
+            <Suspense fallback={<div className="inline-status" role="status">Loading library.</div>}><MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} /></Suspense>
           ) : !decode || appMode === 'Decode' ? (
             <div className="welcome welcome--library">
               <div className="welcome__brand">
@@ -2237,8 +2240,8 @@ export default function App() {
                         <details className="rail-section">
                           <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
-                            {canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
-                              time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
+                            {canScrubAnnotation && <Suspense fallback={null}><RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
+                              time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} /></Suspense>}
                             <Suspense fallback={panelLoading}><SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
                               roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
                             <EncounterPanel
@@ -2261,7 +2264,7 @@ export default function App() {
                         </details>
 
                         <RailSection title="Event detail" kicker={selectedEvent === null ? 'No event selected' : `Feed event ${selectedSourceIndex ?? ''}`} defaultOpen={false}>
-                          <EventDetail
+                          <Suspense fallback={panelLoading}><EventDetail
                             events={events}
                             roster={roster}
                             selectedIndex={selectedEvent}
@@ -2279,11 +2282,11 @@ export default function App() {
                             onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                             onPrev={handlePrevEvent}
                             onNext={handleNextEvent}
-                          />
+                          /></Suspense>
                         </RailSection>
 
                         <RailSection title="POV watchlist" kicker={player ?? 'No player'} defaultOpen={false}>
-                          <PovWatchlist
+                          <Suspense fallback={panelLoading}><PovWatchlist
                             round={reviewRound}
                             player={player}
                             absent={playerAbsentInRound}
@@ -2294,7 +2297,7 @@ export default function App() {
                             eventHealth={healthForEvent}
                             eventStance={stanceForEvent}
                             onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
-                          />
+                          /></Suspense>
                         </RailSection>
                       </>}
 
@@ -2375,7 +2378,7 @@ export default function App() {
                             <button type="button" className="link-btn" onClick={() => setDismissedCue(reminder.id)}>Dismiss</button>
                           </aside>}
                           <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
-                            <NativeReplay
+                            <Suspense fallback={<div className="inline-status" role="status">Loading replay map.</div>}><NativeReplay
                               round={nativeRound}
                               payload={native}
                               fileRevision={decodeRound?.fileRevision}
@@ -2417,7 +2420,7 @@ export default function App() {
                               display="Native"
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                            />
+                            /></Suspense>
                           </div>
                           <Suspense fallback={panelLoading}><EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
                             fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
@@ -2427,7 +2430,7 @@ export default function App() {
                           <section className="panel review-timeline" aria-labelledby="review-timeline-title">
                             <header className="panel__head"><div><p className="eyebrow">Round</p><h2 id="review-timeline-title">Timeline</h2></div>
                               <span className="count-chip">{events.length}</span></header>
-                            <EventTimeline
+                            <Suspense fallback={panelLoading}><EventTimeline
                               key={timelineRevision}
                               events={events}
                               roster={decodeRound?.players}
@@ -2438,7 +2441,7 @@ export default function App() {
                               eventHealth={(name) => healthForEvent(selectedEvent, name)}
                               onSelect={handleSelectEvent}
                               onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
-                            />
+                            /></Suspense>
                           </section>
                         </>
                       ) : (
@@ -2508,7 +2511,7 @@ export default function App() {
                         : nativeError ? <ErrorBanner title="Native decode failed" message={nativeError}
                           action={<button type="button" className="btn btn--ghost" onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode); }}>Retry native decode</button>} />
                           : native && nativeRound ? (
-                            <NativeReplay
+                            <Suspense fallback={<div className="inline-status" role="status">Loading replay map.</div>}><NativeReplay
                               round={nativeRound}
                               payload={native}
                               fileRevision={decodeRound?.fileRevision}
@@ -2555,7 +2558,7 @@ export default function App() {
                               heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                            />
+                            /></Suspense>
                           ) : <p className="native-coach-status">No native tracks are available for this round.</p>}
                     </div>
                   )}
@@ -2586,11 +2589,11 @@ export default function App() {
 
                   {reviewMode === 'Notes & evidence' && (
                     <div className="workbench">
-                      <PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
-                        player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} />
-                      <PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
+                      <Suspense fallback={panelLoading}><PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
+                        player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} /></Suspense>
+                      <Suspense fallback={panelLoading}><PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
                         rounds={coaching?.rounds ?? []} onOpenCue={openPracticeCue} unavailableReason={cueUnavailable}
-                        onOpenFinding={handleCoachingJump} />
+                        onOpenFinding={handleCoachingJump} /></Suspense>
                     </div>
                   )}
 

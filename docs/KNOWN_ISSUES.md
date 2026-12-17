@@ -209,13 +209,13 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Drawer close and keyboard, 2026-12-17.** On saved Villa R1 in headless Edge at 390×844 and 360×640, the narrow drawer's 44×85 px close button was inside the screen and hit-tested as itself. Focus stayed in the drawer for 40 Tabs, a tap closed it, and focus returned to the toggle. The drawer now yields Tab and Escape to another open dialog.
 - **Remaining impact and next check.** The open rail can block pointer activation. Repeat the Lair case with the rail open and collapsed, verify the close control and focus return, then check the reel button with pointer and keyboard.
 
-## Rewind the setup paths not checked in a browser (2026-12-17)
+## Rewind the setup: remaining phone, live-save and acceptance checks (2026-12-17)
 
 - **Expected:** Each [Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17) path behaves as its helper tests describe in a real desktop browser. Phone and touch are best effort ([decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort)).
-- **Observed:** Covered only by unit tests and type checks, not a live browser: **View in 3D** and its WebGL 2 fallback, including browser Back from Replay and from Coaching with pan and zoom restored. Also a Live save arriving while a link is pressed or focused, cross-match **Watch example** and opening a cue from Notes, the Team Recap Focus trap, Focus being disabled during a reel export, and reduced motion. Phone stage height on Team Recap and Aim was not measured. No real touch device was used. The Coastline Kapkan case is a synthetic distance fixture, and no saved-round audit measured how often the list fills to three.
-- **Not implemented:** packet 6's **Save cue** from Coaching. Cues are saved from Replay only.
-- **Impact:** Low for the 2D Villa flow, which Edge checked end to end. The other paths may regress unnoticed.
-- **Next check:** Extend [`check-gadget-review.cjs`](../ui/scripts/check-gadget-review.cjs) or a sibling with a 3D cut and Back, a timeline event change followed by **Back to play**, and Team Recap Focus with Tab. Then run packet 8 of [Review 6](reviews/review-6.md#8--independent-acceptance) with an independent tester.
+- **Checked in desktop Edge:** [`check-setup-paths.cjs`](../ui/scripts/check-setup-paths.cjs) passed 15/15 on the isolated saved Villa case (source round 1 and a second Villa match's round 1): **View in 3D** with browser Back and the Replay tab restoring pan and zoom, the no-WebGL-2 fallback, event change during comparison, scrubbing, cross-match **Watch example** and its changed-revision and missing-source refusals, opening the exact cue from Notes, the Team Recap Focus trap and Escape, Focus disabled during a reel export, a simulated Live republish while **Review last round** is focused, reduced motion, the Coaching **Rewind the setup** and **Save cue** path, and direct links to the lazy 3D and Aim chunks.
+- **Observed, still open:** The Live check intercepts `/api/live-review` with a republished copy of the same round, not a real file save. No real touch device was used, and phone stage height on Team Recap and Aim was not measured. The Coastline Kapkan case is a synthetic distance fixture, and no saved-round audit measured how often the list fills to three.
+- **Impact:** Desktop paths are covered; the remaining gaps are phone/touch, a real Live save and independent acceptance.
+- **Next check:** Run packet 8 of [Review 6](reviews/review-6.md#8--independent-acceptance) with an independent tester, measure the phone stages, and repeat the Live focus case against a real saved file.
 
 ## A figure with unknown yaw keeps an earlier facing
 

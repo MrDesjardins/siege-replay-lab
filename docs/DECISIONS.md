@@ -6,6 +6,12 @@ Record consequential choices with a date, rationale, and what would change the d
 
 The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.
 
+## 2026-12-17 - Split the UI bundle by route, panel and 3D vendor
+
+- **Choice.** Load Live, Coaching, Team, reel, map, gallery, picker, timeline, event detail, playback, POV and Notes panels on demand with the existing route state, and split React and Three into vendor chunks in [`vite.config.ts`](../ui/vite.config.ts). The main chunk fell from 767.41 kB at `d8c7187` to 186.25 kB (gzip 251.33 to 61.22 kB); React is 150.22 kB; the lazy 3D stack is MapModel 171.03 kB, three-core 389.98 kB and three-module 369.45 kB. The production build has no chunk-size warning.
+- **Rationale.** The first review load needs the shell and the current panel, not every workspace or 3D library. Route and panel components stay as they are, so this changes delivery order, not behavior or URLs. Splitting Three's core and module keeps each lazy 3D chunk under the warning limit while still caching the shared React runtime.
+- **Would change if.** A lazy panel delays a primary action or causes a focus/route regression, or a new dependency pushes a chunk over the warning limit again.
+
 ## 2026-12-17 - Rewind the setup suggests nearby placements, never a cause
 
 - **Choice.** From a selected elimination, offer up to three earlier **placement** observations on the same floor within 5 m horizontally of the victim's position ([Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17)). Require an observed victim row within 1.5 s at or before the anchor. A later held row does not disqualify it; a held fallback does. Exclude throws and effects. Bind saved cues and the resume cursor to match, file, file revision and event, and let a cue remind on any later review of the same map, side and player. Keep the review card local, with no names or metadata.

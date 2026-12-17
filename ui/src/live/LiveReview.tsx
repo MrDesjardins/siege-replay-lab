@@ -83,11 +83,11 @@ function LiveSaveLink({ round, source, player, className, children }: {
 }) {
   const [bound, setBound] = useState<LiveReviewRound | null>(null);
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
-  if (view.disabled) {
-    return <button type="button" className={className} disabled
-      title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={view.href}
+  // Keep the same anchor mounted while disabled: replacing it with a button
+  // drops focus without firing blur, which would leave the bound save stuck.
+  return <a className={className} href={view.href} aria-disabled={view.disabled || undefined}
+    title={view.disabled ? "The displayed round's source file changed or was removed." : undefined}
+    onClick={event => { if (view.disabled) event.preventDefault(); }}
     onPointerDown={() => setBound(round)}
     onFocus={() => setBound(round)}
     onPointerCancel={() => setBound(null)}

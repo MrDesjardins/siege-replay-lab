@@ -84,13 +84,24 @@ export interface SetupComparison {
   active: boolean;
 }
 
+/** The same earlier placement, even after the map geometry recomputes its choices. */
+export function sameSetup(a: Setup, b: Setup) {
+  return a.floor === b.floor &&
+    a.event.feedIndex === b.event.feedIndex && a.event.type === b.event.type &&
+    a.event.t === b.event.t && a.event.victim === b.event.victim &&
+    a.candidate.time === b.candidate.time && a.candidate.x === b.candidate.x &&
+    a.candidate.y === b.candidate.y && a.candidate.z === b.candidate.z &&
+    a.candidate.label === b.candidate.label && a.candidate.operator === b.candidate.operator;
+}
+
 /** The comparison is locked only while its mode is active inside its window. */
 export function activeSetupPair(
   state: SetupComparison | null, choices: readonly Setup[] | undefined,
   time: number, floor: string | null,
 ): Setup | null {
-  if (!state?.active || !choices?.includes(state.pair) || floor !== state.pair.floor) return null;
-  return time >= state.start - 1e-4 && time <= state.end + 1e-4 ? state.pair : null;
+  const match = state?.active && choices?.find(choice => sameSetup(choice, state.pair));
+  if (!match || floor !== match.floor) return null;
+  return time >= state.start - 1e-4 && time <= state.end + 1e-4 ? match : null;
 }
 
 /** A manual seek leaves comparison framing but keeps its return point. */
@@ -104,7 +115,9 @@ export function reconcileSetupComparison(
   choices: readonly Setup[] | undefined,
 ): SetupComparison | null {
   if (!state || !state.active) return state;
-  return choices?.includes(state.pair) ? state : exitSetupComparison(state);
+  const match = choices?.find(choice => sameSetup(choice, state.pair));
+  if (!match) return exitSetupComparison(state);
+  return match === state.pair ? state : { ...state, pair: match };
 }
 
 /** Ordinary scrubs keep playback; only an active comparison or approach interrupts it. */

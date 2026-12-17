@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
+import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
   { name:'Outside bands', zMin:-Infinity, zMax:Infinity }];
@@ -131,6 +131,22 @@ test('a Coaching finding starts from the nearest placement, a saved cue only fro
   assert.equal(pickSetupChoice(result.choices,{...clay,time:clay.time+1e-3}), null);
   assert.equal(pickSetupChoice([],null), null);
   assert.equal(pickSetupChoice([],clay), null);
+});
+
+test('recomputed map choices keep an active comparison and refresh its pair', () => {
+  const [pair] = find().choices;
+  const state = { pair, start: 59.703, end: 59.703, time: 139.272, floor: '1F', view: { k: 1, dx: 0, dy: 0 }, fit: 'floor', active: true };
+  const refreshed = find({ gadgetCandidates: [{ ...clay }] }).choices[0];
+  assert.notEqual(refreshed, pair);
+  assert.equal(sameSetup(refreshed, pair), true);
+  assert.equal(activeSetupPair(state, [refreshed], 59.703, '1F'), refreshed);
+  const reconciled = reconcileSetupComparison(state, [refreshed]);
+  assert.notEqual(reconciled, state);
+  assert.equal(reconciled.active, true);
+  assert.equal(reconciled.pair, refreshed);
+  const changed = find({ gadgetCandidates: [{ ...clay, x: 1.5 }] }).choices[0];
+  assert.equal(activeSetupPair(state, [changed], 59.703, '1F'), null);
+  assert.equal(reconcileSetupComparison(state, [changed]).active, false);
 });
 
 test('only a timed feed kill or death can be the target of a Coaching rewind', () => {

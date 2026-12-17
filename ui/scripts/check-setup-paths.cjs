@@ -176,6 +176,7 @@ async function main() {
         await page.waitForTimeout(400);
         assert.equal(await t.button(page, 'Pause replay').count() > 0, true, 'an ordinary scrub paused playback');
         await t.button(page, 'Pause replay').first().click();
+        const resume = (await t.debug(page)).time;
         await t.rewind(page);
         await t.button(page, 'Replay approach').click();
         await t.button(page, 'Pause replay').first().waitFor();
@@ -183,7 +184,7 @@ async function main() {
         await t.button(page, 'Play replay').first().waitFor();
         assert.equal(await page.locator('.setup-review').getByRole('button', { name: /^Death ·/ }).count(), 0, 'the comparison stayed locked after a manual seek');
         await t.button(page, 'Back to play').click();
-        await t.at(page, DEATH, '1F');
+        await t.at(page, resume, '1F');
         return 'plain scrub kept playing; scrub during Replay approach paused and left the comparison; Back to play still returned';
       } finally { await context.close(); }
     });

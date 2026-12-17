@@ -454,24 +454,28 @@ export function NativeReplay({
   useEffect(() => {
     setComparison(previous => {
       const next = reconcileSetupComparison(previous, setups?.choices);
-      return previous?.active && next === previous && !locked ? exitSetupComparison(previous) : next;
+      return next?.active && !locked ? exitSetupComparison(next) : next;
     });
   }, [locked, setups]);
   useEffect(() => {
     onSetupActiveChange?.(Boolean(comparison?.active));
   }, [comparison?.active, onSetupActiveChange]);
+  const appliedCue = useRef<string | null>(null);
   useEffect(() => {
     setComparison(null);
     setRestore(null);
+    // A seed that is still waiting may start again for the new source.
+    appliedCue.current = null;
   }, [matchId, round.number, fileRevision]);
   useEffect(() => {
     if (!manualSeek) return;
     setComparison(previous => exitSetupComparison(previous));
   }, [manualSeek]);
-  const appliedCue = useRef<string | null>(null);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
-    if (!setupCue || !setups || !setupEvent) return;
+    // Wait for the registered floor bands before choosing a placement: a cue
+    // applied against fallback bands can pick the wrong floor and exit.
+    if (!setupCue || !setups || !setupEvent || (geometrySlug && geometry === undefined)) return;
     if (appliedCue.current === setupCue.key) return;
     if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) return;
     const match = pickSetupChoice(setups.choices, setupCue.candidate);
@@ -486,8 +490,15 @@ export function NativeReplay({
       eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
     seekActivity(match.candidate.time, match.floor, { onEventBack, onTime, onFloor, onPlaying });
     canvasRef.current?.focus({ preventScroll: true });
-    setupCue.onApplied?.();
-  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex]);
+  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex, matchId, round.number, fileRevision, geometrySlug, geometry]);
+  // The seed stays until the comparison it started has ended, so a decode reload
+  // that remounts the map starts it again instead of losing it.
+  const cueRan = useRef<string | null>(null);
+  useEffect(() => {
+    if (!setupCue) return;
+    if (comparison?.active && appliedCue.current === setupCue.key) { cueRan.current = setupCue.key; return; }
+    if (cueRan.current === setupCue.key && !comparison?.active) { cueRan.current = null; setupCue.onApplied?.(); }
+  }, [comparison, setupCue]);
   const subject = hovered ?? focus ?? payload.match.recordingPlayer;
   const current = subject && sampleAt(cleanedTracks[subject], time, floors);
   const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
