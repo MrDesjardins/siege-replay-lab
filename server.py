@@ -89,7 +89,7 @@ import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
 import decode_diagnostics  # noqa: E402  (optional per-round evidence, on request only)
 import map3d  # noqa: E402  (map slug registry)
 from aim_store import AimStore  # noqa: E402
-from coaching import build_coaching  # noqa: E402  (deterministic coaching core)
+from coaching import build_coaching, build_coaching_rounds  # noqa: E402  (deterministic coaching core)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
     MAX_ENCOUNTER_BYTES,
     EncounterImportError,
@@ -114,6 +114,9 @@ NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FALLBACK_PORT_COUNT = 10
 SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
+# Built coaching rounds are shared by every player of a match, so one entry
+# per recently opened match is enough.
+MAX_COACHING_CACHE_ENTRIES = 4
 MAX_HEADER_CACHE_ENTRIES = 4096
 MAX_HASH_CACHE_ENTRIES = 4096
 # New bytes one match list may hash to compare duplicate copies. The rest stay
@@ -574,6 +577,11 @@ class ReplayLibrary:
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
+        # Player-independent coaching rounds per match, keyed by the file
+        # revisions and the floor bands they were built with. Own lock so a
+        # cache hit never waits on a decode holding ``_lock``.
+        self._coaching_lock = threading.Lock()
+        self._coaching_rounds: OrderedDict[str, tuple[tuple, tuple]] = OrderedDict()
         # Header metadata and duplicate content hashes, keyed by the same file
         # fingerprint the rest of the service treats as a revision. Bounded so a
         # large rotating library cannot grow them without limit. They have their
@@ -632,6 +640,8 @@ class ReplayLibrary:
             self._cache.clear()
             self._last.clear()
             self._native.clear()
+            with self._coaching_lock:
+                self._coaching_rounds.clear()
             with self._metadata_lock:
                 self._metadata.clear()
                 self._hashes.clear()
@@ -1679,7 +1689,8 @@ class ReplayLibrary:
             if canonical is None:
                 raise ApiError(404, f"player {player!r} is not in the decoded roster")
         try:
-            result = build_coaching(payload, canonical)
+            rounds = self._coaching_rounds_for(match_id, payload)
+            result = build_coaching(payload, canonical, rounds=rounds)
         except (KeyError, TypeError, ValueError) as exc:
             raise ApiError(500, f"coaching failed: {exc}")
         result["heatmapRegistration"] = payload.get("coachingFloorRegistration")
@@ -1690,6 +1701,32 @@ class ReplayLibrary:
                 raise ApiError(404, f"round {round_number} is not in the coaching payload")
             result["activeRound"] = round_number
         return result
+
+    def _coaching_rounds_for(self, match_id: str, payload: dict) -> tuple:
+        """Built coaching rounds for this payload, from cache when unchanged.
+
+        The key covers everything the round build reads besides the tracks
+        themselves: the decoded file revisions (which fix the tracks) and the
+        floor bands and registration chosen by ``_coaching_payload``, so a map
+        re-fit or a new decode rebuilds instead of serving stale floors.
+        """
+        key = (
+            tuple(sorted((payload.get("fileRevisions") or {}).items())),
+            payload.get("coachingFloorRegistration"),
+            json.dumps((payload.get("bounds") or {}).get("floors"), sort_keys=True, default=str),
+        )
+        with self._coaching_lock:
+            cached = self._coaching_rounds.get(match_id)
+            if cached is not None and cached[0] == key:
+                self._coaching_rounds.move_to_end(match_id)
+                return cached[1]
+        rounds = build_coaching_rounds(payload)
+        with self._coaching_lock:
+            self._coaching_rounds[match_id] = (key, rounds)
+            self._coaching_rounds.move_to_end(match_id)
+            while len(self._coaching_rounds) > MAX_COACHING_CACHE_ENTRIES:
+                self._coaching_rounds.popitem(last=False)
+        return rounds
 
     # -- blueprint calibration -------------------------------------------
 

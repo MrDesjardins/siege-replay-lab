@@ -393,3 +393,15 @@ round, `t`, clock and players, so the UI can seek and highlight.
 
 Both native and coaching require a successful decode first and re-check the
 replay file fingerprints, so a changed file cannot be served as stale evidence.
+
+The round reports do not depend on `player`; only `player` and the recorder
+focus lists do. The service builds them once per match
+(`coaching.build_coaching_rounds`) and keeps the last four matches, keyed by the
+decoded file revisions, the floor registration and the floor bands. A new
+decode, a changed file or a map re-fit rebuilds them. On saved 9-round match
+`b92015c9d0c0ab2e` the first request took about 1.0 s and each further player
+about 0.1 s (measured in-process, 2026-12-16).
+
+While another player's coaching loads, the map heatmap keeps drawing from the
+last coaching result for the same decode, because its per-round cells cover
+every player. The Coaching panel itself still waits for the new player.

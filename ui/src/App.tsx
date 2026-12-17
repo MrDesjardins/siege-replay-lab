@@ -196,6 +196,10 @@ export default function App() {
   const [nativeError, setNativeError] = useState<string | null>(null);
   const [coachingResult, setCoachingResult] = useState<{ decode: DecodeResponse; native: NativePayload; player: string; data?: CoachingResponse; error?: string } | null>(null);
   const [coachingRetry, setCoachingRetry] = useState(0);
+  // The last coaching result loaded for any player. Its per-round positions do
+  // not depend on the player, so the heatmap keeps drawing from it while
+  // another player's coaching loads.
+  const [heatCoaching, setHeatCoaching] = useState<{ decode: DecodeResponse; native: NativePayload; data: CoachingResponse } | null>(null);
   const [cursor, setCursor] = useState<{ round: DecodeResponse['rounds'][number]; t: number } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
   const [nativeSpeed, setNativeSpeed] = useState(1);
@@ -491,6 +495,7 @@ export default function App() {
         if (!active) return;
         if (!matchesDecodeSnapshot(decode, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
         setCoachingResult({ ...key, data });
+        setHeatCoaching({ decode, native, data });
       })
       .catch((error) => { if (active) setCoachingResult({ ...key, error: errorMessage(error) }); });
     return () => { active = false; };
@@ -855,9 +860,12 @@ export default function App() {
   // The heatmap is drawn on the Coaching map for the highlighted player, the
   // same subject the Heatmap tab describes.
   const heatmapSubject = nativeFocus ?? player ?? coaching?.player ?? null;
+  const heatCoachingData = coaching
+    ?? (heatCoaching && heatCoaching.decode === decode && heatCoaching.native === native ? heatCoaching.data : undefined);
+  const heatRound = coachingRound ?? heatCoachingData?.rounds.find((entry) => entry.number === currentRoundNumber);
   const heatmapLayer = useMemo(
-    () => coachingRound && heatmapSubject ? buildHeatmapLayer(coachingRound, heatmapSubject, heatmapSettings) : null,
-    [coachingRound, heatmapSubject, heatmapSettings],
+    () => heatRound && heatmapSubject ? buildHeatmapLayer(heatRound, heatmapSubject, heatmapSettings) : null,
+    [heatRound, heatmapSubject, heatmapSettings],
   );
   const showGallery = appMode === 'Review' && (!decode || hash === '#review'
     || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
@@ -2282,9 +2290,9 @@ export default function App() {
                               chrome={false}
                               display="Native"
                               heatmap={heatmapSettings.on ? heatmapLayer : null}
-                              heatmapRegistration={coaching?.heatmapRegistration ?? null}
+                              heatmapRegistration={heatCoachingData?.heatmapRegistration ?? null}
                               heatmapOn={heatmapSettings.on}
-                              onHeatmapToggle={coachingRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
+                              onHeatmapToggle={heatRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
                               heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}

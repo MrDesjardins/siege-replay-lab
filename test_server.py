@@ -860,6 +860,41 @@ class NativeApiTest(ServerTestBase):
             )
             self.assertEqual(status, 200)
 
+    def test_coaching_rounds_are_built_once_per_match_until_inputs_change(self):
+        match_id = self._decode()
+        native = self._fake_native()
+        for round_record in native["rounds"]:
+            round_record["players"] = [{"name": "Alice", "team": 0}, {"name": "Bob", "team": 1}]
+        geometry = {"registration": {"status": "fitted"},
+                    "floors": [{"name": "1F", "zBand": [0, 3]}, {"name": "2F", "zBand": [3, 6]}]}
+        route = f"/api/matches/{match_id}/coaching"
+        with mock.patch.object(server.native_tracks, "build_payload", return_value=native), \
+                mock.patch.object(server, "build_coaching_rounds",
+                                  wraps=server.build_coaching_rounds) as built:
+            players = []
+            for name in ("Alice", "Bob", "Alice"):
+                status, _, payload = self._json("GET", f"{route}?player={name}&round=1")
+                self.assertEqual(status, 200, payload)
+                players.append(payload["player"])
+            self.assertEqual(players, ["Alice", "Bob", "Alice"])
+            self.assertEqual(built.call_count, 1)
+
+            # New floor bands (a map re-fit) rebuild instead of serving old floors.
+            with mock.patch.object(server.map3d, "slug_for_native", return_value="oregon"), \
+                    mock.patch.object(server.map3d, "load_map", return_value=geometry):
+                status, _, payload = self._json("GET", f"{route}?player=Bob")
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(payload["heatmapRegistration"], "oregon")
+            self.assertEqual(built.call_count, 2)
+
+            # A changed replay file is a new decode with new revisions.
+            changed = self.match_a / "R01.rec"
+            changed.write_bytes(changed.read_bytes() + b"changed")
+            self._decode()
+            status, _, payload = self._json("GET", f"{route}?player=Bob")
+            self.assertEqual(status, 200, payload)
+            self.assertEqual(built.call_count, 3)
+
     def test_derived_evidence_reports_the_exact_scope_and_current_file_stamps(self):
         match_id = self._matches()["Match-A"]["id"]
         route = f"/api/matches/{match_id}"
@@ -877,7 +912,7 @@ class NativeApiTest(ServerTestBase):
                 self.assertEqual(payload["fileRevisions"], expected, endpoint)
 
         with mock.patch.object(server.native_tracks, "build_payload", return_value=self._fake_native()), \
-                mock.patch.object(server, "build_coaching", side_effect=lambda *_: {"schema": "siege-coaching/1", "rounds": []}):
+                mock.patch.object(server, "build_coaching", side_effect=lambda *_, **__: {"schema": "siege-coaching/1", "rounds": []}):
             data, single = decode(["r01.REC"])
             check_evidence(single)
             exact, _ = decode(["r01.rec"], revision=single["R01.rec"])
