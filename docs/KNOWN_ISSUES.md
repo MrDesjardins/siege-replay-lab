@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Public decode equivalence covers one round per folder (2026-12-17)
+
+- **Expected:** decoder output changes are checked against the available saved corpus.
+- **Observed:** the canonical reference in [Decode performance](research/DECODE_PERFORMANCE.md) covers all 150 local round files (147 with parser output) and one round from each of the 83 public folders (83 of 795 catalogued public files), in 5 Hz and full mode, plus 30 local match payloads. All 496 units matched after the 2026-12-17 changes; the other 712 public files were not equivalence-checked.
+- **Impact:** a decoder difference that appears only on an unchecked public build, round or file could pass the check. The reference spans 10 public maps and 11 public builds, but not every file.
+- **Next check:** extend the reference with more public rounds per folder, or run the canonical check on the full public collection before changing shared record parsing or a build-gated field.
+
 ## Small screens put replay controls below the fold (2026-12-17)
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
