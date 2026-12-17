@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Treat a silence at one spot as standing still, except in aim measurements
+
+- **Choice.** 5 Hz tracks hold a position or facing across a silence whose two ends match, and list the added position rows in `stillRows`. Shots no longer depend on the age of the previous counter reading. Full-rate tracks stay as recorded.
+- **Rationale.** These records are written on change, and [held values point at the victim as well as fresh ones](research/STILL_POSITIONS.md). Aim stays separate because the rule would cut its encounter count by 30% and rewrite past statistics.
+- **Would change if.** Footage shows a player moving inside a held silence, or the player accepts re-measured aim statistics.
+
 ## 2026-12-16 - Accept game builds per field, after a check against controls
 
 - **Choice.** Each build-gated field has its own list of accepted builds. Build `10079330` is accepted for ammo, HP and view pitch, and not for stance. The app names missing fields on an unchecked build.

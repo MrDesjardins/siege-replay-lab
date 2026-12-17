@@ -385,13 +385,55 @@ class HelpersTest(unittest.TestCase):
                 "timeBasis": "group_tick", "fromTimeBasis": "group_tick"}
         ammo = {"weapons": [{"owner": "p", "ownerBasis": "inferred", "shots": [
             {**drop, "tick": 1, "fromT": 9.7, "t": 9.769},
-            drop, {**drop, "fromTimeBasis": "clock_anchor"},
+            # The age and clock of the previous reading do not date this drop.
+            {**drop, "fromT": 20.0, "fromTimeBasis": "clock_anchor"},
+            {**drop, "timeBasis": "clock_anchor"},
         ]}]}
         self.assertEqual(native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(139.1, 0.5), (139.5, 2.0)]}),
                          [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9, "heading": 28.6}])
         # A facing older than 0.25 s is not the facing at the shot.
         stale = native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(138.8, 0.5)]})
         self.assertIsNone(stale[0]["heading"])
+
+    def test_fill_still_closes_only_silences_at_one_spot(self):
+        fill = native_extract.fill_still
+        track = [(0, 1, 2, 3), (10, 1, 2, 3), (610, 1.1, 2, 3), (620, 1.1, 2, 3)]
+        filled = fill(track, 100)
+        added = [row for row in filled if row not in track]
+        self.assertEqual([row[0] for row in added], list(range(22, 610, 12)))
+        self.assertEqual(len(filled), len(track) + len(added))
+        self.assertEqual(filled, sorted(filled))
+        self.assertTrue(all(1 <= row[1] <= 1.1 for row in filled))
+        for name, args in {
+            "moved": ([(0, 1, 2, 3), (600, 1.6, 2, 3)], 100),
+            "changed level": ([(0, 1, 2, 3), (600, 1, 2, 3.6)], 100),
+            "recording hole": ([(0, 1, 2, 3), (600, 1, 2, 3)], 100, [300]),
+            "one record": ([(0, 1, 2, 3)], 100),
+            "empty": ([], 100),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(fill(*args), args[0])
+
+    def test_fill_facing_holds_only_a_steady_direction(self):
+        def deg(value):
+            return native_extract.math.radians(value)
+        steady = [(0.0, deg(179.5), "b803"), (.5, deg(-179.5), "b803")]
+        filled = native_extract.fill_facing(steady)
+        self.assertEqual([round(row[0], 2) for row in filled], [0, .12, .24, .36, .48, .5])
+        self.assertTrue(all(row[1] == steady[0][1] for row in filled[:-1]))
+        self.assertEqual(native_extract.fill_facing(steady, [.3]), steady)
+        turned = [(0.0, deg(0), "b803"), (.5, deg(2.5), "b803")]
+        self.assertEqual(native_extract.fill_facing(turned), turned)
+        self.assertEqual(native_extract.fill_facing([]), [])
+
+    def test_still_rows_stay_out_of_floor_bands_and_footprint(self):
+        recorded = [(0, 1, 2, 3), (1, 1, 2, 3), (21, 1, 2, 3), (22, 2, 2, 3)]
+        filled = native_extract.fill_still([(t * 100, x, y, z) for t, x, y, z in recorded], 100)
+        before = native_extract.downsample(recorded, [], 0.2, False)
+        rows = native_extract.downsample([(t / 100, x, y, z) for t, x, y, z in filled], [], 0.2, False)
+        self.assertGreater(len(rows), len(before))
+        record = {"tracks": {"p": rows}, "stillRows": {"p": native_extract.still_row_ranges(rows, before)}}
+        self.assertEqual(native_tracks.recorded_rows(record, "p"), before)
 
     def test_prep_poses_keep_only_observed_pairs_near_usable_updates(self):
         positions = {"a": [(t, 2, 3, 4) for t in (1, 2, 3, 4, 5, 45)]}

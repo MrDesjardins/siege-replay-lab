@@ -99,8 +99,8 @@ def collect(match_dir: Path, parser: Path, force: bool = False, *, cache: Path |
             map_name = payload["match"].get("map") or map_name
             record, = payload["rounds"]
             players = {p.get("name"): p.get("side") for p in record.get("players", [])}
-            tracks = {name: [[round(v, 2) for v in s[:4]] for s in samples if len(s) >= 4]
-                      for name, samples in record.get("tracks", {}).items()}
+            tracks = {name: [[round(v, 2) for v in s[:4]] for s in native_tracks.recorded_rows(record, name) if len(s) >= 4]
+                      for name in record.get("tracks", {})}
             rounds.append({"file": rec.name, "round": record.get("round"), "players": players, "tracks": tracks})
             positioned = any(x or y for track in tracks.values() for _, x, y, _ in track)
             coverage.append({"file": rec.name, "status": "decoded" if positioned else "no tracks"})
