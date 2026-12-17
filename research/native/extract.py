@@ -12,6 +12,11 @@ try:
 except ImportError:  # pragma: no cover
     zstandard = None
 
+if __package__:
+    from . import builds
+else:  # direct script invocation puts this folder on the path
+    import builds
+
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 REC_MAGIC = bytes.fromhex("607385fe")
 # Other first-record tags observed at snapshot frame boundaries. These are
@@ -41,7 +46,6 @@ GADGET_PREF = {"e003": 0, "c001": 1}
 DESC_TYPES = ("f81f", "fe1f", "e01f", "fc1f", "ec07", "f807", "3c06", "bc02")
 # Candidate stance field: an exact suffix on occasional 3806/3808 pawn records.
 # Two layouts were observed on build 10050079; both end in a little-endian u16.
-STANCE_CODE_VERSION = 10050079
 STANCE_RECORD_TYPES = ("3806", "3808")
 STANCE_BASE_PAYLOAD = {"3806": 1084, "3808": 1260}
 STANCE_LAYOUT_SUFFIXES = (
@@ -60,8 +64,8 @@ STANCE_UNCERTAINTY = (
 
 
 def stance_supported(build):
-    """The stance field is only decoded on the build where it was observed."""
-    return str(build) == str(STANCE_CODE_VERSION)
+    """The stance field is only decoded on builds it was checked on."""
+    return builds.supports("stance", build)
 
 PREP_SECONDS = 45
 ACTION_SECONDS = 180
@@ -767,8 +771,12 @@ def signed_deg(rad, digits):
     return 180.0 if value == -180 else value
 
 
-def shot_positions(tracks, ammo, time_for_tick):
-    """Sparse activity anchors from accepted pawn poses, with no endpoint hold."""
+def shot_positions(tracks, ammo, time_for_tick, yaws):
+    """Sparse activity anchors from accepted pawn poses, with no endpoint hold.
+
+    ``heading`` is the direction the player was recorded facing at the shot, in
+    track degrees, or null. It is never a bullet path.
+    """
     out = []
     times = {}
     for weapon in ammo["weapons"]:
@@ -792,7 +800,9 @@ def shot_positions(tracks, ammo, time_for_tick):
             pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
             if pos is not None:
                 x, y, z = (round(v, 3) for v in pos)
-                out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z})
+                facing = heading_at(yaws.get(owner), t, max_age=.25, future_age=.1)
+                out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
+                            "heading": signed_deg(facing, 1) if facing is not None else None})
     return out
 
 
@@ -1182,10 +1192,10 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     a, b, tps = fit["a"], fit["b"], fit["tps"]
     to_sec = lambda tick: a * tick + b
 
-    # Require the known build from the paired metadata; all other builds leave
+    # Require a checked build from the paired metadata; all other builds leave
     # pitch and stance null, even if their payload happens to contain the tags.
     build = round_json.get("codeVersion")
-    pitch_supported = full and str(build) == str(PITCH_CODE_VERSION)
+    pitch_supported = full and builds.supports("pitch", build)
     stance_scope = stance_supported(build)
     pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
         stream, frames, pitch=pitch_supported, stance=stance_scope)
@@ -1517,6 +1527,8 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "events": events,
         "validation": validation,
         "_z_samples": [p[3] for tr in tracks.values() for p in tr],
+        "build": str(build) if build is not None else None,
+        "unsupportedFields": builds.unsupported_fields(build),
     }
     if full:
         result["trackRate"] = "full"
@@ -1560,7 +1572,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                  for event in kill_events],
                 ammo["weapons"])
             result["ammo"] = ammo
-            result["shotPositions"] = shot_positions(tracks, ammo, to_sec)
+            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, yaws)
             if not full:
                 poses = prep_poses(tracks, yaws, ammo)
                 if poses:

@@ -1,6 +1,6 @@
 ﻿# 3D Team Recap and shareable clips
 
-Use **Activity** for likely shot pulses, moving device candidates and timed effects marked on the 2D plan. The wheel now zooms faster. [Controls and evidence limits](research/REPLAY_SCENES.md) apply to interactive review.
+Use **Activity** for likely shots (muzzle flash and facing line), moving device candidates and timed effects marked on the 2D plan. The wheel now zooms faster. [Controls and evidence limits](research/REPLAY_SCENES.md) apply to interactive review.
 
 Open **Match Review**, select a saved round, and switch to **Team Recap**. From Live Review, **Open Round N in Match Review** takes you to the round first. Team Recap uses the saved round's roster, event feed, and native positions; it does not require an Aim index for either team.
 

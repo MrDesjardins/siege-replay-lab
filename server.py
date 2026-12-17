@@ -96,7 +96,7 @@ from encounter_import import (  # noqa: E402  (versioned encounter import)
     load_encounter,
 )
 from research.native import (  # noqa: E402  (raw replay evidence)
-    extract, match_metadata, player_health, pose_probe, weapon_ammo,
+    builds, extract, match_metadata, player_health, pose_probe, weapon_ammo,
 )
 
 MAX_BODY_BYTES = 1 << 20
@@ -974,9 +974,12 @@ class ReplayLibrary:
         the round; a definitive empty decode marks it ``unavailable``.
         Returns ``(review, state, ammo_pending)``.
         """
-        wants_health = str(raw.get("codeVersion")) == str(player_health.BUILD)
-        wants_ammo = (str(raw.get("codeVersion")) == str(weapon_ammo.BUILD)
+        wants_health = builds.supports("health", raw.get("codeVersion"))
+        wants_ammo = (builds.supports("ammo", raw.get("codeVersion"))
                       and bool(review.get("deaths")))
+        if review.get("deaths") and not wants_ammo:
+            review["ammoState"] = "unavailable"
+            review["ammoReason"] = f"game build {raw.get('codeVersion') or 'unknown'} is not supported yet"
         if not (wants_health or wants_ammo):
             return review, "ready", False
         # Re-verify the file before reading it: a replacement must not mix a

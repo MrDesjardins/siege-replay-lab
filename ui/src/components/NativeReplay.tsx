@@ -1,4 +1,4 @@
-import { activityAt, activityHint, annotationKey, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { activityAt, activityHint, annotationKey, readEffects, replayActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
 import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
@@ -1249,6 +1249,7 @@ export function NativeReplay({
             <div>
               <label><input type="checkbox" checked={showActivity} onChange={e => setShowActivity(e.target.checked)} /> Show activity</label>
               <p>{activityHint} Cyan marks estimated openings. Pink marks come from 3D Team Recap.</p>
+              {unsupportedNotice(round) && <p>{unsupportedNotice(round)}</p>}
               {activity && <p>{activity.flashes.length} timed drops · {activity.tracks.length} possible gadgets</p>}
               {canMark ? <>
                 <label>Mark for <select value={effectDuration} onChange={e => setEffectDuration(Number(e.target.value))}>

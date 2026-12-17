@@ -45,7 +45,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/20"  # 20: bound replay activity by accepted position records
+EXTRACTOR = "native_tracks/21"  # 21: accept build 10079330, shot heading, unsupported field list
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -76,7 +76,7 @@ LIMITATIONS = [
     "standing/crouched/prone. Raw snapshot ticks are always kept; elapsed times are exposed only when "
     "the round clock passes a conservative phase-aware check. Initial stance and gaps between "
     "transitions stay unknown, and the field supplies no eye height or rendered-pose timing.",
-    "Weapon ammunition is a recorded magazine-style counter on build 10050079. One observed decrement "
+    "Weapon ammunition is a recorded magazine-style counter on builds 10050079 and 10079330. One observed decrement "
     "is one shot; an upward jump is a reload or pickup. Weapon identity is not decoded and weapon "
     "ownership is inferred from prefix refs, so per-kill ammo lines can be missing or wrong for a "
     "weapon with no unique ref.",
@@ -629,7 +629,7 @@ def build_payload(
             "Tracks keep native poses and observed rotations; heading and pitch gaps remain null. "
             "Positions at rotation-only ticks are interpolated inside a valid pose span. Event times "
             "can trail the shot by up to about one second.",
-            "View pitch is available only for verified tagged rotation samples on build 10050079.",
+            "View pitch is available only for verified tagged rotation samples on builds 10050079 and 10079330.",
         ],
         "cacheKey": key,
         "cached": False,

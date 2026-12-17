@@ -5,10 +5,10 @@ from collections import Counter, defaultdict
 import re
 import struct
 
-from . import extract
+from . import builds, extract
 
 
-BUILD = 10050079
+BUILD = 10050079  # where the layout was found; builds.py lists every accepted build
 CURRENT_TAG = bytes.fromhex("25 26 76 c9 04")
 BASELINE_COMPANION = bytes.fromhex("22 11 49 a6 72 04")
 PROFILE_TAG = bytes.fromhex("8a 50 9b d0 24")
@@ -135,7 +135,7 @@ def inspect(stream, frames, players):
 
 def tracks(stream, frames, raw, *, time_for_tick):
     """Project snapshot-matched observations onto the caller's playback axis."""
-    if str(raw.get("codeVersion")) != str(BUILD) or not frames:
+    if not builds.supports("health", raw.get("codeVersion")) or not frames:
         return {}
     rows_by_player = defaultdict(list)
     for row in inspect(stream, frames, raw.get("players") or []):

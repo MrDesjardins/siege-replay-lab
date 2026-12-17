@@ -45,9 +45,9 @@ import re
 import struct
 import time
 
-from . import extract, player_health
+from . import builds, extract, player_health
 
-BUILD = 10050079
+BUILD = 10050079  # where the layout was found; builds.py lists every accepted build
 AMMO_TAG = bytes.fromhex("77 ca 96 de 04")
 INIT_MAGIC = bytes.fromhex("5f 85 cc 85")
 OWNER_REF_OFFSETS = (20, 27)
@@ -398,7 +398,7 @@ def tracks(stream, frames, raw, *, time_for_tick, anchors=None, deadline=None):
     empty = {"weapons": [], "coverage": {"entities": 0, "owned": 0, "samples": 0,
                                          "shots": 0, "reloads": 0,
                                          "transfers": 0}}
-    if str(raw.get("codeVersion")) != str(BUILD) or not frames:
+    if not builds.supports("ammo", raw.get("codeVersion")) or not frames:
         return empty
     rows = list(timed_rows(stream, frames, time_for_tick=time_for_tick,
                            anchors=anchors, deadline=deadline))
@@ -654,7 +654,7 @@ def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
     round produces negative values), so that death keeps its feed row with no
     ammo time.
     """
-    if str(raw.get("codeVersion")) != str(BUILD):
+    if not builds.supports("ammo", raw.get("codeVersion")):
         return {}
     if deadline is not None and time.monotonic() > deadline:
         raise DeadlineReached
@@ -699,7 +699,7 @@ def summaries_for_deaths(stream, raw, deaths, *, deadline=None):
     is unsupported, the clock is an extended Custom countdown, or no verified
     anchors exist. It never fabricates a time from the feed label.
     """
-    if str(raw.get("codeVersion")) != str(BUILD):
+    if not builds.supports("ammo", raw.get("codeVersion")):
         return {}
     anchors = extract.parse_anchors(stream)
     if len(anchors) < 4 or extract.has_extended_custom_clock(stream, raw, anchors):

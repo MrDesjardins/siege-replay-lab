@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Map3D } from '../aim/types';
 import { floorForZ } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
-import { activityAt, effectAt, FLASH_SECONDS, gadgetLabel, type Effect, type replayActivity } from '../lib/replayActivity';
+import { activityAt, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect, type replayActivity } from '../lib/replayActivity';
 import { OVERLAY_LAYER } from './layers';
 
 // Left edge of the label, clear of the diamond at any zoom.
@@ -35,6 +35,43 @@ function labelTexture(text: string) {
   return texture;
 }
 
+const MUZZLE_HEIGHT = 1.4, MUZZLE_REACH = .75;
+
+/** A soft glow behind the same burst the 2D plan draws. */
+function flashTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.translate(64, 64);
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 64);
+    glow.addColorStop(0, '#ffb52ecc');
+    glow.addColorStop(1, '#ff7a1a00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-64, -64, 128, 128);
+    for (const [radius, color] of [[56, SHOT_COLORS.edge], [40, SHOT_COLORS.flash], [22, SHOT_COLORS.core]] as const) {
+      ctx.beginPath();
+      burst(radius).forEach(([u, v], i) => i ? ctx.lineTo(u, v) : ctx.moveTo(u, v));
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Unit line along +X that fades out, so it never ends at a point of impact. */
+function facingGeometry() {
+  const geometry = new THREE.CylinderGeometry(.5, .5, 1, 8, 1, true).rotateZ(-Math.PI / 2).translate(.5, 0, 0);
+  const at = geometry.attributes.position;
+  const color = new THREE.Color(SHOT_COLORS.flash);
+  geometry.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(
+    Array.from({ length: at.count }, (_, i) => [color.r, color.g, color.b, at.getX(i) > .5 ? 0 : 1]).flat()), 4));
+  return geometry;
+}
+
 export function Activity3D({ signals, effects, map, floors, cursor, visibleFloors, overlay = false }: {
   signals: ReturnType<typeof replayActivity>;
   effects: Effect[];
@@ -47,6 +84,9 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
   const activity = useRef<THREE.Group>(null);
   const labels = useMemo(() => signals.tracks.map(({ owner }) => labelTexture(gadgetLabel(owner))), [signals]);
   useEffect(() => () => labels.forEach(texture => texture.dispose()), [labels]);
+  const flash = useMemo(flashTexture, []);
+  const facing = useMemo(facingGeometry, []);
+  useEffect(() => () => { flash.dispose(); facing.dispose(); }, [flash, facing]);
   useLayoutEffect(() => {
     if (overlay) activity.current?.traverse(o => o.layers.set(OVERLAY_LAYER));
   }, [signals, effects, overlay]);
@@ -63,12 +103,26 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
         for (const child of group.children) child.visible = false;
         const { shots, gadgets } = activityAt(signals, time, floors, selectedFloor);
 
-        shots.forEach(({x,y,z,time: at}, i) => {
+        shots.forEach((shot, i) => {
+          const {x,y,z,heading} = shot;
           if (visibleFloors && !visibleFloors.includes(floorForZ(z, floors) ?? '')) return;
-          const ring = group.children[i];
-          ring.visible = true;
-          ring.position.set(x,y,z+.22);
-          ring.scale.setScalar(pulse * (1 + (time-at)/FLASH_SECONDS));
+          const cue = group.children[i];
+          const burstSprite = cue.children[0] as THREE.Sprite;
+          const line = cue.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+          const reach = heading === null ? 0 : MUZZLE_REACH;
+          cue.visible = true;
+          cue.position.set(x+Math.cos(heading ?? 0)*reach, y+Math.sin(heading ?? 0)*reach, z+MUZZLE_HEIGHT);
+          cue.rotation.z = heading ?? 0;
+          const view = camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom) / camera.zoom
+            : 2 * camera.position.distanceTo(cue.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
+          const fade = shotFade(shot, time);
+          // Readable from far away, without filling a first-person view.
+          burstSprite.scale.setScalar(Math.min(view * .25, Math.max(1.1, view * .1)));
+          burstSprite.material.opacity = fade;
+          line.visible = heading !== null;
+          const width = Math.min(.8, Math.max(.03, view * 3.5 / size.height));
+          line.scale.set(Math.max(FACING_METRES, view * .2), width, width);
+          line.material.opacity = fade;
         });
         gadgets.forEach(({x,y,z,held,track}) => {
           if (visibleFloors && !visibleFloors.includes(floorForZ(z, floors) ?? '')) return;
@@ -100,10 +154,14 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
   });
   return (
     <group ref={activity}>
-      {Array.from({ length: signals.capacity }, (_,i) => <mesh key={'flash-'+i} renderOrder={5}>
-        <ringGeometry args={[.72,1,24]} />
-        <meshBasicMaterial color="#ffcd49" side={THREE.DoubleSide} toneMapped={false} depthWrite={false} />
-      </mesh>)}
+      {Array.from({ length: signals.capacity }, (_,i) => <group key={'shot-'+i}>
+        <sprite raycast={ignore} renderOrder={8}>
+          <spriteMaterial map={flash} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+        </sprite>
+        <mesh geometry={facing} raycast={ignore} renderOrder={7}>
+          <meshBasicMaterial vertexColors transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+        </mesh>
+      </group>)}
       {signals.tracks.map((_,i) => <mesh key={'device-'+i} renderOrder={5}>
         <octahedronGeometry />
         <meshBasicMaterial color="#48ffd0" transparent toneMapped={false} depthWrite={false} />

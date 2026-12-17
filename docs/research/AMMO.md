@@ -155,6 +155,10 @@ non-standard respawn round is excluded from these numbers only: its Live list
 keeps 11 feed deaths and now has no packet-timed ammo time (previously 45
 negative times).
 
+## Build 10079330
+
+Accepted on 2026-12-16. The killer's counter dropped around 173 of 188 kills (92.0%), against 14.0% and 23.4% for the two controls. See [the build check](GAME_BUILDS.md#build-10079330-checked-2026-12-16).
+
 ## Where it is used
 
 - **Native payload.** A `native/1` round may include `ammo: {weapons, kills,
