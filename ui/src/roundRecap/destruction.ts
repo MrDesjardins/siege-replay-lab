@@ -2,6 +2,7 @@ import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
 import { reviewedPlan } from '../aim/theater/reviewedPlan.ts';
 import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings } from '../aim/theater/mapSurfaces.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
+import { sheetHatches } from '../aim/theater/sheetHatches.ts';
 import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
 import type { RecapPlayer, RecapRound } from './model';
 
@@ -324,7 +325,7 @@ export function hatchEstimates(map: Map3D | null, round: RecapRound): HatchChang
     const holes = stairOpenings(stairs, i);
     const deck = coastlineBalcony(map, floor);
     if (deck) holes.push(deck.outline);
-    for (const hatch of suppressFloor(floor, masks).hatches) {
+    for (const hatch of suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, masks).hatches) {
       const [x,y] = hatch.center, [w,d] = hatch.size;
       if (Math.min(w,d) < .65 || Math.max(w,d) > 3.5) continue;
       const outline: Vec2[] = [[x-w/2,y-d/2],[x+w/2,y-d/2],[x+w/2,y+d/2],[x-w/2,y+d/2]];

@@ -169,6 +169,415 @@
     "build": 9901603
   },
   {
+    "id": "8159",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8159",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_APACN_S2D2_BNKvTMT.zip",
+    "bytes": 59677757,
+    "sha256": "536c7ded56debccd12e8b325830aaaf53bdc9db53aaa3480453491849c12469d",
+    "maps": {
+      "villa": 7
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8169",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8169",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_APACN_S2D4_BNKvRRX.zip",
+    "bytes": 75707450,
+    "sha256": "7125e5e3efd3d9f5e555f9047659a4f91811a0c848f40ce9ed1930f7ce2a4309",
+    "maps": {
+      "villa": 9
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8184",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8184",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S2D1_DAYvLO.zip",
+    "bytes": 60698161,
+    "sha256": "4614d7f85d213f3c3b15f7325af39a187cdf1f59cdd64389f4d66b7c396773c8",
+    "maps": {
+      "kafe": 10
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8199",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8199",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S2D5_DEvELV.zip",
+    "bytes": 58604267,
+    "sha256": "0725c849ebaa15f40061ea7e2d262bd5b3ad9d630f94e895246ee7204785a37e",
+    "maps": {
+      "nighthaven": 10
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8201",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8201",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S2D5_SHRvWBG.zip",
+    "bytes": 99718811,
+    "sha256": "d8e02d5ac63f94640573b23741a8afa0ff62e033dbf97a549a8603ac8a7b80c0",
+    "maps": {
+      "lair": 12
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8246",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8246",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_EML_S2D2_THvTS.zip",
+    "bytes": 102120673,
+    "sha256": "60ca2e94e7908f7ed3bdafdd8ec7a0072ad068afdebfc9a8339c2d4518f99a65",
+    "maps": {
+      "bank": 12
+    },
+    "build": 9879602
+  },
+  {
+    "id": "8249",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8249",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_EML_S2D3_SHIvTM.zip",
+    "bytes": 103303009,
+    "sha256": "730de74f711bbf46f52dc27d9cc75e264ac3f9b7297e1f6e1ab7f308ba556261",
+    "maps": {
+      "fortress": 12
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8301",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8301",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_NAL_S2D4_C9vDZ.zip",
+    "bytes": 110374309,
+    "sha256": "d2e61aac3de915425fc812181241f6bb88b6c7dad6cece91f78d3ab1f4976a63",
+    "maps": {
+      "chalet": 13
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8329",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8329",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_NAL_S1D12_M80vWC.zip",
+    "bytes": 172775142,
+    "sha256": "aece59c7acdbde20cc5f58008daf96c4155f1cc1c63df457d93837a90d424fcf",
+    "maps": {
+      "kafe": 12,
+      "nighthaven": 9
+    },
+    "build": 9785623
+  },
+  {
+    "id": "8342",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8342",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_EML_S1D13_FALCONSvVP.zip",
+    "bytes": 374551582,
+    "sha256": "774d5fa88cf18da23a2beccbe9dff4814a1f48638a059c62896eb5340cee6601",
+    "maps": {
+      "bank": 15,
+      "clubhouse": 9,
+      "lair": 12
+    },
+    "build": 9785623
+  },
+  {
+    "id": "8356",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8356",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_NAL_S2D13_100TvM80.zip",
+    "bytes": 253692041,
+    "sha256": "049ce56fa9897fb87823c551bc1c8b50299599a5bc1be120d74f3fa2f8f56efa",
+    "maps": {
+      "border": 11,
+      "kafe": 10,
+      "lair": 9
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8364",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8364",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_NAL_S2D13_C9vM80.zip",
+    "bytes": 316260314,
+    "sha256": "694ea228312bdc0aad12cf498ac1cfc1d635b689c0dab332224ad769768a1ea6",
+    "maps": {
+      "clubhouse": 14,
+      "fortress": 10,
+      "kafe": 13
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8365",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8365",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_NAL_S2D12_DZvM80.zip",
+    "bytes": 267242146,
+    "sha256": "c94368a6a79dea6330109e4148b5efd485a4f8bb432cde9c562c8923437a595b",
+    "maps": {
+      "clubhouse": 15,
+      "kafe": 15
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8380",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8380",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_EML_S2D11_SHIvGK.zip",
+    "bytes": 261623775,
+    "sha256": "6c61bc1fe5283d1da93f08d986a393b645f787de38adbbec9d0ae22b99babafb",
+    "maps": {
+      "border": 15,
+      "chalet": 9,
+      "clubhouse": 9
+    },
+    "build": 9918362
+  },
+  {
+    "id": "8490",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8490",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/KICKOFF/BR62026_SAL_PO4_LOSvFAZE.zip",
+    "bytes": 151840652,
+    "sha256": "de0fac2a863d334001dd0bf6bb33d5b4755b77b69157749747c610288a44febb",
+    "maps": {
+      "chalet": 11,
+      "nighthaven": 11
+    },
+    "build": 9625601
+  },
+  {
+    "id": "8598",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8598",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D4_LOSvFAZE.zip",
+    "bytes": 46926321,
+    "sha256": "8db432fe2ef43e9c5e5a91b642832d5f538bcab29a582f0f1a8ffe36f7bd6140",
+    "maps": {
+      "border": 8
+    },
+    "build": 9883691
+  },
+  {
+    "id": "8614",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8614",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D7_TLAvW7M.zip",
+    "bytes": 99841101,
+    "sha256": "41ff8cbee0f7aee44a2a096d5f18e9eb1c3281c04abf7b50781f9c225c9844d3",
+    "maps": {
+      "fortress": 14
+    },
+    "build": 9901603
+  },
+  {
+    "id": "8618",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8618",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D8_W7MvFUR.zip",
+    "bytes": 58090657,
+    "sha256": "518bf215cbb27ee689e5101df50213a35bb208977825485e17073d793b59fd26",
+    "maps": {
+      "border": 9
+    },
+    "build": 9901603
+  },
+  {
+    "id": "8626",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8626",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_SAL_S2D12_FAZEvTLA.zip",
+    "bytes": 203687322,
+    "sha256": "9dc51ecc3636953a2a431950bf3acc724922181638961189f0bdcad0aa1de62e",
+    "maps": {
+      "clubhouse": 11,
+      "villa": 14
+    },
+    "build": 9918362
+  },
+  {
+    "id": "8654",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8654",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/KICKOFF/BR62026_CNL_DAY3_EDGvWOL.zip",
+    "bytes": 95679517,
+    "sha256": "9277009f994ef352cf429d58afd779213856e30198d8e5f599d59575e47cae8a",
+    "maps": {
+      "consulate": 12
+    },
+    "build": 9598646
+  },
+  {
+    "id": "8656",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8656",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/KICKOFF/BR62026_CNL_DAY4_4AMvLEVS.zip",
+    "bytes": 55831861,
+    "sha256": "6c9afddc2fe7fd0c51adba1474bc74dc4706936455d51dd0cfa5f7881f7342bd",
+    "maps": {
+      "consulate": 8
+    },
+    "build": 9598646
+  },
+  {
+    "id": "8691",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8691",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_CNL_S2D2_KZvTYL.zip",
+    "bytes": 235005584,
+    "sha256": "4c194d9c2dc7e712c7ad75ff0eef41e801af5f16554a665051be3ec33d18219f",
+    "maps": {
+      "chalet": 12,
+      "lair": 10
+    },
+    "build": 9867974
+  },
+  {
+    "id": "8712",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8712",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_CNL_S2D9_OCvTYL.zip",
+    "bytes": 274616186,
+    "sha256": "590643dcbc1fe60b4af6ffd2d40e886dcff1f74d5a0a89d70d0b5dee0621a7e9",
+    "maps": {
+      "chalet": 12,
+      "lair": 11
+    },
+    "build": 9901603
+  },
+  {
+    "id": "8736",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8736",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_CNL_S1D2_AGvTEC.zip",
+    "bytes": 210070135,
+    "sha256": "091ad48d7934275a6708fe4e8e058e277ab8d2977a991d5fbed41d03104d4a83",
+    "maps": {
+      "chalet": 11,
+      "lair": 9
+    },
+    "build": 9714772
+  },
+  {
+    "id": "8807",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8807",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_OCE_S1D8_EPvMLFO.zip",
+    "bytes": 139222758,
+    "sha256": "ef9200ec33d9efc5f2cd096f3a4cc89360adea68556832c6b20b6e769ada438e",
+    "maps": {
+      "bank": 10,
+      "nighthaven": 11
+    },
+    "build": 9769907
+  },
+  {
+    "id": "8810",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8810",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S1D10_TOvWEIBO.zip",
+    "bytes": 126402399,
+    "sha256": "e9dae7f04b453ed4f3461812f02f4a3244e01a7c06f807065d635eac8f0d90f9",
+    "maps": {
+      "bank": 8,
+      "chalet": 8
+    },
+    "build": 9785623
+  },
+  {
+    "id": "8811",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8811",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S1D9_DAYvWEIBO.zip",
+    "bytes": 218582419,
+    "sha256": "def10617c0f5d0a99f35071f5a275126e84ff8b2954154fc931427fab43dec16",
+    "maps": {
+      "chalet": 9,
+      "consulate": 10,
+      "nighthaven": 12
+    },
+    "build": 9785623
+  },
+  {
+    "id": "8827",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8827",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_OCE_S2D9_7VENvMLFO.zip",
+    "bytes": 337849293,
+    "sha256": "c8daf483646b846f3a8c8d3c6394d56b346a29f2d9abcd110049fa8ef96a23d8",
+    "maps": {
+      "bank": 15,
+      "clubhouse": 12,
+      "kafe": 12
+    },
+    "build": 9901603
+  },
+  {
+    "id": "8829",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8829",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S2D9_SHAvWBG.zip",
+    "bytes": 152627636,
+    "sha256": "8e816681ff05ac54d75e49e2a14b04c748a2f5621b25f2d2890c96b0e21e761d",
+    "maps": {
+      "chalet": 8,
+      "clubhouse": 10
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8833",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8833",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_ASIA_S2D9_ELVvFURY.zip",
+    "bytes": 147365055,
+    "sha256": "038f0315ee371c8b1bbd97de2738780c5a8ddf4da6bda8d1189bf19bb1376ba4",
+    "maps": {
+      "fortress": 9,
+      "lair": 11
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8835",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8835",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_APACN_S2D9_CAGvDPK.zip",
+    "bytes": 174929329,
+    "sha256": "4066221f6725e866709bf8a432d07bfbd17022402116d3bf0a13c0bf04b0d428",
+    "maps": {
+      "kafe": 11,
+      "villa": 10
+    },
+    "build": 9950954
+  },
+  {
+    "id": "8839",
+    "kind": "league",
+    "page": "https://www.ubisoft.com/en-us/esports/rainbow-six/siege/match/8839",
+    "url": "https://static-dm-3rdp.akamaized.net/rainbowsixsiege/esports/replays/2026%20Match%20Replays/LEAGUES%2026/BR62026_APACN_S2D9_BNKvSZ.zip",
+    "bytes": 205406283,
+    "sha256": "6622b271ac4f4a8574cce38b0c065f3ce7b0daf6e952e07b28ce2afac3222848",
+    "maps": {
+      "chalet": 11,
+      "clubhouse": 15
+    },
+    "build": 9950954
+  },
+  {
     "id": "fixture-invalid-corrupted",
     "kind": "negative",
     "page": "https://github.com/redraskal/r6-dissect/blob/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays/invalid/corrupted.rec",

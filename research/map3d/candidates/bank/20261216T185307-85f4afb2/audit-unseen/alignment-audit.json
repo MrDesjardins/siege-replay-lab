@@ -1,0 +1,216 @@
+{
+  "schema": "map3d-alignment-audit/2",
+  "generated": "2026-12-17",
+  "cache": {
+    "path": "out\\map3d\\audit-unseen",
+    "exists": true,
+    "tracks": 24,
+    "maps": 10,
+    "skipped": [],
+    "decodeFailures": [],
+    "roundGaps": []
+  },
+  "thresholds": {
+    "crossingsPer1000": 25.0,
+    "unseenRateFactor": 1.5,
+    "unseenRateMin": 15.0,
+    "insideRatio": 0.9,
+    "unbandedShare": 0.05,
+    "maxStepSeconds": 0.5,
+    "minStepM": 0.02
+  },
+  "unresolvedMapLabels": [],
+  "maps": {
+    "bank": {
+      "status": "fitted",
+      "publishedMetrics": {
+        "insideRatio": 0.9796,
+        "wallHitRatio": 0.0109,
+        "heldOutInsideRatio": 0.9796,
+        "crossingsPer1000": 14.74,
+        "heldOutCrossingsPer1000": 16.26,
+        "contactAgreement": 0.117
+      },
+      "registrationDetails": {
+        "heldOut": [
+          {
+            "trainedOn": "even",
+            "testedOn": "odd",
+            "camera": {
+              "m0": 0.08066871134926876,
+              "slope": 0.009937500000000002,
+              "x": -76.61822965026843,
+              "y": 12.878846697013426,
+              "z0": 2.25,
+              "centre": [
+                695.0,
+                442.5
+              ]
+            },
+            "before": 27.88,
+            "steps": 208445,
+            "crossingsPer1000": 16.26,
+            "contactAgreement": 0.139,
+            "insideRatio": 0.9796,
+            "spread": 0.622,
+            "floors": {
+              "B": 6.1,
+              "1F": 18.9,
+              "2F": 20.8,
+              "Roof": 0.1
+            }
+          },
+          {
+            "trainedOn": "odd",
+            "testedOn": "even",
+            "camera": {
+              "m0": 0.08006842596467231,
+              "slope": 0.010687499999999999,
+              "x": -79.16775483518167,
+              "y": 14.768663688650179,
+              "z0": 2.25,
+              "centre": [
+                665.0,
+                420.0
+              ]
+            },
+            "before": 26.15,
+            "steps": 127983,
+            "crossingsPer1000": 15.48,
+            "contactAgreement": 0.168,
+            "insideRatio": 0.9812,
+            "spread": 0.623,
+            "floors": {
+              "B": 7.0,
+              "1F": 19.2,
+              "2F": 17.7,
+              "Roof": 0.4
+            }
+          }
+        ],
+        "builds": [
+          "9769907",
+          "9785623",
+          "9879602",
+          "9883691",
+          "9901603"
+        ]
+      },
+      "publishedMatches": [
+        "Match-2026-07-06_20-39-48-69556",
+        "Match-2026-07-14_21-26-01-18904",
+        "Match-2026-07-19_00-07-35-46316",
+        "Match-2026-09-08_17-58-21-17960",
+        "Match-2026-09-12_17-04-49-34120",
+        "Match-2026-10-10_21-14-48-2212"
+      ],
+      "fitSources": {},
+      "bandedFloors": [
+        "B",
+        "1F",
+        "2F",
+        "Roof"
+      ],
+      "footprintMode": "sheets",
+      "matches": [
+        {
+          "match": "Match-2026-12-01_20-18-44-25504",
+          "samples": 29052,
+          "steps": 26356,
+          "crossings": 62,
+          "crossingsPer1000": 2.35,
+          "prepSamples": 4776,
+          "insideRatio": 0.9904,
+          "spawnSamples": 665,
+          "spawnOutsideRatio": 0.9338,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 10058,
+            "1F": 8047,
+            "2F": 9778,
+            "Roof": 1169
+          },
+          "roundGaps": [],
+          "sourceAvailable": false,
+          "source": null
+        }
+      ],
+      "cohortMeanCrossingsPer1000": 2.35,
+      "verdict": {
+        "label": "OK",
+        "sufficientEvidence": true,
+        "incompleteMatches": [],
+        "provisionalFootprints": false,
+        "flagged": false,
+        "flags": [],
+        "approximate": false,
+        "fittedMeanCrossingsPer1000": null
+      }
+    }
+  },
+  "replays": {
+    "path": "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\Tom Clancy's Rainbow Six Siege X\\MatchReplay",
+    "exists": true,
+    "folders": 29,
+    "files": 138,
+    "missingCaches": [
+      "Match-2026-12-08_21-34-51-55692",
+      "Match-2026-12-10_16-33-41-35276",
+      "Match-2026-12-12_15-09-38-73672",
+      "Match-2026-12-12_15-30-11-73672",
+      "Match-2026-12-12_15-59-13-73672",
+      "Match-2026-12-12_19-00-07-72232",
+      "Match-2026-12-12_19-10-26-72232",
+      "Match-2026-12-12_19-44-09-72232",
+      "Match-2026-12-12_20-09-36-72232",
+      "Match-2026-12-12_20-38-34-72232",
+      "Match-2026-12-12_21-13-50-72232",
+      "Match-2026-12-12_21-37-47-72232",
+      "Match-2026-12-13_18-48-47-65044",
+      "Match-2026-12-13_19-13-12-65044",
+      "Match-2026-12-13_19-52-26-65044",
+      "Match-2026-12-13_20-11-58-65044",
+      "Match-2026-12-14_19-34-25-61700",
+      "Match-2026-12-14_19-41-37-45256",
+      "Match-2026-12-14_19-53-48-65640",
+      "Match-2026-12-14_20-21-38-45748",
+      "Match-2026-12-14_20-43-34-45748",
+      "Match-2026-12-15_19-10-57-15556",
+      "Match-2026-12-15_19-49-11-15556",
+      "Match-2026-12-15_20-12-50-15556",
+      "Match-2026-12-15_20-33-20-15556",
+      "Match-2026-12-15_21-03-17-15556",
+      "Match-2026-12-15_21-26-48-15556",
+      "Match-2026-12-16_19-03-41-50236"
+    ],
+    "unversionedCaches": [
+      "Match-2026-12-12_18-50-35-72232"
+    ],
+    "cacheOnly": [
+      "Match-2026-12-01_19-28-07-25504",
+      "Match-2026-12-01_20-18-44-25504",
+      "Match-2026-12-01_20-48-11-25504",
+      "Match-2026-12-01_21-26-09-25504",
+      "Match-2026-12-01_21-46-12-25504",
+      "Match-2026-12-02_19-56-19-54224",
+      "Match-2026-12-05_19-45-53-48640",
+      "Match-2026-12-05_20-14-34-48640",
+      "Match-2026-12-05_20-33-33-48640",
+      "Match-2026-12-05_20-52-45-48640",
+      "Match-2026-12-05_21-15-21-48640",
+      "Match-2026-12-05_21-40-53-48640",
+      "Match-2026-12-05_22-05-34-48640",
+      "Match-2026-12-05_22-31-02-48640",
+      "Match-2026-12-05_22-55-08-48640",
+      "Match-2026-12-05_23-11-40-48640",
+      "Match-2026-12-06_19-23-01-55884",
+      "Match-2026-12-06_19-24-32-55884",
+      "Match-2026-12-06_19-36-41-55884",
+      "Match-2026-12-06_19-40-46-55884",
+      "Match-2026-12-06_19-45-37-55884",
+      "Match-2026-12-06_19-48-26-55884",
+      "Match-2026-12-06_19-51-24-55884"
+    ]
+  }
+}

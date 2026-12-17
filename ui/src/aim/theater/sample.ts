@@ -10,9 +10,9 @@ export function pitchTelemetryLabel(pose: Pick<Pose, 'pitch' | 'pitchEvidence'>)
   return pose.pitchEvidence === 'interpolated' ? `View pitch ${pitch} · interpolated for camera` : `Observed view pitch ${pitch}`;
 }
 
-export type PositionEvidence = 'observed' | 'resampled' | 'interpolated' | 'unknown';
+export type PositionEvidence = 'observed' | 'still' | 'held' | 'resampled' | 'interpolated' | 'unknown';
 export const POSITION_EVIDENCE_LABEL: Record<PositionEvidence, string> = {
-  observed: 'observed XYZ', resampled: 'resampled XYZ', interpolated: 'XYZ interpolated between replay rows', unknown: 'XYZ source unknown',
+  observed: 'observed XYZ', still: 'standing still between two records', held: 'last known position, held', resampled: 'resampled XYZ', interpolated: 'XYZ interpolated between replay rows', unknown: 'XYZ source unknown',
 };
 
 export interface Pose {
@@ -28,6 +28,10 @@ export interface Pose {
   /** true when the yaw is held from an earlier row without a close bracket */
   yawGap: boolean;
   yawEvidence: 'sample' | 'interpolated' | 'held' | null;
+  /** Last known pitch at any age. For the camera only; never a reading. */
+  lastPitch: number | null;
+  /** The position or heading is a last known value: draw it, never measure with it. */
+  stale: boolean;
 }
 
 export function headingRayStyle(pose: Pick<Pose, 'yawGap' | 'pitch'>): 'held-yaw' | 'unknown-pitch' | 'solid' {
@@ -48,6 +52,8 @@ function lowerIndex(track: TrackSample[], t: number): number {
 }
 
 export const hasPosition = (s: TrackSample | undefined): s is PositionSample => Boolean(s && s[1] !== null);
+/** A row that can support a measurement: it has a position that is not merely held. */
+export const isSupported = (s: TrackSample | undefined): s is PositionSample => hasPosition(s) && s[6] !== 'held';
 const MAX_POSITION_GAP = 0.5 + 1e-9;
 
 /** Unbanded sheets are drawable but have no replay altitude assignment. */
@@ -73,8 +79,8 @@ export function gapThreshold(track: TrackSample[]): number {
 /**
  * Per-actor yaw validity. Yaw is known (live or held) only from a yaw observation onwards:
  * - between close observations of one run: interpolated;
- * - after an observation with no close bracket: held for at most `gap`;
- * - before the first observation, after a break row and past the hold tolerance: unknown.
+ * - after an observation with no close bracket: the last known yaw is held;
+ * - before the first observation: unknown.
  * The beam, the HUD readout, the scrubber hatches and the chart gaps all derive from these spans.
  */
 export type YawState = 'live' | 'held' | 'unknown';
@@ -103,26 +109,19 @@ function knownYawSpans(track: TrackSample[], gap: number): KnownSpan[] {
     if (last && last.held === held && a <= last.b + 1e-9) last.b = Math.max(last.b, b);
     else out.push({ a, b, held });
   };
-  const trail = (from: number, limit: number) => {
-    push(from, Math.min(from + gap, limit), true);
-  };
   let prev: number | null = null;
   let prevPosition: number | null = null;
+  let broken = false;
   for (const row of track) {
     const t = row[0];
-    if (!hasPosition(row) || (prevPosition !== null && t - prevPosition > MAX_POSITION_GAP)) {
-      if (prev !== null) trail(prev, Math.min(prevPosition ?? t, t));
-      prev = null;
-    }
-    prevPosition = hasPosition(row) ? t : null;
-    if (row[4] === null) continue;
-    if (prev !== null) {
-      if (t - prev <= gap) push(prev, t, false);
-      else trail(prev, t);
-    }
+    if (!isSupported(row) || (prevPosition !== null && t - prevPosition > MAX_POSITION_GAP)) broken = true;
+    prevPosition = isSupported(row) ? t : null;
+    if (!hasPosition(row) || row[4] === null) continue;
+    if (prev !== null) push(prev, t, broken || t - prev > gap);
+    broken = !isSupported(row);
     prev = t;
   }
-  if (prev !== null) trail(prev, Infinity);
+  if (prev !== null) push(prev, Infinity, true);
   byGap.set(gap, out);
   return out;
 }
@@ -157,18 +156,49 @@ export function yawSpans(track: TrackSample[], t0: number, t1: number, gap = gap
   return out.filter((s) => s.b > s.a);
 }
 
+/**
+ * The pose to draw at `t`. Where the replay has no supporting rows it keeps the last known
+ * position and heading, marked `stale`. Nothing is shown before a player's first row.
+ */
 export function samplePose(track: TrackSample[], t: number, gap = 0.15, deathT = Infinity): Pose | null {
+  const pose = supportedPose(track, t, gap, deathT);
+  if (pose && pose.yaw !== null && pose.lastPitch !== null) return pose;
+  let position: PositionSample | null = null;
+  let yaw: number | null = null;
+  let lastPitch: number | null = null;
+  for (let i = lowerIndex(track, Math.min(t, deathT)); i >= 0; i -= 1) {
+    const row = track[i];
+    if (!hasPosition(row)) continue;
+    position ??= row;
+    yaw ??= row[4];
+    lastPitch ??= row[5] ?? null;
+    if (yaw !== null && lastPitch !== null) break;
+  }
+  if (pose) {
+    return { ...pose, lastPitch: pose.pitch ?? lastPitch, ...(pose.yaw === null && yaw !== null
+      ? { yaw, yawGap: true, yawEvidence: 'held' as const, stale: true } : {}) };
+  }
+  return position && { x: position[1], y: position[2], z: position[3], yaw, pitch: null, pitchEvidence: null,
+    positionEvidence: 'held', yawGap: true, yawEvidence: yaw === null ? null : 'held', lastPitch, stale: true };
+}
+
+/** A pose backed by rows at or around `t`, or null. Measurements use only these. */
+export function measuredPose(track: TrackSample[], t: number, deathT: number | null, gap?: number): Pose | null {
+  return deathT !== null && t >= deathT ? null : supportedPose(track, t, gap, deathT ?? Infinity);
+}
+
+function supportedPose(track: TrackSample[], t: number, gap = 0.15, deathT = Infinity): Pose | null {
   if (track.length === 0) return null;
   const i = lowerIndex(track, t);
   if (i < 0) return null;
   const a = track[i];
   const b = track[i + 1];
   // Match the aim engine position gate; thinned teammate/opponent tracks are still usable.
-  if (!hasPosition(a) || (t > a[0] && (!hasPosition(b) || b[0] > deathT || b[0] - a[0] > MAX_POSITION_GAP))) return null;
+  if (!isSupported(a) || (t > a[0] && (!isSupported(b) || b[0] > deathT || b[0] - a[0] > MAX_POSITION_GAP))) return null;
   let x = a[1];
   let y = a[2];
   let z = a[3];
-  const positionEvidence = t !== a[0] ? 'interpolated' : a[6] === true ? 'observed' : a[6] === false ? 'resampled' : 'unknown';
+  const positionEvidence = a[6] === 'still' || (t !== a[0] && b?.[6] === 'still') ? 'still' : t !== a[0] ? 'interpolated' : a[6] === true ? 'observed' : a[6] === false ? 'resampled' : 'unknown';
   if (hasPosition(b) && b[0] > a[0]) {
     const f = (t - a[0]) / (b[0] - a[0]);
     x += (b[1] - a[1]) * f;
@@ -220,7 +250,8 @@ export function samplePose(track: TrackSample[], t: number, gap = 0.15, deathT =
       }
     }
   }
-  return { x, y, z, yaw, pitch, pitchEvidence, positionEvidence, yawGap: yawEvidence === 'held', yawEvidence };
+  return { x, y, z, yaw, pitch, pitchEvidence, positionEvidence, yawGap: yawEvidence === 'held', yawEvidence,
+    lastPitch: pitch, stale: false };
 }
 
 /** Exact replay row matching a timestamp (including millisecond float roundoff). */
@@ -235,7 +266,7 @@ export function bearing(from: { x: number; y: number }, to: { x: number; y: numb
 
 /** Signed horizontal error, positive = recorded heading right of the target. */
 export function yawError(me: Pose, target: Pose): number | null {
-  if (me.yaw === null) return null;
+  if (me.yaw === null || me.stale || target.positionEvidence === 'held') return null;
   return wrap(bearing(me, target) - me.yaw);
 }
 
@@ -297,7 +328,7 @@ export function encounterActorFloor(detail: EngagementDetail, actor: EngagementA
 }
 
 export function deathPose(track: TrackSample[], t: number, gap?: number): Pose | null {
-  const atDeath = samplePose(track, t, gap);
+  const atDeath = supportedPose(track, t, gap);
   if (atDeath) return atDeath;
   const i = lowerIndex(track, t);
   const prev = track[i];

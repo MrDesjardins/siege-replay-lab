@@ -201,6 +201,8 @@ def build_reason(slug: str, match_name: str | None, geometry: Mapping[str, Any] 
     reg = geometry.get("registration") or {}
     if reg.get("status") == "unregistered":
         return "first match on this map"
+    if reg.get("camera"):
+        return None  # placed from many matches by plan_camera.py; the older fit is no improvement
     used = reg.get("matches") or []
     if len(used) == 1 and match_name and match_name not in used:
         return "second match on this map: re-fit"

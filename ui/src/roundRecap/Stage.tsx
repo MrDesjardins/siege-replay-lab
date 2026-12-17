@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, ty
 import { Canvas, useFrame, useThree, type RootState, type ThreeEvent } from '@react-three/fiber';
 import CameraControlsImpl from 'camera-controls';
 import * as THREE from 'three';
-import { MapModel, mapBounds } from '../aim/theater/MapModel';
+import { builtBounds, MapModel, mapBounds } from '../aim/theater/MapModel';
 import { blueprintStairs, stairDisplayFades, visualFootZ } from '../aim/theater/mapSurfaces';
 import type { Opening } from './destruction';
 import type { Map3D, Map3DWall, Vec2 } from '../aim/types';
@@ -101,7 +101,9 @@ function measure(model: RecapRound, map: Map3D | null) {
   const point = new THREE.Vector3();
   for (const player of model.players) for (const [, x, y, z] of player.track) box.expandByPoint(point.set(x, y, z));
   for (const event of model.eliminations) for (const p of [event.actorPosition, event.targetPosition]) if (p) box.expandByPoint(point.fromArray(p));
-  const fitted = map ? mapBounds(map) : null;
+  // Some sheets print far more terrain than building; the players' tracks
+  // already cover whatever part of it was used.
+  const fitted = map ? builtBounds(map) ?? mapBounds(map) : null;
   if (fitted && map?.floors.length) {
     box.expandByPoint(point.set(fitted[0], fitted[1], Math.min(...map.floors.map(f => f.zBase))));
     box.expandByPoint(point.set(fitted[2], fitted[3], Math.max(...map.floors.map(f => f.zBase))));

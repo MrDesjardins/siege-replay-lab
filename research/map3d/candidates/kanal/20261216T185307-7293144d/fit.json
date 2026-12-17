@@ -1,0 +1,91 @@
+{
+ "slug": "kanal",
+ "camera": {
+  "m0": 0.159803,
+  "slope": 0.007375,
+  "x": -80.80103,
+  "y": -109.67552,
+  "z0": 4.18
+ },
+ "cost": -16.56,
+ "matches": [
+  "Match-2026-12-12_21-13-50-72232"
+ ],
+ "builds": [
+  "10050079"
+ ],
+ "before": 6.03,
+ "all": {
+  "matches": [
+   "Match-2026-12-12_21-13-50-72232"
+  ],
+  "steps": 20056,
+  "crossingsPer1000": 0.5,
+  "contactAgreement": 0.171,
+  "insideRatio": 0.9921,
+  "spread": 0.496,
+  "floors": {
+   "B": 0.0,
+   "1F": 1.4,
+   "2F": 0.2,
+   "3F": 0.2,
+   "Roof": 0.0
+  }
+ },
+ "heldOut": [
+  {
+   "trainedOn": "even rounds",
+   "testedOn": "odd rounds",
+   "camera": {
+    "m0": 0.16141100140845277,
+    "slope": 0.0074375,
+    "x": -80.91886720042683,
+    "y": -109.45519113475886,
+    "z0": 4.18
+   },
+   "before": 2.56,
+   "matches": [
+    "Match-2026-12-12_21-13-50-72232"
+   ],
+   "steps": 8606,
+   "crossingsPer1000": 1.16,
+   "contactAgreement": 0.082,
+   "insideRatio": 1.0,
+   "spread": 0.564,
+   "floors": {
+    "B": 0.0,
+    "1F": 4.2,
+    "2F": 0.7,
+    "3F": 1.1,
+    "Roof": 0.0
+   }
+  },
+  {
+   "trainedOn": "odd rounds",
+   "testedOn": "even rounds",
+   "camera": {
+    "m0": 0.1610701462437412,
+    "slope": 0.009125,
+    "x": -80.90982538209865,
+    "y": -109.36498808132542,
+    "z0": 4.18
+   },
+   "before": 8.65,
+   "matches": [
+    "Match-2026-12-12_21-13-50-72232"
+   ],
+   "steps": 11450,
+   "crossingsPer1000": 1.05,
+   "contactAgreement": 0.124,
+   "insideRatio": 0.9882,
+   "spread": 0.422,
+   "floors": {
+    "B": 0.0,
+    "1F": 2.3,
+    "2F": 0.0,
+    "3F": 0.3,
+    "Roof": 0.0
+   }
+  }
+ ]
+}

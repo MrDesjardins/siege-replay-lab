@@ -1536,5 +1536,34 @@ class WindowPlayableTest(unittest.TestCase):
         self.assertIsNone(ae.engagement_summary({"metrics": {}})["playable"])
 
 
+class HeldEvidenceTests(unittest.TestCase):
+    """Standing still and steady facing are evidence; a last known value is not."""
+
+    def test_still_rows_close_a_gap_and_recorded_yaw_wins_over_a_filled_one(self):
+        rows = [[0.0, 0, 0, 0, 10.0, "b803", True, None]]
+        rows += [[round(i * .12, 2), 0, 0, 0, 10.0, "steady", "still", None] for i in range(1, 9)]
+        rows += [[1.08, 0, 0, 0, 11.0, "b803", True, 3.0]]
+        track = ae.Track(rows)
+        self.assertEqual(track.gap_starts, [])
+        self.assertEqual(track.yaw_near(.5, .1)[1], 10.0)
+        self.assertEqual(track.yaw_near(1.0, .1), (1.08, 11.0))  # 0.96 is closer but filled
+        self.assertEqual(track.yaw_at_or_before(.05, .1), (0.0, 10.0))
+        self.assertEqual(track.speed(.6, .3), 0)
+
+    def test_window_starts_at_the_last_known_pose_without_measuring_it(self):
+        rows = [[0.0, 1, 2, 3, 40.0, "b803", True, None], [5.0, 9, 2, 3, 50.0, "b803", True, None],
+                [5.1, 9, 2, 3, 50.0, "b803", True, None]]
+        track = ae.Track(rows)
+        window, sources = track.window(3, 6), track.yaw_sources(3, 6)
+        self.assertEqual(window[0], [3, 1.0, 2.0, 3.0, 40.0, None, "held"])
+        self.assertEqual(len(window), len(sources))
+        self.assertEqual(track.thinned(3, 6)[0][6], "held")
+        self.assertIsNone(track.pos_observed(3))
+        # Nothing is shown before the first record, after a death, or when the start is covered.
+        self.assertNotEqual((ae.Track(rows[1:]).window(3, 6)[0] + [None])[6], "held")
+        self.assertEqual(ae.Track(rows, 1.0).window(3, 6), [])
+        self.assertIs(track.window(5, 6)[0][6], True)
+
+
 if __name__ == "__main__":
     unittest.main()

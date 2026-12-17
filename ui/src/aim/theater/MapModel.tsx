@@ -11,6 +11,7 @@ import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
 import { furnitureParts, outlineCenter, railParts } from './details/build.ts';
 import { suppressFloor } from './details/filter.ts';
+import { sheetHatches } from './sheetHatches.ts';
 import { FloorLabels } from './FloorLabels';
 import { useBlueprintGlyphImage } from '../../lib/useBlueprintGlyphImage';
 
@@ -506,7 +507,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   const details = useMemo(() => map.floors.map(floor => detailContent(map.map, floor)), [map]);
   const display = useMemo(() => map.floors.map((floor, i) =>
-    reviewedPlan(map, floor, suppressFloor(floor, details[i]?.suppress.map(item => item.outline) ?? []))), [map, details]);
+    reviewedPlan(map, floor, suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, details[i]?.suppress.map(item => item.outline) ?? []))), [map, details]);
   const visibleStairs = useMemo(() => map.map === 'outback' ? stairs.map(stair =>
     clearStairTreads(stair, display[stair.from].walls,
       Math.min(2.35, Math.max(.2, map.floors[stair.from].height - .05)),
@@ -591,6 +592,14 @@ export function FloorGrids({ levels, center, size }: { levels: number[]; center:
       ))}
     </group>
   );
+}
+
+/** The drawn building without the sheet's margin, for framing a view. */
+export function builtBounds(map: Map3D): [number, number, number, number] | null {
+  const storeys = map.floors.filter(floor => floor.name !== 'Roof');
+  const boxes = (storeys.length ? storeys : map.floors).map(floorBounds).filter(b => b !== null);
+  return boxes.length ? [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
+    Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))] : null;
 }
 
 export function mapBounds(map: Map3D): [number, number, number, number] | null {

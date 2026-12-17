@@ -916,6 +916,9 @@ def rebuild_keep_registration(slug: str, log=print) -> dict:
     if not source.is_file():
         raise SystemExit(f"no published geometry to keep registration from: {source}")
     published = json.loads(source.read_text(encoding="utf-8"))
+    if published["registration"].get("camera"):
+        raise SystemExit(f"{slug}: placed by plan_camera.py, with a scale per floor and openings from tracks; "
+                         "rebuild it with that tool")
     registration_before = json.dumps(published["registration"], sort_keys=True)
     reg = published["registration"]
     M = reg["pixelToWorld"]

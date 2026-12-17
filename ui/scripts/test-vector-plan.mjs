@@ -102,8 +102,8 @@ test('the Nighthaven plan marks only the round site\'s objectives', () => {
 
 test('an unregistered map gets an estimated scale only where two sheet cues agree', () => {
   assert.ok(APPROXIMATE_SCALE.hereford > .15);
-  assert.equal(APPROXIMATE_SCALE.fortress, undefined);
-  assert.match(planSvg(savedMap('fortress'), 0), /Scale unknown/);
+  assert.equal(APPROXIMATE_SCALE.closequarter, undefined);
+  assert.match(planSvg(savedMap('closequarter'), 0), /Scale unknown/);
   assert.match(planSvg(savedMap('hereford'), 0), /from hatch symbols/);
   // Strokes are sized in real metres, so the 0.08 placeholder map draws them thinner than 1 m = 1 unit.
   const wall = vectorPlan(savedMap('hereford'), 0).shapes.find(s => s.key === 'solid');
@@ -137,8 +137,8 @@ test('walls land on their sheet pixels, and only a fitted map claims a measured 
   const [vx, vy, vw, vh] = planView(night);
   assert.ok(vw < 1000 && Math.abs(vw / vh - 16 / 9) < .01);
   assert.match(planSvg(night, 1), new RegExp(`viewBox="${vx} ${vy} ${vw} ${vh}"`));
-  const unregistered = planSvg(savedMap('border'), 0);
+  const unregistered = planSvg(savedMap('closequarter'), 0);
   assert.match(unregistered, /Scale unknown/);
   assert.doesNotMatch(unregistered, />5 m</);
-  assert.equal(vectorPlan(savedMap('border'), 0).shapes.filter(s => s.key.startsWith('tread-')).length, 0);
+  assert.equal(vectorPlan(savedMap('closequarter'), 0).shapes.filter(s => s.key.startsWith('tread-')).length, 0);
 });

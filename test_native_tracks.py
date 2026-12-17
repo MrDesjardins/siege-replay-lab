@@ -399,41 +399,67 @@ class HelpersTest(unittest.TestCase):
         fill = native_extract.fill_still
         track = [(0, 1, 2, 3), (10, 1, 2, 3), (610, 1.1, 2, 3), (620, 1.1, 2, 3)]
         filled = fill(track, 100)
-        added = [row for row in filled if row not in track]
+        added = [row for row in filled if len(row) > 4]
         self.assertEqual([row[0] for row in added], list(range(22, 610, 12)))
-        self.assertEqual(len(filled), len(track) + len(added))
-        self.assertEqual(filled, sorted(filled))
+        self.assertEqual({row[4] for row in added}, {"still"})
+        self.assertEqual([row for row in filled if len(row) == 4], track)
         self.assertTrue(all(1 <= row[1] <= 1.1 for row in filled))
         for name, args in {
             "moved": ([(0, 1, 2, 3), (600, 1.6, 2, 3)], 100),
             "changed level": ([(0, 1, 2, 3), (600, 1, 2, 3.6)], 100),
             "recording hole": ([(0, 1, 2, 3), (600, 1, 2, 3)], 100, [300]),
-            "one record": ([(0, 1, 2, 3)], 100),
-            "empty": ([], 100),
         }.items():
             with self.subTest(name):
                 self.assertEqual(fill(*args), args[0])
+                # For display the last known position is kept, and says so.
+                held = fill(*args, **({} if len(args) > 2 else {"gap_ticks": ()}), hold_after=1.5)[1:-1]
+                self.assertEqual({row[1:] for row in held}, {(1, 2, 3, "held")})
+        for track in ([(0, 1, 2, 3)], []):
+            self.assertEqual(fill(track, 100, hold_after=1.5), track)
+
+    def test_hold_until_keeps_the_last_position_to_the_end(self):
+        hold = native_extract.hold_until
+        self.assertEqual([round(row[0], 2) for row in hold([(1, 4, 5, 6)], 1.3)], [1, 1.12, 1.24, 1.3])
+        self.assertEqual(hold([(1, 4, 5, 6)], 1.3)[-1][1:], (4, 5, 6, "held"))
+        for end in (None, .5, 1):
+            self.assertEqual(hold([(1, 4, 5, 6)], end), [(1, 4, 5, 6)])
 
     def test_fill_facing_holds_only_a_steady_direction(self):
-        def deg(value):
-            return native_extract.math.radians(value)
-        steady = [(0.0, deg(179.5), "b803"), (.5, deg(-179.5), "b803")]
-        filled = native_extract.fill_facing(steady)
+        deg = native_extract.math.radians
+        fill = native_extract.fill_facing
+        steady = [(0.0, deg(179.5), "b803", "body"), (.5, deg(-179.5), "b803", "body")]
+        filled = fill(steady)
         self.assertEqual([round(row[0], 2) for row in filled], [0, .12, .24, .36, .48, .5])
-        self.assertTrue(all(row[1] == steady[0][1] for row in filled[:-1]))
-        self.assertEqual(native_extract.fill_facing(steady, [.3]), steady)
-        turned = [(0.0, deg(0), "b803"), (.5, deg(2.5), "b803")]
-        self.assertEqual(native_extract.fill_facing(turned), turned)
-        self.assertEqual(native_extract.fill_facing([]), [])
+        self.assertEqual({row[1:3] for row in filled[1:-1]}, {(steady[0][1], "steady")})
+        self.assertEqual(fill(steady, [.3]), steady)
+        turned = [(0.0, deg(0), "b803", "body"), (.5, deg(2.5), "b803", "body")]
+        self.assertEqual(fill(turned), turned)
+        self.assertEqual({row[1:3] for row in fill(turned, hold=True)[1:-1]}, {(0.0, "held")})
+        self.assertEqual(fill([]), [])
 
-    def test_still_rows_stay_out_of_floor_bands_and_footprint(self):
-        recorded = [(0, 1, 2, 3), (1, 1, 2, 3), (21, 1, 2, 3), (22, 2, 2, 3)]
-        filled = native_extract.fill_still([(t * 100, x, y, z) for t, x, y, z in recorded], 100)
+    def test_full_rate_labels_still_rows_and_facing_inside_them(self):
+        filled = native_extract.fill_still([(0, 1, 2, 3), (30, 1, 2, 3), (40, 2, 2, 3)], 100)
+        track = [(row[0] / 100, *row[1:]) for row in filled]
+        yaw = native_extract.fill_facing([(.05, 0.0, "b803", "body"), (.35, 0.0, "b803", "body")])
+        rows = native_extract.full_rate(track, yaw, {.2: 4.0})
+        kinds = {row[0]: (row[4], row[5], row[6]) for row in rows}
+        self.assertEqual(kinds[0], (None, None, True))
+        self.assertEqual(kinds[.05], (0, "b803", "still"))
+        self.assertEqual(kinds[.17], (0, "steady", "still"))
+        self.assertEqual(kinds[.2], (0, "steady", "still"))  # pitch row shares the steady facing
+        self.assertEqual(kinds[.3], (None, None, True))
+        self.assertEqual(kinds[.35], (0, "b803", False))
+
+    def test_added_rows_stay_out_of_floor_bands_and_footprint(self):
+        recorded = [(0, 1, 2, 3), (1, 1, 2, 3), (21, 1, 2, 3), (22, 2, 2, 3), (30, 9, 2, 3)]
+        filled = native_extract.fill_still([(t * 100, x, y, z) for t, x, y, z in recorded], 100, hold_after=1.5)
         before = native_extract.downsample(recorded, [], 0.2, False)
-        rows = native_extract.downsample([(t / 100, x, y, z) for t, x, y, z in filled], [], 0.2, False)
-        self.assertGreater(len(rows), len(before))
-        record = {"tracks": {"p": rows}, "stillRows": {"p": native_extract.still_row_ranges(rows, before)}}
-        self.assertEqual(native_tracks.recorded_rows(record, "p"), before)
+        track = native_extract.hold_until([(row[0] / 100, *row[1:]) for row in filled], 33)
+        rows = native_extract.downsample(track, [], 0.2, False)
+        self.assertEqual(native_tracks.recorded_rows({"tracks": {"p": rows}}, "p"), before)
+        self.assertEqual({row[5] for row in rows if 1 < row[0] < 21}, {"still"})
+        self.assertEqual({tuple(row[1:4]) + (row[5],) for row in rows if 22 < row[0] < 29.8}, {(2, 2, 3, "held")})
+        self.assertEqual({row[5] for row in rows if row[0] > 30}, {"held"})
 
     def test_prep_poses_keep_only_observed_pairs_near_usable_updates(self):
         positions = {"a": [(t, 2, 3, 4) for t in (1, 2, 3, 4, 5, 45)]}

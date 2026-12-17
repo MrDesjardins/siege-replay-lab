@@ -97,20 +97,20 @@ class HatchTests(unittest.TestCase):
 
 
 class KeepRegistrationTests(unittest.TestCase):
-    def test_kafe_registration_is_byte_identical(self):
+    def test_coastline_registration_is_byte_identical(self):
         blueprints = ROOT / "ui" / "public" / "blueprints"
-        if not (blueprints / "kafe-2.jpg").is_file():
+        if not (blueprints / "coastline-2.jpg").is_file():
             self.skipTest("optional blueprint pack is not installed")
         import build_map3d
 
-        source = ROOT / "research" / "map3d" / "kafe.json"
+        source = ROOT / "research" / "map3d" / "coastline.json"
         before = json.loads(source.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             old_out, old_debug = build_map3d.OUT_DIR, build_map3d.DEBUG_DIR
             build_map3d.OUT_DIR = build_map3d.DEBUG_DIR = Path(tmp)
             try:
-                build_map3d.rebuild_keep_registration("kafe", log=lambda *_: None)
-                after = json.loads((Path(tmp) / "kafe.json").read_text(encoding="utf-8"))
+                build_map3d.rebuild_keep_registration("coastline", log=lambda *_: None)
+                after = json.loads((Path(tmp) / "coastline.json").read_text(encoding="utf-8"))
             finally:
                 build_map3d.OUT_DIR, build_map3d.DEBUG_DIR = old_out, old_debug
         self.assertEqual(json.dumps(before["registration"], sort_keys=True),

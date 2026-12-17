@@ -13,16 +13,19 @@ const ignore = () => undefined;
 // Screen pixels, so a name reads the same at any zoom.
 const LABEL_PIXELS = 22;
 const LABEL_WIDTH = 512, LABEL_HEIGHT = 64;
+// Rows a label may move to when names would cover each other, nearest first.
+const LABEL_ROWS = [0, 1, -1, 2, -2, 3, -3, 4, -4];
 
 function labelTexture(text: string) {
   const canvas = document.createElement('canvas');
   canvas.width = LABEL_WIDTH;
   canvas.height = LABEL_HEIGHT;
   const ctx = canvas.getContext('2d');
+  let width = LABEL_WIDTH;
   if (ctx) {
     ctx.font = '600 34px system-ui';
     ctx.textBaseline = 'middle';
-    const width = Math.min(LABEL_WIDTH, ctx.measureText(text).width + 28);
+    width = Math.min(LABEL_WIDTH, ctx.measureText(text).width + 28);
     ctx.fillStyle = '#0a1322ed';
     ctx.beginPath();
     ctx.roundRect(0, 6, width, LABEL_HEIGHT - 12, 8);
@@ -32,6 +35,7 @@ function labelTexture(text: string) {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.userData.pixels = width * LABEL_PIXELS / LABEL_HEIGHT;
   return texture;
 }
 
@@ -84,6 +88,7 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
   const activity = useRef<THREE.Group>(null);
   const labels = useMemo(() => signals.tracks.map(({ owner }) => labelTexture(gadgetLabel(owner))), [signals]);
   useEffect(() => () => labels.forEach(texture => texture.dispose()), [labels]);
+  const screen = useMemo(() => new THREE.Vector3(), []);
   const flash = useMemo(flashTexture, []);
   const facing = useMemo(facingGeometry, []);
   useEffect(() => () => { flash.dispose(); facing.dispose(); }, [flash, facing]);
@@ -124,6 +129,7 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
           line.scale.set(Math.max(FACING_METRES, view * .2), width, width);
           line.material.opacity = fade;
         });
+        const named: { x: number; y: number; right: number }[] = [];
         gadgets.forEach(({x,y,z,held,track}) => {
           if (visibleFloors && !visibleFloors.includes(floorForZ(z, floors) ?? '')) return;
           const diamond = group.children[signals.capacity+track] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -137,6 +143,14 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
             : 2 * camera.position.distanceTo(diamond.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
           const height = view * LABEL_PIXELS / size.height / diamond.scale.x;
           label.scale.set(height * LABEL_WIDTH / LABEL_HEIGHT, height, 1);
+          // Drones cluster at a doorway; give each name its own line there.
+          const at = screen.copy(diamond.position).project(camera);
+          const left = (at.x + 1) * size.width / 2, middle = (1 - at.y) * size.height / 2;
+          const right = left + labels[track].userData.pixels + LABEL_WIDTH * LABEL_PIXELS / LABEL_HEIGHT * .1;
+          const row = LABEL_ROWS.find(n => named.every(o => Math.abs(o.y - (middle - n * LABEL_PIXELS)) >= LABEL_PIXELS - 1
+            || o.x > right || o.right < left)) ?? 0;
+          named.push({ x: left, y: middle - row * LABEL_PIXELS, right });
+          label.center.set(LABEL_ANCHOR.x, LABEL_ANCHOR.y - row);
         });
         effects.forEach((effect, i) => {
           if ((selectedFloor && selectedFloor !== effect.floor) || (visibleFloors && !visibleFloors.includes(effect.floor))) return;

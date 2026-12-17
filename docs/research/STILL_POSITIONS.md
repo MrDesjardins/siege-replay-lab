@@ -2,7 +2,7 @@
 
 Checked 2026-12-16 on saved matches from 2026-12-12 to 2026-12-15, builds `10050079` and `10079330`. No footage was used.
 
-Siege writes a position record when a player moves and a facing record when they turn. A silence between two records at the same spot is a player standing still, not missing data. Match Review, Team Recap and Coaching used to treat it as missing, which hid players and shots.
+Siege writes a position record when a player moves and a facing record when they turn. A silence between two records at the same spot is a player standing still, not missing data. Every view used to treat it as missing, which hid players and shots.
 
 ## Evidence
 
@@ -24,18 +24,29 @@ Siege writes a position record when a player moves and a facing record when they
 
 ## Rule
 
-In [`extract.py`](../../research/native/extract.py), 5 Hz payloads only:
+In [`extract.py`](../../research/native/extract.py), since `native_tracks/23`:
 
-- `fill_still` fills a position silence over 0.15 s when both ends are within 0.5 m horizontally and vertically.
-- `fill_facing` repeats the earlier facing when both ends agree within 2°.
-- Both leave a silence open when the recording has a hole inside it. Nothing is added before the first record or after the last one.
-- `shot_positions` no longer limits the age or clock source of the previous reading. The drop itself still needs its own snapshot-group time, an inferred owner and a supported position.
+- **Standing still.** A position silence over 0.15 s whose two ends are within 0.5 m, horizontally and vertically, is filled. Used at 5 Hz and at full rate. Full-rate rows carry `"still"`, and so do 5 Hz rows inside a gap that would otherwise exceed 1.5 s.
+- **Steady facing.** A facing silence whose two ends agree within 2° repeats the earlier facing. Full-rate rows carry the record type `"steady"`.
+- **Last known pose.** At 5 Hz, any other silence over 1.5 s keeps the last position, tagged `"held"`, until the next record, the player's death or the round's end. A player whose death has no time is not held. Full-rate tracks never carry it, because Aim measures from them.
+- A hole in the recording itself is never standing still or steady facing. Nothing is added before a player's first record.
+- `shot_positions` does not limit the age or clock source of the previous counter reading. The drop itself still needs its own snapshot-group time, an inferred owner and a supported position.
 
-`stillRows` lists, per player, the index ranges of rows that exist only because of this rule. Floor bands, the defender footprint and map fitting skip them (`native_tracks.recorded_rows`), because those count rows.
+## What each view does with it
+
+| View | Still and steady rows | Held rows |
+|---|---|---|
+| Match Review, Team Recap | Drawn and used as recorded | Drawn dimmed, with the age of the last record |
+| 3D & Aim | Drawn and measured; recorded facings are preferred | Drawn as last known; never measured |
+| Coaching | Count as covered and stationary time | Skipped, so they stay a gap |
+| Exported reel | Used as recorded | Skipped for the plan, cameras and captions |
+| Floor bands, defender footprint, map fitting | Skipped (`native_tracks.recorded_rows`), because these count rows | Skipped |
+
+3D & Aim also keeps drawing the last known position and facing where a track has no supporting row. Live first-person cameras keep the last pitch instead of levelling out. Pitch is not written only on change, so a held pitch moves the camera but is never shown as a reading.
 
 ## Effect
 
-24 matches, 127 rounds, compared with the previous version:
+24 matches, 127 rounds, `native_tracks/22` compared with version 21:
 
 | | Before | After |
 |---|---|---|
@@ -51,9 +62,24 @@ In [`extract.py`](../../research/native/extract.py), 5 Hz payloads only:
 - Coaching findings changed in three categories: late rotation 36 to 45, isolated death 312 to 314, roam death 96 to 94.
 - **Rappelling (inferred)** covers more time, because its rule looks for a player holding still high on a wall. On nine matches with published geometry it went from 80 to 116 runs, and no elimination label changed. None were compared with footage.
 
-## 3D & Aim is unchanged
+## 3D & Aim (2026-12-16)
 
-Full-rate tracks, and so every aim measurement, still use recorded rows only. A trial that filled positions there cut the recorder's encounters from 1,467 to 1,027 across these matches: silences had been splitting one standoff into several contacts. It also left more contacts without a heading, because facing was not held in that trial. Adopting both would rewrite past aim statistics, so it needs its own metric version and the player's agreement.
+The player agreed to re-measured aim statistics, so `aim_engine/9` and `tierA/9` use standing still and steady facing. The same 24 matches, recorder's encounters:
+
+| | `tierA/8` | `tierA/9` |
+|---|---|---|
+| Contacts | 1,288 | 811 |
+| Kills with a contact heading error | 1,274 | 1,633 |
+| Kills with a heading at elimination | 1,221 | 1,438 |
+| Kills on the paired target plot | 307 | 366 |
+| Encounters with a known role | 864 | 1,648 |
+| Encounters with a time to align | 409 | 856 |
+
+- Fewer contacts is expected: silences used to split one standoff into several.
+- The recorder's median heading error at their own kills went from 2.03° to 1.82°. The 41 kills that depend on a filled facing have a median of 1.12°.
+- Shots shown at 5 Hz are 33,832, and 831 of 942 kills have both players placed.
+- Old indexes are not comparable. Saved matches need a new import.
+- Held positions are rare: 156 of 40,257 rows in one six-round Border match. Counting them in Coaching would have added 31 s to 8,009 s of covered time and changed none of its 120 findings.
 
 ## Not established
 

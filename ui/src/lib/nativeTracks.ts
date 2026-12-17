@@ -137,6 +137,18 @@ function finite(value: unknown): value is number {
 }
 
 const CLEANED_TRACKS = new WeakMap<NativeSample[], NativeSample[]>();
+const MEASURED_TRACKS = new WeakMap<NativeSample[], NativeSample[]>();
+
+/** A track without last-known poses, for statements and cameras that need recorded evidence. */
+export function measuredTrack(track: NativeSample[] | undefined): NativeSample[] {
+  const samples = sampleTrack(track);
+  let measured = MEASURED_TRACKS.get(samples);
+  if (!measured) {
+    measured = samples.some(sample => sample[5] === 'held') ? samples.filter(sample => sample[5] !== 'held') : samples;
+    MEASURED_TRACKS.set(samples, measured);
+  }
+  return measured;
+}
 
 export function sampleTrack(track: NativeSample[] | undefined): NativeSample[] {
   if (!Array.isArray(track)) return [];
@@ -212,6 +224,15 @@ function inside(track: NativeSample[], t: number): NativePoint | null {
   const exact = Math.abs(left[0] - t) <= 1e-9 || Math.abs(right[0] - t) <= 1e-9;
   const headingIndex = Math.abs(right[0] - t) <= 1e-9 ? lo : Math.max(0, lo - 1);
   const near = headingNear(track, headingIndex, t);
+  if ((exact ? track[headingIndex] : left)[5] === 'held' || (!exact && right[5] === 'held')) {
+    // The decoder kept the last known pose here; report the time it was recorded.
+    let k = headingIndex;
+    while (k > 0 && track[k][5] === 'held') k -= 1;
+    return { t: track[k][0], x: left[1], y: left[2], z: left[3], heading: near.heading, floor: null,
+      interpolated: false, held: true, positionSource: 'held',
+      headingSource: near.heading === null ? 'unavailable' : 'held',
+      headingAgeS: near.heading === null ? null : t - track[k][0] };
+  }
   return {
     t,
     x,
@@ -414,7 +435,7 @@ export function sampleAtHeld(
   tolerance = 3,
 ): NativePoint | null {
   const exact = sampleAt(track, t, floors);
-  if (exact) return { ...exact, held: false };
+  if (exact) return { ...exact, held: Boolean(exact.held) };
   const samples = sampleTrack(track);
   if (!samples.length || t < samples[0][0]) return null;
   let lo = 0;

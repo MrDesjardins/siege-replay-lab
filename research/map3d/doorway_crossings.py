@@ -34,8 +34,8 @@ def crosses(a, b, start, end):
 
 
 def candidates(geometry, rounds):
-    matrix = geometry["registration"]["pixelToWorld"]
     for floor in geometry["floors"]:
+        matrix = map3d.floor_matrix(geometry, floor)
         if not floor.get("zBand") or not floor.get("windows"):
             continue
         z = floor["zBase"]
