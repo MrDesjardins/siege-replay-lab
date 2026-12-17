@@ -1,4 +1,4 @@
-import type { DeathPattern, DeathPatternRow } from '../types';
+import type { DeathPattern, DeathPatternRow, DeathPatternsIdentity } from '../types';
 import { fmtSeconds } from './nativeTracks.ts';
 import { reviewHref } from '../live/reviewLink.ts';
 import { knownMapName } from './mapLabels.ts';
@@ -40,8 +40,16 @@ export function rowHeading(row: DeathPatternRow): string {
   return `${when} · R${row.round} · ${row.clock ?? fmtSeconds(row.t)}${row.operator ? ` · ${row.operator}` : ''}`;
 }
 
+/** Clear fail-closed wording when a display name matches more than one account. */
+export function identityNotice(identity: DeathPatternsIdentity | null | undefined): string | null {
+  if (identity?.status !== 'ambiguous') return null;
+  return identity.message
+    || 'This display name matches more than one account in the analysed matches. Open a decoded match for this player so the verified profile can narrow the query.';
+}
+
 /** The exact round and event for a death, as the replay link the Rewind panel opens from. */
 export function deathHref(row: DeathPatternRow, player: string | null): string {
-  return reviewHref({ matchId: row.matchId, round: row.round, player, file: row.file, revision: row.revision,
-    workspace: 'replay', eventIndex: row.feedIndex, t: row.t });
+  return reviewHref({ matchId: row.matchId, round: row.round, player: row.player || player, file: row.file,
+    revision: row.revision, workspace: 'replay', eventIndex: row.feedIndex,
+    noEvent: row.feedIndex === null, t: row.t });
 }

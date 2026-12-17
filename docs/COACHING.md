@@ -405,10 +405,13 @@ decode, a changed file or a map re-fit rebuilds them. On saved 9-round match
 about 0.1 s (measured in-process, 2026-12-16).
 
 Cross-match death patterns live in a separate endpoint,
-`GET /api/coaching/death-patterns?player=NAME`, started by
-`POST /api/coaching/death-patterns/analyse`. They group eligible deaths by
-map, floor, side and nearby printed room name and list earlier placements
-within 5 m as observations only. See [Death patterns](DEATH_PATTERNS.md).
+`GET /api/coaching/death-patterns?player=NAME[&profile=ID]`, started by the
+session-token-guarded `POST /api/coaching/death-patterns/analyse`. They group
+eligible deaths by map, floor, side and nearby printed room name and list
+earlier placements within 5 m as observations only. Same-name accounts with
+different profile ids fail closed unless the verified profile narrows the
+query; private match keys and profile ids are never returned. See
+[Death patterns](DEATH_PATTERNS.md).
 
 While another player's coaching loads, the map heatmap keeps drawing from the
 last coaching result for the same decode, because its per-round cells cover

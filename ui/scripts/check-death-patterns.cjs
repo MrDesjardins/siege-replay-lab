@@ -1,6 +1,7 @@
 // Optional local check of the Coaching > Patterns tab against saved replays.
-// Usage: NODE_PATH=ui/node_modules node ui/scripts/check-death-patterns.cjs <base url> <match id> <player> [screenshot dir]
-// Run POST /api/coaching/death-patterns/analyse first (or press "Analyse"). Prints aggregates only; keep
+// Windows PowerShell: $env:NODE_PATH = "ui/node_modules"; node ui/scripts/check-death-patterns.cjs <base url> <match id> <player> [screenshot dir]
+// (POSIX shells: NODE_PATH=ui/node_modules node ui/scripts/check-death-patterns.cjs ...)
+// Run POST /api/coaching/death-patterns/analyse with the session token first (or press "Analyse"). Prints aggregates only; keep
 // screenshots, match ids and player names local. Use a temporary browser profile.
 const assert = require('node:assert/strict');
 const path = require('node:path');

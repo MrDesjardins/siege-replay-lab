@@ -545,6 +545,7 @@ export function NativeCoaching({
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
   const focus = focusPlayer ?? player;
+  const patternProfileId = payload.players.find(entry => entry.name === player)?.profileId ?? null;
   const [showAll, setShowAll] = useState(false);
   const [scope, setScope] = useState<'you' | 'round'>('you');
   const [tab, setTab] = useState<CoachTab>(initialTab ?? 'findings');
@@ -763,7 +764,7 @@ export function NativeCoaching({
 
       <div className="coach-panel" role="tabpanel" id="coach-panel-patterns"
         aria-labelledby="coach-tab-patterns" hidden={tab !== 'patterns'} tabIndex={0}>
-        <DeathPatterns player={player} active={tab === 'patterns'}
+        <DeathPatterns player={player} profileId={patternProfileId} active={tab === 'patterns'}
           onOpen={(row, pattern, href) => onOpenDeath?.(row, pattern, href)} />
       </div>
 

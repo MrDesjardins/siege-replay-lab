@@ -39,11 +39,17 @@ class Match:
 
 
 class FakeLibrary:
-    def __init__(self, directory, matches, parse):
+    def __init__(self, directory, matches, parse, metadata=None, entries=None):
+        self.root = Path(directory)
         self.cache_dir = Path(directory)
         self.matches, self._parse_fn = matches, parse
+        self.entries = entries
         self._last = {}
         self.parsed = []
+        self.file_meta = {}
+        for match in matches:
+            for item in match.files:
+                self.file_meta[str(item.path)] = (metadata or {}).get((match.id, item.name), {})
 
     def _require_root(self):
         pass
@@ -61,7 +67,12 @@ class FakeLibrary:
         self.parsed.append(item.name)
         return self._parse_fn(item)
 
+    def _file_metadata(self, item):
+        return self.file_meta.get(str(item.path), {})
+
     def list_matches(self):
+        if self.entries is not None:
+            return list(self.entries)
         return [{"id": m.id, "playedAt": "2026-12-1%sT10:00:00" % i, "duplicates": {"suspected": False, "groups": []}}
                 for i, m in enumerate(self.matches)]
 
@@ -75,8 +86,9 @@ class FakeLibrary:
 
 
 def make_match(directory, match_id, names):
-    files = tuple(File(name, Path(directory) / name) for name in names)
-    return Match(match_id, "Match-" + match_id, Path(directory), files)
+    folder = Path(directory) / match_id
+    files = tuple(File(name, folder / name) for name in names)
+    return Match(match_id, "Match-" + match_id, folder, files)
 
 
 def payload_for(round_records, slug="villa"):
@@ -90,8 +102,9 @@ class ServiceTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
 
-    def service(self, matches, parse=None, build=None):
-        library = FakeLibrary(self.dir, matches, parse or (lambda item: {"file": item.name}))
+    def service(self, matches, parse=None, build=None, metadata=None, entries=None):
+        library = FakeLibrary(self.dir, matches, parse or (lambda item: {"file": item.name}),
+                              metadata=metadata, entries=entries)
         patcher = mock.patch.object(native_tracks, "build_payload", side_effect=build or self.default_build)
         self.build = patcher.start()
         self.addCleanup(patcher.stop)
@@ -214,6 +227,131 @@ class ServiceTest(unittest.TestCase):
         library.decode = mock.Mock(side_effect=AssertionError("decode would replace the open match's file scope"))
         self.run_job(service)
         library.decode.assert_not_called()
+
+    def test_same_real_match_across_perspectives_counts_once_without_exposing_the_key(self):
+        matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        service, library = self.service(matches, metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me")
+        self.assertEqual((result["matches"]["total"], result["matches"]["analysed"],
+                          result["matches"]["pending"], result["matches"]["considered"]), (1, 1, 0, 1))
+        self.assertEqual(result["deaths"]["eligible"], 1)
+        self.assertEqual(result["patterns"], [])
+        self.assertIn({"matchId": "b", "name": "Match-b", "file": "R01.rec",
+                       "reason": "Possible duplicate recording; counted once."}, result["excludedFiles"])
+        self.assertNotIn("K1", json.dumps(result))
+        self.assertNotIn("matchKey", json.dumps(result))
+        self.assertEqual(self.build.call_count, 2, "both copies were analysed so a readable one is available")
+
+    def test_same_folder_perspectives_are_deduplicated_and_unreadable_preferred_copy_falls_back(self):
+        match = make_match(self.dir, "a", ["R01.rec", "R02.rec"])
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("a", "R02.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+
+        def parse(item):
+            if item.name == "R01.rec":
+                raise FakeError(502, "parser failed")
+            return {"file": item.name}
+
+        service, _ = self.service([match], parse=parse, metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me")
+        self.assertEqual((result["matches"]["total"], result["matches"]["considered"]), (1, 1))
+        self.assertEqual(result["deaths"]["eligible"], 1)
+        self.assertEqual([item["file"] for item in result["excludedFiles"]], ["R01.rec"])
+        self.assertEqual(result["excludedFiles"][0]["reason"], "The replay parser could not read this file.")
+        stored = next((self.dir / "death-patterns").glob("*.json"))
+        self.assertEqual(json.loads(stored.read_text(encoding="utf-8"))["files"]["used"], ["R02.rec"])
+
+    def test_a_failed_preferred_perspective_does_not_suppress_a_readable_match_copy(self):
+        matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+
+        def parse(item):
+            if item.path.parent.name == "a":
+                raise FakeError(502, "parser failed")
+            return {"file": item.name}
+
+        service, _ = self.service(matches, parse=parse, metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me")
+        self.assertEqual((result["matches"]["total"], result["matches"]["considered"]), (1, 1))
+        self.assertEqual(result["deaths"]["eligible"], 1)
+        self.assertEqual(result["matches"]["excluded"], [])
+        self.assertEqual([item["matchId"] for item in result["excludedFiles"]], ["a"])
+
+    def test_inventory_refreshes_when_the_preferred_duplicate_copy_is_removed(self):
+        matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"}}
+        group = {"perspectives": [{"duplicate": True,
+                                   "files": [{"match": "a", "file": "R01.rec"}, {"match": "b", "file": "R01.rec"}]}]}
+        entries = [{"id": "a", "playedAt": "2026-12-10", "duplicates": {"groups": [group]}},
+                   {"id": "b", "playedAt": "2026-12-11", "duplicates": {"groups": [group]}}]
+        service, library = self.service(matches, metadata=metadata, entries=entries)
+        self.run_job(service)
+        self.assertEqual(service._skips, {"b": {"R01.rec"}})
+        self.assertEqual(service.results("Me")["deaths"]["eligible"], 1)
+        library.matches = [matches[1]]
+        library.entries = [{"id": "b", "playedAt": "2026-12-11", "duplicates": {"groups": []}}]
+        self.assertEqual(service.results("Me")["matches"]["pending"], 1)
+        self.assertEqual(service._skips, {})
+        self.run_job(service)
+        after = service.results("Me")
+        self.assertEqual((after["matches"]["pending"], after["matches"]["analysed"]), (0, 1))
+        self.assertEqual(after["deaths"]["eligible"], 1)
+
+    def test_reset_advances_generation_and_discards_the_running_job(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def build(directory, raws, **kwargs):
+            entered.set()
+            release.wait(5)
+            return payload_for([native_round(1, "Me", "Defense")])
+
+        service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])], build=build)
+        before = service._generation
+        service.start()
+        thread = service._thread
+        self.assertTrue(entered.wait(2))
+        service.reset()
+        self.assertEqual(service._generation, before + 1)
+        self.assertEqual(service.status()["state"], "idle")
+        self.assertEqual(service._inventory, {})
+        self.assertIsNone(service._skips)
+        release.set()
+        thread.join(5)
+        self.assertEqual(service.status()["state"], "idle")
+        self.assertEqual(list((self.dir / "death-patterns").glob("*.json")), [])
+
+    def test_slow_inventory_and_analysis_run_outside_the_service_lock(self):
+        service, library = self.service([make_match(self.dir, "a", ["R01.rec"])])
+        original = library.list_matches
+        checks = []
+
+        def list_matches():
+            acquired = service._lock.acquire(blocking=False)
+            if acquired:
+                service._lock.release()
+            checks.append(acquired)
+            return original()
+
+        library.list_matches = list_matches
+        service.results("Me")
+        self.assertEqual(checks, [True])
+
+    def test_profile_query_narrows_without_echoing_the_profile_id(self):
+        matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
+                    ("b", "R01.rec"): {"matchKey": "K2", "round": 1}}
+        service, _ = self.service(matches, metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me", profile="p-Me")
+        self.assertEqual(result["identity"]["status"], "profile")
+        self.assertNotIn("p-Me", json.dumps(result))
 
 
 class DuplicateSkipTest(unittest.TestCase):

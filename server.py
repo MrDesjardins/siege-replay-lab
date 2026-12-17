@@ -12,8 +12,8 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches/{id}/native?round=N
     GET  /api/matches/{id}/custom-inspect?round=N
     GET  /api/matches/{id}/coaching?player=NAME&round=N
-    GET  /api/coaching/death-patterns?player=NAME   recurring deaths across all matches (docs/DEATH_PATTERNS.md)
-    POST /api/coaching/death-patterns/analyse       start the background walk over the library
+    GET  /api/coaching/death-patterns?player=NAME&profile=ID   recurring deaths across all matches (docs/DEATH_PATTERNS.md)
+    POST /api/coaching/death-patterns/analyse       start the background walk over the library (session token)
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
     POST /api/app/clips             raw video (session token): save, copy, reveal
@@ -3155,13 +3155,17 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if segments[2:] == ["death-patterns"]:
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
-            values = parse_qs(query, keep_blank_values=True).get("player")
+            parsed = parse_qs(query, keep_blank_values=True)
+            values = parsed.get("player")
             if not values or not values[0].strip():
                 raise ApiError(400, "query parameter 'player' is required")
-            self._send_json(200, service.results(values[0].strip()))
+            profile_values = parsed.get("profile")
+            profile = profile_values[0].strip() if profile_values and profile_values[0].strip() else None
+            self._send_json(200, service.results(values[0].strip(), profile))
         elif segments[2:] == ["death-patterns", "analyse"]:
             if method != "POST":
                 raise ApiError(405, "method not allowed")
+            self._require_app_token()
             self._discard_body()
             self._send_json(202, service.start())
         else:

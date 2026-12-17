@@ -196,14 +196,19 @@ export function fetchNative(id: string, round?: number): Promise<NativePayload> 
 }
 
 /** Recurring deaths of one player across every analysed match (docs/DEATH_PATTERNS.md). */
-export function fetchDeathPatterns(player: string, signal?: AbortSignal): Promise<DeathPatternsResponse> {
-  return request<DeathPatternsResponse>(
-    `/api/coaching/death-patterns?${new URLSearchParams({ player })}`, { signal });
+export function fetchDeathPatterns(
+  player: string,
+  profileId?: string | null,
+  signal?: AbortSignal,
+): Promise<DeathPatternsResponse> {
+  const query = new URLSearchParams({ player });
+  if (profileId) query.set('profile', profileId);
+  return request<DeathPatternsResponse>(`/api/coaching/death-patterns?${query}`, { signal });
 }
 
 /** Start the background walk over matches without a current record. */
-export function startDeathPatterns(): Promise<DeathPatternJob> {
-  return request<DeathPatternJob>('/api/coaching/death-patterns/analyse', { method: 'POST' });
+export function startDeathPatterns(signal?: AbortSignal): Promise<DeathPatternJob> {
+  return request<DeathPatternJob>('/api/coaching/death-patterns/analyse', { method: 'POST', signal });
 }
 
 export function fetchCoaching(

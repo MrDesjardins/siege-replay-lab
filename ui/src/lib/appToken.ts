@@ -14,8 +14,10 @@ export function readSrlToken(doc?: MetaDocument | null): string | null {
   return value || null;
 }
 
-/** The service requires the token on app mutations and on on-request diagnostics. */
+/** The service requires the token on app mutations, on-request diagnostics and the patterns walk. */
 export function needsSrlToken(path: string, method = 'GET'): boolean {
   return method.toUpperCase() === 'POST'
-    && (path.startsWith('/api/app/') || /^\/api\/matches\/[^/]+\/diagnostics$/.test(path));
+    && (path.startsWith('/api/app/')
+      || /^\/api\/matches\/[^/]+\/diagnostics$/.test(path)
+      || /^\/api\/coaching\/death-patterns\/analyse(?:\?|$)/.test(path));
 }

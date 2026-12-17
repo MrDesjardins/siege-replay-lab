@@ -121,6 +121,34 @@ class ExtractMatchTest(unittest.TestCase):
         self.assertEqual(record["counts"]["victimNotInRoster"], 1)
         self.assertEqual(record["deaths"], [])
 
+    def test_an_ambiguous_same_name_victim_is_omitted_and_roster_pairs_survive(self):
+        round_record = native_round(1, "Me", "Defense")
+        round_record["players"].append({"name": "Me", "profileId": "p-Other", "side": "Attack", "operator": "Ash"})
+        record = dp.extract_match({}, [round_record], [("a", "ra")], self.floors, slug=None, registered=False)
+        self.assertEqual(record["deaths"], [])
+        self.assertEqual(record["counts"]["ambiguousVictim"], 1)
+        self.assertIn({"name": "Me", "profileId": "p-Me"}, record["roster"])
+        self.assertIn({"name": "Me", "profileId": "p-Other"}, record["roster"])
+
+    def test_kill_and_death_events_for_one_victim_count_once_and_prefer_the_kill(self):
+        round_record = native_round(1, "Me", "Defense")
+        kill = {**round_record["events"][0], "feedIndex": 7}
+        death_event = {**kill, "type": "death", "feedIndex": 8, "victim": "Me"}
+        round_record["events"] = [death_event, kill]
+        record = dp.extract_match({}, [round_record], [("a", "ra")], self.floors, slug="villa", registered=True)
+        self.assertEqual(record["counts"], {"deaths": 1, "eligible": 1})
+        (only,) = record["deaths"]
+        self.assertEqual((only["eventIndex"], only["feedIndex"], only["player"]), (1, 7, "Me"))
+
+    def test_an_unpositioned_kill_falls_back_to_a_supported_death(self):
+        round_record = native_round(1, "Me", "Defense")
+        kill = {**round_record["events"][0], "victimPos": None, "feedIndex": 7}
+        death_event = {**kill, "type": "death", "victim": "Me", "victimPos": [0, 0, 1.0], "feedIndex": 8}
+        round_record["events"] = [kill, death_event]
+        record = dp.extract_match({}, [round_record], [("a", "ra")], self.floors, slug="villa", registered=True)
+        self.assertEqual(record["counts"], {"deaths": 1, "eligible": 1})
+        self.assertEqual(record["deaths"][0]["feedIndex"], 8)
+
 
 def match_entry(match_id, deaths, *, slug="villa", registered=True, roster=("Me",), skipped=()):
     return {"matchId": match_id, "name": "name-" + match_id, "playedAt": "2026-12-1%sT10:00:00" % match_id[-1],
@@ -205,6 +233,71 @@ class AggregateTest(unittest.TestCase):
         result = dp.aggregate([match_entry("m1", [death("m1")], roster=("Me", "Other"), skipped=skipped)], "Me")
         self.assertEqual(result["deaths"], {"eligible": 1, "noTimedPosition": 1, "noSupportedFloor": 0,
                                             "onUnregisteredMaps": 0, "total": 2})
+
+    def test_ambiguous_same_name_profiles_fail_closed_and_a_verified_profile_narrows(self):
+        first = match_entry("m1", [death("m1")])
+        second = match_entry("m2", [{**death("m2"), "profileId": "p-Other"}], roster=())
+        second["record"]["roster"] = [{"name": "Me", "profileId": "p-Other"}]
+        self.assertEqual(dp.resolve_profiles([first["record"], second["record"]], "Me"), (set(), None))
+        blocked = dp.aggregate([first, second], "Me")
+        self.assertEqual(blocked["identity"]["status"], "ambiguous")
+        self.assertEqual((blocked["patterns"], blocked["deaths"]["eligible"], blocked["matchesConsidered"]), ([], 0, 0))
+        self.assertNotIn("p-Me", json.dumps(blocked))
+        self.assertNotIn("p-Other", json.dumps(blocked))
+        narrowed = dp.aggregate([first, second], "Me", profile="p-Me")
+        self.assertEqual(narrowed["identity"]["status"], "profile")
+        self.assertEqual((narrowed["deaths"]["eligible"], narrowed["matchesConsidered"]), (1, 1))
+        self.assertNotIn("p-Me", json.dumps(narrowed))
+        other = dp.aggregate([first, second], "Me", profile="p-Other")
+        self.assertEqual((other["deaths"]["eligible"], other["matchesConsidered"]), (1, 1))
+        self.assertEqual(dp.aggregate([first, second], "Me", profile="p-Missing")["identity"]["status"], "ambiguous")
+
+    def test_a_resolved_profile_does_not_mix_name_only_rows(self):
+        profiled = match_entry("m1", [death("m1")])
+        name_only = match_entry("m2", [{**death("m2"), "profileId": None}], roster=())
+        name_only["record"]["roster"] = [{"name": "Me", "profileId": None}]
+        result = dp.aggregate([profiled, name_only], "Me")
+        self.assertEqual(result["identity"]["status"], "profile")
+        self.assertEqual((result["matchesConsidered"], result["deaths"]["eligible"]), (1, 1))
+        self.assertEqual([item["matchId"] for item in result["excludedMatches"]], ["m2"])
+
+    def test_renamed_account_rows_keep_their_verified_display_name_and_hide_private_keys(self):
+        old = match_entry("m1", [death("m1", round_number=1), death("m1", round_number=2)])
+        renamed = match_entry("m2", [{**death("m2"), "player": "Me2", "profileId": "p-Me"}], roster=())
+        renamed["record"]["roster"] = [{"name": "Me2", "profileId": "p-Me"}]
+        result = dp.aggregate([old, renamed], "Me")
+        (pattern,) = result["patterns"]
+        self.assertEqual({row["player"] for row in pattern["rows"]}, {"Me", "Me2"})
+        for row in pattern["rows"]:
+            self.assertNotIn("profileId", row)
+            self.assertFalse(any(str(key).startswith("_") for key in row))
+        self.assertNotIn("p-Me", json.dumps(result))
+
+    def test_real_round_dedup_counts_distinct_real_matches_and_keeps_public_rows_clean(self):
+        def sourced(match_id, real_match, real_round, deaths, played_at):
+            entry = match_entry(match_id, deaths)
+            entry["playedAt"] = played_at
+            entry["record"]["_sources"] = [{"file": match_id + ".rec", "revision": "rev", "round": 1,
+                                            "realMatch": real_match, "realRound": real_round}]
+            for item in entry["record"]["deaths"]:
+                item["_realMatch"] = real_match
+                item["_realRound"] = real_round
+            return entry
+
+        duplicate_a = sourced("m1", "K1", "K1#r1", [death("m1")], "2026-12-11T10:00:00")
+        duplicate_b = sourced("m2", "K1", "K1#r1", [death("m2")], "2026-12-12T10:00:00")
+        other = sourced("m3", "K2", "K2#r1", [death("m3", round_number=1), death("m3", round_number=2)],
+                        "2026-12-13T10:00:00")
+        result = dp.aggregate([duplicate_a, duplicate_b, other], "Me")
+        self.assertEqual(result["matchesConsidered"], 2)
+        self.assertEqual(result["deaths"]["eligible"], 3)
+        (pattern,) = result["patterns"]
+        self.assertEqual((pattern["deaths"], pattern["matches"]), (3, 2))
+        self.assertEqual({row["matchId"] for row in pattern["rows"]}, {"m1", "m3"})
+        for row in pattern["rows"]:
+            self.assertFalse(any(str(key).startswith("_") for key in row))
+        self.assertNotIn("K1", json.dumps(result))
+        self.assertNotIn("K2", json.dumps(result))
 
 
 class RoomResolverTest(unittest.TestCase):

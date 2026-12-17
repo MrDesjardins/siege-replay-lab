@@ -1692,11 +1692,18 @@ export default function App() {
   /** One death from the cross-match patterns, opened at its own moment so the
    * Rewind the setup panel is one click away, in this match or another. */
   const openDeathPattern = (row: DeathPatternRow, _pattern: DeathPattern, href: string) => {
+    const rowPlayer = row.player || coaching?.player || player;
     const index = decode?.id === row.matchId ? roundIndexFor(row.round) : -1;
-    const current = index >= 0 && decode?.files?.[index] === row.file && decode.rounds[index]?.fileRevision === row.revision;
-    if (current) {
+    const entry = index >= 0 ? decode?.rounds[index] : null;
+    const file = index >= 0 ? decode?.files?.[index] : undefined;
+    const nativeRevision = native?.fileRevisions?.[row.file];
+    const current = Boolean(entry && entry.number === row.round && file === row.file
+      && entry.fileRevision === row.revision
+      && (!native || nativeRevision === row.revision)
+      && rowPlayer && decode?.players?.includes(rowPlayer));
+    if (current && entry) {
       navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: row.feedIndex,
-        player: coaching?.player ?? player, t: row.t, floor: null, encounter: null });
+        player: rowPlayer, t: row.t, floor: null, encounter: null });
       return;
     }
     try { window.location.hash = href; } catch { window.location.href = href; }

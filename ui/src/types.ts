@@ -1039,7 +1039,7 @@ export interface NativePayload {
   extractor?: string;
   source?: string;
   match: NativeMatchMeta;
-  players: { name: string; team?: number | null; isRecorder?: boolean }[];
+  players: { name: string; team?: number | null; isRecorder?: boolean; profileId?: string | null }[];
   rounds: NativeRound[];
   bounds: { x: [number, number]; y: [number, number]; floors: NativeFloor[] };
   footprint: NativeFootprintCell[];
@@ -1663,6 +1663,8 @@ export interface DeathPatternRow {
   t: number;
   clock: string | null;
   phase: string | null;
+  /** The verified display name this player had in that match, for renamed accounts. */
+  player: string;
   side: string | null;
   operator: string | null;
   floor: string;
@@ -1696,9 +1698,15 @@ export interface DeathPatternJob {
   errors: { matchId: string; name: string; reason: string }[];
 }
 
+export interface DeathPatternsIdentity {
+  status: 'profile' | 'name' | 'ambiguous';
+  message?: string | null;
+}
+
 export interface DeathPatternsResponse {
   schema: string;
   player: string;
+  identity: DeathPatternsIdentity;
   job: DeathPatternJob;
   thresholds: { minDeaths: number; minMatches: number; setupRadiusM: number; roomRadiusM: number };
   matches: {

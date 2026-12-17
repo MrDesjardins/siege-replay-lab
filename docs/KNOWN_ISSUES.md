@@ -12,15 +12,15 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Death pattern room proximity is a label-centre approximation (2026-12-17)
 
 - **Expected:** A room pattern means a death is in a named room.
-- **Observed:** It means the death is within 4 m horizontally of a printed RainbowReplays label point; labels are points, not room outlines, so large rooms can have deaths farther from the label and unnamed, and a label near a doorway can name a death just outside the room.
+- **Observed:** It means the death is within 4 m horizontally of a printed RainbowReplays label point; labels are points, not room outlines, so large rooms can have deaths farther from the label and unnamed, and a label near a doorway can name a death just outside the room. Room names are available only on maps with a `fitted` registration; maps with only an `approximate` registration get no room patterns, and registered floor bands can themselves be approximate.
 - **Impact:** Room patterns are a review cue, not a room-membership claim.
 - **Next check:** Compare populated room cards with labelled footage or reviewed room polygons before changing the radius or wording.
 
 ## Death pattern identity limits (2026-12-17)
 
-- **Expected:** Patterns follow one account and never mix evidence across changed files or map fits.
-- **Observed:** The player is followed by profile id when present, with a display-name fallback; two accounts sharing a display name and both carrying profile ids join the same name query. Cached records are keyed by algorithm, extractor, file revisions and duplicate skips and invalidated by the map and room-label file stamps. The service inventory resets when the replay root changes.
-- **Impact:** Name-only identity is weaker than profile-id identity, and a changed replay or map fit rebuilds the affected match before it counts again.
+- **Expected:** Patterns follow one account, fail closed on ambiguous identities, and never mix evidence across changed files or map fits.
+- **Observed:** Same-name queries with more than one profile id now fail closed with a clear message and no rows; the verified selected profile can narrow the query, and name-only rows are never mixed into a resolved profile. Per-death rows keep their verified display name for renamed-account links; profile ids and private match keys are stripped from responses. Cached records are keyed by replay root, algorithm, extractor, file revisions and duplicate preference and invalidated by the map and room-label file stamps; the service inventory refreshes when membership or revisions change and resets job/inventory by generation when the replay root changes. Without any profile ids, only the exact display name matches, so two same-name accounts with no profile ids cannot be separated.
+- **Impact:** Ambiguous same-name accounts with profile ids show an explanatory message instead of partial or merged patterns until the player is opened in a decoded match; name-only identity is weaker than profile-id identity.
 - **Next check:** Revisit identity if a library has duplicate display names without profile ids.
 
 ## Small screens put replay controls below the fold (2026-12-17)
