@@ -6,6 +6,10 @@ through is not a wall. A pass counts only when the player is clearly on one side
 (``CLEAR_M``) shortly before and clearly on the other shortly after, at level
 height. Slides along a wall and corner cuts therefore do not count.
 
+Some sheets print a door as a thin dark slot inside the white wall, which the
+tracer closes. There the print and the replay agree independently, so one clear
+pass opens exactly the printed slot.
+
     python research/map3d/passages.py chalet --geometry out/map3d/camera/chalet.json
 
 rewrites that candidate. Its held-out numbers repeat the whole job on one part of
@@ -26,6 +30,7 @@ ROOT = HERE.parents[1]
 sys.path[:0] = [p for p in (str(ROOT), str(HERE)) if p not in sys.path]
 
 import audit_alignment as audit  # noqa: E402
+import imaging  # noqa: E402
 import plan_camera  # noqa: E402
 
 CELL_M = 0.25
@@ -40,6 +45,9 @@ FALSE_WALL_SHARE = 0.5    # mostly open walls are dropped whole
 ROOF_MARGIN_M = 3.0
 TOUCH_M = 0.45            # strokes this close belong together
 SHORT_M = 2.5
+DOOR_M = (0.8, 3.2)       # printed door slots, length along the wall
+DOOR_TOUCH_M = 0.3        # a pass this close to a slot's end still uses that door
+BLUEPRINTS = ROOT / "ui" / "public" / "blueprints"
 KEY_BOX = (1180, 710, 1600, 900)  # printed legend, sheet pixels
 
 
@@ -109,7 +117,82 @@ def openings(found, length, *, min_matches=MIN_MATCHES, min_passes=MIN_PASSES):
     return merged
 
 
-def open_walls(doc, found, **limits):
+def door_slots(image, a, b, length):
+    """``[(start, end), ...]`` metres of dark slots printed inside the white wall a-b.
+
+    ``image`` is ``(width, height, R, G, B)`` and ``a``, ``b`` are sheet pixels. A slot
+    has white wall on both sides, so free-standing lines and windows cut right
+    through a wall do not qualify.
+    """
+    w, h, *channels = image
+    span = math.dist(a, b)
+    if span < 4:
+        return []
+    ux, uy = (b[0] - a[0]) / span, (b[1] - a[1]) / span
+
+    def white(s, d):
+        u, v = int(a[0] + ux * s - uy * d + 0.5), int(a[1] + uy * s + ux * d + 0.5)
+        return min(c[v * w + u] for c in channels) if 0 <= u < w and 0 <= v < h else 0
+
+    runs, run = [], None
+    for s in range(int(span) + 1):
+        row = [white(s, d) for d in range(-5, 6)]  # index 5 is the centreline
+        slot = any(row[i] < 150 and max(row[i - 3:i]) > 200 and max(row[i + 1:i + 4]) > 200 for i in range(4, 7))
+        if slot and run and s - run[1] <= 3:
+            run[1] = s
+        elif slot:
+            run = [s, s]
+            runs.append(run)
+    scale = length / span
+    return [(s * scale, e * scale) for s, e in runs if DOOR_M[0] <= (e - s) * scale <= DOOR_M[1]]
+
+
+def printed_doors(doc):
+    """Door slots of every solid wall, keyed like ``passes``. Needs the installed sheets."""
+    out = {}
+    for i, floor in enumerate(doc["floors"]):
+        path = BLUEPRINTS / Path(floor.get("image") or "missing").name
+        if not path.is_file() or not floor.get("imageCorners"):
+            continue
+        image, to_px = imaging.decode_rgb(path), plan_camera.floor_inverse(doc, floor)
+        for k, wall in enumerate(floor["walls"]):
+            if wall["kind"] == "solid":
+                slots = door_slots(image, to_px(wall["a"]), to_px(wall["b"]), math.dist(wall["a"], wall["b"]))
+                if slots:
+                    out[i, k] = slots
+    return out
+
+
+def cut_doors(doc):
+    """Copy of ``doc`` without wall at any printed door. For fitting only.
+
+    A closed door pushes the fit away from the place every player walks through.
+    """
+    out, doors = copy.deepcopy(doc), printed_doors(doc)
+    for i, floor in enumerate(out["floors"]):
+        walls = []
+        for k, wall in enumerate(floor["walls"]):
+            length = math.dist(wall["a"], wall["b"])
+            walls += pieces(wall, doors.get((i, k), ()), length)
+        floor["walls"] = walls
+    return out
+
+
+def pieces(wall, spans, length):
+    """The wall without ``spans`` (metres along it); slivers are dropped."""
+    if not spans:
+        return [wall]
+    (ax, ay), (bx, by) = wall["a"], wall["b"]
+    kept, edge = [], 0.0
+    for start, end in [*spans, (length, length)]:
+        if start - edge >= MIN_STUB_M:
+            kept.append(dict(wall, **{key: [round(ax + (bx - ax) * s / length, 2), round(ay + (by - ay) * s / length, 2)]
+                                      for key, s in (("a", edge), ("b", start))}))
+        edge = end
+    return kept
+
+
+def open_walls(doc, found, doors=None, **limits):
     """``(geometry, report)`` with the supported spans removed from solid walls."""
     out = copy.deepcopy(doc)
     report = []
@@ -120,21 +203,20 @@ def open_walls(doc, found, **limits):
             length = math.hypot(bx - ax, by - ay)
             rows = found.get((i, k), ())
             spans = openings(rows, length, **limits) if rows and length > 0 else []
+            used = [(s, e) for s, e in (doors or {}).get((i, k), ())
+                    if any(s - DOOR_TOUCH_M <= x <= e + DOOR_TOUCH_M for x, _, _ in rows)
+                    and not any(s < hi and lo < e for lo, hi in spans)]
+            printed = set(used)
+            spans = sorted(spans + used)
             if not spans:
                 walls.append(wall)
                 continue
             for start, end in spans:
-                report.append({"floor": floor["name"], "a": wall["a"], "b": wall["b"],
+                report.append({**({"printedDoor": True} if (start, end) in printed else {}), "floor": floor["name"], "a": wall["a"], "b": wall["b"],
                                "open": [round(start, 2), round(end, 2)], "whole": end - start >= length - 1e-6,
                                "passes": len({w for x, _, w in rows if start <= x <= end}),
                                "matches": len({m for x, m, _ in rows if start <= x <= end})})
-            edge = 0.0
-            for start, end in [*spans, (length, length)]:
-                if start - edge >= MIN_STUB_M:
-                    walls.append(dict(wall, **{key: [round(ax + (bx - ax) * s / length, 2),
-                                                     round(ay + (by - ay) * s / length, 2)]
-                                               for key, s in (("a", edge), ("b", start))}))
-                edge = end
+            walls += pieces(wall, spans, length)
         floor["walls"] = walls
     return out, report
 
@@ -277,11 +359,11 @@ def main(argv=None):
         trial = plan_camera.apply_camera(base, {"slug": args.slug, "camera": row["camera"], "matches": [], "builds": [],
                                                 "heldOut": [], "all": row})
         placed = crossing_rate(trial, test)
-        trial, report = open_walls(trial, passes(trial, train), min_matches=min(MIN_MATCHES, len(train)))
+        trial, report = open_walls(trial, passes(trial, train), printed_doors(trial), min_matches=min(MIN_MATCHES, len(train)))
         trial, _ = tidy(trial, report)
         held.append({"trainedOn": row["trainedOn"], "matches": [len(train), len(test)], "published": row["before"],
                      "placed": placed, "opened": crossing_rate(trial, test), "openings": len(report)})
-    out, report = open_walls(doc, passes(doc, matches))
+    out, report = open_walls(doc, passes(doc, matches), printed_doors(doc))
     out, dropped = tidy(out, report)
     summary = {"tidied": dropped, "matches": len(matches), "openings": len(report), "dropped": sum(r["whole"] for r in report),
                "before": crossing_rate(doc, matches), "after": crossing_rate(out, matches), "heldOut": held}

@@ -5,7 +5,7 @@ import { furnitureParts, outlineCenter, railParts } from '../src/aim/theater/det
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent, detailSheet } from '../src/aim/theater/details/registry.ts';
 import { interiorReference } from '../src/aim/theater/interiorReference.ts';
-import { blueprintStairs, clearStairTreads, coastlineBalcony, stairBlocks, stairOpenings, stairTread } from '../src/aim/theater/mapSurfaces.ts';
+import { blueprintStairs, clearStairTreads, coastlineBalcony, stairBlocks, stairOpenings } from '../src/aim/theater/mapSurfaces.ts';
 
 import { Raycaster, Mesh, MeshBasicMaterial, DoubleSide, Vector3, Vector2, Shape, ShapeUtils, ExtrudeGeometry } from 'three';
 import { sheetHatches } from '../src/aim/theater/sheetHatches.ts';
@@ -17,7 +17,8 @@ import { automaticOpenings, hatchEstimates, crossingEstimates, openingExtent, pa
 const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
 
 test('only the eight reviewed keys lose their spurious wall and hatch samples', () => {
-  for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,0,0]], ['nighthaven',[0,0,0,11]], ['closequarter',[0,0]]]) {
+  for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,0,0]], ['nighthaven',[0,0,0,0]], ['closequarter',[0,0]]]) {
+    // Nighthaven's roof key is already gone from the published data: the passages tidy drops roof terrain and the key.
     for (const floor of savedMap(slug).floors) {
       const masks = detailContent(slug, floor)?.suppress.map(item => item.outline) ?? [];
       const kept = suppressFloor(floor, masks);
@@ -130,36 +131,17 @@ test('joined stairs cover exactly the same cells at the same elevations on every
   assert.ok(flights > 0 && total < cells);
 });
 
-test('Nighthaven Lab display stair follows the print without moving recorded support', () => {
+test('Nighthaven Lab stair is drawn where the saved climbs are, on the printed L', () => {
   const map = savedMap('nighthaven');
   map.stairs = savedMap('stairs/nighthaven');
-  const raw = blueprintStairs({ ...map, map: 'nighthaven-source' });
-  const shown = blueprintStairs(map);
-  const index = raw.findIndex(stair => {
-    if (stair.from !== 1 || stair.to !== 2) return false;
-    const xs = stair.columns.map(column => column.x), ys = stair.columns.map(column => column.y);
-    return Math.abs(Math.min(...xs) - 21.5) < 1 && Math.abs(Math.max(...xs) - 26.25) < 1 &&
-      Math.abs(Math.min(...ys) + 19.25) < 1 && Math.abs(Math.max(...ys) + 12.25) < 1;
-  });
-  assert.ok(index >= 0);
-  const before = raw[index], after = shown[index];
-  const [tl, tr] = map.floors[1].imageCorners;
-  const dx = -24 * (tr[0] - tl[0]) / 1600, dy = -24 * (tr[1] - tl[1]) / 1600;
-  assert.equal(after.columns.length, before.columns.length);
-  for (const [i, column] of after.columns.entries()) {
-    assert.ok(Math.abs(column.x - before.columns[i].x - dx) < 1e-9);
-    assert.ok(Math.abs(column.y - before.columns[i].y - dy) < 1e-9);
-    assert.equal(column.top, before.columns[i].top);
-  }
-  assert.equal(after.opening.length, before.opening.length);
-  for (const [i, point] of after.opening.entries()) {
-    assert.ok(Math.abs(point[0] - before.opening[i][0] - dx) < 1e-9);
-    assert.ok(Math.abs(point[1] - before.opening[i][1] - dy) < 1e-9);
-  }
-  assert.deepEqual([...after.treads], [...before.treads]);
-  const sample = before.columns[0];
-  assert.equal(stairTread(after, sample.x, sample.y), stairTread(before, sample.x, sample.y));
-  for (const [i, stair] of raw.entries()) if (i !== index) assert.deepEqual(shown[i].columns, stair.columns);
+  const [tl, tr, , bl] = map.floors[1].imageCorners;
+  const lab = blueprintStairs(map).filter(stair => stair.from === 1 && stair.to === 2).map(stair => {
+    const xs = stair.columns.map(c => c.x), ys = stair.columns.map(c => c.y);
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    return [1600 * (x - tl[0]) / (tr[0] - tl[0]), 900 * (y - tl[1]) / (bl[1] - tl[1])];
+  }).find(([u, v]) => u > 740 && u < 800 && v > 540 && v < 600);
+  // The L printed west of the hatch on the 1F sheet spans about u 755-790, v 545-595.
+  assert.ok(lab, 'a 1F->2F flight over the printed Lab stair');
 });
 
 const soft = { kind: 'breakable', a: [0,0], b: [4,0], thickness: .16 };

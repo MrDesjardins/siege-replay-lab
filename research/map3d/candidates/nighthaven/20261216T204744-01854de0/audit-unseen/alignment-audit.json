@@ -1,0 +1,217 @@
+{
+  "schema": "map3d-alignment-audit/2",
+  "generated": "2026-12-17",
+  "cache": {
+    "path": "out\\map3d\\audit-unseen",
+    "exists": true,
+    "tracks": 24,
+    "maps": 10,
+    "skipped": [],
+    "decodeFailures": [],
+    "roundGaps": []
+  },
+  "thresholds": {
+    "crossingsPer1000": 25.0,
+    "unseenRateFactor": 1.5,
+    "unseenRateMin": 15.0,
+    "insideRatio": 0.9,
+    "unbandedShare": 0.05,
+    "maxStepSeconds": 0.5,
+    "minStepM": 0.02
+  },
+  "unresolvedMapLabels": [],
+  "maps": {
+    "nighthaven": {
+      "status": "fitted",
+      "publishedMetrics": {
+        "insideRatio": 0.9997,
+        "wallHitRatio": 0.0031,
+        "heldOutInsideRatio": 0.9997,
+        "crossingsPer1000": 12.66,
+        "heldOutCrossingsPer1000": 13.36,
+        "contactAgreement": 0.094
+      },
+      "registrationDetails": {
+        "heldOut": [
+          {
+            "trainedOn": "public",
+            "testedOn": "local",
+            "camera": {
+              "m0": 0.13191538684857176,
+              "slope": 0.0165,
+              "x": 27.578648187217333,
+              "y": 0.5024328568957186,
+              "z0": 34.55
+            },
+            "before": 21.93,
+            "steps": 40944,
+            "crossingsPer1000": 10.26,
+            "contactAgreement": 0.113,
+            "insideRatio": 1.0,
+            "spread": 0.75,
+            "floors": {
+              "B": 11.0,
+              "1F": 12.4,
+              "2F": 5.4,
+              "Roof": 63.6
+            }
+          },
+          {
+            "trainedOn": "local",
+            "testedOn": "public",
+            "camera": {
+              "m0": 0.132419030665625,
+              "slope": 0.0161875,
+              "x": 27.477917951403285,
+              "y": 0.5595632151534962,
+              "z0": 34.55
+            },
+            "before": 22.14,
+            "steps": 363425,
+            "crossingsPer1000": 13.36,
+            "contactAgreement": 0.09,
+            "insideRatio": 0.9997,
+            "spread": 0.637,
+            "floors": {
+              "B": 12.1,
+              "1F": 14.5,
+              "2F": 7.4,
+              "Roof": 67.7
+            }
+          }
+        ],
+        "builds": [
+          "10050079",
+          "10079330",
+          "9625601",
+          "9769907",
+          "9785623",
+          "9879602",
+          "9883691",
+          "9901603"
+        ]
+      },
+      "publishedMatches": [
+        "Match-2026-04-19_20-04-39-33036",
+        "Match-2026-07-06_21-30-24-69556",
+        "Match-2026-07-15_19-02-06-51760",
+        "Match-2026-07-16_11-03-08-3808",
+        "Match-2026-09-06_17-57-38-18996",
+        "Match-2026-09-17_21-06-31-29108",
+        "Match-2026-09-17_21-31-00-29108",
+        "Match-2026-09-17_21-38-48-29108",
+        "Match-2026-09-27_18-23-11-1476",
+        "Match-2026-12-13_20-11-58-65044",
+        "Match-2026-12-16_19-31-09-50236"
+      ],
+      "fitSources": {},
+      "bandedFloors": [
+        "B",
+        "1F",
+        "2F",
+        "Roof"
+      ],
+      "footprintMode": "sheets",
+      "matches": [
+        {
+          "match": "Match-2026-12-05_21-15-21-48640",
+          "samples": 21699,
+          "steps": 19959,
+          "crossings": 8,
+          "crossingsPer1000": 0.4,
+          "prepSamples": 2974,
+          "insideRatio": 1.0,
+          "spawnSamples": 521,
+          "spawnOutsideRatio": 0.9962,
+          "bandCoverage": 1.0,
+          "unbandedSamples": 0,
+          "bandSamples": {
+            "B": 3006,
+            "1F": 5288,
+            "2F": 13039,
+            "Roof": 366
+          },
+          "roundGaps": [],
+          "sourceAvailable": false,
+          "source": null
+        }
+      ],
+      "cohortMeanCrossingsPer1000": 0.4,
+      "verdict": {
+        "label": "OK",
+        "sufficientEvidence": true,
+        "incompleteMatches": [],
+        "provisionalFootprints": false,
+        "flagged": false,
+        "flags": [],
+        "approximate": false,
+        "fittedMeanCrossingsPer1000": null
+      }
+    }
+  },
+  "replays": {
+    "path": "C:\\Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games\\Tom Clancy's Rainbow Six Siege X\\MatchReplay",
+    "exists": true,
+    "folders": 30,
+    "files": 149,
+    "missingCaches": [
+      "Match-2026-12-12_15-09-38-73672",
+      "Match-2026-12-12_15-30-11-73672",
+      "Match-2026-12-12_15-59-13-73672",
+      "Match-2026-12-12_19-00-07-72232",
+      "Match-2026-12-12_19-10-26-72232",
+      "Match-2026-12-12_19-44-09-72232",
+      "Match-2026-12-12_20-09-36-72232",
+      "Match-2026-12-12_20-38-34-72232",
+      "Match-2026-12-12_21-13-50-72232",
+      "Match-2026-12-12_21-37-47-72232",
+      "Match-2026-12-13_18-48-47-65044",
+      "Match-2026-12-13_19-13-12-65044",
+      "Match-2026-12-13_19-52-26-65044",
+      "Match-2026-12-13_20-11-58-65044",
+      "Match-2026-12-14_19-34-25-61700",
+      "Match-2026-12-14_19-41-37-45256",
+      "Match-2026-12-14_19-53-48-65640",
+      "Match-2026-12-14_20-21-38-45748",
+      "Match-2026-12-14_20-43-34-45748",
+      "Match-2026-12-15_19-10-57-15556",
+      "Match-2026-12-15_19-49-11-15556",
+      "Match-2026-12-15_20-12-50-15556",
+      "Match-2026-12-15_20-33-20-15556",
+      "Match-2026-12-15_21-03-17-15556",
+      "Match-2026-12-15_21-26-48-15556",
+      "Match-2026-12-16_19-03-41-50236",
+      "Match-2026-12-16_19-31-09-50236",
+      "Match-2026-12-16_20-11-02-50236",
+      "Match-2026-12-16_20-27-55-50236"
+    ],
+    "unversionedCaches": [
+      "Match-2026-12-12_18-50-35-72232"
+    ],
+    "cacheOnly": [
+      "Match-2026-12-01_19-28-07-25504",
+      "Match-2026-12-01_20-18-44-25504",
+      "Match-2026-12-01_20-48-11-25504",
+      "Match-2026-12-01_21-26-09-25504",
+      "Match-2026-12-01_21-46-12-25504",
+      "Match-2026-12-02_19-56-19-54224",
+      "Match-2026-12-05_19-45-53-48640",
+      "Match-2026-12-05_20-14-34-48640",
+      "Match-2026-12-05_20-33-33-48640",
+      "Match-2026-12-05_20-52-45-48640",
+      "Match-2026-12-05_21-15-21-48640",
+      "Match-2026-12-05_21-40-53-48640",
+      "Match-2026-12-05_22-05-34-48640",
+      "Match-2026-12-05_22-31-02-48640",
+      "Match-2026-12-05_22-55-08-48640",
+      "Match-2026-12-05_23-11-40-48640",
+      "Match-2026-12-06_19-23-01-55884",
+      "Match-2026-12-06_19-24-32-55884",
+      "Match-2026-12-06_19-36-41-55884",
+      "Match-2026-12-06_19-40-46-55884",
+      "Match-2026-12-06_19-45-37-55884",
+      "Match-2026-12-06_19-48-26-55884",
+      "Match-2026-12-06_19-51-24-55884"
+    ]
+  }
+}

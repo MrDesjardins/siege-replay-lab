@@ -26,9 +26,10 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Some hatch symbols measure larger than others
 
 - **Expected:** a floor trap reads about the same size on every fitted map.
-- **Observed (2026-12-16):** medians are 1.9 to 2.35 m on nine re-fitted maps. Border went from 2.76 to 2.11 m. Lair still reads 2.71 m and Nighthaven 2.76 m. Changing Lair's scale by 5% either way [doubles its crossings](research/MAP3D.md#is-the-scale-right), so its scale is kept and its symbol is probably larger. Nighthaven could not be re-fitted, and a [second source](research/ROOM_LABELS.md#what-it-says-about-our-walls) also puts it lower.
-- **Impact:** Nighthaven may be drawn 15% to 35% too large.
-- **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Nighthaven or Lair.
+- **Observed (2026-12-16):** medians are 1.9 to 2.35 m on nine re-fitted maps. Border went from 2.76 to 2.11 m. Lair still reads 2.71 m. Changing Lair's scale by 5% either way [doubles its crossings](research/MAP3D.md#is-the-scale-right), so its scale is kept and its symbol is probably larger.
+- **Resolved for Nighthaven (2026-12-16, evening):** its plan was drawn 40% too large (0.190 m/px). The [second pass](research/MAP3D.md#second-pass-roofs-printed-doors-and-two-more-maps-2026-12-16-evening) fits 0.136, which agrees with RainbowReplays (0.139), brings its hatch to about 1.98 m, and puts the reported Lab stair climbs on the printed stair.
+- **Impact:** Lair's hatch symbols may be drawn larger than in game.
+- **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
 ## Stadium and Kanal floor names look wrong
 
@@ -112,14 +113,15 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 ## Some maps were not improved by the new placement (2026-12-16)
 
 - **Expected:** every fitted map gains from the [overhead camera fit](research/MAP3D.md#overhead-camera-fit-2026-12-16).
-- **Observed:** Nighthaven's scale could not be pinned down. Outback showed no clear gain. Coastline's wall contacts agreed better but its crossings did not fall. Stadium Alpha has one match and stayed over the gate (27.6). Calypso has no new match. All five keep their earlier plan. Maps with no saved match remain unregistered.
-- **Impact:** on those maps players can still cross drawn walls, Nighthaven most of all.
-- **Next check:** repeat the fit when two more matches of one of these maps are saved. For Nighthaven, start with the in-game scale check.
+- **Observed:** Nighthaven's scale could not be pinned down. Outback showed no clear gain. Coastline's wall contacts agreed better but its crossings did not fall. Stadium Alpha has one match and stayed over the gate (27.6). Calypso has no new match. All five kept their earlier plan. Maps with no saved match remain unregistered.
+- **Update (2026-12-16, evening):** Nighthaven and Outback are now placed, from a [starting point read by eye](research/MAP3D.md#second-pass-roofs-printed-doors-and-two-more-maps-2026-12-16-evening). Outback is the weakest placed map: 8.3 to 11.6 crossings per 1,000 steps on held-out matches. The Coastline candidate lines up better with the printed doors and hatches but crossed more walls (5.7 against 4.7 per 1,000 steps), so it was not published. Stadium Alpha and Calypso still keep their earlier plan.
+- **Impact:** on Coastline, Stadium Alpha and Calypso players can still cross drawn walls; on Outback, less often.
+- **Next check:** refit Coastline when two more matches are saved. Save or download Stadium Alpha and Calypso matches and fit from a placement read by eye; for Stadium Alpha also try its 1F and 2F sheets swapped.
 
 ## Re-fitted maps keep tracing errors (2026-12-16)
 
 - **Expected:** every drawn wall exists in game and every game wall is drawn.
-- **Observed:** Bank 2F lacks a diagonal outside wall. On Lair 2F, outdoor diagonals are traced as straight strokes. Some large furniture is still traced as wall. Oregon still crosses walls 8 to 17 times per 1,000 steps on unseen matches, against 0.1 to 9.3 elsewhere. Kanal was fitted on one match, so only other rounds of it could be held out, and no wall was opened.
+- **Observed:** Bank 2F lacks a diagonal outside wall. On Lair 2F, outdoor diagonals are traced as straight strokes. Some large furniture is still traced as wall. Kanal was fitted on one match, so only other rounds of it could be held out, and no wall was opened. Oregon's 8 to 17 crossings per 1,000 steps on unseen matches fell to 2.3 to 3.3 once its printed doors were opened (2026-12-16, evening).
 - **Impact:** a player can look blocked where they were not, or visible through a missing wall. Do not use the plan as line-of-sight evidence.
 - **Next check:** compare the Oregon basement and Bank 2F with labelled footage, then correct the strokes.
 
@@ -245,7 +247,7 @@ Registered plans approximate elevations. The display clears the fitted slab in t
 
 On saved Coastline R4 at 95.79 s, the recorder projects about 0.6 m past the printed 1F corridor edge; the low sill is an estimate. Outback R1's stair silhouettes and 2F guard are also schematic even after removing display intersections. On [Nighthaven 1F Kitchen](research/REPLAY_SCENES.md#nighthaven-kitchen-wall-conflict), two disputed spans now appear as dashed guides to avoid occluding replay movement. Their correct structure and the accuracy of the surrounding fit remain unverified. Use the [saved comparison points](research/REPLAY_SCENES.md#coordinate-and-geometry-follow-up) and capture labelled landings, the guard, the corridor edge and the Kitchen wall before asserting exact geometry.
 
-The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) intentionally follows the printed L at the player's request although two matches place saved climbs 4–4.5 m east. Only its visible columns and opening moved; support remains on those climbs. **Expected:** a recorded climb is drawn on the printed stair. **Observed in the render/support data:** support stays about 4.5 m east while the visible flight and its 2F opening move west. **Impact:** a recorded climber can stand on invisible support and reach 2F through solid slab. **Next check:** compare both landings and the adjoining wall in labelled footage, then resolve or explicitly retain the display/track disagreement.
+The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) conflict is resolved (2026-12-16): the plan was drawn at the wrong scale, and at the corrected scale the saved climbs land on the printed L. The hand-made 24 px display shift was removed, so the visible stair and the recorded support agree again.
 
 ## Camera, gadget and world state are incomplete
 
@@ -317,7 +319,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 ## Mined stairs were not re-checked against the new plans
 
 - **Expected:** stair treads stay clear of solid walls after a plan moves.
-- **Observed:** Border and Fortress flights were mined with the new plans. The other nine maps keep earlier flights, which are stored in game coordinates and did not move with the walls. An older Lair trial overlapped its 1F-to-2F flight near `(41.75, 14.75)`. Mining Lair again from all matches gave noisier flights, so it was not used.
+- **Observed:** Border and Fortress flights were mined with the new plans, and on 2026-12-16 evening also Bank, Chalet, Consulate, Kafe, Lair, Nighthaven, Oregon, Outback and Villa. Clubhouse, Coastline and Kanal keep earlier flights, which are stored in game coordinates and did not move with the walls. An older Lair trial overlapped its 1F-to-2F flight near `(41.75, 14.75)`; Lair was mined again in the evening pass (28 flights) and that spot was not re-checked. No map's treads were counted against its walls. `stairs.py --check` reports Clubhouse (46 flights/368 climbs stored, 48/377 mined) and Kanal stale.
 - **Impact:** a flight can touch a wall on screen.
 - **Next check:** count tread overlaps per map with the published plans, then compare that Lair flight with footage.
 

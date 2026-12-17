@@ -52,19 +52,16 @@ test('Lair 2F reviewed doorways have jambs while extracted windows keep their do
   assert.notEqual(path('passages'), path('windows'));
 });
 
-test('the Nighthaven Lab stair draws at the printed position, not on the recorded cells', () => {
+test('the Nighthaven Lab stair draws on the recorded cells, which lie on the printed L', () => {
   const map = savedMap('nighthaven');
   const flight = map.stairs.flights.findIndex(f => f.from === 1 && f.to === 2 &&
     Math.abs(Math.min(...f.cells.map(c => c[0])) - 21.5) < 1 && Math.abs(Math.min(...f.cells.map(c => c[1])) + 19.25) < 1);
   assert.ok(flight >= 0);
-  const [tl, tr] = map.floors[1].imageCorners;
-  const shift = (tr[0] - tl[0]) * -24 / 1600;
   const raw = Math.min(...map.stairs.flights[flight].cells.filter(c => c[2] > map.floors[1].zBase + .1).map(c => c[0]))
     - map.stairs.cell / 2;
   const treads = vectorPlan(map, 1).shapes.filter(s => s.key.startsWith(`tread-${flight}-`));
   assert.ok(treads.length > 0);
-  assert.ok(shift < -4);
-  assert.ok(Math.abs(minX(treads) - (raw + shift)) < .3, `${minX(treads)} vs ${raw + shift}`);
+  assert.ok(Math.abs(minX(treads) - raw) < .3, `${minX(treads)} vs ${raw}`);
 });
 
 const hatchesOf = plan => plan.shapes.filter(s => /^hatch-\d+$/.test(s.key));

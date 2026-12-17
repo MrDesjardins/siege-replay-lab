@@ -125,6 +125,27 @@ class CameraTests(unittest.TestCase):
         self.assertIsNone(map_autobuild.build_reason("chalet", "two", geometry))
 
 
+class RoofLevelTests(unittest.TestCase):
+    def plan(self, high):
+        return {"floors": [{"name": "2F", "sheet": 3, "zBase": 4.0, "zBand": [2.0, high], "height": 4.4},
+                           {"name": "Roof", "sheet": 4, "zBase": 8.4, "zBand": None, "reasons": {"zBand": "none"}}],
+                "registration": {"zLevels": [{"z": 4.0, "zBand": [2.0, high], "samples": 1000, "sheet": 3}]}}
+
+    def test_players_on_the_roof_leave_the_top_storey(self):
+        doc = camera.split_roof(self.plan(10.0), [match("m", walk(0, 0, 200, 0, z=8.8), walk(0, 0, 200, 0, z=4.0))])
+        top, roof = doc["floors"]
+        self.assertEqual((top["zBand"], roof["zBand"], roof["zBase"]), ([2.0, 7.2], [7.2, 10.0], 8.8))
+        self.assertNotIn("reasons", roof)
+        self.assertEqual([r["sheet"] for r in doc["registration"]["zLevels"]], [3, 4])
+
+    def test_a_few_jumps_or_a_known_roof_change_nothing(self):
+        few = [match("m", walk(0, 0, 10, 0, z=8.8))]
+        self.assertEqual(camera.split_roof(self.plan(10.0), few), self.plan(10.0))
+        known = self.plan(7.0)
+        known["floors"][1]["zBand"] = [7.0, 10.0]
+        self.assertEqual(camera.split_roof(known, [match("m", walk(0, 0, 200, 0, z=8.8))])["floors"][0]["zBand"], [2.0, 7.0])
+
+
 class PassageTests(unittest.TestCase):
     doc = {"floors": [{"name": "1F", "zBand": [-1, 2], "zBase": 0, "pixelToWorld": [[0.1, 0, 0], [0, -0.1, 0]],
                        "walls": [wall(0, 0, 10, 0), wall(0, 3, 1.5, 3)]}],
@@ -162,6 +183,26 @@ class PassageTests(unittest.TestCase):
         out, report = passages.open_walls(self.doc, passages.passes(self.doc, found))
         self.assertTrue(report[0]["whole"])
         self.assertEqual(out["floors"][0]["walls"], self.doc["floors"][0]["walls"][:1])
+
+    def test_a_printed_door_opens_with_one_pass(self):
+        found = passages.passes(self.doc, self.through(4, count=1, players=1))
+        out, report = passages.open_walls(self.doc, found, {(0, 0): [(3.0, 5.0), (7.0, 8.5)]})
+        self.assertEqual([(r["open"], r["printedDoor"]) for r in report], [([3.0, 5.0], True)])
+        self.assertEqual([(w["a"][0], w["b"][0]) for w in out["floors"][0]["walls"][:2]], [(0.0, 3.0), (5.0, 10)])
+
+    def test_door_slots_need_white_wall_on_both_sides(self):
+        w, h = 120, 40
+        ink = bytearray([60]) * (w * h)
+        for v in range(17, 24):                    # a 7 px wall with one slot
+            for u in range(10, 110):
+                ink[v * w + u] = 60 if v == 20 and 40 <= u < 60 else 250
+        for u in range(80, 100):                   # a gap cut right through it
+            for v in range(17, 24):
+                ink[v * w + u] = 60
+        slots = passages.door_slots((w, h, ink, ink, ink), (10, 20), (109, 20), 9.9)
+        self.assertEqual(len(slots), 1)
+        self.assertAlmostEqual(slots[0][0], 3.0, delta=0.15)
+        self.assertAlmostEqual(slots[0][1], 4.9, delta=0.15)
 
     def test_tidy_keeps_columns_and_anchored_breakables(self):
         floor = {**self.doc["floors"][0], "walls": [

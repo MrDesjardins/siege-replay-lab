@@ -448,6 +448,10 @@ def split_matches(matches, how):
     return [("even", matches[::2]), ("odd", matches[1::2])] if len(matches) > 1 else []
 
 
+STOREY_TOP_M = 3.2       # nobody stands this far above a storey's floor and is still on it
+MIN_ROOF_ROWS = 200
+
+
 def place_floors(slug, doc, matches):
     """Give an unregistered plan its floor bands and heights from the tracks."""
     import build_map3d
@@ -476,13 +480,54 @@ def place_floors(slug, doc, matches):
     return doc
 
 
-def fit(slug, doc, *, how="source", wide=False, free_centre=False, log=print):
+def split_roof(doc, matches):
+    """Give the roof its own level when the top storey's band runs up through it.
+
+    Players on a roof otherwise count as walking through the walls of the storey
+    below. Mutates and returns ``doc``.
+    """
+    floors = doc["floors"]
+    roof = next((f for f in floors if f["name"] == "Roof"), None)
+    top = next((f for f in reversed(floors) if f is not roof and f.get("zBand")), None)
+    if not roof or roof.get("zBand") or not top:
+        return doc
+    low, high = top["zBand"]
+    edge = round(top["zBase"] + STOREY_TOP_M, 2)
+    above = sorted(row[3] for m in matches for r in m["rounds"] for t in r["tracks"].values()
+                   for row in t if edge <= row[3] < high)
+    if edge >= high or len(above) < MIN_ROOF_ROWS:
+        return doc
+    counts = {}
+    for z in above:
+        counts[round(z, 1)] = counts.get(round(z, 1), 0) + 1
+    level = max(counts, key=lambda z: (counts[z], -z))
+    if sum(abs(z - level) <= 0.3 for z in above) < len(above) / 2:
+        level = roof["zBase"]  # a pitched roof has no single height: keep the estimate
+    top["zBand"] = [low, edge]
+    roof.update(zBase=level, zBand=[edge, high])
+    roof.pop("reasons", None)
+    top["height"] = round(level - top["zBase"], 2)
+    levels = doc["registration"].setdefault("zLevels", [])
+    for row in levels:
+        if row["sheet"] == top["sheet"]:
+            row.update(zBand=[low, edge], samples=max(0, row["samples"] - len(above)))
+    levels.append({"z": level, "zBand": [edge, high], "samples": len(above), "sheet": roof["sheet"]})
+    return doc
+
+
+def fit(slug, doc, *, how="source", wide=False, free_centre=False, seed=None, cut_doors=True, log=print):
     matches = load_matches(slug)
     if not matches:
         raise SystemExit(f"{slug}: no wall contacts collected")
     if not any(f.get("zBand") for f in doc["floors"]):
         doc = place_floors(slug, doc, matches)
+    import passages  # passages builds on this module
+    doc = split_roof(copy.deepcopy(doc), matches)
+    if cut_doors:
+        doc = passages.cut_doors(doc)
     sheets = Sheets(slug, doc)
+    if seed:
+        sheets.seed = {"m0": seed[0], "slope": 0.005, "x": seed[1], "y": seed[2], "z0": sheets.z0}
     groups = split_matches(matches, how)
     checks, seeds = [], []
     for k, (name, train) in enumerate(groups):
@@ -522,8 +567,10 @@ def traced_outlines(slug, floor, m_per_px):
 
 def apply_camera(doc, result):
     """Move every sheet-derived shape of ``doc`` to the fitted camera."""
+    matches = load_matches(result["slug"])
     if not any(f.get("zBand") for f in doc["floors"]):
-        doc = place_floors(result["slug"], doc, load_matches(result["slug"]))
+        doc = place_floors(result["slug"], doc, matches)
+    doc = split_roof(copy.deepcopy(doc), matches)
     out = copy.deepcopy(doc)
     camera = result["camera"]
     for floor, old in zip(out["floors"], doc["floors"]):
@@ -592,6 +639,10 @@ def main(argv=None):
     cli.add_argument("--split", choices=("source", "alternate"), default="source")
     cli.add_argument("--global-search", action="store_true", help="ignore the current placement")
     cli.add_argument("--free-centre", action="store_true", help="let the camera axis leave the image centre")
+    cli.add_argument("--seed", type=float, nargs=3, metavar=("M_PER_PX", "X", "Y"),
+                     help="start near this scale and image-centre position, read off the walked area by eye")
+    cli.add_argument("--keep-doors", action="store_true",
+                     help="fit against the traced walls without cutting printed doors (Outback fits better so)")
     cli.add_argument("--out", type=Path, default=OUT)
     args = cli.parse_args(argv)
     doc = json.loads((args.geometry or HERE / f"{args.slug}.json").read_text(encoding="utf-8"))
@@ -599,7 +650,7 @@ def main(argv=None):
     saved = args.out / f"{args.slug}.fit.json"
     if args.command == "fit":
         saved.write_text(json.dumps(fit(args.slug, doc, how=args.split, wide=args.global_search,
-                                        free_centre=args.free_centre), indent=1))
+                                        free_centre=args.free_centre, seed=args.seed, cut_doors=not args.keep_doors), indent=1))
     else:
         moved = apply_camera(doc, json.loads(saved.read_text(encoding="utf-8")))
         (args.out / f"{args.slug}.json").write_text(json.dumps(moved, separators=(",", ":")), encoding="utf-8")
