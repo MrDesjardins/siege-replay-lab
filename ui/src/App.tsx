@@ -50,28 +50,18 @@ const MAX_UPDATE_POLL_FAILURES = 10;
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
-import { LiveReview } from './live/LiveReview';
 import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { MatchPicker } from './components/MatchPicker';
 import { MatchGallery } from './components/MatchGallery';
-import { DecodeDiagnostics } from './components/DecodeDiagnostics';
 import { groupMatches } from './lib/matchLibrary';
 import { nextFileSelection } from './lib/fileSelection';
 import { EventTimeline } from './components/EventTimeline';
-import { MatchBriefing } from './components/MatchBriefing';
-import { TeamBriefing } from './components/TeamBriefing';
 import { PovWatchlist } from './components/PovWatchlist';
 import { EventDetail, type EventDetailOverride } from './components/EventDetail';
-import { EncounterPanel } from './components/EncounterPanel';
-import { SpatialView } from './components/SpatialView';
-import { BlueprintView } from './components/BlueprintView';
-import { RoundLab } from './components/RoundLab';
 import { RoundPlayback } from './components/RoundPlayback';
 import { NativeReplay } from './components/NativeReplay';
-import { EnemyReel } from './components/EnemyReel';
-import { NativeCoaching } from './components/NativeCoaching';
 import { HeatmapControls } from './components/HeatmapControls';
 import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
 import { ReviewHeader, type WorkspaceTab } from './components/ReviewHeader';
@@ -92,7 +82,6 @@ import { PracticeNotebook } from './components/PracticeNotebook';
 import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
 import { ReplayTransport } from './components/MatchStrip';
-import { NativeTeamComparison } from './components/NativeTeamComparison';
 import { ErrorBanner } from './components/Feedback';
 import { ChevronRightIcon } from './components/Icons';
 import { getMap3D } from './aim/data';
@@ -104,6 +93,19 @@ const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
 const TeamRecap = lazy(() => import('./roundRecap/TeamRecap'));
 const CustomInspector = lazy(() => import('./custom/CustomInspector'));
+// Route- and tab-level screens load on first use so the initial chunk stays small.
+const LiveReview = lazy(() => import('./live/LiveReview').then(m => ({ default: m.LiveReview })));
+const NativeCoaching = lazy(() => import('./components/NativeCoaching').then(m => ({ default: m.NativeCoaching })));
+const DecodeDiagnostics = lazy(() => import('./components/DecodeDiagnostics').then(m => ({ default: m.DecodeDiagnostics })));
+const BlueprintView = lazy(() => import('./components/BlueprintView').then(m => ({ default: m.BlueprintView })));
+const SpatialView = lazy(() => import('./components/SpatialView').then(m => ({ default: m.SpatialView })));
+const EncounterPanel = lazy(() => import('./components/EncounterPanel').then(m => ({ default: m.EncounterPanel })));
+const EnemyReel = lazy(() => import('./components/EnemyReel').then(m => ({ default: m.EnemyReel })));
+const RoundLab = lazy(() => import('./components/RoundLab').then(m => ({ default: m.RoundLab })));
+const NativeTeamComparison = lazy(() => import('./components/NativeTeamComparison').then(m => ({ default: m.NativeTeamComparison })));
+const MatchBriefing = lazy(() => import('./components/MatchBriefing').then(m => ({ default: m.MatchBriefing })));
+const panelLoading = <p className="inline-status" role="status">Loading…</p>;
+const TeamBriefing = lazy(() => import('./components/TeamBriefing').then(m => ({ default: m.TeamBriefing })));
 
 const EMPTY_EVENTS: DecodeEvent[] = [];
 const EMPTY_PERSONAL: PersonalEvent[] = [];
@@ -1990,7 +1992,9 @@ export default function App() {
             <span className="topbar__status">Saved replay feed</span>
           </AppHeader>
           {updateNotice}
-          <LiveReview />
+          <Suspense fallback={<div className="inline-status" role="status">Loading Live…</div>}>
+            <LiveReview />
+          </Suspense>
         </div>
         {folderDialog}
       </>
@@ -2049,7 +2053,7 @@ export default function App() {
               {matchPicker}
 
               {appMode === 'Decode' && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
-                ? <DecodeDiagnostics decode={decode} /> : null}
+                ? <Suspense fallback={panelLoading}><DecodeDiagnostics decode={decode} /></Suspense> : null}
 
               {decoding ? (
                 <div className="welcome__phase" role="status">
@@ -2187,9 +2191,9 @@ export default function App() {
                         <details className="rail-section" ref={blueprintReference}>
                           <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
-                            <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
+                            <Suspense fallback={panelLoading}><BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
                               site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
-                              player={player} frozen={appStatus?.frozen ?? false} />
+                              player={player} frozen={appStatus?.frozen ?? false} /></Suspense>
                           </div>
                         </details>
 
@@ -2198,7 +2202,7 @@ export default function App() {
                           <div className="rail-section__body">
                             {canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
                               time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
-                            <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
+                            <Suspense fallback={panelLoading}><SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
                               roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
                             <EncounterPanel
                               matchId={selectedMatch?.id ?? null}
@@ -2215,7 +2219,7 @@ export default function App() {
                               selected={encounterSelected}
                               onImport={(manifest) => void handleImportEncounter(manifest)}
                               onClear={clearEncounter}
-                            />
+                            /></Suspense>
                           </div>
                         </details>
 
@@ -2263,7 +2267,7 @@ export default function App() {
                             : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
                               : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
                                 <button type="button" className="btn btn--ghost btn--compact" onClick={() => setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
-                                : coaching && coachingRound ? <NativeCoaching
+                                : coaching && coachingRound ? <Suspense fallback={<p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>}><NativeCoaching
                                   payload={native!}
                                   coaching={coaching}
                                   round={coachingRound}
@@ -2284,7 +2288,7 @@ export default function App() {
                                   heatmap={heatmapSettings}
                                   onHeatmap={handleHeatmapSettings}
                                   heatmapLayer={heatmapLayer}
-                                /> : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
+                                /></Suspense> : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
                         </RailSection>
                       )}
 
@@ -2376,11 +2380,11 @@ export default function App() {
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
                           </div>
-                          <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
+                          <Suspense fallback={panelLoading}><EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
                             fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
                           {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
                             selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
-                            story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}
+                            story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}</Suspense>
                           <section className="panel review-timeline" aria-labelledby="review-timeline-title">
                             <header className="panel__head"><div><p className="eyebrow">Round</p><h2 id="review-timeline-title">Timeline</h2></div>
                               <span className="count-chip">{events.length}</span></header>
@@ -2520,23 +2524,23 @@ export default function App() {
                   {reviewMode === 'Team' && (
                     <>
                       {review?.teamReview?.schema === 'siege-team-review/1' ? (
-                        <TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
+                        <Suspense fallback={<p className="inline-status" role="status">Loading team analysis…</p>}><TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
                           coachingStatus={coaching ? 'No native trade or spacing measurements match these rounds.'
                             : nativeLoading || (native && !currentCoaching) ? 'Loading native trade and spacing evidence…'
                               : 'Native trade and spacing evidence is unavailable. You can still review opening picks and round results.'}
                           player={player} selectedRound={roundNumber} onSelectRound={handleSelectCoachingRound}
                           onJump={(number, sourceIndex) => jumpToEvidence(roundIndexFor(number), sourceIndex)} onDeath={handleTeamDeath}
-                          onSeekFinding={handleCoachingJump} />
+                          onSeekFinding={handleCoachingJump} /></Suspense>
                       ) : (
                         <p className="inline-status" role="status">{reviewLoading ? `Loading team analysis for ${player}…`
                           : !player ? 'Choose a player to compare their team with the opposition.'
                             : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
                       )}
-                      {coaching && <NativeTeamComparison coaching={coaching}
-                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Coaching'); requestAnimationFrame(() => focusNativeWorkspace()); }} />}
+                      {coaching && <Suspense fallback={panelLoading}><NativeTeamComparison coaching={coaching}
+                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Coaching'); requestAnimationFrame(() => focusNativeWorkspace()); }} /></Suspense>}
                       {review?.stats && <details className="team-briefing-archive">
                         <summary>Player match statistics and pivotal moments</summary>
-                        <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
+                        <Suspense fallback={panelLoading}><MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} /></Suspense>
                       </details>}
                     </>
                   )}
