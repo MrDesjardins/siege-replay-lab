@@ -364,37 +364,51 @@ def bench_sample() -> list[tuple[str, Path]]:
     return sample
 
 
-STAGE_FUNCS = ("load_stream", "parse_anchors", "has_extended_custom_clock", "find_frames", "clock_fit",
-               "scan_records", "downsample", "full_rate", "parse_feed")
+EXTRACT_STAGES = ("load_stream", "parse_anchors", "has_extended_custom_clock", "find_frames", "clock_fit",
+                  "scan_records", "downsample", "full_rate", "parse_feed")
+# (module name inside research.native, function) timed as "module.function"
+SIDE_STAGES = (("gadget_evidence", "timed_candidates"), ("player_health", "tracks"),
+               ("weapon_ammo", "tracks"), ("weapon_ammo", "packet_elimination_times"),
+               ("weapon_ammo", "kill_summaries"))
 
 
 class StageTimer:
-    """Wrap ``extract`` functions to accumulate wall time without altering results."""
+    """Wrap decoder functions to accumulate wall time without altering results.
 
-    def __init__(self, module, names):
-        self.module, self.names = module, [n for n in names if hasattr(module, n)]
+    None of the timed functions call each other, so ``other`` (total minus their
+    sum) is the track building, event assembly and validation inside process_round.
+    """
+
+    def __init__(self):
+        from research.native import extract
+        import importlib
+        self.targets = [(extract, name, name) for name in EXTRACT_STAGES if hasattr(extract, name)]
+        for module, name in SIDE_STAGES:
+            mod = importlib.import_module(f"research.native.{module}")
+            if hasattr(mod, name):
+                self.targets.append((mod, name, f"{module}.{name}"))
         self.totals: dict[str, float] = {}
-        self.originals = {}
+        self.originals = []
 
     def __enter__(self):
-        for name in self.names:
-            original = getattr(self.module, name)
-            self.originals[name] = original
+        for module, name, label in self.targets:
+            original = getattr(module, name)
+            self.originals.append((module, name, original))
 
-            def make(name, original):
+            def make(label, original):
                 def wrapper(*a, **k):
                     start = time.perf_counter()
                     try:
                         return original(*a, **k)
                     finally:
-                        self.totals[name] = self.totals.get(name, 0.0) + time.perf_counter() - start
+                        self.totals[label] = self.totals.get(label, 0.0) + time.perf_counter() - start
                 return wrapper
-            setattr(self.module, name, make(name, original))
+            setattr(module, name, make(label, original))
         return self
 
     def __exit__(self, *exc):
-        for name, original in self.originals.items():
-            setattr(self.module, name, original)
+        for module, name, original in self.originals:
+            setattr(module, name, original)
 
 
 def _median(values):
@@ -434,7 +448,7 @@ def cmd_bench(args) -> int:
         for mode in ("5hz", "full"):
             best = None
             for _ in range(args.repeat):
-                with StageTimer(extract, STAGE_FUNCS) as timer:
+                with StageTimer() as timer:
                     start = time.perf_counter()
                     try:
                         extract.process_round(str(rec), json.loads(json.dumps(raw)), number,
@@ -446,7 +460,7 @@ def cmd_bench(args) -> int:
                 if best is None or total < best[0]:
                     best = (total, dict(timer.totals))
             if best:
-                row[mode] = {"total": best[0], **{k: v for k, v in best[1].items()},
+                row[mode] = {"total": best[0], **best[1],
                              "other": best[0] - sum(best[1].values())}
                 for key, value in row[mode].items():
                     stage_sums.setdefault(f"{mode}.{key}", []).append(value)
