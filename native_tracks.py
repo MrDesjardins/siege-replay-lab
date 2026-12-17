@@ -653,9 +653,12 @@ def build_payload(
 
     temp = None
     try:
+        # ``json.dump`` streams through the pure-Python encoder; one ``dumps`` call
+        # uses the C encoder and writes the same bytes, 2-3x faster on a match.
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache_root, delete=False) as handle:
             temp = Path(handle.name)
-            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write(text)
         with _CACHE_WRITES:
             os.replace(temp, cache_path)
             if full and match_id:
