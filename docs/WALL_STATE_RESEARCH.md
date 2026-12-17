@@ -133,6 +133,24 @@ python -m research.native.scene_probe @files --handle f02811d6 --handle f0281191
 
 **2026-12-14 · build `10050079`.** The [entity probe](research/ENTITY_WORLD_STATE.md) ran the four wall captures among seven labelled controls. No positioned non-pawn class separates the openings from the intact round, and `3801` is again the only family new in both openings while also present in the hard-wall capture. Across 112 files the 36-point shape layout sits on 64 handle-rounds that a position-span screen does not classify as moving or stationary. The Chalet R6 round is no longer in the local library, so the barrier candidate was not rechecked.
 
+## Record lifecycle against crossed panels (2026-12-17, negative)
+
+**Hypothesis H2.** Breaking a wall adds or removes snapshot handles, so the number of non-pawn handles that first appear after the first snapshot (born) or stop appearing before the last (gone) should rise with the number of breakable panels a round's players cross. This is new: the [lifecycle of non-pawn handles](#library-wide-positioned-candidates) was only classified before, never compared with passages.
+
+**Inputs.** The eight labelled Lair, Chalet and movement control files named in earlier sections are **no longer on this machine** (`out/h-controls.json` points at `MatchReplay` folders that rotated out), so no labelled case could be rerun. The committed position archive keeps only positions, which cannot test a record hypothesis. The probe therefore ran on the 148 round files now in the local library on fitted or approximate maps (build `10050079` 92 rounds, `10079330` 55 rounds; Border, Chalet, Coastline, Consulate, Kafe, Kanal, Lair, Nighthaven, Oregon, Outback, Stadium Alpha and Villa; one file failed in the parser, 147 analysed). Code: [`research/native/wall_lifecycle_probe.py`](../research/native/wall_lifecycle_probe.py), 8 synthetic tests in `test_wall_lifecycle_probe.py`.
+
+**Method.** Per round: every non-pawn handle in the snapshot chain, classed with the [entity probe](research/ENTITY_WORLD_STATE.md) (moving, stationary, single observation, other positioned, unpositioned changing or constant), with counts born and gone. The breach proxy is the number of distinct breakable spans of the published plan crossed by the 5 Hz tracks at level height. Spearman rank correlation, 5,000-permutation p-values, 23 correlations.
+
+**Labels are not independent.** The proxy uses the app's own geometry and tracks. A crossing can be a doorway, window, vault, registration error or a traced wall that is not there. 140 of 147 rounds cross at least one breakable span (median 4, maximum 14), so the proxy hardly separates rounds at all. A positive result could not have shown destruction; only an absent one is informative.
+
+**Result.** Nothing tracks the proxy. Total handles ρ −0.02, born −0.02, gone −0.04. The unpositioned-changing handles (the `3801`/`3001` kind of candidate) are +0.09 (class), +0.12 (born). The one correlation with an uncorrected p under 0.05 is moving handles (class +0.20, p 0.018; born +0.20; gone +0.17, p 0.031), which are drones and thrown gadgets and rise with how much players move (samples ρ +0.14, p 0.09). None meets the 0.0022 needed after 23 comparisons. Round duration ρ is +0.05.
+
+**Established.** No handle count in the snapshot chain follows how many breakable panels a round's tracks cross, on these 147 rounds. **Not established.** That walls leave no snapshot trace: the proxy is weak, handle counts are coarse (a wall could change a field in an existing handle, or live in the [tail](#first-binary-comparison)), and no round carried an independent wall label. The tail of the file was not examined. No wall or hatch state is verified, and none was shipped.
+
+Reproduce (read only; needs the local replay folder and `r6d.exe`): `python -m research.native.wall_lifecycle_probe --parser r6d.exe --out out/research/wall-lifecycle.json`.
+
+**What would test it next.** A matched pair with a labelled panel is still the only discriminator: keep the original `.rec` files this time and copy them out of the rotating `MatchReplay` folder before the next session ([capture list](CUSTOM_MATCH_CAPTURE.md#1-wall-control-and-action--do-this-first)).
+
 ## Ground truth needed to promote a candidate
 
 **First pair received; no wall signal verified yet.** Use the [player-facing wall control and action checklist](CUSTOM_MATCH_CAPTURE.md#1-wall-control-and-action--do-this-first) for follow-up. Keep the original `.rec` files, live HUD footage and in-game replay footage distinguishable.
