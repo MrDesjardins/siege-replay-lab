@@ -1,5 +1,34 @@
 # Siege Custom Match: what to record
 
+## Footage checks to record first (2026-12-17)
+
+Round time, aim pitch, health timing and stance can only be settled with footage you record and label yourself. Record one screen capture per round with the HUD clock in frame the whole time, and keep each round's `.rec` file with it. Then fill in **one labels file** per round and run the comparison; you do not need to run anything else. In order of value:
+
+| # | Check | What to record | Label rows (one per line) | Repeat | Compared by |
+|---|---|---|---|---|---|
+| 1 | **Round time** ([item 2](STATUS.md#do-next-in-order)) | A **standard-clock** round (Quick, Unranked, Ranked or a Custom with the default 45 s prep and 3:00 action; match types 1, 2, 7 and 22 are the calibrated ones), from prep start to round end, kill feed visible. | `anchor`: the video time each time the HUD reads `0:30`, `0:15`, `0:05` in prep and `3:00`, `2:30`, `2:00`, `1:30`, `1:00`, `0:30` in action (at least 3 per phase; one is held out). `clock_event`: the HUD clock when each kill appears and the victim's name; the HUD clock when the plant completes. | 2 rounds | `python -m research.footage_check` (production event time against the HUD) and [`research/replay_tick_clock.py`](../research/replay_tick_clock.py) for the [candidate clock](research/TICK_CLOCK.md) |
+| 2 | **Health timing across the phase change** ([item 5](STATUS.md#do-next-in-order)) | A round on build `10050079` or `10079330` with your own HP number and the clock visible. Take one non-lethal hit in the last 10 s of prep and another within 10 s of action starting, then one more at least 5 s later. A Custom with friendly fire or a fall works. | `hp`: your name, the HP number shown, and the HUD clock and phase, once per change and once at the start, between changes and at the end. | 2 rounds | `research.footage_check` against the [decoded health track](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds); [`player_health_probe.py`](../research/native/player_health_probe.py) for the raw candidates |
+| 3 | **Pitch** ([item 5](STATUS.md#do-next-in-order)) | In the same rounds, stand still in prep and hold **level, up (ceiling), level, down (floor), level** for 4 s each, twice, facing two directions. Do not walk. | `pitch`: your name, `level`, `up` or `down`, and the HUD clock at the start of the hold. | 2 holds per direction | `research.footage_check` (reports the decoded median per label and whether up > level > down or reversed: the sign is not assumed); [`pitch_probe.py`](../research/native/pitch_probe.py) for geometry at eliminations |
+| 4 | **Stance** ([item 6](STATUS.md#do-next-in-order)) | A round where you go **standing, crouched, prone** and back, 4 s each, at least 10 changes, with the stance icon and clock visible. **Stance is decoded only on build `10050079`**; on the current build `10079330` the comparison will report `no decoded value`, and the capture only helps if it also gives enough prone samples to [add the build](research/GAME_BUILDS.md). | `stance`: your name, `standing`, `crouched` or `prone`, and the HUD clock at the start of each hold. | 1 round per build | `research.footage_check` (timed transitions only), [Stance research](research/STANCE.md) |
+
+**Labels file.** Copy [`research/footage_labels_template.csv`](../research/footage_labels_template.csv) to the ignored `out/` folder. Columns: `check` (`anchor`, `clock_event`, `hp`, `pitch`, `stance`), `round`, `video_s` (seconds into the footage), `hud_clock` (`m:ss` as shown), `phase` (`prep` or `action`), `player`, `value`, `note`. Examples:
+
+```csv
+check,round,video_s,hud_clock,phase,player,value,note
+anchor,3,41.2,0:30,prep,,,
+anchor,3,56.3,0:15,prep,,,
+anchor,3,71.4,0:00,prep,,,
+clock_event,3,171.0,2:05,action,VictimName,kill,first kill
+hp,3,80.5,0:35,prep,YourName,100,full HP
+hp,3,92.0,0:23,prep,YourName,76,after the hit
+pitch,3,60.1,0:57,prep,YourName,up,
+stance,3,250.0,2:30,action,YourName,prone,
+```
+
+Read the HUD clock **at the moment you label**, not afterwards. Anchors tie the video to the clock (two fit the offset, three or more also report a held-out error). A row with a `hud_clock` uses it; a row with only `video_s` uses the anchors. Run `python -m research.footage_check out\labels.csv --rec <round.rec> --round 3`. It prints `agree`, `disagree` or `no decoded value` per row; a missing decode is never filled in. Keep the footage, labels and `.rec` files out of Git. A result counts as checked against footage only when the labels were made from the footage, not from the app.
+
+Not covered by the script: the candidate clock's millisecond countdown at an event tick, extended-countdown Custom rounds, and the post-plant 45 s clock (it has no decoded round elapsed). The script was tested on a synthetic labels file only; no real footage has been compared.
+
 **Legacy archive check (2026-12-14).** If you already have a pre-Y9S4 match archive, keep at least two consecutive completed round files from the same recorder together, with the original build and scoreboard footage if available. The [public fixtures](research/PARSER_RELIABILITY.md#legacy-round-scores) have no consecutive pair. A new capture on the current build cannot exercise this fallback.
 
 **Optional scene checks (2026-12-14).** For [corridor and stair validation](research/REPLAY_SCENES.md), pair a saved replay with a continuous clip of the Coastline 1F courtyard corridor or the Outback 2F exterior rail and adjoining stairs. The [Nighthaven Lab stair review](research/map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) also needs the southwest 1F→2F flight, both landings and the adjoining wall to resolve its print/track disagreement. Include the HUD location, a recognizable landmark and both landings where applicable. Note elapsed time separately from the countdown. For the smoke comparison below, log the first visible cloud and when it clears. Viewer marks alone cannot verify either moment.
