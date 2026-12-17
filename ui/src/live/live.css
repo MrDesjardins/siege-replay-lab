@@ -3,6 +3,7 @@
   white-space: nowrap;
 }
 
+.live-report { display: contents; }
 .live-review {
   width: min(100%, 1510px);
   margin-inline: auto;

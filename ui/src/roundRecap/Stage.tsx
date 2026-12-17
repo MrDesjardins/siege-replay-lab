@@ -42,6 +42,8 @@ export interface StageFrame { time: number | null; event: RecapEvent | null; ove
   focusPlayers?: string[];
   /** Fallback points to frame when those players have no pose at this time. */
   focusPoints?: Position[];
+  /** A requested cut to an observation, before any manual navigation. */
+  setupView?: boolean;
   /** Changes on a new framing request: automatic framing takes the camera back from manual control. */
   viewKey?: number;
   /** Changes on Reset camera: forget the held framing and ease back to the default map view. */
@@ -533,7 +535,7 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
           void applyOrbitState(c, {
             target: new THREE.Vector3(...target.center), radius: wideDistance,
             azimuth: defaultAngle ? overviewYaw : current.azimuth,
-            elevation: defaultAngle ? overviewPitch * RAD2DEG : current.elevation,
+            elevation: moment.setupView && !last ? MAX_ELEVATION_DEG : defaultAngle ? overviewPitch * RAD2DEG : current.elevation,
           }, animate, MIN_ELEVATION_DEG);
           void c.setFocalOffset(0, 0, 0, animate);
           void c.zoomTo(THREE.MathUtils.clamp(wideHeight / target.height, c.minZoom, c.maxZoom), animate);

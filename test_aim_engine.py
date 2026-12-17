@@ -1038,6 +1038,51 @@ class ViewTests(unittest.TestCase):
         match = ae.match_detail(self.store, "roster", "NewA", profile_id="p-a")
         self.assertEqual(match["roster"], [{"name": "B", "profileId": None}, {"name": "NewA", "profileId": "p-a"}])
 
+    def test_overview_only_offers_a_playable_duel_in_scope(self):
+        store = AimStore(":memory:")
+        self.addCleanup(store.close)
+        for key in ("bank", "villa"):
+            rows = [{"player": "A", "enemy": "B", "round_no": 1, "t_start": i,
+                     "confidence": "kill_anchored", "outcome": "won",
+                     "metrics": {"event_class": "duel", "player_killed": True,
+                                 "playable": key == "villa" and i == 1}} for i in range(3)]
+            store.import_match({"match_id": key, "map": key}, [{"round_no": 1, "validated": True}],
+                               rows, [{"round_no": 1, "player": "A"}])
+        self.assertIsNone(ae.overview(store, "A", map_filter="bank")["playableExample"])
+        self.assertIsNone(ae.overview(store, "B")["playableExample"])
+        result = ae.overview(store, "A", map_filter="villa")
+        self.assertEqual(result["playableExample"]["matchId"], "villa")
+        self.assertEqual(result["playableExample"]["engagementId"], result["kpis"][0]["rolling"][1]["engagementId"])
+        self.assertEqual([k["eligible"] for k in result["kpis"]], [3, 3, 0, 3, 3, 0])
+
+    def test_overview_playable_example_evaluates_legacy_rows_without_the_flag(self):
+        store = AimStore(":memory:")
+        self.addCleanup(store.close)
+        playable_samples = {"window": {"t0": 0.0, "t1": 2.0},
+                            "actors": [{"role": "player", "deathT": None,
+                                        "track": [[0.0, 0, 0, 0], [0.2, 1, 1, 1]]}]}
+        unplayable_samples = {"window": {"t0": 2.0, "t1": 1.0}, "actors": []}
+        rows = [
+            {"player": "A", "enemy": "B", "round_no": 1, "t_start": 1,
+             "confidence": "kill_anchored", "outcome": "won",
+             "metrics": {"event_class": "duel", "player_killed": True},
+             "samples": unplayable_samples},
+            {"player": "A", "enemy": "B", "round_no": 1, "t_start": 2,
+             "confidence": "kill_anchored", "outcome": "won",
+             "metrics": {"event_class": "duel", "player_killed": True},
+             "samples": playable_samples},
+            {"player": "A", "enemy": "B", "round_no": 1, "t_start": 3,
+             "confidence": "kill_anchored", "outcome": "won",
+             "metrics": {"event_class": "duel", "player_killed": True, "playable": False},
+             "samples": playable_samples},
+        ]
+        store.import_match({"match_id": "legacy", "map": "bank"},
+                           [{"round_no": 1, "validated": True}], rows,
+                           [{"round_no": 1, "player": "A"}])
+        expected = next(row["id"] for row in store.query_engagements("A") if row["t_start"] == 2)
+        result = ae.overview(store, "A")
+        self.assertEqual(result["playableExample"], {"matchId": "legacy", "engagementId": expected})
+
     def test_overview_shape(self):
         o = ae.overview(self.store, "A")
         self.assertEqual(o["totals"]["matches"], 1)

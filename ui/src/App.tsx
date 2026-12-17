@@ -14,6 +14,7 @@ import type {
   Insight,
   MatchSummary,
   NativeEvent,
+  NativeRound,
   NativePayload,
   PersonalEvent,
   ReviewResponse,
@@ -36,7 +37,10 @@ import {
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { knownMapName } from './lib/mapLabels';
 import { unsupportedNotice } from './lib/replayActivity';
-import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
+import { SetupCue } from './components/SetupCue';
+import { manualSeekInterruptsPlayback, type Setup } from './lib/setupReview';
+import { hasWebGL } from './lib/webgl';
+import { resolveSetupCue, setupCueReminder, usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
 import { UpdateNotice } from './components/UpdateNotice';
@@ -48,6 +52,7 @@ import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
 import { LiveReview } from './live/LiveReview';
 import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
+import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { MatchPicker } from './components/MatchPicker';
 import { MatchGallery } from './components/MatchGallery';
@@ -203,6 +208,21 @@ export default function App() {
   const [heatCoaching, setHeatCoaching] = useState<{ decode: DecodeResponse; native: NativePayload; data: CoachingResponse } | null>(null);
   const [cursor, setCursor] = useState<{ round: DecodeResponse['rounds'][number]; t: number } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
+  const approachEnd = useRef<number | null>(null);
+  const setupComparisonActive = useRef(false);
+  const [manualSeek, setManualSeek] = useState(0);
+  const [setupSeed, setSetupSeed] = useState<{ round: NativeRound; pair: Setup; at: number } | null>(null);
+  const [setupReturn, setSetupReturn] = useState<{
+    round: DecodedRound; eventIndex: number | null; time: number; floor: string | null;
+    view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
+  } | null>(null);
+  const [setupViewSeed, setSetupViewSeed] = useState<{
+    key: string; round: DecodedRound; view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
+  } | null>(null);
+  const [setupCueSeed, setSetupCueSeed] = useState<{
+    key: string; matchId: string; round: number; revision: string; eventIndex: number | null;
+    eventT: number; candidate: { time: number; x: number; y: number; z: number };
+  } | null>(null);
   const [nativeSpeed, setNativeSpeed] = useState(1);
   const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
   const [pendingRound, setPendingRound] = useState<number | null>(null);
@@ -429,6 +449,7 @@ export default function App() {
     setSelectedFinding(null);
     setLinkedTick(null);
     setRecapSeed(null);
+    setSetupViewSeed(null);
     pendingNativeJump.current = null;
   }, []);
 
@@ -849,13 +870,14 @@ export default function App() {
     return {
       matchId: selectedMatch?.id ?? decode?.id ?? '',
       matchName: selectedMatch?.name ?? decode?.name ?? '',
+      file: decode?.files?.[roundIndex] ?? null,
       map: knownMapName(decode?.map) ?? decode?.map ?? null,
       player: activePlayer,
       side,
       site: decodeRound?.site ?? reviewRound?.site ?? null,
       revision: cueRoundRevision,
     };
-  }, [coaching?.player, coachingRound, cueRoundRevision, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, selectedMatch?.id, selectedMatch?.name]);
+  }, [coaching?.player, coachingRound, cueRoundRevision, decode?.files, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, roundIndex, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
   const activeLink = parseReviewLink(hash);
   // The heatmap is drawn on the Coaching map for the highlighted player, the
@@ -896,6 +918,25 @@ export default function App() {
     setCursor({ round: decodeRound, t: next });
     setRecapSeed(null);
   }, [decodeRound, nativeRound, nativeDuration, recordMoment]);
+  const handleSetupActiveChange = useCallback((active: boolean) => {
+    setupComparisonActive.current = active;
+  }, []);
+  const markManualSeek = useCallback(() => {
+    if (manualSeekInterruptsPlayback(approachEnd.current !== null, setupComparisonActive.current)) {
+      approachEnd.current = null;
+      setNativePlaying(false);
+    }
+    setManualSeek(previous => previous + 1);
+  }, []);
+  const handleManualTime = useCallback((value: number) => {
+    markManualSeek();
+    setNativeTime(value);
+  }, [markManualSeek, setNativeTime]);
+  const handleCoachingSeek = useCallback((value: number) => {
+    markManualSeek();
+    setNativePlaying(false);
+    setNativeTime(value);
+  }, [markManualSeek, setNativeTime]);
   const handleSharedTime = useCallback((value: number | null) => {
     const time = boundedCursor(value, nativeRound ? nativeDuration : null);
     if (!decodeRound || time === null || !recordMoment(decodeRound, { t: time })) return;
@@ -909,6 +950,25 @@ export default function App() {
   }, [decodeRound, recordMoment]);
 
   const opened = openedReviewLink.current === hash && !showGallery && activeLink?.matchId === decode?.id;
+  const lastReview = useRef<ResumePoint | null>(null);
+  useLayoutEffect(() => {
+    const file = decode?.files?.[roundIndex];
+    if (!opened || !decode || !file || !decodeRound?.fileRevision || !nativeRound || reviewMode === 'Custom Inspect' ||
+        reviewCursor === null || native?.fileRevisions?.[file] !== decodeRound.fileRevision) return;
+    lastReview.current = { matchId: decode.id, file, revision: decodeRound.fileRevision, round: nativeRound.number,
+      t: reviewCursor, floor, player, eventIndex: selectedEvent === null ? null : decodeRound.events?.[selectedEvent]?.event_index ?? null };
+  }, [opened, decode, decodeRound, roundIndex, nativeRound, native, reviewMode, reviewCursor, floor, player, selectedEvent]);
+  useLayoutEffect(() => {
+    if (!opened) return;
+    const save = () => {
+      if (!lastReview.current) return;
+      try { localStorage.setItem(RESUME_KEY, JSON.stringify(lastReview.current)); } catch { /* Optional local shortcut. */ }
+      lastReview.current = null;
+    };
+    const timer = window.setInterval(save, 1500);
+    window.addEventListener('pagehide', save);
+    return () => { save(); window.clearInterval(timer); window.removeEventListener('pagehide', save); };
+  }, [opened]);
   const entrySeed = useRef<ReviewMoment>({ t: null, tick: null });
   entrySeed.current = { t: requestedTime ?? reviewCursor, tick: linkedTick && linkedTick.round === decodeRound ? linkedTick.tick : null };
   useLayoutEffect(() => {
@@ -986,16 +1046,17 @@ export default function App() {
       setNativePlaying(false);
       return;
     }
-    if (!nativePlaying || !nativeRound) return;
+    if (!nativePlaying || !nativeRound) { approachEnd.current = null; return; }
     let previous: number | null = null;
     let frame = 0;
     const tick = (now: number) => {
       if (previous !== null) {
         // Advance from the shared cursor, not a private copy: a timeline click
         // or ±5 s during playback keeps playing from the new time.
-        const time = Math.min(nativeDuration, nativeTimeRef.current + ((now - previous) * nativeSpeed) / 1000);
+        const limit = approachEnd.current ?? nativeDuration;
+        const time = Math.min(limit, nativeTimeRef.current + ((now - previous) * nativeSpeed) / 1000);
         setNativeTime(time);
-        if (time >= nativeDuration) {
+        if (time >= limit) {
           setNativePlaying(false);
           return;
         }
@@ -1189,6 +1250,7 @@ export default function App() {
         nativeEvent.preventDefault();
         const step = nativeEvent.shiftKey ? 5 : 1;
         setNativePlaying(false);
+        markManualSeek();
         setNativeTime((previous) =>
           clamp(previous + (nativeEvent.key === 'ArrowRight' ? step : -step), 0, nativeDuration),
         );
@@ -1251,6 +1313,16 @@ export default function App() {
 
   const handleWorkspace = (mode: ReviewMode) => {
     if (mode === reviewMode) return;
+    if ((mode === 'Replay' || mode === 'Coaching') && setupReturn && setupReturn.round === decodeRound) {
+      const back = setupReturn;
+      setSetupReturn(null);
+      setSetupViewSeed({
+        key: `${back.round.fileRevision ?? ''}:${back.time}:${back.view.k}:${back.view.dx}:${back.view.dy}:${back.fit}`,
+        round: back.round, view: back.view, fit: back.fit,
+      });
+      navigateReview({ workspace: mode, t: back.time, floor: back.floor, eventIndex: back.eventIndex });
+      return;
+    }
     navigateReview({ workspace: mode });
   };
 
@@ -1323,6 +1395,7 @@ export default function App() {
   const handleSeekPlant = () => {
     if (plantT === null) return;
     setNativePlaying(false);
+    markManualSeek();
     if (nativeRound && decodeRound) {
       setNativeTime(plantT);
       // A mounted Team Recap reads the shared cursor only at mount, so name the
@@ -1395,6 +1468,7 @@ export default function App() {
   };
 
   const handleNativeMarker = (event: NativeEvent) => {
+    markManualSeek();
     if (boundedCursor(eventElapsed(event), nativeRound ? nativeDuration : null) === null) {
       if (reviewMode === 'Replay' && nativeRound) {
         const feedIndex = events.findIndex(entry => nativeEventForFeed(nativeRound, entry) === event);
@@ -1410,16 +1484,79 @@ export default function App() {
     setLocatedEvent({ ...event });
   };
 
-  const handleBackToEvent = useCallback((value: number, nextFloor: string | null) => {
+  const handleBackToEvent = useCallback((value: number, nextFloor: string | null, eventIndex?: number | null) => {
+    approachEnd.current = null;
     setNativePlaying(false);
     setFloor(nextFloor);
     // recordMoment rejects a write once the address bar and React hash
     // disagree, so record the seek before the floor route changes the hash.
     if (nativeRound) setNativeTime(value);
     if (decode && parseReviewLink(window.location.hash)) {
-      replaceReviewHref(reviewScopeHref({ floor: nextFloor }));
+      if (eventIndex !== undefined) {
+        const position = eventIndex === null ? -1 : events.findIndex(entry => entry.event_index === eventIndex);
+        setSelectedEvent(position >= 0 ? position : null);
+        setAimEncounter(null);
+        setOverride(null);
+        replaceReviewHref(reviewScopeHref({ eventIndex, floor: nextFloor, t: value }));
+      } else {
+        replaceReviewHref(reviewScopeHref({ floor: nextFloor }));
+      }
     }
-  }, [decode, nativeRound, setNativeTime]);
+  }, [decode, events, nativeRound, setNativeTime]);
+
+  useEffect(() => {
+    if (reviewMode !== 'Team Recap') {
+      setSetupSeed(null);
+      setSetupReturn(null);
+    }
+  }, [reviewMode]);
+
+  useEffect(() => {
+    if (!setupCueSeed) return;
+    if (decode?.id !== setupCueSeed.matchId || !nativeRound) return;
+    if (nativeRound.number !== setupCueSeed.round || decodeRound?.fileRevision !== setupCueSeed.revision)
+      setSetupCueSeed(null);
+  }, [setupCueSeed, decode?.id, nativeRound, decodeRound?.fileRevision]);
+
+  const setupReview = native && nativeRound && decode && selectedNativeEvent &&
+    ['kill', 'death'].includes(selectedNativeEvent.type) ? {
+      event: selectedNativeEvent,
+      eventIndex: selectedSourceIndex,
+      revision: native.fileRevisions?.[decode.files?.[roundIndex] ?? ''],
+      onApproach(end: number) {
+        approachEnd.current = end;
+        setNativePlaying(true);
+      },
+      onRecap(pair: Setup, at: number, back: {
+        time: number; floor: string | null; view: { k: number; dx: number; dy: number };
+        fit: 'floor' | 'all'; eventIndex: number | null;
+      }) {
+        if (!decodeRound || !hasWebGL()) return;
+        const eventIndex = back.eventIndex ?? selectedSourceIndex;
+        const returnHref = reviewScopeHref({ workspace: reviewMode, eventIndex,
+          t: back.time, floor: back.floor });
+        if (returnHref && returnHref === window.location.hash) {
+          // Same URL: make sure Back restores the original time, not the comparison cursor.
+          reviewHistory.capture({ t: back.time });
+          reviewHistory.checkpoint();
+        } else if (returnHref) {
+          try {
+            window.history.replaceState(window.history.state, '', returnHref);
+            openedReviewLink.current = returnHref;
+          } catch {
+            // Keep the current entry if the address bar refuses the return URL.
+          }
+        }
+        setSetupSeed({ round: nativeRound, pair, at });
+        setSetupReturn({ round: decodeRound, eventIndex, time: back.time, floor: back.floor,
+          view: back.view, fit: back.fit });
+        navigateReview({ workspace: 'Team Recap', t: at, floor: pair.floor, eventIndex: null });
+      },
+      tools: (pair: Setup) => <SetupCue key={pair.candidate.time} pair={pair} round={nativeRound}
+        context={{ ...cueContext, revision: decodeRound?.fileRevision ?? cueRoundRevision,
+          player: player ?? '', side: nativeRound.players.find(p => p.name === player)?.side ?? null }}
+        store={cueStore} />,
+    } : undefined;
 
   const showSelectedEventOnMap = () => {
     if (!selectedNativeEvent || !selectedEventFloor || boundedCursor(eventElapsed(selectedNativeEvent), nativeDuration) === null) return;
@@ -1537,6 +1674,11 @@ export default function App() {
   };
 
   const cueUnavailable = (cue: PracticeCue) => {
+    if (cue.category === 'setup_review') {
+      const resolved = resolveSetupCue(cue, { matches, decode });
+      return resolved.ok ? null : resolved.reason;
+    }
+    if (cue.matchId !== (decode?.id ?? '')) return 'Open this match to revisit';
     if (!coaching || !native) return 'Coaching data is not ready.';
     const target = nativeRoundFor(roundIndexFor(cue.round));
     if (!target || roundIndexFor(cue.round) < 0) return 'This round is not in the current decode.';
@@ -1546,6 +1688,25 @@ export default function App() {
     return null;
   };
   const openPracticeCue = (cue: PracticeCue) => {
+    if (cue.category === 'setup_review') {
+      const resolved = resolveSetupCue(cue, { matches, decode });
+      if (!resolved.ok) return;
+      const target = resolved.target;
+      setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, matchId: target.matchId,
+        round: target.round, revision: target.revision, eventIndex: target.eventIndex,
+        eventT: target.eventT, candidate: target.candidate });
+      const index = decode?.id === target.matchId ? roundIndexFor(target.round) : -1;
+      if (index >= 0) {
+        navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: target.eventIndex,
+          player: cue.player, t: target.candidate.time, floor: null, encounter: null });
+      } else {
+        const href = reviewHref({ matchId: target.matchId, round: target.round, player: cue.player,
+          file: target.file, revision: target.revision, workspace: 'replay',
+          eventIndex: target.eventIndex, t: target.candidate.time });
+        try { window.location.hash = href; } catch { window.location.href = href; }
+      }
+      return;
+    }
     if (cue.matchId !== (selectedMatch?.id ?? decode?.id ?? '') || cueUnavailable(cue)) return;
     const finding = coaching?.player === cue.player
       ? coaching.rounds.find(round => round.number === cue.round)?.findings.find(item => item.id === cue.findingId)
@@ -1645,6 +1806,13 @@ export default function App() {
   const plantT = plant?.t ?? null;
   const plantSource = plant?.source ?? null;
   const siteChip = siteFloorChip(siteValue, floorBandNames);
+  const [dismissedCue, setDismissedCue] = useState<string | null>(null);
+  const reviewSide = nativeRound?.players.find(p => p.name === player)?.side;
+  const reminder = setupCueReminder(cueStore.cues, {
+    map: cueContext.map, side: reviewSide ?? null, player,
+    matchId: decode?.id ?? null, round: currentRoundNumber,
+  });
+  const reminderResolution = reminder ? resolveSetupCue(reminder, { matches, decode }) : null;
   const playerFloorValue = playerFloorAt(nativeRound, player, nativeTime, floorBands);
   const matchMapLabel = knownMapName(decode?.map) ?? selectedMatch?.mapName ?? decode?.map ?? 'Map unknown';
   const matchTime = selectedMatch?.playedAt
@@ -1729,6 +1897,7 @@ export default function App() {
       selectedFiles={selectedFiles}
       decoding={decoding}
       decodeError={decodeError}
+      lastReview={lastReview.current}
       onOpenDecoded={() => void openSelectedReview()}
       onRetryMatches={() => void loadMatches()}
       onSelect={handleSelectMatch}
@@ -1868,7 +2037,7 @@ export default function App() {
       <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
         <main className="main" id="main">
           {showGallery ? (
-            <MatchGallery matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} />
+            <MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} />
           ) : !decode || appMode === 'Decode' ? (
             <div className="welcome welcome--library">
               <div className="welcome__brand">
@@ -2102,7 +2271,7 @@ export default function App() {
                                   time={nativeTime}
                                   onSelectRound={handleSelectCoachingRound}
                                   onJump={handleCoachingJump}
-                                  onSeekTime={value => { setNativeTime(value); setNativePlaying(false); }}
+                                  onSeekTime={handleCoachingSeek}
                                   focusPlayer={nativeFocus ?? player}
                                   onFocusPlayer={handleFocusOnMap}
                                   selectedFinding={selectedFinding}
@@ -2154,6 +2323,14 @@ export default function App() {
                     <div className="review-replay" id="replay-workspace">
                       {native && nativeRound ? (
                         <>
+                          {reminder && reminder.id !== dismissedCue && <aside className="setup-review setup-review__row">
+                            <strong>Practice · {reviewSide}</strong><span>{reminder.note || reminder.title}</span>
+                            {reminderResolution?.ok ? <button className="link-btn" type="button"
+                              onClick={() => openPracticeCue(reminder)}>Watch example</button> :
+                              <small>Example unavailable{reminderResolution && !reminderResolution.ok
+                                ? `: ${reminderResolution.reason}` : ''}</small>}
+                            <button type="button" className="link-btn" onClick={() => setDismissedCue(reminder.id)}>Dismiss</button>
+                          </aside>}
                           <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
                             <NativeReplay
                               round={nativeRound}
@@ -2163,7 +2340,7 @@ export default function App() {
                               build={decode.build}
                               mapLabel={decode.map}
                               time={nativeTime}
-                              onTime={setNativeTime}
+                              onTime={handleManualTime}
                               playing={nativePlaying}
                               onPlaying={setNativePlaying}
                               speed={nativeSpeed}
@@ -2175,11 +2352,28 @@ export default function App() {
                               onFocus={handleFocusOnMap}
                               highlight={nativeHighlight}
                               locatedEvent={locatedEvent}
+                              manualSeek={manualSeek}
+                              onManualSeek={markManualSeek}
+                              setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
+                                nativeRound?.number === setupCueSeed.round &&
+                                decodeRound?.fileRevision === setupCueSeed.revision
+                                ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
+                                    eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
+                                    onApplied: () => setSetupCueSeed(previous =>
+                                      previous?.key === setupCueSeed.key ? null : previous) }
+                                : null}
+                              setupReview={setupReview}
+                              setupView={setupViewSeed && setupViewSeed.round === decodeRound ? {
+                                key: setupViewSeed.key, view: setupViewSeed.view, fit: setupViewSeed.fit,
+                                onApplied: () => setSetupViewSeed(previous =>
+                                  previous?.key === setupViewSeed.key ? null : previous),
+                              } : null}
+                              onSetupActiveChange={handleSetupActiveChange}
                               finding={selectedFindingItem}
                               chrome={false}
                               display="Native"
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                                onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                                onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
                           </div>
                           <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
@@ -2255,6 +2449,8 @@ export default function App() {
                         mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
                         initialEventIndex={recapSeed?.round === decodeRound ? recapSeed.eventIndex : null}
                         initialTime={reviewCursor}
+                        initialSetup={setupSeed && setupSeed.round === nativeRound && setupSeed.at === reviewCursor
+                          ? setupSeed.pair.candidate : null}
                         onTime={nativeRound ? handleSharedTime : undefined}
                         story={coachingRound?.story}
                         floor={floor} onFloor={handleFloorChange}
@@ -2277,7 +2473,7 @@ export default function App() {
                               build={decode?.build}
                               mapLabel={decode?.map}
                               time={nativeTime}
-                              onTime={setNativeTime}
+                              onTime={handleManualTime}
                               playing={nativePlaying}
                               onPlaying={setNativePlaying}
                               speed={nativeSpeed}
@@ -2289,6 +2485,23 @@ export default function App() {
                               onFocus={handleFocusOnMap}
                               highlight={nativeHighlight}
                               locatedEvent={locatedEvent}
+                              manualSeek={manualSeek}
+                              onManualSeek={markManualSeek}
+                              setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
+                                nativeRound?.number === setupCueSeed.round &&
+                                decodeRound?.fileRevision === setupCueSeed.revision
+                                ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
+                                    eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
+                                    onApplied: () => setSetupCueSeed(previous =>
+                                      previous?.key === setupCueSeed.key ? null : previous) }
+                                : null}
+                              setupReview={setupReview}
+                              setupView={setupViewSeed && setupViewSeed.round === decodeRound ? {
+                                key: setupViewSeed.key, view: setupViewSeed.view, fit: setupViewSeed.fit,
+                                onApplied: () => setSetupViewSeed(previous =>
+                                  previous?.key === setupViewSeed.key ? null : previous),
+                              } : null}
+                              onSetupActiveChange={handleSetupActiveChange}
                               finding={selectedFindingItem}
                               chrome={false}
                               display="Native"
@@ -2298,7 +2511,7 @@ export default function App() {
                               onHeatmapToggle={heatRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
                               heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                                onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
+                                onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
                           ) : <p className="native-coach-status">No native tracks are available for this round.</p>}
                     </div>

@@ -11,6 +11,7 @@ import { operatorLabel, resultTone, sideLabel } from '../lib/format';
 import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSource, RoundDeath } from '../types';
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
+import { liveDisplayedLinksDisabled, liveSaveLinkView, sameLiveSave } from './returnToReview';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import { liveToolbarLinks } from '../lib/reviewModel';
@@ -71,6 +72,26 @@ function ReviewLink({ href, disabled, className, label, children }: {
     return <button type="button" className={className} disabled aria-label={label} title="The displayed round's source file changed or was removed.">{children}</button>;
   }
   return <a className={className} href={href} aria-label={label}>{children}</a>;
+}
+
+function LiveSaveLink({ round, source, player, className, children }: {
+  round: LiveReviewRound;
+  source: LiveReviewSource | null;
+  player: string | null;
+  className: string;
+  children: ReactNode;
+}) {
+  const [bound, setBound] = useState<LiveReviewRound | null>(null);
+  const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
+  if (view.disabled) {
+    return <button type="button" className={className} disabled
+      title="The displayed round's source file changed or was removed.">{children}</button>;
+  }
+  return <a className={className} href={view.href}
+    onPointerDown={() => setBound(round)}
+    onFocus={() => setBound(round)}
+    onPointerCancel={() => setBound(null)}
+    onBlur={() => setBound(null)}>{children}</a>;
 }
 
 /**
@@ -236,14 +257,14 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled, aim }: {
     <>
       <section className="live-hero" aria-labelledby="live-round-title">
         <div className="live-hero__identity">
-          <p className="eyebrow">Latest readable round</p>
+          <p className="eyebrow">Saved round</p>
           <h2 id="live-round-title">{round.map} <span>· Round {round.number}</span></h2>
           <p className="live-hero__site">{round.site || 'Site not reported'}</p>
           <p className="live-hero__match" title={round.file}>{round.matchName}</p>
           <div className="live-hero__actions">
             <ReviewLink className="btn btn--primary" disabled={linksDisabled}
               href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision })}>
-              Open Round {round.number}
+              Review round {round.number}
             </ReviewLink>
             <ReviewLink className="btn btn--ghost" disabled={linksDisabled}
               href={reviewHref({ matchId: round.matchId, round: round.number, player: player?.name, file: round.file, revision: round.fileRevision, recap: true })}>
@@ -374,6 +395,9 @@ function SavedRound({ round, selectedPlayer, onPlayer, linksDisabled, aim }: {
 export function LiveReview() {
   const { aim, busy, checkNow, checkedAt, error, paused, setPaused, state, round, source } = useLiveReview();
   const [player, setPlayer] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<LiveReviewRound | null>(null);
+  const pending = pinned && round && !sameLiveSave(pinned, round);
+  const displayed = pending ? pinned : round;
   const sourceState = !error && source?.state === 'removed' ? 'The last round’s source was removed'
     : !error && source?.state === 'changed' ? 'The last round’s file changed on disk' : null;
   const status = paused ? 'Paused' : error ? 'Service unavailable'
@@ -381,7 +405,7 @@ export function LiveReview() {
   const statusTone = paused ? 'quiet'
     : error || sourceState || state === 'retrying' || state === 'settling' ? 'warn' : 'watch';
   const showingLast = Boolean(round && (error || sourceState || state !== 'ready'));
-  const linksDisabled = Boolean(source && source.state !== 'current');
+  const displayedLinksDisabled = liveDisplayedLinksDisabled(source, displayed, round);
   const aimStatus = round && aim ? aimStatusText(aim) : null;
 
   return (
@@ -396,11 +420,19 @@ export function LiveReview() {
           <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void checkNow()}>{busy ? 'Checking…' : 'Check now'}</button>
         </div>
       </header>
+      {round && <div className="live-watch">
+        <strong>Last readable save · {round.map} · R{round.number}</strong>
+        {pending ? <button type="button" className="btn btn--primary"
+          onClick={() => { setPinned(null); setPlayer(null); }}>Show new round</button> :
+          <LiveSaveLink className="btn btn--primary" round={round} source={source ?? null}
+            player={player}>Review last round</LiveSaveLink>}
+      </div>}
       <div className="live-watch">
         <div className="live-watch__status" role="status">
           <span className={`live-watch__dot live-watch__dot--${statusTone}`} aria-hidden="true" />
-          <strong>{status}</strong>
-          {showingLast && <span>· Showing the last readable round</span>}
+          <strong>File check · {status}</strong>
+          {pending ? <span>· Still viewing R{pinned.number}. Switch to the new save to reopen replay links.</span> :
+            showingLast && <span>· Showing the last readable round</span>}
           {round && !showingLast && <span>· {round.map}, Round {round.number} loaded</span>}
           {sourceState && source?.detail ? <span className="live-watch__error">{source.detail}.</span> : null}
           {error && <span className="live-watch__error">{error}</span>}
@@ -410,7 +442,11 @@ export function LiveReview() {
           {checkedAt !== null && <span className="live-watch__checked">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{clock.format(checkedAt)}</time></span>}
         </div>
       </div>
-      {round ? <SavedRound round={round} selectedPlayer={player} onPlayer={setPlayer} linksDisabled={linksDisabled} aim={aim} /> : (
+      {displayed ? <div className="live-report" onPointerDownCapture={() => setPinned(displayed)}
+          onFocusCapture={() => setPinned(displayed)}>
+        <SavedRound round={displayed} selectedPlayer={player} onPlayer={setPlayer}
+          linksDisabled={displayedLinksDisabled} aim={pending ? null : aim} />
+      </div> : (
         <section className="live-card live-review__empty">
           <p className="eyebrow">Saved replay feed</p>
           <h2>No completed round to show yet</h2>

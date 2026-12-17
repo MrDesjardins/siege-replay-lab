@@ -2267,6 +2267,7 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
         ri = _headshot_rate(pool) if headshots else _rate(pool, pred)
         kpi = {"key": key, "label": label, "unit": "%", "value": ri["value"], "lo": ri["lo"],
                "hi": ri["hi"], "n": ri["n"], "successes": ri["successes"], "minN": KPI_MIN_N,
+               "eligible": len(deaths) if key == "facing_at_death" else len(pool),
                "trend": per_match(pool, sample), "rolling": rolling(measured, sample)}
         if headshots:
             kpi.update(known=ri["known"], total=ri["total"])
@@ -2283,7 +2284,7 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
             return {"value": _r(_median(values)), "n": len(values)}
 
         kpi = {"key": key, "label": label, "unit": unit, "value": _r(mc["median"]), "lo": _r(mc["lo"]),
-               "hi": _r(mc["hi"]), "n": mc["n"], "minN": KPI_MIN_N,
+               "hi": _r(mc["hi"]), "n": mc["n"], "minN": KPI_MIN_N, "eligible": len(pool),
                "trend": per_match(pool, sample),
                "rolling": rolling([r for r in pool if getter(r) is not None], sample)}
         if mc["n"] < KPI_MIN_N:
@@ -2491,8 +2492,20 @@ def overview(store, player: str, since: str | None = None, map_filter: str | Non
                              fb[0]["text"] if fb else None),
         })
 
+    # Legacy indexes predate the stored flag; evaluate their saved window
+    # with the same gate. An explicit False stays unavailable.
+    def stored_playable(row) -> bool:
+        metrics = row.get("metrics") or {}
+        if "playable" in metrics:
+            return metrics["playable"] is True
+        samples = store.get_samples(row["id"])
+        return isinstance(samples, Mapping) and _window_playable(samples)
+
     return {
         "player": player,
+        # Share the same exclusions, date, map and player scope as the KPIs.
+        "playableExample": next(({"matchId": row["match_id"], "engagementId": row["id"]}
+                                 for row in reversed(duels) if stored_playable(row)), None),
         "totals": {"matches": len(player_matches), "rounds": rounds_n, "engagements": len(duels),
                     "contacts": _contact_count(rows), "kills": len(kills), "deaths": len(deaths),
                     "rawKills": sum(k for k, _ in raw_kd.values()),

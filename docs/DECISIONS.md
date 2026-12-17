@@ -2,6 +2,16 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Desktop first; phone layout is best effort
+
+The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.
+
+## 2026-12-17 - Rewind the setup suggests nearby placements, never a cause
+
+- **Choice.** From a selected elimination, offer up to three earlier **placement** observations on the same floor within 5 m horizontally of the victim's position ([Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17)). Require an observed victim row within 1.5 s at or before the anchor. A later held row does not disqualify it; a held fallback does. Exclude throws and effects. Bind saved cues and the resume cursor to match, file, file revision and event, and let a cue remind on any later review of the same map, side and player. Keep the review card local, with no names or metadata.
+- **Rationale.** The Villa window case showed the useful question is "what was already here?", and the earlier point was 80 s away in time but 1.2 m in space. A radius filter is easy to state and test, and it makes no claim about damage, line of sight or trigger. Rejecting an observed anchor because the extractor holds the pose until death would hide the motivating case. Accepting a held fallback would measure from a position the replay does not support.
+- **Would change if.** Labelled captures show trigger or removal records, which would rank by state instead of distance. Or an audit of saved rounds shows the list usually fills to three, or misses a known placement just outside 5 m. Change the radius from such an audit, never per map.
+
 ## 2026-12-17 - Keep the observation anchored and the first jump reversible
 
 A player can cover an earlier placement at the exact moment someone is looking for it. In native 2D, reserve screen space around players and connect the displaced icon to the original projection. Never change XYZ or use the offset for a measurement. When no label fits, keep the icon and its list entry. Activity remembers the first time and floor in memory for that round revision so people can visit more than one point and return in one action. Back fits the map. Revisit view restoration when [comparing two moments](reviews/review-6.md) or if dense clusters still hide important markers.

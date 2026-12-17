@@ -164,7 +164,7 @@ export default function AimHub() {
     body = status.importing ? <ImportGate status={status} error={importError} onImport={() => void startImport()} onRetry={() => void startImport(true)} /> : (
       <section className="aim-gate" aria-labelledby="aim-gate-title">
         <h2 id="aim-gate-title">Index this match{route.round ? ` · Round ${route.round}` : ''}</h2>
-        <p>Aim needs an up-to-date index of this match to show its encounters and measurements.</p>
+        <p>Indexing reads the saved rounds locally and builds duel windows and measurements. Large matches can take longer. You can keep reviewing while it runs.</p>
         <button type="button" className="btn btn--primary" onClick={() => void startImport()}>Index this match</button>
         <ImportFeedback status={status} error={importError} onRetry={() => void startImport(true)} />
       </section>

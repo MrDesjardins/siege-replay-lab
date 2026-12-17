@@ -10,6 +10,7 @@ import {
   type LibraryFilters,
 } from '../lib/matchFilters';
 import { reviewFileState, reviewScope, roundFromFile } from '../lib/roundReadiness';
+import { loadResumePoint, resumeTarget, type ResumePoint } from '../live/returnToReview';
 import { ChevronRightIcon, FileIcon } from './Icons';
 import { ErrorBanner, SkeletonLines } from './Feedback';
 import { LibraryIndex } from './LibraryIndex';
@@ -22,6 +23,7 @@ export interface MatchPickerProps {
   selectedFiles: Set<string>;
   decoding: boolean;
   decodeError: string | null;
+  lastReview?: ResumePoint | null;
   /** Verify and open the selected scope without re-parsing. */
   onOpenDecoded: () => void;
   onRetryMatches: () => void;
@@ -40,6 +42,7 @@ export function MatchPicker({
   selectedFiles,
   decoding,
   decodeError,
+  lastReview = null,
   onOpenDecoded,
   onRetryMatches,
   onSelect,
@@ -51,6 +54,7 @@ export function MatchPicker({
   // The day groups share one inventory scroller. The file scope and primary
   // action sit beside that list without nested day scroll areas.
   const [filters, setFilters] = useState<LibraryFilters>(EMPTY_LIBRARY_FILTERS);
+  const [saved] = useState<ResumePoint | null>(() => loadResumePoint(lastReview));
   const scope = useMemo(() => reviewScope(selected, selectedFiles), [selected, selectedFiles]);
   const scopeReady = scope.ready;
   const scopeTone = scope.total === 0 ? 'none' : scopeReady ? 'current' : scope.changed > 0 ? 'changed' : 'new';
@@ -58,6 +62,7 @@ export function MatchPicker({
     : scopeReady ? 'ready in this decode'
       : [scope.changed && `${scope.changed} changed`, scope.new && `${scope.new} not decoded`, scope.missing && `${scope.missing} unavailable`].filter(Boolean).join(' · ');
   const filtered = useMemo(() => filterMatches(matches ?? [], filters), [matches, filters]);
+  const resume = !decoding && !loading && !error ? resumeTarget(filtered, saved) : null;
   const facets = useMemo(() => libraryFacets(matches ?? []), [matches]);
   const filterActive = filters.text !== '' || filters.map !== '' || filters.mode !== 'all'
     || filters.from !== '' || filters.to !== '' || filters.player !== ''
@@ -77,6 +82,7 @@ export function MatchPicker({
           {filterActive ? `${filtered.length} / ${matches.length}` : matches.length}
         </span> : null}
       </header>
+      {resume && <div><a className="btn btn--primary" href={resume.href}>{resume.label}</a></div>}
       {matches && matches.length > 0 && <LibraryIndex matches={matches.length} rounds={matches.reduce((n, match) => n + match.files.length, 0)} onIndexed={onIndexed} />}
       {matches && matches.length > 0 ? <div className="library-filters" role="group" aria-label="Filter saved matches">
         <label>Search
@@ -203,7 +209,7 @@ export function MatchPicker({
         <div className="file-block">
           <div className={`scope-summary scope-summary--${scopeTone}`} role="status">
             <span>
-              <strong>{scope.total}</strong> of {selected.files.length} replay file{selected.files.length === 1 ? '' : 's'} selected · {scopeSummary}
+              <strong>{scope.total}</strong> of {selected.files.length} replay file{selected.files.length === 1 ? '' : 's'} selected · {scope.current} decoded · {scopeSummary}
             </span>
             {allSelected ? <span className="tag tag--pov">all</span> : null}
           </div>

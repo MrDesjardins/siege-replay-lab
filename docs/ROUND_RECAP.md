@@ -6,6 +6,10 @@ Open **Match Review**, select a saved round, and switch to **Team Recap**. From 
 
 Selecting a named floor isolates its geometry. An incoming stair shows the high treads at that landing; select the lower floor or the floor stack to see the full flight. Mint open frames are reviewed doorway cues; blue raised frames are blueprint window candidates.
 
+## Phone layout (2026-12-17)
+
+On narrow screens Team Recap shows one context line (map, round, floor, elapsed time), then the stage, then the play/scrub row, then one question. Coaching cues, camera presets, export and the full key sit in labelled disclosures below, in the same DOM and keyboard order. **Focus** shows the stage and playback full screen (also the reachable mode in landscape). It keeps Tab inside, and Escape returns focus to the button that opened it. Space and Enter on a disclosure, button or text field no longer start playback. On Replay, the narrow details drawer keeps its 44 px close button inside the screen and keeps Tab inside while open. Checked in headless Edge at 390×844 and 360×640: the close button was hit-tested, and focus never left the drawer in 40 Tabs. Stage height at those sizes and real touch were not measured; see [Review 6](reviews/review-6.md#4--make-playback-the-first-thing-a-phone-can-use).
+
 ## Rotations and destruction
 
 Open **3D Team Recap → Rotations & destruction** below the playback controls on a fitted map. A rotation here means an opening through a soft wall. Player facing still uses the heading and stance samples available to the replay.

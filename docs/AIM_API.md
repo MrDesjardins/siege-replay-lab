@@ -124,6 +124,8 @@ replaces a wider index whose files are all still current.
 }
 ```
 
+Added 2026-12-17: each KPI carries `eligible`, the number of rows in its pool before measurement, so a client can show measured of eligible. The top-level `playableExample` is `{ "matchId", "engagementId" }` for the most recent duel in the same scope (player, `since`, `map`, exclusions) that has a playable window, or `null`. Rows indexed before `metrics.playable` existed are checked against their stored samples with the same gate; an explicit `false` stays unavailable. Aim Home uses it for **Watch one duel**.
+
 `score` is `null` when the replays record no result (0-0 or a missing team score) or the player's team is unknown. `won` is `null` then, and also when the scores are equal; a client must not render `null` as a loss.
 
 ### `GET /api/aim/matches/<matchId>?player=&fingerprint=`

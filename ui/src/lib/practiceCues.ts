@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { knownMapSlug } from './mapLabels.ts';
-import type { CoachingFinding, CoachingRound } from '../types';
+import { roundFromFile } from './roundReadiness.ts';
+import type { CoachingFinding, CoachingRound, MatchSummary } from '../types';
 
 /**
  * Local practice cues saved from a coaching finding.
@@ -24,6 +25,7 @@ export const PRACTICE_CUE_MAX_NOTE = 600;
 export interface PracticeCueContext {
   matchId: string;
   matchName: string;
+  file?: string | null;
   map: string | null;
   player: string;
   side: string | null;
@@ -35,6 +37,7 @@ export interface PracticeCue {
   id: string;
   matchId: string;
   matchName: string;
+  file: string | null;
   map: string | null;
   round: number;
   player: string;
@@ -94,6 +97,7 @@ export function buildPracticeCue(
   const base = {
     matchId,
     matchName: context.matchName.trim() || matchId,
+    file: context.file?.trim() || null,
     map: context.map?.trim() || null,
     round: finding.round as number,
     player,
@@ -148,6 +152,7 @@ function validateCue(value: unknown): PracticeCue | null {
   const createdAt = readString(value.createdAt, 40, false);
   const updatedAt = readString(value.updatedAt, 40, false);
   const map = readNullableString(value.map, 120);
+  const file = readNullableString(value.file, 260);
   const side = readNullableString(value.side, 40);
   const site = readNullableString(value.site, 120);
   const eventId = readNullableString(value.eventId, 300);
@@ -160,7 +165,7 @@ function validateCue(value: unknown): PracticeCue | null {
   if (
     matchId === null || matchName === null || player === null || category === null ||
     title === null || note === null || createdAt === null || updatedAt === null ||
-    map === undefined || side === undefined || site === undefined || eventId === undefined ||
+    map === undefined || file === undefined || side === undefined || site === undefined || eventId === undefined ||
     clock === undefined || players === null ||
     typeof value.round !== 'number' || !Number.isInteger(value.round) || value.round < 1 ||
     !(value.t === null || (typeof value.t === 'number' && Number.isFinite(value.t))) ||
@@ -175,6 +180,7 @@ function validateCue(value: unknown): PracticeCue | null {
     }),
     matchId,
     matchName,
+    file,
     map,
     round: value.round,
     player,
@@ -353,6 +359,106 @@ export function compatibleCues(cue: PracticeCue, cues: PracticeCue[], limit = 3)
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit);
+}
+
+export interface SetupCueReference {
+  eventIndex: number;
+  eventT: number;
+  candidate: { time: number; x: number; y: number; z: number };
+}
+
+export function setupCueReference(cue: PracticeCue): SetupCueReference | null {
+  if (cue.category !== 'setup_review' || !cue.findingId) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(cue.findingId); } catch { return null; }
+  if (!Array.isArray(parsed) || parsed.length < 6) return null;
+  const [eventIndex, eventT, time, x, y, z] = parsed;
+  if (!Number.isSafeInteger(eventIndex) || (eventIndex as number) < 0 ||
+      ![eventT, time, x, y, z].every((value) => typeof value === 'number' && Number.isFinite(value))) return null;
+  if (cue.t === null || Math.abs(cue.t - (time as number)) > 1e-9) return null;
+  return { eventIndex: eventIndex as number, eventT: eventT as number,
+    candidate: { time: time as number, x: x as number, y: y as number, z: z as number } };
+}
+
+export interface SetupCueSourceInput {
+  matches?: readonly MatchSummary[] | null;
+  decode?: {
+    id: string;
+    files?: readonly string[] | null;
+    rounds: readonly { number?: number | null; fileRevision?: string | null }[];
+  } | null;
+}
+
+export type SetupCueResolution =
+  | { ok: true; target: { matchId: string; round: number; file: string; revision: string } & SetupCueReference }
+  | { ok: false; reason: string };
+
+/** Resolve a setup cue to its exact source match, file and revision. A round
+ * number alone never selects another match's deep link. */
+export function resolveSetupCue(cue: PracticeCue, input: SetupCueSourceInput): SetupCueResolution {
+  if (cue.category !== 'setup_review') return { ok: false, reason: 'This cue is not a setup example.' };
+  const reference = setupCueReference(cue);
+  if (!reference) return { ok: false, reason: 'The saved example reference is incomplete.' };
+  if (!cue.matchId || !Number.isInteger(cue.round) || cue.round < 1 || !cue.revision)
+    return { ok: false, reason: 'The saved example has no verifiable source round.' };
+  let file: string | null = null;
+  let revision: string | null = null;
+  if (input.decode?.id === cue.matchId && input.decode.files?.length) {
+    const indices = input.decode.rounds.flatMap((round, index) =>
+      (typeof round.number === 'number' ? round.number : index + 1) === cue.round ? [index] : []);
+    if (indices.length === 1) {
+      const index = indices[0];
+      file = input.decode.files[index] ?? null;
+      revision = input.decode.rounds[index]?.fileRevision ?? null;
+      if (!file || !revision) return { ok: false, reason: 'The saved round has no verified file revision.' };
+      if (revision !== cue.revision)
+        return { ok: false, reason: 'The saved replay revision changed; the example is unavailable.' };
+    }
+  }
+  const match = (input.matches ?? []).find((entry) => entry.id === cue.matchId);
+  if (!file || !revision) {
+    if (!match) return { ok: false, reason: 'The saved match is no longer in the replay library.' };
+    if (cue.file) {
+      if (!match.files.includes(cue.file))
+        return { ok: false, reason: 'The saved round file is missing or ambiguous.' };
+      file = cue.file;
+    } else {
+      const files = match.files.filter((name) => roundFromFile(name) === cue.round);
+      if (files.length !== 1) return { ok: false, reason: 'The saved round file is missing or ambiguous.' };
+      file = files[0];
+    }
+    if (match.changedFiles?.includes(file))
+      return { ok: false, reason: 'The saved replay file changed; the example is unavailable.' };
+    revision = match.fileRevisions?.[file] ?? null;
+    if (!revision || revision !== cue.revision)
+      return { ok: false, reason: 'The saved replay revision could not be verified; the example is unavailable.' };
+  } else if (match) {
+    // The inventory is authoritative even when the in-memory decode still
+    // matches: a changed file or a different published revision wins.
+    if (!match.files.includes(file) || match.changedFiles?.includes(file))
+      return { ok: false, reason: 'The saved replay file changed; the example is unavailable.' };
+    const current = match.fileRevisions?.[file];
+    if (current !== undefined && current !== cue.revision)
+      return { ok: false, reason: 'The saved replay revision changed; the example is unavailable.' };
+  }
+  return { ok: true, target: { matchId: cue.matchId, round: cue.round, file, revision, ...reference } };
+}
+
+/** One dismissible cue for the next same-map, same-side review, including a
+ * different match. A cue is not repeated on its own round in the same match. */
+export function setupCueReminder(
+  cues: readonly PracticeCue[],
+  context: { map: string | null; side: string | null; player: string | null; matchId: string | null; round: number },
+): PracticeCue | null {
+  if (!context.map || !context.side || context.side.toLowerCase() === 'unknown' || !context.player) return null;
+  const mapOf = (label: string | null) => label ? knownMapSlug(label) ?? label : null;
+  const map = mapOf(context.map);
+  return cues
+    .filter((cue) =>
+      cue.category === 'setup_review' && cue.player === context.player && cue.side === context.side &&
+      mapOf(cue.map) === map &&
+      (cue.matchId !== context.matchId || cue.round < context.round))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null;
 }
 
 export interface PracticeCuesStore {

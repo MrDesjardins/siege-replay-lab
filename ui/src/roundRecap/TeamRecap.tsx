@@ -20,6 +20,7 @@ import { buildRecapRound, externalSeekPending, recapChapters, recapHealth, recap
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { healthFill, healthText } from '../lib/health';
+import { modalKeyOwned } from '../lib/modalKeys';
 import { stanceAt } from '../lib/stance';
 import { planCoachChapters, summarizeRecapSelection } from './plan';
 import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFrame';
@@ -30,13 +31,13 @@ import { automaticOpenings, openingCenter, passageCount, restoreMarks, visibleCh
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
-interface Moment { time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[]; /** Double-clicked orbit pivot; undefined keeps the current one. */ pivot?: Position | null; card?: 'title' | 'outro' | null; floorLabel?: string; rappel?: boolean }
+interface Moment { setupView?: boolean; instant?: boolean; time: number | null; event: RecapEvent | null; chapter: number | null; featured?: string; caption?: string; takeaway?: string; opponent?: string; aim?: { x: number | null; y: number | null; distance: number | null }; cameraLabel?: string; focusPlayers?: string[]; focusPoints?: Position[]; /** Double-clicked orbit pivot; undefined keeps the current one. */ pivot?: Position | null; card?: 'title' | 'outro' | null; floorLabel?: string; rappel?: boolean }
 const firstMoment: Moment = { time: 0, event: null, chapter: null };
 type Playback = 'round' | 'highlights' | 'reel';
 type ExportStatus = { message: string; error?: boolean };
 
 export default function TeamRecap({ decoded, native, round, mapLabel, match, matchId, recorder,
-  initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry, floor: sharedFloor, onFloor,
+  initialSetup, initialEventIndex = null, initialTime = null, onTime, story, loading, error, onRetry, floor: sharedFloor, onFloor,
   seekRequest }: {
   decoded: DecodeRound;
   round: NativeRound | null;
@@ -45,6 +46,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   match: string;
   matchId: string;
   recorder: string | null;
+  initialSetup?: { x: number; y: number; z: number } | null;
   initialEventIndex?: number | null;
   initialTime?: number | null;
   /** Publish interactive, round-elapsed seeks and playback. Export is separate. */
@@ -59,6 +61,10 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   seekRequest?: { t: number; revision: number } | null;
 }) {
   const model = useMemo(() => buildRecapRound(decoded, round), [decoded, round]);
+  const compact = useCompactLayout();
+  const [focusMode, setFocusMode] = useState(false);
+  const focusRef = useRef<HTMLElement>(null);
+  const focusReturn = useRef<HTMLElement | null>(null);
   const mapIdentity = useMemo(() => {
     const label = round?.map ?? decoded.map ?? mapLabel;
     const meta = native?.match;
@@ -125,6 +131,8 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     // A linked event/time names the exact moment; otherwise open on the shared
     // round cursor (clamped into this round) instead of the first highlight.
     const linked = recapInitialSelection(model, initialEventIndex, initialTime);
+    if (initialSetup && linked.time !== null) return { time: linked.time, event: null, chapter: null,
+      setupView: true, instant: true, focusPoints: [[initialSetup.x, initialSetup.y, initialSetup.z]] };
     if (linked.event) return { time: linked.time, event: linked.event, chapter: null };
     if (linked.time !== null) return { time: linked.time, event: null, chapter: null };
     return firstMoment;
@@ -287,8 +295,46 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     update({ time, event, chapter: null });
   }, [playing, playbackOrigin, reelSequence, releaseCinematic, update]);
 
-  useEffect(() => { update(current.current, false); }, [update, map, floors, model]);
+  useEffect(() => { update(current.current, false, undefined, Boolean(current.current.instant)); }, [update, map, floors, model]);
   useEffect(() => () => recording.current?.abort(), []);
+  useEffect(() => {
+    if (!focusMode) return undefined;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const frame = requestAnimationFrame(() => focusRef.current?.focus());
+    const exit = (event: globalThis.KeyboardEvent) => {
+      const root = focusRef.current;
+      if (!root || !modalKeyOwned(event, root)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFocusMode(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = [...root.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      )].filter((element) => element.getClientRects().length > 0);
+      if (!items.length) { event.preventDefault(); root.focus(); return; }
+      // Step through our own list so the browser's order cannot leave the modal.
+      event.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const step = event.shiftKey ? -1 : 1;
+      const next = at < 0 ? (event.shiftKey ? items.length - 1 : 0) : (at + step + items.length) % items.length;
+      items[next].focus();
+    };
+    window.addEventListener('keydown', exit, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.body.style.overflow = previous;
+      window.removeEventListener('keydown', exit, true);
+      requestAnimationFrame(() => {
+        const toggle = document.querySelector<HTMLElement>('.team-recap .recap-focus-toggle');
+        const target = focusReturn.current?.isConnected ? focusReturn.current
+          : toggle?.isConnected ? toggle : null;
+        if (target) target.focus();
+      });
+    };
+  }, [focusMode]);
   useEffect(() => {
     if (!playing || exporting) return;
     let frame = 0;
@@ -489,7 +535,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     });
   };
   const keyboard = (event: KeyboardEvent<HTMLElement>) => {
-    if (exporting || event.altKey || event.ctrlKey || event.metaKey || (event.target as HTMLElement).closest('input, button, a, select')) return;
+    const target = event.target as HTMLElement;
+    if (exporting || event.altKey || event.ctrlKey || event.metaKey ||
+      target.closest?.('input, button, a, select, textarea, summary, [contenteditable]')) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault();
       seek((current.current.time ?? 0) + (event.shiftKey ? 5 : 1) * (event.key === 'ArrowRight' ? 1 : -1));
@@ -576,255 +624,412 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           ? `${playbackOrigin === 'reel' ? 'Selected reel' : 'Highlight'} ${moment.chapter + 1} / ${playbackOrigin === 'reel' ? chosenReel.length : chapters.length}`
           : moment.event ? 'Selected event' : 'Round overview';
 
+  const elapsedLabel = moment.time === null ? 'Time unknown' : `${fmtSeconds(moment.time)} elapsed`;
+  const floorText = !floors.length ? null : floorChoice === 'all' ? 'All floors'
+    : floorChoice === 'auto' ? (roomFloor ?? 'Floor auto') : floorChoice;
+  const primaryCue = story?.[0] ?? null;
+  const otherCues = story?.slice(1) ?? [];
+  const enterFocus = () => {
+    if (exporting) return;
+    focusReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFocusMode(true);
+  };
+
+  const compactContext = <div className="recap-compact-context" aria-label="Recap context">
+    <span className="recap-compact-context__where" title={`${meta.map} · R${meta.round}`}>
+      <strong>{meta.map}</strong> · R{meta.round}{floorText ? ` · ${floorText}` : ''}
+    </span>
+    <span className="recap-compact-context__time">{elapsedLabel}</span>
+    <button type="button" className="recap-button recap-focus-toggle" aria-pressed={focusMode} onClick={enterFocus}
+      disabled={exporting} title={exporting ? 'Finish or cancel recording before entering focus mode' : 'Show the stage and playback full screen'}>Focus</button>
+  </div>;
+
+  const exportButton = exporting
+    ? <button className="recap-button" type="button" onClick={() => recording.current?.abort()}>Cancel recording</button>
+    : <button className="recap-button" type="button" onClick={() => void download()} disabled={!stage || stageFailed || !teamDuration || teamDuration > REEL_MAX_SECONDS || mapLoading || loading || !aimCoach}>
+      <DownloadIcon /> Download team coaching reel
+    </button>;
+  const exportStatusElement = exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
+    : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
+      : <span>{teamDuration
+        ? teamDuration > REEL_MAX_SECONDS
+          ? `${teamDuration.toFixed(1)}s · Select fewer moments to fit the ${REEL_MAX_SECONDS}s recording limit`
+          : `${teamDuration.toFixed(1)}s · ${summary.count} of ${summary.usable} moments · Top-down + 3D · ${summary.format}`
+        : plan.some(item => item.usable) ? 'Choose at least one usable chapter' : 'No usable team chapters for export'}</span>;
+  const exportContent = <div className="recap-export">
+    {exportButton}
+    {!exporting && handoff.panel}
+    {exportStatusElement}
+  </div>;
+
+  const desktopCues = !!story?.length && <section className="recap-cues" aria-label="Spatial review cues">
+    <strong>Spatial review cues</strong>
+    <ul>{story.slice(0, 3).map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
+      <span>{cue.title}</span>
+      <button type="button" className="recap-button" disabled={exporting || cue.jump.t == null}
+        aria-label={`Show moment: ${cue.title}`}
+        onClick={() => { if (cue.jump.t != null) showMoment(cue.jump.t, cue.jump.players ?? []); }}>Show moment</button>
+    </li>)}</ul>
+  </section>;
+
+  const sourceStatus = (loading || error) && <div className="recap-source" role={error ? 'alert' : 'status'}>
+    {loading ? 'Loading native tracks…' : 'Native tracks could not be loaded. Decoded events are still available.'}
+    {error && <button type="button" className="recap-button" onClick={onRetry} disabled={exporting}>Retry native decode</button>}
+  </div>;
+
+  const overviewButton = hasSpatial && !stageFailed && <button type="button" className="recap-button recap-view-toggle" disabled={exporting || playing === 'reel'} aria-pressed={overview} onClick={() => {
+    if (!overview) resetView();
+    setOverview(v => !v);
+  }}>
+    {overview ? 'Frame action' : 'Map overview'}
+  </button>;
+
+  const navPad = stage && !stageFailed && !exporting && playing !== 'reel'
+    ? <CameraNavPad actionsRef={navActions} getCompassAngle={compassAngle} placement="center-right" label="Team recap" />
+    : null;
+
+  const stageElement = <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
+    onContextMenu={event => { if (stage) event.preventDefault(); }}>
+    {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point) => {
+      const floor = map?.floors.find(f => f.walls.includes(wall));
+      if (!floor || !tool || moment.time === null) return;
+      saveMarks([...marks, { wall, floor: floor.name, time: moment.time, along: wallDistance(wall, point), kind: tool, source: 'marked' }]);
+      setTool(null);
+    } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} site={meta.site} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
+    {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
+      <div className="recap-plant-banner" role="status">
+        Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
+      </div>
+    )}
+    {!compact && <div className="recap-stage__top">
+      <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{room ? <small title="Estimated from the registered floor plan">{subjectPose?.player.name} · ≈ {room}</small> : meta.site && <small>{meta.site}</small>}
+        {marking ? <small>Click an amber wall to mark {tool}</small> : activeChanges.length > 0 &&
+          <small>{activeChanges.filter(c => c.source === 'marked').length} wall marks · {passageCount(activeChanges)} estimated openings</small>}
+        {activeEffects.length > 0 && <small>Marked {Array.from(new Set(activeEffects.map(e => e.kind))).join(' and ')}</small>}
+      </div>
+      <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
+    </div>}
+    {stageFailed && <p className="recap-stage__notice">3D rendering unavailable. Use the event feed to review this round.</p>}
+    {!stageFailed && !hasSpatial && <p className="recap-stage__notice">{loading ? 'Loading player positions…' : 'No player positions available for this round.'}</p>}
+    {noPoses && !stageFailed && <p className="recap-stage__notice">{moment.time === null ? 'No verified time. No player positions shown.' : 'No player positions available at this time.'}</p>}
+    {!stageFailed && rappelNames.length > 0 && <p className="recap-stage__notice recap-stage__notice--rappel" role="status">
+      Rappelling (inferred) · {rappelNames.join(', ')} · from recorded motion, not a decoded pose
+    </p>}
+    {!compact && <div className="recap-stage__bottom">
+      <div className="recap-stage__event">
+        {moment.cameraLabel && <small>{moment.cameraLabel}{headingOnlyCamera(moment.cameraLabel) ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
+        {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
+           <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
+          : <><strong>{moment.time === null ? 'No verified round time' : `${fmtSeconds(moment.time)} elapsed`}</strong><small>{stageFailed ? 'Event feed available' : mapLoading ? 'Checking map registration…' : geometryLabel}</small></>}
+        {moment.caption && <small>{moment.caption}</small>}
+        {moment.takeaway && <small style={{ color: '#ffe16a' }}>TRY: {moment.takeaway}</small>}
+      </div>
+      {overviewButton}
+    </div>}
+    {!compact && navPad}
+  </div>;
+
+  const scrubber = <div className="recap-scrubber">
+    <label className="sr-only" htmlFor="recap-time">Seek round elapsed time</label>
+    <input id="recap-time" type="range" min={0} max={model.duration} step={0.01} value={moment.time ?? 0} disabled={exporting}
+      aria-valuetext={moment.time === null ? 'Current event has no verified time' : `${fmtSeconds(moment.time)} elapsed`} onChange={e => seek(Number(e.currentTarget.value))} />
+    <div className="recap-ticks" aria-hidden="true">{model.eliminations.map(e => e.time === null ? null : <i key={e.id}
+      style={{ left: `${(e.time / model.duration) * 100}%`, background: recapColor(e.actorTeam ?? e.targetTeam) }} />)}</div>
+    <div className="recap-scrubber__ends"><span>0:00</span><span>{fmtSeconds(model.duration)} elapsed</span></div>
+  </div>;
+
+  const playButton = <button type="button" className="recap-button recap-button--primary recap-play"
+    disabled={exporting || (playMode === 'highlights' ? !chapters.length : !hasSpatial || stageFailed) && playing !== 'reel'}
+    aria-label={playing ? `Pause ${playing === 'reel' ? 'reel preview' : playing === 'highlights' ? 'highlights' : 'full round'}` : `Play ${playMode === 'highlights' ? 'highlights' : 'full round'}`}
+    title="Space also plays and pauses" onClick={togglePlay}>
+    <TransportIcon playing={Boolean(playing)} />{playing ? 'Pause' : 'Play'}
+  </button>;
+  const modeButtons = <div className="recap-mode" role="group" aria-label="What Play plays">
+    <button type="button" aria-pressed={playMode === 'round'} disabled={exporting || !hasSpatial || stageFailed}
+      title="Play the whole round from the timeline position" onClick={() => choosePlayMode('round')}>Full round</button>
+    <button type="button" aria-pressed={playMode === 'highlights'} disabled={exporting || !chapters.length}
+      title="Jump between eliminations, starting at the selected moment; restarts at the first highlight after the last" onClick={() => choosePlayMode('highlights')}>Highlights</button>
+  </div>;
+  const stepButtons = <>
+    <button type="button" className="recap-button recap-step" title="Previous event" aria-label="Previous event" disabled={exporting || !events.length || activeId === events[0]?.id} onClick={() => selectAdjacent(-1)}>‹</button>
+    <button type="button" className="recap-button recap-step" title="Next event" aria-label="Next event" disabled={exporting || !events.length || activeId === events.at(-1)?.id} onClick={() => selectAdjacent(1)}>›</button>
+  </>;
+  const stageOptionControls = <>
+    {!stageFailed && <button type="button" className="recap-button" aria-pressed={showActivity}
+      onClick={() => setShowActivity(v => !v)} title={activityHint}>Activity</button>}
+    {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
+      disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
+    {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
+      <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => chooseFloor(event.target.value === 'auto' ? null : event.target.value)}>
+        <option value="auto">Auto</option><option value="all">All floors</option>
+        {floorOptions.map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
+      </select>
+    </label> : null}
+    {stage && <RoomLabelCredit map={map?.map} />}
+    {stage && <button type="button" className="recap-button" disabled={exporting || playing === 'reel'} title={playing === 'reel' ? 'Pause the selected reel to control the camera' : undefined} onClick={() => {
+      resetView();
+      viewReset.current += 1;
+      setOverview(false);
+      update(current.current, true, undefined, reducedMotion.matches);
+    }}>Reset camera</button>}
+  </>;
+
+  const transportElement = compact
+    ? <div className="recap-transport recap-transport--compact">
+      {scrubber}
+      <div className="recap-controls recap-controls--primary">{playButton}{modeButtons}</div>
+    </div>
+    : <div className="recap-transport">
+      {scrubber}
+      <div className="recap-controls">
+        {playButton}
+        {modeButtons}
+        {stageOptionControls}
+        <span className="recap-controls__spacer" />
+        {stepButtons}
+      </div>
+    </div>;
+
+  const questionElement = <section className="recap-question" aria-label="Review this moment">
+    <div className="recap-question__text">
+      <span className="recap-kicker">{primaryCue ? 'Review this moment' : moment.takeaway ? 'Try this' : 'Selected moment'}</span>
+      <strong>{primaryCue ? primaryCue.title : moment.takeaway ? moment.takeaway : detail ? <>
+        {detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}
+        <span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span>
+      </> : elapsedLabel}</strong>
+      {primaryCue && detail ? <small>{detail.lead ? `${detail.lead} ${detail.verb} ` : ''}{detail.subject}</small>
+        : detail ? <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)}</small> : null}
+    </div>
+    <div className="recap-question__actions">
+      {primaryCue && <button type="button" className="recap-button" disabled={exporting || primaryCue.jump.t == null}
+        aria-label={`Show moment: ${primaryCue.title}`}
+        onClick={() => { if (primaryCue.jump.t != null) showMoment(primaryCue.jump.t, primaryCue.jump.players ?? []); }}>Show moment</button>}
+      {events.length > 0 && stepButtons}
+    </div>
+  </section>;
+
+  const damageElement = fitted && !stageFailed && <details className="recap-damage" onToggle={event => { if (!event.currentTarget.open) setTool(null); }}>
+    <summary>Rotations &amp; destruction · {passages} possible {passages === 1 ? 'passage' : 'passages'} · {prepCues} prep cues · {marks.length} marked</summary>
+    <p>Violet marks possible prep damage where repeated defender activity and recorded headings line up with a soft panel. A nearby crossing afterward suggests a rotation. Without a prep cue, two players must cross. Hatch estimates wait for a stable landing. Close parallel faces count once. Actual damage time and shape are unknown.</p>
+    <div className="recap-controls">
+      <label><input type="checkbox" checked={showEstimates} disabled={exporting || !estimates.length}
+        onChange={e => setShowEstimates(e.target.checked)} /> Show automatic estimates</label>
+      {(['rotate', 'breach', 'destroy'] as const).map(kind =>
+        <button key={kind} type="button" className="recap-button" aria-pressed={tool === kind}
+          disabled={exporting || moment.time === null}
+          onClick={() => {
+            if (moment.time === null) return;
+            setPlaying(null);
+            setMoment(current.current);
+            releaseCinematic();
+            setTool(tool === kind ? null : kind);
+          }}>{kind === 'rotate' ? 'Rotate hole' : kind === 'breach' ? 'Wide breach' : 'Remove panel'}</button>)}
+      <button type="button" className="recap-button" disabled={exporting || !marks.length}
+        onClick={() => saveMarks(marks.slice(0, -1))}>Undo mark</button>
+    </div>
+    <p>Choose a shape and click an amber wall. Cyan shows estimates. Pink shows your marks, {unsaved?.key === storageKey ? 'temporary until you leave this view' : 'saved for this tab and round'}. Enabled changes appear in 3D exports.</p>
+    {changes.length > 0 && <div className="recap-controls">{changes.map((change, i) =>
+      <button key={i} type="button" className="recap-button" disabled={exporting} onClick={() => {
+        const [x, y] = openingCenter(change);
+        const z = map.floors.find(f => f.name === change.floor)!.zBase;
+        chooseFloor(change.floor);
+        seek(change.time, { focusPoints: [[x, y, z + 0.6]] });
+      }}>{change.floor} · {change.time.toFixed(2)}s · {change.source === 'marked' ? 'Marked ' + change.kind :
+        change.kind === 'activity' ? 'Prep · possible damage' : change.kind === 'hatch' ? 'Estimated open hatch' :
+        change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</button>)}</div>}
+  </details>;
+
+  const legendElement = <div className="recap-legend" aria-label="Teams">
+    {([0, 1] as const).map(team => <span key={team} style={{ '--recap-team': recapColor(team) } as CSSProperties}>
+      <i /> {team === 0 ? 'A' : 'B'} · {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}
+    </span>)}
+    <span style={{ '--recap-team': recapColor(null) } as CSSProperties}><i /> ? · Unknown team</span>
+    {round?.winner != null && (round.winner === 0 || round.winner === 1) && <strong>Round won by {teamName(native, round.winner) ?? `Team ${round.winner + 1}`}</strong>}
+  </div>;
+
+  const shortcutsList = <dl className="recap-keys-list">
+    <div><dt>Space</dt><dd>Play / pause</dd></div>
+    <div><dt>← / →</dt><dd>Seek 1 s</dd></div>
+    <div><dt>Shift + ← / →</dt><dd>Seek 5 s</dd></div>
+    <div><dt>Drag</dt><dd>Left: orbit · Right/middle/Shift: pan · Wheel: zoom</dd></div>
+  </dl>;
+
+  const feedContent = <div className="recap-feed__inner">
+    <div className="recap-feed__header"><p className="recap-kicker">All players</p><h3>Round event feed</h3>
+      <p>{model.eliminations.length} eliminations <span>·</span> {model.eliminations.length - timedCount} without verified time</p>
+      <div className="recap-filters" role="group" aria-label="Filter event feed">
+        <button type="button" aria-pressed={!onlyEliminations} onClick={() => setOnlyEliminations(false)}>All <b>{model.events.length}</b></button>
+        <button type="button" aria-pressed={onlyEliminations} onClick={() => setOnlyEliminations(true)}>Eliminations <b>{model.eliminations.length}</b></button>
+      </div>
+      <p className="recap-feed__note">Eliminations come from the feed. HP follows the replay playhead.</p>
+      {model.players.some(player => player.health) && <details open>
+        <summary>Player health and status</summary>
+        <ul className="replay-health-roster">{model.players.map(player => {
+          const life = recapLife(model, player.name, moment.time);
+          const pose = poseOf.get(player.name);
+          return <li key={player.name}>
+            <span>{player.name}</span><HealthBar health={recapHealth(model, player.name, moment.time)} />
+            <span className={`recap-life recap-life--${life.state}`} title={life.state === 'downed' || life.state === 'revived'
+              ? 'Inferred from the replay health track; the replay does not decode down or revive events.' : undefined}>
+              {life.label}
+            </span>
+            {pose?.ghost && <span className="recap-life recap-life--gap">
+              Last known position, {pose.lastSeenAge?.toFixed(1)} s ago
+            </span>}
+          </li>;
+        })}</ul>
+        <p className="recap-feed__note">Downed and revived are inferred from HP; neither is a kill. A track gap shows the last observed pose only.</p>
+      </details>}
+      {model.players.some(player => player.stance) && <details open>
+        <summary>Candidate stance</summary>
+        <ul className="replay-health-roster">{model.players.map(player => <li key={player.name}>
+          <span>{player.name}</span><StanceGlyph reading={stanceAt(player.stance, moment.time ?? Number.NaN, model.deaths.get(player.name) ?? null)} />
+        </li>)}</ul>
+        <p className="recap-feed__note">Timed transitions only; unknown before the first recorded change.</p>
+      </details>}
+    </div>
+    <section className="recap-chapters" aria-labelledby="recap-chapters-title">
+      <div className="recap-chapters__head">
+        <h3 id="recap-chapters-title">Export chapters</h3>
+        <div>
+          <button type="button" className="recap-button" disabled={exporting || !chosenReel.length || stageFailed} onClick={toggleReel}
+            title="Play the top-down and 3D passes with the same timing and captions as the download">
+            <TransportIcon playing={playing === 'reel'} />{playing === 'reel' ? 'Pause preview' : 'Preview reel'}
+          </button>
+          <button type="button" className="recap-button" disabled={exporting}
+            onClick={() => setSelectedChapters(new Set(plan.filter(item => item.usable).map(item => item.key)))}>All usable</button>
+          <button type="button" className="recap-button" disabled={exporting}
+            onClick={() => setSelectedChapters(new Set())}>None</button>
+        </div>
+      </div>
+      <p className="recap-chapters__summary" role="status">
+        {summary.count} of {summary.usable} moments · {teamDuration.toFixed(1)}s · {summary.format}
+        {' · '}{summary.withVerifiedTime}/{summary.count} timed · {summary.withPosition}/{summary.count} located
+        {summary.floors.length ? ` · floors ${summary.floors.join(', ')}` : ''}
+      </p>
+      <label className="recap-chapter">
+        <input type="checkbox" checked={headingView} disabled={exporting} onChange={event => setHeadingView(event.target.checked)} />
+        <span>Use reconstructed heading for 3D when available</span>
+      </label>
+      {plan.length ? <ul className="recap-chapters__list">
+        {plan.map(item => <li key={item.key}>
+          <label className={item.usable ? 'recap-chapter' : 'recap-chapter recap-chapter--unavailable'}>
+            <input type="checkbox" checked={item.usable && selectedChapters.has(item.key)}
+              disabled={!item.usable || exporting} onChange={() => toggleChapter(item.key)} />
+            <span>
+              <strong>{item.title}</strong>
+              <small>{item.floor ? `${item.floor} · ` : 'Floor unknown · '}{item.seconds}s</small>
+              {item.reason ? <small>{item.reason}</small> : null}
+            </span>
+          </label>
+        </li>)}
+      </ul> : <p className="recap-feed__empty">No team chapters are available for this round.</p>}
+    </section>
+    {events.length ? <ol ref={feed} className="recap-feed__list" aria-label="Timed events followed by events without verified time">
+      {events.map(event => <EventRow key={event.id} event={event} active={event.id === activeId} disabled={exporting} plantTime={model.plantTime} onClick={() => selectEvent(event)} />)}
+    </ol> : <p className="recap-feed__empty">{onlyEliminations ? 'No eliminations were decoded.' : 'No events were decoded for this round.'}</p>}
+    <div className="recap-feed__foot">Timed events are ordered by replay time. Events without verified time follow in feed order.</div>
+  </div>;
+
+  const compactDisclosures = <>
+    <details className="recap-disclosure recap-stage-disclosure">
+      <summary>Stage &amp; camera</summary>
+      <div className="recap-disclosure__body">
+        <div className="recap-controls">{stageOptionControls}{overviewButton}</div>
+        {showActivity && !stageFailed && <p className="recap-source">{activityHint}</p>}
+        {navPad && <div className="recap-camera-pad">{navPad}</div>}
+      </div>
+    </details>
+    {otherCues.length > 0 && <details className="recap-disclosure">
+      <summary>More review cues ({otherCues.length})</summary>
+      <div className="recap-disclosure__body">
+        <ul className="recap-cue-list">{otherCues.map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
+          <span>{cue.title}</span>
+          <button type="button" className="recap-button" disabled={exporting || cue.jump.t == null}
+            aria-label={`Show moment: ${cue.title}`}
+            onClick={() => { if (cue.jump.t != null) showMoment(cue.jump.t, cue.jump.players ?? []); }}>Show moment</button>
+        </li>)}</ul>
+      </div>
+    </details>}
+    <details className="recap-disclosure recap-export-disclosure">
+      <summary>Export team coaching reel</summary>
+      <div className="recap-disclosure__body">{exportContent}</div>
+    </details>
+    {damageElement}
+    <details className="recap-disclosure">
+      <summary>Keyboard shortcuts</summary>
+      <div className="recap-disclosure__body">{shortcutsList}</div>
+    </details>
+    <details className="recap-disclosure">
+      <summary>Teams and legend</summary>
+      <div className="recap-disclosure__body">{legendElement}</div>
+    </details>
+    {hasUncertainWalls && <p className="native-note">{uncertainWallLegend}</p>}
+  </>;
+
+  if (focusMode) return <section ref={focusRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Round ${meta.round} 3D Team Recap focus`}
+    className="team-recap team-recap--compact team-recap--focus" data-encounter-shortcuts onKeyDown={keyboard}>
+    <div className="recap-focus-bar">
+      <span><strong>{meta.map}</strong> · R{meta.round}{floorText ? ` · ${floorText}` : ''}</span>
+      <span>{elapsedLabel}</span>
+      <button type="button" className="recap-button" onClick={() => setFocusMode(false)}>Exit focus (Esc)</button>
+    </div>
+    {stageElement}
+    {transportElement}
+  </section>;
+
+  if (compact) return <section className="team-recap team-recap--compact" aria-label={`Round ${meta.round} 3D Team Recap`} data-encounter-shortcuts onKeyDown={keyboard}>
+    {compactContext}
+    {sourceStatus}
+    {stageElement}
+    {transportElement}
+    {questionElement}
+    {compactDisclosures}
+    <aside className="recap-feed" aria-label="Round event feed">{feedContent}</aside>
+  </section>;
+
   return <section className="team-recap" aria-label={`Round ${meta.round} 3D Team Recap`} data-encounter-shortcuts onKeyDown={keyboard}>
     <header className="recap-header">
       <div className="recap-header__title">
         <h2>3D Team Recap <span>R{meta.round}</span></h2>
         <span className="recap-help" title="Left-drag orbits; right, middle or Shift-drag pans; the wheel zooms toward the pointer." aria-label="Stage controls: left-drag orbits; right, middle or Shift-drag pans; the wheel zooms toward the pointer.">?</span>
       </div>
-      <div className="recap-export">
-        {exporting ? <button className="recap-button" type="button" onClick={() => recording.current?.abort()}>Cancel recording</button>
-          : <button className="recap-button" type="button" onClick={() => void download()} disabled={!stage || stageFailed || !teamDuration || teamDuration > REEL_MAX_SECONDS || mapLoading || loading || !aimCoach}>
-            <DownloadIcon /> Download team coaching reel
-          </button>}
-        {!exporting && handoff.panel}
-        {exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
-          : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
-            : <span>{teamDuration
-              ? teamDuration > REEL_MAX_SECONDS
-                ? `${teamDuration.toFixed(1)}s · Select fewer moments to fit the ${REEL_MAX_SECONDS}s recording limit`
-                : `${teamDuration.toFixed(1)}s · ${summary.count} of ${summary.usable} moments · Top-down + 3D · ${summary.format}`
-              : plan.some(item => item.usable) ? 'Choose at least one usable chapter' : 'No usable team chapters for export'}</span>}
-      </div>
+      {exportContent}
     </header>
-    {!!story?.length && <section className="recap-cues" aria-label="Spatial review cues">
-      <strong>Spatial review cues</strong>
-      <ul>{story.slice(0, 3).map((cue, index) => <li key={`${cue.category}:${cue.t}:${index}`}>
-        <span>{cue.title}</span>
-        <button type="button" className="recap-button" disabled={exporting || cue.jump.t == null}
-          aria-label={`Show moment: ${cue.title}`}
-          onClick={() => { if (cue.jump.t != null) showMoment(cue.jump.t, cue.jump.players ?? []); }}>Show moment</button>
-      </li>)}</ul>
-    </section>}
-
-    {(loading || error) && <div className="recap-source" role={error ? 'alert' : 'status'}>
-      {loading ? 'Loading native tracks…' : 'Native tracks could not be loaded. Decoded events are still available.'}
-      {error && <button type="button" className="recap-button" onClick={onRetry} disabled={exporting}>Retry native decode</button>}
-    </div>}
+    {desktopCues}
+    {sourceStatus}
 
     <div className="recap-desk">
       <div className="recap-screen">
-        <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
-          onContextMenu={event => { if (stage) event.preventDefault(); }}>
-          {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point) => {
-            const floor = map?.floors.find(f => f.walls.includes(wall));
-            if (!floor || !tool || moment.time === null) return;
-            saveMarks([...marks, { wall, floor: floor.name, time: moment.time, along: wallDistance(wall, point), kind: tool, source: 'marked' }]);
-            setTool(null);
-          } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} site={meta.site} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
-          {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
-            <div className="recap-plant-banner" role="status">
-              Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
-            </div>
-          )}
-          <div className="recap-stage__top">
-            <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{room ? <small title="Estimated from the registered floor plan">{subjectPose?.player.name} · ≈ {room}</small> : meta.site && <small>{meta.site}</small>}
-              {marking ? <small>Click an amber wall to mark {tool}</small> : activeChanges.length > 0 &&
-                <small>{activeChanges.filter(c => c.source === 'marked').length} wall marks · {passageCount(activeChanges)} estimated openings</small>}
-              {activeEffects.length > 0 && <small>Marked {Array.from(new Set(activeEffects.map(e => e.kind))).join(' and ')}</small>}
-            </div>
-            <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
-          </div>
-          {stageFailed && <p className="recap-stage__notice">3D rendering unavailable. Use the event feed to review this round.</p>}
-          {!stageFailed && !hasSpatial && <p className="recap-stage__notice">{loading ? 'Loading player positions…' : 'No player positions available for this round.'}</p>}
-          {noPoses && !stageFailed && <p className="recap-stage__notice">{moment.time === null ? 'No verified time. No player positions shown.' : 'No player positions available at this time.'}</p>}
-          {!stageFailed && rappelNames.length > 0 && <p className="recap-stage__notice recap-stage__notice--rappel" role="status">
-            Rappelling (inferred) · {rappelNames.join(', ')} · from recorded motion, not a decoded pose
-          </p>}
-          <div className="recap-stage__bottom">
-            <div className="recap-stage__event">
-              {moment.cameraLabel && <small>{moment.cameraLabel}{headingOnlyCamera(moment.cameraLabel) ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
-              {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
-                 <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
-                : <><strong>{moment.time === null ? 'No verified round time' : `${fmtSeconds(moment.time)} elapsed`}</strong><small>{stageFailed ? 'Event feed available' : mapLoading ? 'Checking map registration…' : geometryLabel}</small></>}
-              {moment.caption && <small>{moment.caption}</small>}
-              {moment.takeaway && <small style={{ color: '#ffe16a' }}>TRY: {moment.takeaway}</small>}
-            </div>
-            {hasSpatial && !stageFailed && <button type="button" className="recap-button recap-view-toggle" disabled={exporting || playing === 'reel'} aria-pressed={overview} onClick={() => {
-              if (!overview) resetView();
-              setOverview(v => !v);
-            }}>
-              {overview ? 'Frame action' : 'Map overview'}
-            </button>}
-          </div>
-          {stage && !stageFailed && !exporting && playing !== 'reel'
-            ? <CameraNavPad actionsRef={navActions} getCompassAngle={compassAngle} placement="center-right" label="Team recap" />
-            : null}
-        </div>
-
-        <div className="recap-transport">
-          <div className="recap-scrubber">
-            <label className="sr-only" htmlFor="recap-time">Seek round elapsed time</label>
-            <input id="recap-time" type="range" min={0} max={model.duration} step={0.01} value={moment.time ?? 0} disabled={exporting}
-              aria-valuetext={moment.time === null ? 'Current event has no verified time' : `${fmtSeconds(moment.time)} elapsed`} onChange={e => seek(Number(e.currentTarget.value))} />
-            <div className="recap-ticks" aria-hidden="true">{model.eliminations.map(e => e.time === null ? null : <i key={e.id}
-              style={{ left: `${(e.time / model.duration) * 100}%`, background: recapColor(e.actorTeam ?? e.targetTeam) }} />)}</div>
-            <div className="recap-scrubber__ends"><span>0:00</span><span>{fmtSeconds(model.duration)} elapsed</span></div>
-          </div>
-          <div className="recap-controls">
-            <button type="button" className="recap-button recap-button--primary recap-play"
-              disabled={exporting || (playMode === 'highlights' ? !chapters.length : !hasSpatial || stageFailed) && playing !== 'reel'}
-              aria-label={playing ? `Pause ${playing === 'reel' ? 'reel preview' : playing === 'highlights' ? 'highlights' : 'full round'}` : `Play ${playMode === 'highlights' ? 'highlights' : 'full round'}`}
-              title="Space also plays and pauses" onClick={togglePlay}>
-              <TransportIcon playing={Boolean(playing)} />{playing ? 'Pause' : 'Play'}
-            </button>
-            <div className="recap-mode" role="group" aria-label="What Play plays">
-              <button type="button" aria-pressed={playMode === 'round'} disabled={exporting || !hasSpatial || stageFailed}
-                title="Play the whole round from the timeline position" onClick={() => choosePlayMode('round')}>Full round</button>
-              <button type="button" aria-pressed={playMode === 'highlights'} disabled={exporting || !chapters.length}
-                title="Jump between eliminations, starting at the selected moment; restarts at the first highlight after the last" onClick={() => choosePlayMode('highlights')}>Highlights</button>
-            </div>
-            {!stageFailed && <button type="button" className="recap-button" aria-pressed={showActivity}
-              onClick={() => setShowActivity(v => !v)} title={activityHint}>Activity</button>}
-            {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
-              disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
-            {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
-              <select aria-label="Recap floor" value={floorChoice} disabled={exporting} onChange={event => chooseFloor(event.target.value === 'auto' ? null : event.target.value)}>
-                <option value="auto">Auto</option><option value="all">All floors</option>
-                {floorOptions.map(floor => <option key={floor.name} value={floor.name}>{floor.name}</option>)}
-              </select>
-            </label> : null}
-            {stage && <RoomLabelCredit map={map?.map} />}
-            {stage && <button type="button" className="recap-button" disabled={exporting || playing === 'reel'} title={playing === 'reel' ? 'Pause the selected reel to control the camera' : undefined} onClick={() => {
-              resetView();
-              viewReset.current += 1;
-              setOverview(false);
-              update(current.current, true, undefined, reducedMotion.matches);
-            }}>Reset camera</button>}
-            <span className="recap-controls__spacer" />
-            <button type="button" className="recap-button recap-step" title="Previous event" aria-label="Previous event" disabled={exporting || !events.length || activeId === events[0]?.id} onClick={() => selectAdjacent(-1)}>‹</button>
-            <button type="button" className="recap-button recap-step" title="Next event" aria-label="Next event" disabled={exporting || !events.length || activeId === events.at(-1)?.id} onClick={() => selectAdjacent(1)}>›</button>
-          </div>
-        </div>
+        {stageElement}
+        {transportElement}
         {showActivity && !stageFailed && <p className="recap-source">{activityHint}</p>}
-        {fitted && !stageFailed && <details className="recap-damage" onToggle={event => { if (!event.currentTarget.open) setTool(null); }}>
-          <summary>Rotations &amp; destruction · {passages} possible {passages === 1 ? 'passage' : 'passages'} · {prepCues} prep cues · {marks.length} marked</summary>
-          <p>Violet marks possible prep damage where repeated defender activity and recorded headings line up with a soft panel. A nearby crossing afterward suggests a rotation. Without a prep cue, two players must cross. Hatch estimates wait for a stable landing. Close parallel faces count once. Actual damage time and shape are unknown.</p>
-          <div className="recap-controls">
-            <label><input type="checkbox" checked={showEstimates} disabled={exporting || !estimates.length}
-              onChange={e => setShowEstimates(e.target.checked)} /> Show automatic estimates</label>
-            {(['rotate', 'breach', 'destroy'] as const).map(kind =>
-              <button key={kind} type="button" className="recap-button" aria-pressed={tool === kind}
-                disabled={exporting || moment.time === null}
-                onClick={() => {
-                  if (moment.time === null) return;
-                  setPlaying(null);
-                  setMoment(current.current);
-                  releaseCinematic();
-                  setTool(tool === kind ? null : kind);
-                }}>{kind === 'rotate' ? 'Rotate hole' : kind === 'breach' ? 'Wide breach' : 'Remove panel'}</button>)}
-            <button type="button" className="recap-button" disabled={exporting || !marks.length}
-              onClick={() => saveMarks(marks.slice(0, -1))}>Undo mark</button>
-          </div>
-          <p>Choose a shape and click an amber wall. Cyan shows estimates. Pink shows your marks, {unsaved?.key === storageKey ? 'temporary until you leave this view' : 'saved for this tab and round'}. Enabled changes appear in 3D exports.</p>
-          {changes.length > 0 && <div className="recap-controls">{changes.map((change, i) =>
-            <button key={i} type="button" className="recap-button" disabled={exporting} onClick={() => {
-              const [x, y] = openingCenter(change);
-              const z = map.floors.find(f => f.name === change.floor)!.zBase;
-              chooseFloor(change.floor);
-              seek(change.time, { focusPoints: [[x, y, z + 0.6]] });
-            }}>{change.floor} · {change.time.toFixed(2)}s · {change.source === 'marked' ? 'Marked ' + change.kind :
-              change.kind === 'activity' ? 'Prep · possible damage' : change.kind === 'hatch' ? 'Estimated open hatch' :
-              change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</button>)}</div>}
-        </details>}
+        <details className="recap-keys">
+          <summary>Keyboard shortcuts</summary>
+          {shortcutsList}
+        </details>
+        {damageElement}
         {hasUncertainWalls && <p className="native-note">{uncertainWallLegend}</p>}
-        <div className="recap-legend" aria-label="Teams">
-          {([0, 1] as const).map(team => <span key={team} style={{ '--recap-team': recapColor(team) } as CSSProperties}>
-            <i /> {team === 0 ? 'A' : 'B'} · {meta.teams[team]}{score.teams[team] !== null && <b>{score.teams[team]}</b>}
-          </span>)}
-          <span style={{ '--recap-team': recapColor(null) } as CSSProperties}><i /> ? · Unknown team</span>
-          {round?.winner != null && (round.winner === 0 || round.winner === 1) && <strong>Round won by {teamName(native, round.winner) ?? `Team ${round.winner + 1}`}</strong>}
-        </div>
+        {legendElement}
       </div>
 
-      <aside className="recap-feed" aria-label="Round event feed"><div className="recap-feed__inner">
-        <div className="recap-feed__header"><p className="recap-kicker">All players</p><h3>Round event feed</h3>
-          <p>{model.eliminations.length} eliminations <span>·</span> {model.eliminations.length - timedCount} without verified time</p>
-          <div className="recap-filters" role="group" aria-label="Filter event feed">
-            <button type="button" aria-pressed={!onlyEliminations} onClick={() => setOnlyEliminations(false)}>All <b>{model.events.length}</b></button>
-            <button type="button" aria-pressed={onlyEliminations} onClick={() => setOnlyEliminations(true)}>Eliminations <b>{model.eliminations.length}</b></button>
-          </div>
-          <p className="recap-feed__note">Eliminations come from the feed. HP follows the replay playhead.</p>
-          {model.players.some(player => player.health) && <details open>
-            <summary>Player health and status</summary>
-            <ul className="replay-health-roster">{model.players.map(player => {
-              const life = recapLife(model, player.name, moment.time);
-              const pose = poseOf.get(player.name);
-              return <li key={player.name}>
-                <span>{player.name}</span><HealthBar health={recapHealth(model, player.name, moment.time)} />
-                <span className={`recap-life recap-life--${life.state}`} title={life.state === 'downed' || life.state === 'revived'
-                  ? 'Inferred from the replay health track; the replay does not decode down or revive events.' : undefined}>
-                  {life.label}
-                </span>
-                {pose?.ghost && <span className="recap-life recap-life--gap">
-                  Last known position, {pose.lastSeenAge?.toFixed(1)} s ago
-                </span>}
-              </li>;
-            })}</ul>
-            <p className="recap-feed__note">Downed and revived are inferred from HP; neither is a kill. A track gap shows the last observed pose only.</p>
-          </details>}
-          {model.players.some(player => player.stance) && <details open>
-            <summary>Candidate stance</summary>
-            <ul className="replay-health-roster">{model.players.map(player => <li key={player.name}>
-              <span>{player.name}</span><StanceGlyph reading={stanceAt(player.stance, moment.time ?? Number.NaN, model.deaths.get(player.name) ?? null)} />
-            </li>)}</ul>
-            <p className="recap-feed__note">Timed transitions only; unknown before the first recorded change.</p>
-          </details>}
-        </div>
-        <section className="recap-chapters" aria-labelledby="recap-chapters-title">
-          <div className="recap-chapters__head">
-            <h3 id="recap-chapters-title">Export chapters</h3>
-            <div>
-              <button type="button" className="recap-button" disabled={exporting || !chosenReel.length || stageFailed} onClick={toggleReel}
-                title="Play the top-down and 3D passes with the same timing and captions as the download">
-                <TransportIcon playing={playing === 'reel'} />{playing === 'reel' ? 'Pause preview' : 'Preview reel'}
-              </button>
-              <button type="button" className="recap-button" disabled={exporting}
-                onClick={() => setSelectedChapters(new Set(plan.filter(item => item.usable).map(item => item.key)))}>All usable</button>
-              <button type="button" className="recap-button" disabled={exporting}
-                onClick={() => setSelectedChapters(new Set())}>None</button>
-            </div>
-          </div>
-          <p className="recap-chapters__summary" role="status">
-            {summary.count} of {summary.usable} moments · {teamDuration.toFixed(1)}s · {summary.format}
-            {' · '}{summary.withVerifiedTime}/{summary.count} timed · {summary.withPosition}/{summary.count} located
-            {summary.floors.length ? ` · floors ${summary.floors.join(', ')}` : ''}
-          </p>
-          <label className="recap-chapter">
-            <input type="checkbox" checked={headingView} disabled={exporting} onChange={event => setHeadingView(event.target.checked)} />
-            <span>Use reconstructed heading for 3D when available</span>
-          </label>
-          {plan.length ? <ul className="recap-chapters__list">
-            {plan.map(item => <li key={item.key}>
-              <label className={item.usable ? 'recap-chapter' : 'recap-chapter recap-chapter--unavailable'}>
-                <input type="checkbox" checked={item.usable && selectedChapters.has(item.key)}
-                  disabled={!item.usable || exporting} onChange={() => toggleChapter(item.key)} />
-                <span>
-                  <strong>{item.title}</strong>
-                  <small>{item.floor ? `${item.floor} · ` : 'Floor unknown · '}{item.seconds}s</small>
-                  {item.reason ? <small>{item.reason}</small> : null}
-                </span>
-              </label>
-            </li>)}
-          </ul> : <p className="recap-feed__empty">No team chapters are available for this round.</p>}
-        </section>
-        {events.length ? <ol ref={feed} className="recap-feed__list" aria-label="Timed events followed by events without verified time">
-          {events.map(event => <EventRow key={event.id} event={event} active={event.id === activeId} disabled={exporting} plantTime={model.plantTime} onClick={() => selectEvent(event)} />)}
-        </ol> : <p className="recap-feed__empty">{onlyEliminations ? 'No eliminations were decoded.' : 'No events were decoded for this round.'}</p>}
-        <div className="recap-feed__foot">Timed events are ordered by replay time. Events without verified time follow in feed order.</div>
-      </div></aside>
+      <aside className="recap-feed" aria-label="Round event feed">{feedContent}</aside>
     </div>
   </section>;
+}
+
+function useCompactLayout() {
+  const query = '(max-width: 760px), (max-height: 520px)';
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const media = window.matchMedia(query);
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return compact;
 }
 
 function describe(event: RecapEvent) {

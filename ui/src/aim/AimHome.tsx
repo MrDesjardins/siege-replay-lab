@@ -336,6 +336,13 @@ export function AimHome({
           </p>
           {playerHistory}
           <div className="aim-hero__actions">
+            {!stale && data.playableExample && <a className="btn btn--primary" href={aimHref({
+              view: 'engagement', player: perspective, matchId: data.playableExample.matchId,
+              id: data.playableExample.engagementId,
+            })}>Watch one duel</a>}
+            {!stale && data.playableExample === null && <span className="aim-muted">
+              {data.totals.engagements ? 'No duel has a verified playback window for these filters.' : 'No indexed duels here. Try another map or date range.'}
+            </span>}
             <button ref={browseTrigger} type="button" className="btn btn--ghost" aria-haspopup="dialog"
               aria-expanded={browseOpen && !stale} disabled={stale} onClick={openBrowse}>Browse {data.recent.length} {data.recent.length === 1 ? 'match' : 'matches'}</button>
           </div>
@@ -810,7 +817,8 @@ function KpiCard({ kpi, minN, active, onSelect }: { kpi: Kpi; minN?: number; act
         <h3>{kpi.label}</h3>
         <InfoTip label={`About ${kpi.label}`}>{KPI_HELP[kpi.key] ?? kpi.label}</InfoTip>
       </header>
-      {coverage ? <p className="aim-headshot-coverage">{coverage}</p> : null}
+      {coverage ? <p className="aim-headshot-coverage">{coverage}</p> : kpi.eligible !== undefined &&
+        <p className="aim-headshot-coverage">{kpi.n} of {kpi.eligible} {kpi.key === 'facing_at_death' ? 'deaths' : 'duels'} measured</p>}
       {unavailable ? (
         <>
           <p className="aim-kpi__value aim-kpi__value--na">

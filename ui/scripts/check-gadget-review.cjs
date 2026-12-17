@@ -56,6 +56,70 @@ async function check(browser, base, match, width, height, colorScheme) {
   await panel.getByText('Smoke', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   assert.ok(await trigger.evaluate(el => el === document.activeElement && !el.parentElement.open));
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(base.origin + '/#review?match=' + encodeURIComponent(match) + '&round=1&event=3&t=139.272&floor=1F');
+  await at(139.272, '1F');
+  const scale = () => canvas.evaluate(c => c.__mapDebug.scale);
+  const anchor = () => canvas.evaluate(c => c.__mapDebug.setup);
+  await button('Zoom in').click();
+  const originalScale = await scale();
+  await button('Rewind the setup').click();
+  await at(59.702779, '1F');
+  const point = await anchor();
+  assert.ok(point);
+  const flips = width === 1440 ? 10 : 1;
+  for (let i = 0; i < flips; i++) {
+    await button('Death · 139.3 s').click();
+    await at(139.272, '1F');
+    const next = await anchor();
+    assert.ok(Math.hypot(point[0]-next[0], point[1]-next[1]) <= 2);
+    await button('Then · 59.7 s').click();
+    await at(59.702779, '1F');
+  }
+  await page.getByLabel('Practice cue', {exact:true}).fill('Check the ground before vaulting');
+  await button('Save cue').click();
+  await page.getByText('Saved in Notes', { exact: true }).waitFor();
+  if (width === 1440) {
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    await button('Preview card').click();
+    const card = page.locator('dialog.setup-card canvas');
+    await card.waitFor();
+    const pixels = c => {
+      const data = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+      let hash = 0;
+      for (const value of data) hash = Math.imul(hash,31) + value | 0;
+      return hash;
+    };
+    const first = await card.evaluate(pixels);
+    await button('Cancel').click();
+    assert.equal(downloads, 0);
+    await button('Preview card').click();
+    await card.waitFor();
+    assert.equal(await card.evaluate(pixels),first);
+    const [download] = await Promise.all([page.waitForEvent('download'), button('Save PNG').click()]);
+    assert.equal(download.suggestedFilename(), 'setup-review.png');
+    const bytes = require('node:fs').readFileSync(await download.path());
+    assert.equal(bytes.readUInt32BE(16), 1024);
+    assert.equal(bytes.readUInt32BE(20), 624);
+    for (let i = 8; i < bytes.length; i += 12 + bytes.readUInt32BE(i))
+      assert.ok(!['tEXt','iTXt','zTXt','eXIf'].includes(bytes.toString('ascii',i+4,i+8)));
+    await button('Cancel').click();
+    await button('Replay approach').click();
+    await at(139.272, '1F');
+    await button('Play replay').waitFor();
+  }
+  await button('Back to play').click();
+  await at(139.272, '1F');
+  await page.waitForFunction(s => document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.scale === s, originalScale);
+  await page.reload();
+  await button('Rewind the setup').click();
+  await at(59.702779, '1F');
+  assert.equal(await page.getByLabel('Practice cue', {exact:true}).inputValue(), 'Check the ground before vaulting');
+  await page.locator('.review-header__browse').click();
+  const resume = page.getByRole('link', {name:/^Continue .*59.7 s/});
+  await resume.click();
+  await at(59.702779,'1F');
   assert.equal(errors, 0);
   await page.close();
   console.log(width + '×' + height, colorScheme, 'passed');

@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { NativeLifeState } from '../lib/nativeTracks';
 import { operatorLabel, sideLabel, sideTone } from '../lib/format';
+import { modalKeyOwned } from '../lib/modalKeys';
 import { ChevronLeftIcon, ChevronRightIcon } from './Icons';
 import { OperatorIcon } from './OperatorIcon';
 import './ReviewRail.css';
@@ -11,16 +12,53 @@ export function ReviewRail({ collapsed, onToggle, label = 'Match review details'
   label?: string;
   children: ReactNode;
 }) {
-  return (
-    <aside className={`review-rail${collapsed ? ' is-collapsed' : ''}`} aria-label={label}>
-      <button type="button" className="review-rail__toggle" aria-expanded={!collapsed}
-        aria-label={collapsed ? 'Expand review rail' : 'Collapse review rail'} onClick={onToggle}>
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const railRef = useRef<HTMLElement>(null);
+  const closeAndFocus = () => {
+    onToggle();
+    requestAnimationFrame(() => toggleRef.current?.focus());
+  };
+  useEffect(() => {
+    if (collapsed) return undefined;
+    const narrow = () => typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+    const exit = (event: KeyboardEvent) => {
+      if (!narrow()) return;
+      const root = railRef.current;
+      if (!root || !modalKeyOwned(event, root)) return;
+      if (event.key !== 'Escape') {
+        if (event.key !== 'Tab') return;
+        const items = [...root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+        )].filter((element) => element.getClientRects().length > 0);
+        if (!items.length) { event.preventDefault(); root.focus(); return; }
+        // Move within our own list so the browser's tab order can never step
+        // out of the open drawer (for example past a zero-size last item).
+        event.preventDefault();
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        const step = event.shiftKey ? -1 : 1;
+        const next = at < 0 ? (event.shiftKey ? items.length - 1 : 0) : (at + step + items.length) % items.length;
+        items[next].focus();
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndFocus();
+    };
+    window.addEventListener('keydown', exit, true);
+    return () => window.removeEventListener('keydown', exit, true);
+  }, [collapsed, onToggle]);
+  return <>
+    <aside ref={railRef} tabIndex={-1} className={`review-rail${collapsed ? ' is-collapsed' : ''}`} aria-label={label}>
+      <button ref={toggleRef} type="button" className="review-rail__toggle" aria-expanded={!collapsed}
+        aria-label={collapsed ? 'Expand review rail' : 'Collapse review rail'}
+        onClick={() => collapsed ? onToggle() : closeAndFocus()}>
         <span aria-hidden="true">{collapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}</span>
         <span className="review-rail__toggle-label">{collapsed ? 'Details' : 'Collapse'}</span>
       </button>
       {!collapsed ? <div className="review-rail__body">{children}</div> : null}
     </aside>
-  );
+    {!collapsed ? <div className="review-rail__scrim" aria-hidden="true" onClick={closeAndFocus} /> : null}
+  </>;
 }
 
 export function RailSection({ title, kicker, defaultOpen = true, children }: {

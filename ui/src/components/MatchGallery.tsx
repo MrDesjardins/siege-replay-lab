@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { loadResumePoint, resumeTarget, type ResumePoint } from '../live/returnToReview';
 import type { MatchSummary } from '../types';
 import { groupMatches, matchHeaderFacts } from '../lib/matchLibrary';
 import { matchMap } from '../lib/matchMap';
@@ -31,9 +32,11 @@ function loadFilters(): GalleryFilters {
   } catch { return EMPTY; }
 }
 
-export function MatchGallery({ matches, loading, pending, error }: {
+export function MatchGallery({ matches, loading, pending, error, lastReview }: {
+  lastReview: ResumePoint | null;
   matches: MatchSummary[] | null; loading: boolean; pending: boolean; error: string | null;
 }) {
+  const [saved] = useState<ResumePoint | null>(() => loadResumePoint(lastReview));
   const [filters, setFilters] = useState<GalleryFilters>(loadFilters);
   useEffect(() => {
     try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(filters)); } catch { /* storage unavailable */ }
@@ -49,6 +52,7 @@ export function MatchGallery({ matches, loading, pending, error }: {
   const noMap = all.filter(match => !match.mapName).length;
   const unknownCount = needsRoster ? noRoster : needsMap ? noMap : 0;
   const days = groupMatches(visible);
+  const resume = !pending && !loading && !error ? resumeTarget(visible, saved) : null;
   // The last name typed (after a comma) drives the suggestions.
   const typing = filters.people.split(',').at(-1)?.trim().toLocaleLowerCase() ?? '';
   const prefix = filters.people.includes(',') ? `${filters.people.slice(0, filters.people.lastIndexOf(',') + 1).trimEnd()} ` : '';
@@ -59,6 +63,7 @@ export function MatchGallery({ matches, loading, pending, error }: {
       <div><p className="eyebrow">Saved replays</p><h1 id="review-gallery-title">Match Review</h1><p>One card per saved match. Open a match to browse its rounds.</p></div>
       {matches && <span className="count-chip" role="status">{active ? `${visible.length} of ${matches.length} matches` : `${matches.length} saved matches`}</span>}
     </header>
+    {resume && <div><a className="btn btn--primary" href={resume.href}>{resume.label}</a></div>}
     {all.length > 0 && <div className="library-filters review-gallery__filters" role="search" aria-label="Find a saved match">
       <label className="review-gallery__people">Played with
         <input type="search" list="review-gallery-players" value={filters.people} autoComplete="off"
@@ -119,6 +124,7 @@ export function MatchGallery({ matches, loading, pending, error }: {
             <span>{time} · {match.files.length} {match.files.length === 1 ? 'round' : 'rounds'}</span>
             {facts.length > 0 && <span className="review-match-card__facts" title={facts.join(' · ')}>{facts.join(' · ')}</span>}
             {people.length > 0 && <span className="review-match-card__people">With {people.join(', ')}</span>}
+            <span>{match.decodedFiles?.length ?? 0} of {match.files.length} decoded{match.changedFiles?.length ? ' · ' + match.changedFiles.length + ' changed' : ''}</span>
             <span className="review-match-card__cta">Review match</span>
           </span>
         </a></li>;

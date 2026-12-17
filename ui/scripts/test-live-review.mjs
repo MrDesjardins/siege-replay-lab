@@ -1,5 +1,76 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { RESUME_KEY, sameLiveSave, resumeTarget, liveDisplayedLinksDisabled, liveRoundHref, liveSaveLinkTarget, liveSaveLinkView, loadResumePoint } from '../src/live/returnToReview.ts';
+
+test('gallery resumes only the exact elapsed round and falls back without a stale time', () => {
+  const file = 'R01.rec', revision = 'a'.repeat(64);
+  const match = { id:'x', files:[file], fileRevisions:{[file]:revision}, decodedFiles:[file] };
+  const point = { matchId:'x', file, revision, round:1, player:null, floor:'1F', t:42, eventIndex:3 };
+  assert.match(resumeTarget([match],point).href,/&t=42&revision=/);
+  for (const change of [{revision:'b'.repeat(64)},{t:undefined,tick:10},{file:'another.rec'},{matchId:'z'}])
+    assert.doesNotMatch(resumeTarget([match],{...point,...change}).href,/&t=/);
+  assert.equal(resumeTarget([{...match,changedFiles:[file]}],point),null);
+  assert.equal(resumeTarget([],point),null);
+});
+
+test('Live keeps a reviewed save separate when the source, match or revision changes', () => {
+  const a = { key:'1',matchId:'a',file:'R01.rec',fileRevision:'v1' };
+  assert.ok(sameLiveSave(a,{...a}));
+  for (const change of [{key:'2'},{matchId:'b'},{file:'R02.rec'},{fileRevision:'v2'}])
+    assert.equal(sameLiveSave(a,{...a,...change}),false);
+});
+
+test('pinned report links follow the displayed save source, not a newer pending save', () => {
+  const oldRound = { key:'1', matchId:'a', number:1, file:'R01.rec', fileRevision:'a'.repeat(64), recordingPlayer:'P1' };
+  const newRound = { key:'2', matchId:'a', number:2, file:'R02.rec', fileRevision:'b'.repeat(64), recordingPlayer:'P1' };
+  assert.equal(liveDisplayedLinksDisabled(null, oldRound), false);
+  assert.equal(liveDisplayedLinksDisabled({state:'current', matchId:'a', file:'R01.rec', detail:null}, oldRound), false);
+  assert.equal(liveDisplayedLinksDisabled({state:'changed', matchId:'a', file:'R02.rec', detail:'new'}, oldRound), false);
+  assert.equal(liveDisplayedLinksDisabled({state:'removed', matchId:'a', file:'R01.rec', detail:'gone'}, oldRound), true);
+  assert.equal(liveDisplayedLinksDisabled({state:'changed', matchId:'a', file:'R01.rec', detail:'changed'}, oldRound), true);
+  const bound = liveSaveLinkTarget(newRound, oldRound);
+  assert.equal(bound, oldRound);
+  assert.match(liveRoundHref(bound, null), /round=1&file=R01\.rec&revision=a{64}/);
+  assert.match(liveRoundHref(newRound, null), /round=2&file=R02\.rec&revision=b{64}/);
+});
+
+test('a republished revision disables a pinned report even without a source error', () => {
+  const oldRound = { key:'1', matchId:'a', number:1, file:'R01.rec', fileRevision:'a'.repeat(64), recordingPlayer:'P1' };
+  const republished = { ...oldRound, key:'2', fileRevision:'b'.repeat(64) };
+  const otherFile = { ...republished, file:'R02.rec' };
+  assert.equal(liveDisplayedLinksDisabled(null, oldRound, oldRound), false);
+  assert.equal(liveDisplayedLinksDisabled(null, oldRound, republished), true);
+  assert.equal(liveDisplayedLinksDisabled({state:'current', matchId:'a', file:'R01.rec', detail:null}, oldRound, republished), true);
+  assert.equal(liveDisplayedLinksDisabled(null, oldRound, otherFile), false);
+  const active = liveSaveLinkView({ seen: republished, bound: oldRound, published: republished, source: null, player: null });
+  assert.equal(active.target, oldRound);
+  assert.match(active.href, /revision=a{64}/);
+  assert.equal(active.disabled, true);
+  const afterBlur = liveSaveLinkView({ seen: republished, bound: null, published: republished, source: null, player: null });
+  assert.equal(afterBlur.target, republished);
+  assert.match(afterBlur.href, /revision=b{64}/);
+  assert.equal(afterBlur.disabled, false);
+});
+
+test('resume point storage failures return null instead of throwing', () => {
+  const throwing = { getItem() { throw new Error('blocked'); } };
+  assert.equal(loadResumePoint(null, throwing), null);
+  assert.equal(loadResumePoint(null, null), null);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new Error('blocked'); },
+    });
+    assert.equal(loadResumePoint(null), null);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  }
+  const saved = { matchId:'x', round:1, file:'R01.rec', revision:'a'.repeat(64), t:1, player:null, floor:null, eventIndex:null };
+  assert.equal(loadResumePoint(saved, throwing)?.t, 1);
+  assert.equal(loadResumePoint(null, { getItem: (key) => key === RESUME_KEY ? JSON.stringify(saved) : null })?.matchId, 'x');
+});
 import { createLivePoller, isLiveHash, LIVE_HREF } from '../src/live/poller.ts';
 
 test('Live Review is a distinct shareable hash route', () => {

@@ -194,6 +194,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   railInline?: boolean;
 }) {
   const e = detail.engagement;
+  const compact = useCompactLayout();
   // A match return keeps the validated round scope, player, filter and focus.
   const returnMatch = useMemo(() => {
     if (!returnTo || source) return null;
@@ -813,29 +814,33 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </div>}
         </section>
   );
+  const shortcutList = <dl>
+    <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
+    <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step a sample (Shift = 1 s)</dd></div>
+    <div><dt><kbd>C</kbd> <kbd>K</kbd></dt><dd>Jump to contact / kill</dd></div>
+    <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Cameras</dd></div>
+    <div><dt><kbd>F</kbd></dt><dd>Cycle floors</dd></div>
+    {!embedded && <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>}
+    <div><dt>Orbit</dt><dd>Drag to orbit and tilt · right/middle or Shift+drag to pan · wheel or pinch to zoom</dd></div>
+    <div><dt>Double-click</dt><dd>A player: focus them · the map: orbit around that point</dd></div>
+  </dl>;
   const eventsPanel = (
         <div className="aim-tab-panel-stack">
           <ReplayEvents clock={clock} detail={detail} player={player} events={events} selected={selectedEvent} contexts={contexts} map={stageMap}
             matchHref={matchHref} roundHref={roundHref}
             onSeek={(event) => { setSelectedEvent(event.id); setPresetNonce((n) => n + 1); clock.setPlaying(false); clock.seek(event.t); }} />
-          <details className="aim-card aim-keys aim-fight-details">
+          {!compact && <details className="aim-card aim-keys aim-fight-details">
             <summary>{embedded ? 'Playback shortcuts (while focused on playback)' : 'Playback shortcuts'}</summary>
-            <dl>
-              <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
-              <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Step a sample (Shift = 1 s)</dd></div>
-              <div><dt><kbd>C</kbd> <kbd>K</kbd></dt><dd>Jump to contact / kill</dd></div>
-              <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Cameras</dd></div>
-              <div><dt><kbd>F</kbd></dt><dd>Cycle floors</dd></div>
-              {!embedded && <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous / next engagement</dd></div>}
-              <div><dt>Orbit</dt><dd>Drag to orbit and tilt · right/middle or Shift+drag to pan · wheel or pinch to zoom</dd></div>
-              <div><dt>Double-click</dt><dd>A player: focus them · the map: orbit around that point</dd></div>
-            </dl>
-          </details>
+            {shortcutList}
+          </details>}
         </div>
   );
   const dockContext = <DockContext clock={clock} detail={detail} map={stageMap} mapName={mapName}
     playerName={playerActor?.name ?? e.player ?? 'Player'} enemyName={enemyActor?.name ?? e.enemy ?? 'Unknown opponent'}
     round={e.round} mode={floorMode} preset={preset} stageView={stageView} eventAt={eventAt} />;
+  const compactDockContext = <DockContext clock={clock} detail={detail} map={stageMap} mapName={mapName}
+    playerName={playerActor?.name ?? e.player ?? 'Player'} enemyName={enemyActor?.name ?? e.enemy ?? 'Unknown opponent'}
+    round={e.round} mode={floorMode} preset={preset} stageView={stageView} eventAt={eventAt} compact />;
   const tabPanels: Record<AnalysisPane, ReactNode> = {
     target: targetPanel,
     position: positionPanel,
@@ -847,7 +852,6 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const analysisPanel = (
         <section className="aim-workspace" aria-label="Encounter analysis and evidence">
           <div className="aim-analysis-sticky">
-            {embedded && <div className="aim-mobile-context" aria-label="Compact encounter context">{dockContext}</div>}
             <div className="aim-tablist" role="tablist" aria-label="Encounter analysis" onKeyDown={onTabKeyDown}>
               {ANALYSIS_TABS.map((tab) => {
                 const selectedTab = analysisView === tab.id;
@@ -896,8 +900,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
               <span>Show blueprint props</span>
             </label>}
-            <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('target'); setFocusView(!focusView); }}
-              title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>
+            {!compact && <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('target'); setFocusView(!focusView); }}
+              title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>}
           </div>
   );
 
@@ -912,14 +916,72 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     </p>
   ) : null;
 
+  const stageBlock = <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
+    role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
+    title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel to zoom toward the pointer · pinch to zoom · double-click to center a map point. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
+    {stageView === '3d' ? scene3d : <EncounterTracks activity={activity} clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
+      floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} site={roundSite} />}
+    <StageNotice clock={clock} detail={detail} map={map} mapStatus={mapStatus} mapUsable={Boolean(mapUsable)}
+      stageView={stageView} eventAt={eventAt} onTracks={() => setStageView('tracks')} />
+    <div className="aim-stage__chips">
+      {!mapUsable && mapStatus !== 'loading' ? (
+        <span className="aim-stage-chip aim-stage-chip--warn">{mapStatus === 'unregistered' ? 'Map not aligned · track grid' : 'No map geometry · track grid'}</span>
+      ) : mapStatus === 'approximate' ? (
+        <span className="aim-stage-chip" title={map?.registration.method}>Map alignment approximate</span>
+      ) : mapStatus === 'fitted' ? (
+        <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
+      ) : null}
+      {stageMap?.floors.some(f => reviewedPlan(stageMap, f, f).uncertain.length) &&
+        <span className="aim-stage-chip">{uncertainWallLegend}</span>}
+      {stageView === '3d' && <span className="aim-stage-chip" title="Eye height is assumed 1.6 m; a candidate stance may differ and is not applied to aim eye height">Eye 1.6 m · assumed standing</span>}
+      {stageView === '3d' && showEstimates && openings.length > 0 &&
+        <span className="aim-stage-chip">Cyan · estimated openings{openings.some(c => c.kind === 'activity') && ' · Violet · prep activity'}</span>}
+      {stageView === '3d' && showInterior && interior.floors > 0 && <span className="aim-stage-chip" title={INTERIOR_REFERENCE_HINT}>
+        {interior.volumes > 0 ? 'Approx. blueprint props' : 'Blueprint outlines'} · partial coverage
+      </span>}
+      {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
+    </div>
+    {stageView === '3d' && <FollowBanner clock={clock} detail={detail} preset={preset} />}
+    {stageView === '3d' && <div className={`aim-stage__foot${compact ? ' aim-stage__foot--compact' : ''}`}>
+      <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} map={stageMap} />
+      {!compact && <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />}
+      {!compact && <Legend map={map?.map ?? null} enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />}
+    </div>}
+  </div>;
+
+  const compactDisclosures = <>
+    {inlineStageControls && <details className="aim-disclosure aim-stage-disclosure">
+      <summary>Stage &amp; cameras</summary>
+      <div className="aim-disclosure__body">{stageControls}</div>
+    </details>}
+    {stageView === '3d' && <details className="aim-disclosure aim-legend-disclosure">
+      <summary>Legend &amp; event overlay</summary>
+      <div className="aim-disclosure__body">
+        <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />
+        <Legend map={map?.map ?? null} enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
+      </div>
+    </details>}
+    <details className="aim-disclosure aim-speed-disclosure">
+      <summary>Playback speed</summary>
+      <div className="aim-disclosure__body"><SpeedControl clock={clock} /></div>
+    </details>
+    <details className="aim-disclosure aim-keys-disclosure">
+      <summary>Playback shortcuts</summary>
+      <div className="aim-disclosure__body aim-keys">{shortcutList}</div>
+    </details>
+  </>;
+
+  const transportElement = <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT}
+    contactEstimated={contactEstimated} reviewSteps={reviewSteps} onReview={seekReview} compact={compact} />;
+
   return (
-    <div className={`${embedded ? 'aim-theater-embedded' : 'aim-page aim-page--wide'}${focusView ? ' aim-theater--focus' : ''}`}
+    <div className={`${embedded ? 'aim-theater-embedded' : 'aim-page aim-page--wide'}${focusView ? ' aim-theater--focus' : ''}${compact ? ' aim-theater--compact' : ''}`}
       ref={focusView ? dialogRef : undefined} onKeyDown={focusView ? onDialogKeyDown : undefined}
       tabIndex={focusView ? -1 : undefined}
       role={focusView ? 'dialog' : undefined} aria-modal={focusView || undefined} aria-label={focusView ? 'Encounter focus view' : undefined}>
       {portalRail ? createPortal(railPanels, railHost) : null}
       {focusView && <div className="aim-focus-bar">
-        {dockContext}
+        {compact ? compactDockContext : dockContext}
         <button type="button" className="btn btn--ghost" onClick={() => setFocusView(false)}>Exit focus view (Esc)</button>
       </div>}
       {!embedded && <Breadcrumbs
@@ -991,46 +1053,28 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       <div className="aim-theater-layout">
         {/* The dock never changes height while scrubbing: view controls, stage and scrubber stay together. */}
         <div className="aim-theater-dock" onKeyDown={embedded ? onKey : undefined}>
-          {inlineStageControls && stageControls}
-          {!focusView && dockContext}
-          {sharedCursorNote}
-          <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
-            role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
-            title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel to zoom toward the pointer · pinch to zoom · double-click to center a map point. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
-            {stageView === '3d' ? scene3d : <EncounterTracks activity={activity} clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
-              floorMode={floorMode} isolateFloor={isolateFloor} showOthers={showOthers} selected={selected} onSelect={selectActor} site={roundSite} />}
-            <StageNotice clock={clock} detail={detail} map={map} mapStatus={mapStatus} mapUsable={Boolean(mapUsable)}
-              stageView={stageView} eventAt={eventAt} onTracks={() => setStageView('tracks')} />
-            <div className="aim-stage__chips">
-              {!mapUsable && mapStatus !== 'loading' ? (
-                <span className="aim-stage-chip aim-stage-chip--warn">{mapStatus === 'unregistered' ? 'Map not aligned · track grid' : 'No map geometry · track grid'}</span>
-              ) : mapStatus === 'approximate' ? (
-                <span className="aim-stage-chip" title={map?.registration.method}>Map alignment approximate</span>
-              ) : mapStatus === 'fitted' ? (
-                <span className="aim-stage-chip aim-stage-chip--ok" title={map?.registration.method}>Map fitted to tracks</span>
-              ) : null}
-              {stageMap?.floors.some(f => reviewedPlan(stageMap, f, f).uncertain.length) &&
-                <span className="aim-stage-chip">{uncertainWallLegend}</span>}
-              {stageView === '3d' && <span className="aim-stage-chip" title="Eye height is assumed 1.6 m; a candidate stance may differ and is not applied to aim eye height">Eye 1.6 m · assumed standing</span>}
-              {stageView === '3d' && showEstimates && openings.length > 0 &&
-                <span className="aim-stage-chip">Cyan · estimated openings{openings.some(c => c.kind === 'activity') && ' · Violet · prep activity'}</span>}
-              {stageView === '3d' && showInterior && interior.floors > 0 && <span className="aim-stage-chip" title={INTERIOR_REFERENCE_HINT}>
-                {interior.volumes > 0 ? 'Approx. blueprint props' : 'Blueprint outlines'} · partial coverage
-              </span>}
-              {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
-            </div>
-            {stageView === '3d' && <FollowBanner clock={clock} detail={detail} preset={preset} />}
-            {/* Positioned overlays on wide screens; a bottom column on phones, where the legend wraps. */}
-            {stageView === '3d' && <div className="aim-stage__foot">
-              <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} map={stageMap} />
-              <StageEvent clock={clock} eventAt={eventAt} detail={detail} map={stageMap} mode={floorMode} isolate={isolateFloor} followEnemy={preset === 'enemy'} />
-              <Legend map={map?.map ?? null} enemyPov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
+          {compact ? <>
+            {!focusView && <div className="aim-compact-context" aria-label="Compact encounter context">
+              {compactDockContext}
+              <button type="button" className="btn btn--ghost aim-focus-toggle aim-compact-focus" aria-pressed={focusView}
+                onClick={() => { if (!focusView) setAnalysisView('target'); setFocusView(!focusView); }}
+                title="Show the stage, scrubber and analysis side by side on the full screen">Focus</button>
             </div>}
-          </div>
-          <Transport clock={clock} detail={detail} t0={t0} t1={t1} markers={markers} yaw={yaw} rel={rel} step={step} killT={killT} contactT={contactT}
-            contactEstimated={contactEstimated} reviewSteps={reviewSteps} onReview={seekReview} />
-          {stageMap && <FloorReadout clock={clock} detail={detail} map={stageMap} mode={floorMode} followEnemy={preset === 'enemy'}
-            eventAt={eventAt} stacked={stageView === '3d'} />}
+            {sharedCursorNote}
+            {stageBlock}
+            {transportElement}
+            {compactDisclosures}
+            {stageMap && <FloorReadout clock={clock} detail={detail} map={stageMap} mode={floorMode} followEnemy={preset === 'enemy'}
+              eventAt={eventAt} stacked={stageView === '3d'} />}
+          </> : <>
+            {inlineStageControls && stageControls}
+            {!focusView && dockContext}
+            {sharedCursorNote}
+            {stageBlock}
+            {transportElement}
+            {stageMap && <FloorReadout clock={clock} detail={detail} map={stageMap} mode={floorMode} followEnemy={preset === 'enemy'}
+              eventAt={eventAt} stacked={stageView === '3d'} />}
+          </>}
         </div>
         {analysisPanel}
       </div>
@@ -1254,10 +1298,10 @@ function FloorReadout({ clock, detail, map, mode, followEnemy, eventAt, isolated
 }
 
 /** Compact, scrubbing-safe summary of who, where, camera and effective floor. */
-function DockContext({ clock, detail, map, mapName, playerName, enemyName, round, mode, preset, stageView, eventAt }: {
+function DockContext({ clock, detail, map, mapName, playerName, enemyName, round, mode, preset, stageView, eventAt, compact = false }: {
   clock: PlaybackClock; detail: PlayableEngagement; map: Map3D | null; mapName: string;
   playerName: string; enemyName: string; round: number; mode: FloorMode; preset: CameraPreset;
-  stageView: '3d' | 'tracks'; eventAt: (t: number) => EventContext | null;
+  stageView: '3d' | 'tracks'; eventAt: (t: number) => EventContext | null; compact?: boolean;
 }) {
   useClock(clock);
   const followEnemy = stageView === '3d' && preset === 'enemy';
@@ -1273,6 +1317,11 @@ function DockContext({ clock, detail, map, mapName, playerName, enemyName, round
     : mode === 'all' ? 'All floors'
       : typeof mode === 'number' ? (map.floors[mode]?.name ?? 'Floor unknown')
         : effectiveFloor !== null ? `Follow · ${map.floors[effectiveFloor].name}` : 'Follow · floor unknown';
+  if (compact) return <div className="aim-dock-context aim-dock-context--compact" aria-label="Encounter context">
+    <span>{mapName} · R{round}</span>
+    <span>{stageView === 'tracks' ? 'Top-down · ' : ''}{floorText}{room ? ' · ≈ ' + room : ''}</span>
+    <span className="aim-dock-clock">{clock.playing ? 'Playing' : 'Paused'} · {clock.t.toFixed(1)} s elapsed</span>
+  </div>;
   return <div className="aim-dock-context" aria-label="Encounter context">
     <span><strong>{playerName}</strong> vs {enemyName}</span>
     <span>{mapName} · Round {round}</span>
@@ -1817,6 +1866,19 @@ const AvailabilityStrip = memo(function AvailabilityStrip({ clock, detail }: { c
   </ul>;
 });
 
+function SpeedControl({ clock }: { clock: PlaybackClock }) {
+  useClock(clock);
+  const speedGroup = useId();
+  return <div className="aim-speed" role="radiogroup" aria-label="Playback speed">
+    {SPEEDS.map((s) => (
+      <label key={s} className="aim-choice">
+        <input type="radio" name={speedGroup} value={s} checked={clock.speed === s} onChange={() => clock.setSpeed(s)} />
+        <span>{s}×</span>
+      </label>
+    ))}
+  </div>;
+}
+
 function Transport({
   clock,
   detail,
@@ -1831,6 +1893,7 @@ function Transport({
   contactEstimated,
   reviewSteps,
   onReview,
+  compact = false,
 }: {
   clock: PlaybackClock;
   detail: PlayableEngagement;
@@ -1845,10 +1908,10 @@ function Transport({
   contactEstimated: boolean;
   reviewSteps: ReplayEvent[];
   onReview: (event: ReplayEvent) => void;
+  compact?: boolean;
 }) {
   useClock(clock);
   const reviewActive = activeReplayEvent(reviewSteps, null, clock.t);
-  const speedGroup = useId();
   const track = useRef<HTMLDivElement>(null);
   const pct = (t: number) => `${((t - t0) / (t1 - t0 || 1)) * 100}%`;
   const seekFromPointer = (clientX: number) => {
@@ -1864,93 +1927,112 @@ function Transport({
     if (!pose) return `${actor.name}: position unavailable`;
     return `${actor.name}: position ${pose.positionEvidence}, heading ${pose.yawEvidence ?? 'unavailable'}, pitch ${pose.pitchEvidence ?? 'unavailable'}`;
   }).join('. ');
+  const btns = <div className="aim-transport__btns">
+    <button type="button" className="aim-tbtn" onClick={() => step(-1)} aria-label="Step back">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M18 6l-8 6 8 6z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
+    </button>
+    <button type="button" className="aim-tbtn aim-tbtn--play" onClick={() => clock.setPlaying(!clock.playing)}
+      aria-label={clock.playing ? 'Pause' : 'Play'}>
+      {clock.playing ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" fill="currentColor" /></svg>
+      )}
+    </button>
+    <button type="button" className="aim-tbtn" onClick={() => step(1)} aria-label="Step forward">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12M6 6l8 6-8 6z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
+    </button>
+  </div>;
+  const time = <div className="aim-transport__time" aria-live="off">
+    <strong>{r >= 0 ? '+' : '−'}{Math.abs(r).toFixed(2)} s</strong>
+    <span>{killT !== null ? 'from kill' : 'from start'}</span>
+  </div>;
+  const scrub = <div
+    className="aim-scrub"
+    ref={track}
+    role="slider"
+    tabIndex={0}
+    aria-label="Engagement time"
+    aria-valuemin={0}
+    aria-valuemax={Number((t1 - t0).toFixed(2))}
+    aria-valuenow={Number((clock.t - t0).toFixed(2))}
+    aria-valuetext={`${killT === null ? `${Math.max(0, r).toFixed(1)} seconds from start` : `${r >= 0 ? 'plus' : 'minus'} ${Math.abs(r).toFixed(1)} seconds from elimination`}. ${coverageNow}`}
+    onPointerDown={(ev) => {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+      clock.setPlaying(false);
+      seekFromPointer(ev.clientX);
+    }}
+    onPointerMove={(ev) => ev.buttons === 1 && seekFromPointer(ev.clientX)}
+    onKeyDown={(ev) => {
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
+        step(ev.key === 'ArrowRight' ? 1 : -1, ev.shiftKey);
+      } else if (ev.key === 'Home') {
+        clock.seek(t0);
+      } else if (ev.key === 'End') {
+        clock.seek(t1);
+      }
+    }}
+  >
+    <div className="aim-scrub__rail" />
+    {contactT !== null && killT !== null ? (
+      <div className="aim-scrub__fight" style={{ left: pct(contactT), width: `calc(${pct(killT)} - ${pct(contactT)})` }} />
+    ) : null}
+    {yaw.map(({ a, b, state }) => (
+      <div key={a} className={`aim-scrub__gap aim-scrub__gap--${state}`} style={{ left: pct(Math.max(t0, a)), width: `calc(${pct(Math.min(t1, b))} - ${pct(Math.max(t0, a))})` }}
+        title={state === 'held' ? 'Yaw gap: last heading held' : 'Heading unknown: no yaw sample covers this time'} />
+    ))}
+    <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
+    {markers.map((m, index) => (
+      <span key={markerKey(m, index)} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
+        title={`${m.label} · ${m.source}`} />
+    ))}
+    {reviewSteps.map((event) => <span key={event.id}
+      className={`aim-scrub__review${reviewActive?.id === event.id ? ' is-active' : ''}`}
+      style={{ left: pct(event.t) }} title={event.label} />)}
+    <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />
+    <div className="aim-scrub__labels" aria-hidden="true">
+      {contactT !== null ? <span style={{ left: pct(contactT) }} className={contactEstimated ? 'is-est' : undefined}>{contactEstimated ? '~2 s before kill' : 'contact'}</span> : null}
+      {killT !== null ? <span style={{ left: pct(killT) }} className="is-kill">kill</span> : null}
+    </div>
+  </div>;
+  const review = reviewSteps.length > 0 && <div className="aim-review-sequence" role="group" aria-label="Review this moment">
+    <span>Review this moment</span>
+    {reviewSteps.map(event => <button type="button" key={event.id} className="aim-timeline-step"
+      aria-current={reviewActive?.id === event.id ? 'step' : undefined} onClick={() => onReview(event)}
+      title={event.description ? `${event.description} · ${event.source}` : event.source}>
+      {event.label} <small>{rel(event.t) < 0 ? '−' : '+'}{Math.abs(rel(event.t)).toFixed(2)} s</small>
+    </button>)}
+  </div>;
+  if (compact) return <>
+    <div className="aim-transport aim-transport--compact">
+      {btns}
+      {time}
+      {scrub}
+    </div>
+    {review}
+  </>;
   return (
     <div className="aim-transport">
-      <div className="aim-transport__btns">
-        <button type="button" className="aim-tbtn" onClick={() => step(-1)} aria-label="Step back">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6v12M18 6l-8 6 8 6z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
-        </button>
-        <button type="button" className="aim-tbtn aim-tbtn--play" onClick={() => clock.setPlaying(!clock.playing)}
-          aria-label={clock.playing ? 'Pause' : 'Play'}>
-          {clock.playing ? (
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" /><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" /></svg>
-          ) : (
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" fill="currentColor" /></svg>
-          )}
-        </button>
-        <button type="button" className="aim-tbtn" onClick={() => step(1)} aria-label="Step forward">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 6v12M6 6l8 6-8 6z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>
-        </button>
-      </div>
-      <div className="aim-transport__time" aria-live="off">
-        <strong>{r >= 0 ? '+' : '−'}{Math.abs(r).toFixed(2)} s</strong>
-        <span>{killT !== null ? 'from kill' : 'from start'}</span>
-      </div>
-      <div
-        className="aim-scrub"
-        ref={track}
-        role="slider"
-        tabIndex={0}
-        aria-label="Engagement time"
-        aria-valuemin={0}
-        aria-valuemax={Number((t1 - t0).toFixed(2))}
-        aria-valuenow={Number((clock.t - t0).toFixed(2))}
-        aria-valuetext={`${killT === null ? `${Math.max(0, r).toFixed(1)} seconds from start` : `${r >= 0 ? 'plus' : 'minus'} ${Math.abs(r).toFixed(1)} seconds from elimination`}. ${coverageNow}`}
-        onPointerDown={(ev) => {
-          ev.currentTarget.setPointerCapture(ev.pointerId);
-          clock.setPlaying(false);
-          seekFromPointer(ev.clientX);
-        }}
-        onPointerMove={(ev) => ev.buttons === 1 && seekFromPointer(ev.clientX)}
-        onKeyDown={(ev) => {
-          if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
-            ev.preventDefault();
-            step(ev.key === 'ArrowRight' ? 1 : -1, ev.shiftKey);
-          } else if (ev.key === 'Home') {
-            clock.seek(t0);
-          } else if (ev.key === 'End') {
-            clock.seek(t1);
-          }
-        }}
-      >
-        <div className="aim-scrub__rail" />
-        {contactT !== null && killT !== null ? (
-          <div className="aim-scrub__fight" style={{ left: pct(contactT), width: `calc(${pct(killT)} - ${pct(contactT)})` }} />
-        ) : null}
-        {yaw.map(({ a, b, state }) => (
-          <div key={a} className={`aim-scrub__gap aim-scrub__gap--${state}`} style={{ left: pct(Math.max(t0, a)), width: `calc(${pct(Math.min(t1, b))} - ${pct(Math.max(t0, a))})` }}
-            title={state === 'held' ? 'Yaw gap: last heading held' : 'Heading unknown: no yaw sample covers this time'} />
-        ))}
-        <div className="aim-scrub__fill" style={{ width: pct(clock.t) }} />
-        {markers.map((m, index) => (
-          <span key={markerKey(m, index)} className={`aim-scrub__mark aim-scrub__mark--${m.kind}${m.estimated ? ' is-est' : ''}`} style={{ left: pct(m.t) }}
-            title={`${m.label} · ${m.source}`} />
-        ))}
-        {reviewSteps.map((event) => <span key={event.id}
-          className={`aim-scrub__review${reviewActive?.id === event.id ? ' is-active' : ''}`}
-          style={{ left: pct(event.t) }} title={event.label} />)}
-        <span className="aim-scrub__head" style={{ left: pct(clock.t) }} />
-        <div className="aim-scrub__labels" aria-hidden="true">
-          {contactT !== null ? <span style={{ left: pct(contactT) }} className={contactEstimated ? 'is-est' : undefined}>{contactEstimated ? '~2 s before kill' : 'contact'}</span> : null}
-          {killT !== null ? <span style={{ left: pct(killT) }} className="is-kill">kill</span> : null}
-        </div>
-      </div>
-      <div className="aim-speed" role="radiogroup" aria-label="Playback speed">
-        {SPEEDS.map((s) => (
-          <label key={s} className="aim-choice">
-            <input type="radio" name={speedGroup} value={s} checked={clock.speed === s} onChange={() => clock.setSpeed(s)} />
-            <span>{s}×</span>
-          </label>
-        ))}
-      </div>
-      {reviewSteps.length > 0 && <div className="aim-review-sequence" role="group" aria-label="Review this moment">
-        <span>Review this moment</span>
-        {reviewSteps.map(event => <button type="button" key={event.id} className="aim-timeline-step"
-          aria-current={reviewActive?.id === event.id ? 'step' : undefined} onClick={() => onReview(event)}
-          title={event.description ? `${event.description} · ${event.source}` : event.source}>
-          {event.label} <small>{rel(event.t) < 0 ? '−' : '+'}{Math.abs(rel(event.t)).toFixed(2)} s</small>
-        </button>)}
-      </div>}
+      {btns}
+      {time}
+      {scrub}
+      <SpeedControl clock={clock} />
+      {review}
     </div>
   );
+}
+
+function useCompactLayout() {
+  const query = '(max-width: 699px), (max-height: 699px)';
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const media = window.matchMedia(query);
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
+  return compact;
 }

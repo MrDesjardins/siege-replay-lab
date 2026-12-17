@@ -19,6 +19,7 @@ import {
   PLANT_SECONDS as PLANT_SECONDS_ALIAS,
 } from '../src/lib/reviewModel.ts';
 import { canonicalMapView, parseReviewLink, reviewHref } from '../src/live/reviewLink.ts';
+import { ownsModalKey } from '../src/lib/modalKeys.ts';
 
 const revision = 'a'.repeat(64);
 
@@ -213,4 +214,11 @@ test('rail collapse state persists through a storage object', () => {
   assert.doesNotThrow(() => saveRailCollapsed(broken, true));
   assert.equal(railCollapsedFrom({ getItem: () => null }, true), true, 'a narrow viewport starts with the rail closed');
   assert.equal(railCollapsedFrom(storage, true), false, 'a saved preference wins over the narrow fallback');
+});
+
+test('a focus trap yields to another open modal outside its root', () => {
+  assert.equal(ownsModalKey({ targetInsideRoot: false, targetOnBody: false, otherModalOpen: true }), false);
+  assert.equal(ownsModalKey({ targetInsideRoot: true, targetOnBody: false, otherModalOpen: true }), true);
+  assert.equal(ownsModalKey({ targetInsideRoot: false, targetOnBody: true, otherModalOpen: true }), true);
+  assert.equal(ownsModalKey({ targetInsideRoot: false, targetOnBody: false, otherModalOpen: false }), true);
 });

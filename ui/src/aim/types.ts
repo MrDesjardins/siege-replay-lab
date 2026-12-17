@@ -71,6 +71,7 @@ export interface RollingPoint {
 }
 
 export interface Kpi {
+  eligible?: number;
   key: KpiKey;
   label: string;
   unit: string; // '%' (value is 0..1), 'deg', 'ms'
@@ -221,6 +222,7 @@ export interface AimPlot {
 }
 
 export interface AimOverview {
+  playableExample?: { matchId: string; engagementId: number } | null;
   player: string;
   totals: { matches: number; rounds: number; engagements: number; kills: number; deaths: number; rawKills?: number; rawDeaths?: number };
   kpis: Kpi[];

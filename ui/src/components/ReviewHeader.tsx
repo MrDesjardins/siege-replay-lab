@@ -156,6 +156,15 @@ export function ReviewHeader({
             {playerName ? <span className="review-floor__player">{playerName} on {playerFloor ?? 'floor unknown'}</span> : null}
           </span> : null}
         </div>
+        <select className="review-header__mobile" aria-label="Plan floor" value={floor ?? ''}
+          onChange={e => onFloor(e.currentTarget.value || null)}>
+          {floorChoices.map(choice => <option key={choice.label} value={choice.value ?? ''}>{choice.label}</option>)}
+          {floor === 'all' && !floorChoices.some(c => c.value === 'all') && <option value="all">All</option>}
+        </select>
+        <select className="review-header__mobile" aria-label="Review workspace" value={workspace}
+          onChange={e => onWorkspace(e.currentTarget.value)}>
+          {workspaces.map(tab => <option key={tab.mode} value={tab.mode}>{tab.label}</option>)}
+        </select>
         <nav className="review-header__workspaces" aria-label="Review workspace">
           {workspaces.map(tab => <button key={tab.mode} type="button"
             className={`review-workspace-tab${workspace === tab.mode ? ' is-selected' : ''}`}

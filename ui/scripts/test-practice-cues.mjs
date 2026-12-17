@@ -7,6 +7,8 @@ import {
   compatibleFindings,
   parsePracticeCuesPayload,
   practiceCueId,
+  resolveSetupCue,
+  setupCueReminder,
 } from '../src/lib/practiceCues.ts';
 import { findingFromStory } from '../src/lib/storyFinding.ts';
 
@@ -149,4 +151,86 @@ test('round-story items adapt to the map jump shape without inventing a clock', 
   assert.equal(adapted.t, 120);
   assert.equal(adapted.clock, null);
   assert.equal(adapted.jump.round, 3);
+});
+
+function setupCue(overrides = {}, contextOverrides = {}) {
+  const revision = 'a'.repeat(64);
+  const id = JSON.stringify([12, 139.272, 59.703, 1.2, 0, 1]);
+  const built = buildPracticeCue({
+    id,
+    category: 'setup_review',
+    severity: 'info',
+    impact: 0,
+    title: 'Hibana · Claymore? · 1F',
+    whyItMatters: 'Earlier observation near a death. Cause unknown.',
+    round: 2,
+    t: 59.703,
+    clock: null,
+    players: [],
+    evidence: {},
+    jump: { round: 2, t: 59.703, clock: null, players: [], floor: '1F' },
+  }, { matchId: 'match-a', matchName: 'Match A', file: 'Match-a-R02.rec', map: 'Villa', player: 'P1', side: 'Defense', site: null, revision, ...contextOverrides });
+  assert.equal(built.ok, true);
+  return { ...built.cue, note: 'Check the ground outside before vaulting.', ...overrides };
+}
+
+test('a setup cue reminder appears on another match with the same map and side', () => {
+  const cue = setupCue();
+  assert.equal(setupCueReminder([cue], { map: 'Villa', side: 'Defense', player: 'P1', matchId: 'match-b', round: 2 }), cue);
+  assert.equal(setupCueReminder([cue], { map: 'Villa', side: 'Defense', player: 'P1', matchId: 'match-a', round: 3 }), cue);
+  assert.equal(setupCueReminder([cue], { map: 'Villa', side: 'Defense', player: 'P1', matchId: 'match-a', round: 2 }), null);
+  assert.equal(setupCueReminder([cue], { map: 'Bank', side: 'Defense', player: 'P1', matchId: 'match-b', round: 2 }), null);
+  assert.equal(setupCueReminder([cue], { map: 'Villa', side: 'Attack', player: 'P1', matchId: 'match-b', round: 2 }), null);
+});
+
+test('a setup cue opens only its own source match, file, revision and event', () => {
+  const cue = setupCue();
+  const revision = 'a'.repeat(64);
+  const matchA = { id: 'match-a', files: ['Match-a-R02.rec'], fileRevisions: { 'Match-a-R02.rec': revision } };
+  const decodeB = { id: 'match-b', files: ['Match-b-R02.rec'],
+    rounds: [{ number: 2, fileRevision: 'b'.repeat(64) }] };
+  const resolved = resolveSetupCue(cue, { decode: decodeB, matches: [matchA] });
+  assert.equal(resolved.ok, true);
+  assert.deepEqual(resolved.target, {
+    matchId: 'match-a', round: 2, file: 'Match-a-R02.rec', revision,
+    eventIndex: 12, eventT: 139.272, candidate: { time: 59.703, x: 1.2, y: 0, z: 1 },
+  });
+  const missing = resolveSetupCue(cue, { decode: decodeB, matches: [] });
+  assert.equal(missing.ok, false);
+  const changed = resolveSetupCue(cue, { decode: decodeB,
+    matches: [{ ...matchA, fileRevisions: { 'Match-a-R02.rec': 'c'.repeat(64) } }] });
+  assert.equal(changed.ok, false);
+  assert.match(changed.reason, /revision/);
+  const changedFile = resolveSetupCue(cue, { decode: decodeB, matches: [{ ...matchA, changedFiles: ['Match-a-R02.rec'] }] });
+  assert.equal(changedFile.ok, false);
+  const ownDecode = resolveSetupCue(cue, { decode: { id: 'match-a', files: ['Match-a-R02.rec'],
+    rounds: [{ number: 2, fileRevision: revision }] }, matches: [] });
+  assert.equal(ownDecode.ok, true);
+  const ownChanged = resolveSetupCue(cue, { decode: { id: 'match-a', files: ['Match-a-R02.rec'],
+    rounds: [{ number: 2, fileRevision: 'c'.repeat(64) }] }, matches: [] });
+  assert.equal(ownChanged.ok, false);
+});
+
+test('a setup cue uses its saved file name for any .rec filename', () => {
+  const revision = 'a'.repeat(64);
+  const cue = setupCue({}, { file: 'capture.rec' });
+  const matchA = { id: 'match-a', files: ['capture.rec', 'Match-a-R02.rec'],
+    fileRevisions: { 'capture.rec': revision, 'Match-a-R02.rec': revision } };
+  const resolved = resolveSetupCue(cue, { matches: [matchA], decode: null });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.target.file, 'capture.rec');
+  const missing = resolveSetupCue(cue, { matches: [{ ...matchA, files: ['Match-a-R02.rec'] }] });
+  assert.equal(missing.ok, false);
+});
+
+test('inventory changed or revision conflicts override a matching in-memory decode', () => {
+  const cue = setupCue();
+  const revision = 'a'.repeat(64);
+  const file = 'Match-a-R02.rec';
+  const decode = { id: 'match-a', files: [file], rounds: [{ number: 2, fileRevision: revision }] };
+  const base = { id: 'match-a', files: [file], fileRevisions: { [file]: revision } };
+  assert.equal(resolveSetupCue(cue, { decode, matches: [base] }).ok, true);
+  assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, changedFiles: [file] }] }).ok, false);
+  assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, fileRevisions: { [file]: 'c'.repeat(64) } }] }).ok, false);
+  assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, files: [] }] }).ok, false);
 });

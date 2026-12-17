@@ -4,7 +4,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 ## Small screens put replay controls below the fold (2026-12-17)
 
-People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch.
+People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
 
 ## Python 3.10 dependency resolution (2026-12-17)
 
@@ -206,7 +206,16 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** The download and camera reset buttons remain clickable when scrolled into view.
 - **Observed:** In Edge on saved Lair R4 (`5a6ff235289aeb6e`), the open review rail intercepted the reel download button at 390×844, and the missing-assets notice intercepted Reset camera at 1440×900.
 - **Fixed for the artwork offer, 2026-12-17.** The [offer](DISTRIBUTION.md#first-run-ubisoft-assets) now occupies space above the workspace. In saved Villa R1 its collapsed and expanded bounds cleared Team Recap at 1440×900, 390×844 and 360×640.
+- **Drawer close and keyboard, 2026-12-17.** On saved Villa R1 in headless Edge at 390×844 and 360×640, the narrow drawer's 44×85 px close button was inside the screen and hit-tested as itself. Focus stayed in the drawer for 40 Tabs, a tap closed it, and focus returned to the toggle. The drawer now yields Tab and Escape to another open dialog.
 - **Remaining impact and next check.** The open rail can block pointer activation. Repeat the Lair case with the rail open and collapsed, verify the close control and focus return, then check the reel button with pointer and keyboard.
+
+## Rewind the setup paths not checked in a browser (2026-12-17)
+
+- **Expected:** Each [Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17) path behaves as its helper tests describe in a real desktop browser. Phone and touch are best effort ([decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort)).
+- **Observed:** Covered only by unit tests and type checks, not a live browser: **View in 3D** and its WebGL 2 fallback, including browser Back from Replay and from Coaching with pan and zoom restored. Also a Live save arriving while a link is pressed or focused, cross-match **Watch example** and opening a cue from Notes, the Team Recap Focus trap, Focus being disabled during a reel export, and reduced motion. Phone stage height on Team Recap and Aim was not measured. No real touch device was used. The Coastline Kapkan case is a synthetic distance fixture, and no saved-round audit measured how often the list fills to three.
+- **Not implemented:** packet 6's **Save cue** from Coaching. Cues are saved from Replay only.
+- **Impact:** Low for the 2D Villa flow, which Edge checked end to end. The other paths may regress unnoticed.
+- **Next check:** Extend [`check-gadget-review.cjs`](../ui/scripts/check-gadget-review.cjs) or a sibling with a 3D cut and Back, a timeline event change followed by **Back to play**, and Team Recap Focus with Tab. Then run packet 8 of [Review 6](reviews/review-6.md#8--independent-acceptance) with an independent tester.
 
 ## A figure with unknown yaw keeps an earlier facing
 

@@ -199,10 +199,10 @@ export default function Replay3D({ matchId, round, player, event, file, fileRevi
 
   return (
     <section className="aim-root aim-root--embedded replay-3d" aria-label="Round encounter review" data-encounter-shortcuts>
-      {railHost ? createPortal(
+      {railHost && current ? createPortal(
         <RailSection title="Encounter" kicker="3D & Aim" defaultOpen>{encounterBody}</RailSection>,
         railHost,
-      ) : railCollapsed ? null : encounterBody}
+      ) : railCollapsed && current ? null : encounterBody}
       {current && match && player && index && <IndexedEncounter key={`${current.engagement.id}:${revision}`} choice={current}
         replay={replay} player={player} players={index.status.players} match={match}
         site={(decoded?.number === round && decoded.site?.trim()) || (nativeRound?.number === round && nativeRound.site?.trim()) || null} onRefresh={refresh}

@@ -60,7 +60,9 @@ export function PracticeCues({
             const sameMatch = cue.matchId === currentMatchId;
             const matches = sameMatch ? compatibleFindings(cue, rounds) : [];
             const otherCues = compatibleCues(cue, store.cues);
-            const unavailable = sameMatch ? unavailableReason?.(cue) : 'Open this match to revisit';
+            const unavailable = unavailableReason
+              ? unavailableReason(cue)
+              : (sameMatch ? null : 'Open this match to revisit');
             return (
               <li key={cue.id}>
                 <article className="practice-note practice-note--cue">
