@@ -59,7 +59,7 @@ stay in `<hex>  <filename>` format; the updater selects both by exact name.
 
 ## Build locally
 
-Local builds need Python 3.10+, Node.js and npm, Git, Go 1.23+ (unless you pass
+Local builds need Python 3.10 or newer (the release workflow uses 3.12; 3.10 gets older `zstandard` and Pillow pins and has not built the installer), Node.js and npm, Git, Go 1.23+ (unless you pass
 `-UseExistingParser`) and Inno Setup 6 (`ISCC.exe` on `PATH` or in the default
 Program Files / LocalAppData location).
 

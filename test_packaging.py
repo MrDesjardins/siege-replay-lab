@@ -46,5 +46,51 @@ class WriteVersionFileTest(unittest.TestCase):
         self.assertIn('__version__ = "0.0.0-dev"', original)
 
 
+class PythonSupportTest(unittest.TestCase):
+    """Python 3.10 stays supported only while these guards hold (2026-12-17)."""
+
+    # Stdlib names that need Python 3.11+.
+    NEWER_THAN_310 = ("hashlib.file_digest", "tomllib", "datetime.UTC", "StrEnum",
+                      "typing.Self", "ExceptionGroup", "asyncio.TaskGroup",
+                      "itertools.batched")
+
+    def _requirements(self):
+        rows = {}
+        for line in (REPO / "requirements.txt").read_text(encoding="utf-8").splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            spec, _, marker = line.partition(";")
+            name, _, version = spec.partition("==")
+            self.assertTrue(version.strip(), f"unpinned requirement: {line}")
+            rows.setdefault(name.strip().lower(), []).append((version.strip(), marker.strip()))
+        return rows
+
+    def test_every_runtime_pin_has_a_python_310_branch_when_it_needs_one(self):
+        # A package that is pinned per Python version needs exactly one pin for
+        # 3.10 and one for 3.11+, so no interpreter falls through.
+        for name, pins in self._requirements().items():
+            if len(pins) == 1 and not pins[0][1]:
+                continue
+            markers = sorted(marker for _, marker in pins)
+            self.assertEqual(markers, ['python_version < "3.11"', 'python_version >= "3.11"'], name)
+
+    def test_source_parses_as_python_310_and_avoids_newer_standard_library(self):
+        import ast
+        skip = {"out", "node_modules", ".git", "dist", "__pycache__"}
+        for path in sorted(REPO.rglob("*.py")):
+            relative = path.relative_to(REPO)
+            if skip & set(relative.parts):
+                continue
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(path=str(relative)):
+                ast.parse(text, feature_version=(3, 10))
+                if relative.name == "test_packaging.py":
+                    continue
+                for needle in self.NEWER_THAN_310:
+                    if needle in text:
+                        self.fail(f"{relative} uses {needle} (Python 3.11+)")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,10 +6,6 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
 
-## Python 3.10 dependency resolution (2026-12-17)
-
-The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
-
 ## Discord paste of a saved reel is not checked live (2026-12-16)
 
 - **Expected:** after a reel is recorded, Ctrl+V in Discord attaches the video, and Explorer opens with it selected.

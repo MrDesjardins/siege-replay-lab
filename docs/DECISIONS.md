@@ -2,6 +2,13 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Keep Python 3.10 with version-marked pins
+
+- **Choice.** `requirements.txt` pins `zstandard==0.26.0` and `Pillow==13.0.0` for Python 3.11+, and `zstandard==0.25.0` and `Pillow==12.3.0` for 3.10 using `python_version` markers. `research/public_replays.py` reads files in chunks instead of `hashlib.file_digest` (3.11+). CI runs the unit tests on 3.10 and 3.12. The README keeps "3.10 or newer".
+- **Evidence.** On CPython 3.10.21 (uv-managed), the old file failed to resolve (`zstandard==0.26.0` needs Python 3.11+, and so does `Pillow==13.0.0`, which the first error hid). With the markers both pins installed on 3.10.21 and 3.11.16. The full `python -m unittest discover` on 3.10.21 ran 943 tests with 2 errors, both `hashlib.file_digest` in `test_public_replays`; after the change those two pass. `pip download --python-version 3.10 --only-binary=:all:` also finds `pyinstaller==6.22.3` for 3.10.
+- **Limits.** Python 3.10 reached end of life in October 2026, so this is a courtesy, not a promise. The UI tests and the installer build were not run on 3.10, and the 3.10 pins are older releases than the ones CI and releases use on 3.12. The 3.10 run was in the worktree without the local replay cache, so tests that need saved replays skipped (11 skips, against 7 in the usual checkout).
+- **Would change if.** A 3.10-only failure appears that is not cheap to fix, `pip` can no longer resolve the older pins, or CI on 3.10 starts costing more than it saves. Then declare 3.11+ in the README, `RELEASING.md` and this file, and drop the markers.
+
 ## 2026-12-17 - Desktop first; phone layout is best effort
 
 The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.
