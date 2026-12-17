@@ -7,6 +7,7 @@ Everything is read-only against the replay folders; all artifacts go under
     python -m research.native.bench_decode ref        # capture reference outputs with the CURRENT code
     python -m research.native.bench_decode check      # re-decode and compare with the reference
     python -m research.native.bench_decode bench      # cold/warm per-stage timings on a fixed sample
+    python -m research.native.bench_decode match      # whole-match timings: r6d threads, process pool, JSON
 
 ``ref`` must be run on the code you want to stay equivalent to (the baseline
 commit). ``check`` then recomputes the same units and compares canonical JSON
@@ -292,7 +293,8 @@ def cmd_check(args) -> int:
     manifest = json.loads((ref_dir / "manifest.json").read_text(encoding="utf-8"))
     reference = manifest["units"]
     wanted = set(reference)
-    tasks = [t for t in reference_tasks() if task_key(t) in wanted]
+    tasks = [t for t in reference_tasks() if task_key(t) in wanted
+             and (args.units == "all" or t[0] == args.units)]
     if args.limit:
         tasks = tasks[:args.limit]
     print(f"checking {len(tasks)} units against reference from {manifest['git'][:10]}")
@@ -512,6 +514,69 @@ def cmd_bench(args) -> int:
     return 0
 
 
+def match_sample() -> list[tuple[str, Path]]:
+    """3 local matches of different length plus 1 public folder (by name order)."""
+    inv = inventory()
+    local = [(name, recs) for name, recs in inv["local"].items()
+             if all(r6d_json("local", r) is not None for r in recs)]
+    picks = []
+    by_len = sorted(local, key=lambda item: len(item[1]))
+    for name, recs in (by_len[0], by_len[len(by_len) // 2], by_len[-1]):
+        picks.append(("local", recs[0].parent))
+    for name, recs in inv["public"].items():
+        if len(recs) >= 6 and all(r6d_json("public", r) is not None for r in recs):
+            picks.append(("public", recs[0].parent))
+            break
+    return picks
+
+
+def cmd_match(args) -> int:
+    """Whole-match timings: r6d threads, process pool, cold/warm, response JSON."""
+    import native_tracks
+    threads = args.parser_threads
+    report = []
+    for kind, directory in match_sample():
+        recs = _round_files(directory)
+        raws = [r6d_json(kind, r) for r in recs]
+        size = sum(r.stat().st_size for r in recs)
+        row = {"kind": kind, "rounds": len(recs), "mb": round(size / 1e6, 1)}
+        start = time.perf_counter()
+        for rec in recs:
+            run_r6d(rec)
+        row["r6d_seq"] = time.perf_counter() - start
+        start = time.perf_counter()
+        with futures.ThreadPoolExecutor(threads) as pool:
+            list(pool.map(run_r6d, recs))
+        row["r6d_threads"] = time.perf_counter() - start
+        for rate in ("5hz", "full"):
+            for label, workers in (("seq", "1"), ("pool", str(args.decode_workers))):
+                # the first pooled run of the process includes starting the workers
+                for phase in (("first", "again") if label == "pool" else ("only",)):
+                    os.environ["SRL_DECODE_WORKERS"] = workers
+                    with tempfile.TemporaryDirectory(prefix="srl-bench-") as cache:
+                        pairs = list(zip(recs, raws))
+                        start = time.perf_counter()
+                        payload = native_tracks.build_payload(directory, raws, cache_dir=cache, match_id="bench",
+                                                              round_pairs=pairs, rate=rate)
+                        row[f"{rate}_cold_{label}" + ("" if phase == "only" else f"_{phase}")] = time.perf_counter() - start
+                        if label == "seq":
+                            start = time.perf_counter()
+                            native_tracks.build_payload(directory, raws, cache_dir=cache, match_id="bench",
+                                                        round_pairs=pairs, rate=rate)
+                            row[f"{rate}_warm"] = time.perf_counter() - start
+                            start = time.perf_counter()
+                            body = json.dumps(native_tracks.split_payload(payload, 1), ensure_ascii=False,
+                                              separators=(",", ":")).encode("utf-8")
+                            row[f"{rate}_response"] = time.perf_counter() - start
+                            row[f"{rate}_response_mb"] = round(len(body) / 1e6, 1)
+        report.append(row)
+        print(json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()}), flush=True)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(report, indent=1), encoding="utf-8")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -523,13 +588,24 @@ def main(argv=None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--workers", type=int, default=8)
         p.add_argument("--limit", type=int, default=0, help="only the first N units (smoke test)")
+        p.add_argument("--units", choices=("all", "round", "match"), default="all",
+                       help="check only these units (check only)")
+        p.add_argument("--decode-workers", type=int, default=1,
+                       help="SRL_DECODE_WORKERS for the match units (1 = sequential; >1 exercises the process pool)")
         p.set_defaults(func=func)
+    p = sub.add_parser("match")
+    p.add_argument("--parser-threads", type=int, default=4)
+    p.add_argument("--decode-workers", type=int, default=4)
+    p.add_argument("--out")
+    p.set_defaults(func=cmd_match)
     p = sub.add_parser("bench")
     p.add_argument("--repeat", type=int, default=3)
     p.add_argument("--out", help="write the JSON report here")
     p.add_argument("--profile", action="store_true", help="cProfile one 5 Hz round")
     p.set_defaults(func=cmd_bench)
     args = parser.parse_args(argv)
+    if getattr(args, "decode_workers", None) is not None:
+        os.environ["SRL_DECODE_WORKERS"] = str(args.decode_workers)
     return args.func(args)
 
 

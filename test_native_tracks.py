@@ -668,6 +668,89 @@ class BuildPayloadTest(unittest.TestCase):
         self.assertEqual(json.loads(dst.read_text(encoding="utf-8"))["cacheKey"], second["cacheKey"])
 
 
+class ParallelDecodeTest(unittest.TestCase):
+    """Round decoding may fan out to worker processes without changing what is built."""
+
+    setUp = BuildPayloadTest.setUp
+    tearDown = BuildPayloadTest.tearDown
+    payload = BuildPayloadTest.payload
+
+    def test_worker_count_follows_the_environment_and_stays_bounded(self):
+        for value, expected in (("1", 1), ("0", 1), ("3", 3), ("99", 16), ("junk", 1)):
+            with mock.patch.dict(native_tracks.os.environ, {native_tracks.DECODE_WORKERS_ENV: value}):
+                self.assertEqual(native_tracks.decode_workers(), expected, value)
+        with mock.patch.dict(native_tracks.os.environ, clear=False) as env:
+            env.pop(native_tracks.DECODE_WORKERS_ENV, None)
+            with mock.patch.object(native_tracks.os, "cpu_count", return_value=24):
+                self.assertEqual(native_tracks.decode_workers(), native_tracks.MAX_DECODE_WORKERS)
+            with mock.patch.object(native_tracks.os, "cpu_count", return_value=2):
+                self.assertEqual(native_tracks.decode_workers(), 1)
+
+    def _threads(self, call):
+        pool = native_tracks.concurrent.futures.ThreadPoolExecutor(2)
+        self.addCleanup(pool.shutdown)
+        with mock.patch.object(native_tracks, "_get_pool", return_value=pool), \
+                mock.patch.object(native_tracks, "_decode_round_worker", side_effect=call):
+            return native_tracks._decode_in_pool([("a",), ("b",), ("c",)], 2)
+
+    def test_results_keep_round_order(self):
+        import time as _time
+
+        def slow_first(name):
+            _time.sleep(0.05 if name == "a" else 0)
+            return name.upper()
+
+        self.assertEqual(self._threads(slow_first), ["A", "B", "C"])
+
+    def test_the_first_failing_round_in_file_order_is_raised_unchanged(self):
+        def fails(name):
+            if name == "a":
+                return "A"
+            raise native_tracks.UnsupportedRoundClock(f"round {name}")
+
+        with self.assertRaises(native_tracks.UnsupportedRoundClock) as caught:
+            self._threads(fails)
+        self.assertEqual(str(caught.exception), "round b")
+
+    def test_a_pool_that_cannot_start_or_breaks_falls_back_to_none(self):
+        with mock.patch.object(native_tracks, "_get_pool", side_effect=OSError("no processes")):
+            self.assertIsNone(native_tracks._decode_in_pool([("a",)], 2))
+
+        def broken(name):
+            raise native_tracks.concurrent.futures.BrokenExecutor("worker died")
+
+        self.assertIsNone(self._threads(broken))
+
+    def test_build_payload_uses_the_pool_only_for_the_default_decoder_on_real_sized_input(self):
+        records = [fake_round(self.root / f"Match-Fake-R0{i}.rec", self.rounds_json[i - 1], i, []) for i in (1, 2)]
+        with mock.patch.object(native_tracks, "decode_workers", return_value=4), \
+                mock.patch.object(native_tracks, "_decode_in_pool", return_value=records) as pooled:
+            # an injected decoder is never sent to another process
+            self.payload()
+            pooled.assert_not_called()
+            # tiny files stay in process
+            (self.cache / "x").mkdir(parents=True, exist_ok=True)
+            with mock.patch.object(native_tracks._extract, "process_round", side_effect=fake_round):
+                native_tracks.build_payload(self.root, self.rounds_json, cache_dir=self.cache / "x", match_id="small")
+            pooled.assert_not_called()
+            # large input fans out, with one job per round in file order
+            with mock.patch.object(native_tracks, "PARALLEL_MIN_BYTES", 1):
+                payload = native_tracks.build_payload(self.root, self.rounds_json, cache_dir=self.cache / "y",
+                                                      match_id="big")
+            jobs, workers = pooled.call_args.args
+            self.assertEqual([job[2] for job in jobs], [1, 2])
+            self.assertEqual(workers, 2)
+            self.assertEqual(len(payload["rounds"]), 2)
+
+    def test_an_unusable_pool_decodes_in_process(self):
+        with mock.patch.object(native_tracks, "decode_workers", return_value=4), \
+                mock.patch.object(native_tracks, "PARALLEL_MIN_BYTES", 1), \
+                mock.patch.object(native_tracks, "_decode_in_pool", return_value=None), \
+                mock.patch.object(native_tracks._extract, "process_round", side_effect=fake_round):
+            payload = native_tracks.build_payload(self.root, self.rounds_json, cache_dir=self.cache, match_id="m")
+        self.assertEqual(len(payload["rounds"]), 2)
+
+
 @unittest.skipUnless(MATCH.is_dir(), "the real replay match folder is not available")
 class RealMatchSmokeTest(unittest.TestCase):
     def test_real_match_is_validated(self):

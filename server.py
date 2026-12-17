@@ -46,6 +46,7 @@ directly through CORS for convenience.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import functools
 import hashlib
 import html
@@ -53,6 +54,7 @@ import ipaddress
 import json
 import math
 import mimetypes
+import multiprocessing
 import os
 import re
 import secrets
@@ -106,6 +108,17 @@ MAX_CACHE_ENTRIES = 16
 # Results that a later attempt could change, so they are not cached.
 DIAGNOSTICS_RETRY_REASONS = frozenset({"time_budget_exceeded", "out_of_memory", "unreadable"})
 PARSER_TIMEOUT_SECONDS = 180
+
+
+def _parser_threads() -> int:
+    """How many r6d.exe processes one decode may run side by side (``SRL_PARSER_THREADS``)."""
+    try:
+        return max(1, min(int(os.environ["SRL_PARSER_THREADS"]), 16))
+    except (KeyError, ValueError):
+        return max(1, min(4, (os.cpu_count() or 1) // 2))
+
+
+PARSER_THREADS = _parser_threads()
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
 # r6d.exe is a console program. The installed app has no console of its own,
 # so without this flag Windows opens (and focuses) a terminal window for every
@@ -904,6 +917,25 @@ class ReplayLibrary:
             raise ApiError(502, f"parser returned non-object JSON for {item.name}")
         return data
 
+    def _parse_many(self, items: Sequence[ReplayFile]) -> list[dict]:
+        """Parse files with up to ``PARSER_THREADS`` parser processes at once.
+
+        Results keep the order of ``items``. If several files fail, the error of
+        the earliest one in file order is raised, as the sequential loop did.
+        """
+        items = list(items)
+        if len(items) < 2 or PARSER_THREADS < 2:
+            return [self._parse(item) for item in items]
+        self._require_parser()
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(PARSER_THREADS, len(items)), thread_name_prefix="srl-r6d") as pool:
+            pending = [pool.submit(self._parse, item) for item in items]
+            try:
+                return [future.result() for future in pending]
+            finally:
+                for future in pending:
+                    future.cancel()
+
     def matches(self) -> list[Match]:
         """Current inventory (fresh scan)."""
         return self._scan()
@@ -1339,7 +1371,7 @@ class ReplayLibrary:
             for item in selected:
                 if expected.get(item.name.casefold()) != (item.size, item.mtime_ns):
                     raise _StaleRevision(f"replay file {item.name!r} changed after Live Review verified it")
-        return selected, tuple(self._parse(item) for item in selected)
+        return selected, tuple(self._parse_many(selected))
 
     def decode(self, match_id: str, files=None, revision: str | None = None,
                *, revision_file: str | None = None, current_only: bool = False) -> dict:
@@ -1380,7 +1412,10 @@ class ReplayLibrary:
                 self._last[match.id] = entry.snapshot
                 return _with_cached(entry.snapshot.result, True, revision_file=source.name if source else None)
 
-            raw_rounds = tuple(reusable[item.fingerprint()] if item.fingerprint() in reusable else self._parse(item) for item in selected)
+            missing = [item for item in selected if item.fingerprint() not in reusable]
+            parsed = iter(self._parse_many(missing))
+            raw_rounds = tuple(reusable[item.fingerprint()] if item.fingerprint() in reusable else next(parsed)
+                               for item in selected)
             result = _build_decode(match, selected, raw_rounds)
             snapshot = _Snapshot(tuple(selected), raw_rounds, result)
             self._cache[key] = _CacheEntry(fingerprint, snapshot)
@@ -3557,4 +3592,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A frozen build starts decode worker processes from this same executable;
+    # without this call each one would run main() and open another server.
+    multiprocessing.freeze_support()
     raise SystemExit(main())

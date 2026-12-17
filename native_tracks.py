@@ -27,9 +27,12 @@ invents line of sight or utility state; see ``coaching.LIMITS``.
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import re
 import sys
@@ -513,6 +516,88 @@ def _caveats() -> list[str]:
     return list(LIMITATIONS)
 
 
+# ---------------------------------------------------------------- parallel decode
+
+DECODE_WORKERS_ENV = "SRL_DECODE_WORKERS"
+# Below this much replay data the process start-up costs more than it saves
+# (and unit tests with tiny fixtures keep the plain sequential path).
+PARALLEL_MIN_BYTES = 4 * 1024 * 1024
+MAX_DECODE_WORKERS = 4  # each worker holds one ~64 MB decompressed stream plus its tables
+_POOL: concurrent.futures.ProcessPoolExecutor | None = None
+_POOL_WORKERS = 0
+_POOL_LOCK = threading.Lock()
+
+
+def decode_workers() -> int:
+    """Worker processes for decoding the rounds of one match; ``1`` means in-process.
+
+    ``SRL_DECODE_WORKERS`` overrides (``0``/``1`` turn the pool off). The default
+    leaves cores free for the rest of the app: at most ``MAX_DECODE_WORKERS``
+    and no more than half the logical CPUs.
+    """
+    raw = os.environ.get(DECODE_WORKERS_ENV)
+    if raw is not None:
+        try:
+            return max(1, min(int(raw), 16))
+        except ValueError:
+            return 1
+    return max(1, min(MAX_DECODE_WORKERS, (os.cpu_count() or 1) // 2))
+
+
+def _decode_round_worker(rec_path, round_json, number, caveats, full):
+    return _extract.process_round(rec_path, round_json, number, caveats, full=full)
+
+
+def _shutdown_pool() -> None:
+    global _POOL
+    with _POOL_LOCK:
+        pool, _POOL = _POOL, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _get_pool(workers: int) -> concurrent.futures.ProcessPoolExecutor:
+    """One long-lived spawn pool, so the interpreter start-up is paid once per run."""
+    global _POOL, _POOL_WORKERS
+    with _POOL_LOCK:
+        if _POOL is None or _POOL_WORKERS != workers:
+            old = _POOL
+            _POOL = concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+            _POOL_WORKERS = workers
+            if old is not None:
+                old.shutdown(wait=False, cancel_futures=True)
+            else:
+                atexit.register(_shutdown_pool)
+        return _POOL
+
+
+def _decode_in_pool(jobs, workers):
+    """Decode ``jobs`` (argument tuples) in order on the pool.
+
+    Returns ``None`` when the pool itself is unusable so the caller can decode in
+    this process instead. A decoder exception is re-raised unchanged, for the
+    first failing round in file order, exactly like the sequential loop.
+    """
+    try:
+        pool = _get_pool(workers)
+        pending = [pool.submit(_decode_round_worker, *job) for job in jobs]
+    except (OSError, RuntimeError, ImportError, concurrent.futures.BrokenExecutor):
+        _shutdown_pool()
+        return None
+    results = []
+    try:
+        for future in pending:
+            results.append(future.result())
+    except concurrent.futures.BrokenExecutor:
+        _shutdown_pool()
+        return None
+    finally:
+        for future in pending:
+            future.cancel()
+    return results
+
+
 def build_payload(
     match_dir: os.PathLike[str] | str,
     rounds_json: Sequence[Mapping[str, Any]],
@@ -581,9 +666,18 @@ def build_payload(
             cached["cached"] = True
             return cached
 
-    decoded: list[dict] = []
-    for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True)):
-        decoded.append(round_decoder(rec_path, raw, round_number(raw, rec_path, index + 1), _caveats()))
+    decoded: list[dict] | None = None
+    workers = decode_workers() if decode_rounds is None else 1
+    if (workers > 1 and len(recs) > 1
+            and sum(item["size"] for item in fingerprints) >= PARALLEL_MIN_BYTES):
+        decoded = _decode_in_pool(
+            [(str(rec_path), raw, round_number(raw, rec_path, index + 1), _caveats(), full)
+             for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True))],
+            min(workers, len(recs)))
+    if decoded is None:
+        decoded = []
+        for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True)):
+            decoded.append(round_decoder(rec_path, raw, round_number(raw, rec_path, index + 1), _caveats()))
 
     if full:
         # z samples are only needed by the research CLI; at full rate they are large.
