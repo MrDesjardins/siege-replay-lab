@@ -80,6 +80,9 @@ MAX_AIM_POSITION_GAP_SECONDS = 0.5
 STILL_MAX_MOVE_M = 0.5
 STILL_MIN_GAP_SECONDS = 0.15
 STILL_STEP_SECONDS = 0.12
+STILL = "still"    # added between two records at the same spot
+STEADY = "steady"  # yaw record type of a facing added between two matching records
+HELD = "held"      # last known value kept without a matching later record; display only
 # Facing records are also written on change: the same page has the check.
 HELD_FACING_MAX_DEG = 2.0
 # Full-rate side channel for yaw/pitch ticks that have no position support.
@@ -729,48 +732,80 @@ def owner_of(handle, descriptors, player_ids, name_by_id):
 # ---------------------------------------------------------------- geometry
 
 
-def fill_still(track, tps, gap_ticks=()):
-    """Fill silences between two records at the same spot.
+def _has_hole(holes, left, right):
+    return bisect.bisect_left(holes, right) > bisect.bisect_right(holes, left)
 
-    ``track`` is the merged ``(tick, x, y, z)`` list. A silence stays open when the
-    pawn moved, when the recording itself has a hole there, or when no later
-    record closes it.
+
+def fill_still(track, tps, gap_ticks=(), hold_after=None):
+    """Fill silences in a merged ``(tick, x, y, z)`` track.
+
+    Between two records at the same spot the player stood still, unless the
+    recording has a hole there: added rows end in ``STILL``. With
+    ``hold_after`` seconds, any longer silence keeps the last recorded position
+    instead, in rows that end in ``HELD``. Recorded rows stay four wide.
     """
     out = []
     holes = sorted(gap_ticks)
     step = max(1, int(STILL_STEP_SECONDS * tps))
     for left, right in zip(track, track[1:]):
         out.append(left)
-        if (right[0] - left[0] <= STILL_MIN_GAP_SECONDS * tps
-                or math.hypot(right[1] - left[1], right[2] - left[2]) > STILL_MAX_MOVE_M
-                or abs(right[3] - left[3]) > STILL_MAX_MOVE_M
-                or bisect.bisect_left(holes, right[0]) > bisect.bisect_right(holes, left[0])):
+        gap = (right[0] - left[0]) / tps
+        still = (gap > STILL_MIN_GAP_SECONDS
+                 and math.hypot(right[1] - left[1], right[2] - left[2]) <= STILL_MAX_MOVE_M
+                 and abs(right[3] - left[3]) <= STILL_MAX_MOVE_M
+                 and not _has_hole(holes, left[0], right[0]))
+        if not still and (hold_after is None or gap <= hold_after):
             continue
         for tick in range(int(left[0]) + step, int(right[0]), step):
-            f = (tick - left[0]) / (right[0] - left[0])
-            out.append((tick, *(left[i] + (right[i] - left[i]) * f for i in (1, 2, 3))))
+            f = (tick - left[0]) / (right[0] - left[0]) if still else 0
+            out.append((tick, *(left[i] + (right[i] - left[i]) * f for i in (1, 2, 3)),
+                        STILL if still else HELD))
     out.extend(track[-1:])
     return out
 
 
-def fill_facing(yaw, hole_times=()):
+def hold_until(track, end):
+    """Keep the last position in a ``(seconds, x, y, z)`` track until ``end``."""
+    if not track or end is None:
+        return track
+    last = track[-1]
+    count = math.ceil((end - last[0]) / STILL_STEP_SECONDS - 1e-9)
+    return track + [(min(last[0] + i * STILL_STEP_SECONDS, end), *last[1:4], HELD)
+                    for i in range(1, count + 1)]
+
+
+def fill_facing(yaw, hole_times=(), hold=False):
     """Repeat a facing across silences that end within ``HELD_FACING_MAX_DEG`` of it.
 
-    ``yaw`` holds ``(seconds, radians, ...)`` rows. Added rows carry the facing
-    recorded before the silence. Other silences stay open.
+    ``yaw`` holds ``(seconds, radians, record type, field)`` rows. Added rows
+    carry the facing recorded before the silence and the record type ``STEADY``.
+    With ``hold`` every silence keeps the last facing (``HELD``).
     """
     out = []
     holes = sorted(hole_times)
     for left, right in zip(yaw, yaw[1:]):
         out.append(left)
         gap = right[0] - left[0]
-        if (gap <= STILL_MIN_GAP_SECONDS or ang_diff_deg(left[1], right[1]) > HELD_FACING_MAX_DEG
-                or bisect.bisect_left(holes, right[0]) > bisect.bisect_right(holes, left[0])):
+        steady = (ang_diff_deg(left[1], right[1]) <= HELD_FACING_MAX_DEG
+                  and not _has_hole(holes, left[0], right[0]))
+        if gap <= STILL_MIN_GAP_SECONDS or not (steady or hold):
             continue
         count = math.ceil(gap / STILL_STEP_SECONDS - 1e-9) - 1
-        out.extend((left[0] + i * STILL_STEP_SECONDS, *left[1:]) for i in range(1, count + 1))
+        out.extend((left[0] + i * STILL_STEP_SECONDS, left[1], STEADY if steady else HELD, None)
+                   for i in range(1, count + 1))
     out.extend(yaw[-1:])
     return out
+
+
+def row_tag(track, times, t):
+    """``STILL``/``HELD`` when ``t`` falls on or next to an added row, else None."""
+    k = bisect.bisect_right(times, t)
+    if k and times[k - 1] == t:
+        near = track[k - 1:k]
+    else:
+        near = track[max(0, k - 1):k + 1]
+    tags = {row[4] for row in near if len(row) > 4}
+    return HELD if HELD in tags else STILL if tags else None
 
 
 def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
@@ -864,7 +899,8 @@ def downsample(track, yaw, step, heading_check):
     A grid point that falls strictly inside a pose gap longer than
     ``MAX_GAP_SECONDS`` is omitted.  The surviving samples keep their real
     timestamps, so downstream interpolation can see the gap and refuse to draw
-    a straight line across it.
+    a straight line across it. ``fill_still`` rows close a gap; grid points that
+    exist only because of them carry its tag as a sixth value.
     """
     if not track:
         return []
@@ -874,6 +910,7 @@ def downsample(track, yaw, step, heading_check):
         return [[round(max(0.0, track[0][0]), 2), round(track[0][1], 2),
                  round(track[0][2], 2), round(track[0][3], 2), None]]
     times = [p[0] for p in track]
+    recorded = [p[0] for p in track if len(p) < 5]
     out = []
     n = int(math.floor((t1 - t0) / step))
     for i in range(n + 1):
@@ -888,40 +925,31 @@ def downsample(track, yaw, step, heading_check):
         hd = None
         if head is not None:
             hd = signed_deg(head, 1)
-        out.append([round(t, 2), round(p[0], 2), round(p[1], 2), round(p[2], 2), hd])
-    return out
-
-
-def still_row_ranges(rows, recorded_rows):
-    """Inclusive index ranges of 5 Hz rows that exist only because of ``fill_still``.
-
-    Both lists come from ``downsample`` on the same grid, because filling never
-    moves a track's first or last record.
-    """
-    kept = {row[0] for row in recorded_rows}
-    out = []
-    for i, row in enumerate(rows):
-        if row[0] in kept:
-            continue
-        if out and out[-1][1] == i - 1:
-            out[-1][1] = i
-        else:
-            out.append([i, i])
+        row = [round(t, 2), round(p[0], 2), round(p[1], 2), round(p[2], 2), hd]
+        k = bisect.bisect_right(recorded, t)
+        if k == len(recorded) and t > recorded[-1]:
+            row.append(HELD)
+        elif k < len(recorded) and recorded[k] - recorded[k - 1] > MAX_GAP_SECONDS and t > recorded[k - 1]:
+            row.append(row_tag(track, times, t))
+        out.append(row)
     return out
 
 
 def full_rate(track, yaw, pitch=None):
     """Time-union of positions and observed yaw/pitch; only position interpolates.
 
-    Extra columns carry the yaw record type and whether XYZ was observed.
+    Extra columns carry the yaw record type and whether XYZ was observed
+    (``STILL`` inside a silence closed by ``fill_still``).
     Yaw-only samples never extend a position track past its observed bounds.
     """
     if not track:
         return []
     yaw_by_t = {t: (angle, typ) for t, angle, typ, _field in yaw}
     pitch_by_t = pitch or {}
-    xyz_by_t = {t: (x, y, z) for t, x, y, z in track}
+    xyz_by_t = {row[0]: row[1:4] for row in track}
     times = list(xyz_by_t)
+    track = [row for row in track if xyz_by_t[row[0]] == row[1:4]] if len(times) != len(track) else track
+    yaw_times = [row[0] for row in yaw]
     out = []
     rotation_times = yaw_by_t.keys() | pitch_by_t.keys()
     for t in sorted(xyz_by_t.keys() | {t for t in rotation_times if times[0] <= t <= times[-1]}):
@@ -933,10 +961,15 @@ def full_rate(track, yaw, pitch=None):
             continue
         x, y, z = pos
         angle, typ = yaw_by_t.get(t, (None, None))
-        hd = signed_deg(angle, 2) if angle is not None else None
         tilt = pitch_by_t.get(t)
+        if angle is None and tilt is not None:
+            # A pitch row inside a steady silence shares its facing.
+            k = bisect.bisect_right(yaw_times, t)
+            if 0 < k < len(yaw) and STEADY in (yaw[k - 1][2], yaw[k][2]):
+                angle, typ = yaw[k - 1][1], STEADY
+        hd = signed_deg(angle, 2) if angle is not None else None
         out.append([round(t, 3), round(x, 3), round(y, 3), round(z, 3),
-                    hd, typ, xyz is not None, round(tilt, 2) if tilt is not None else None])
+                    hd, typ, row_tag(track, times, t) or xyz is not None, round(tilt, 2) if tilt is not None else None])
     return out
 
 
@@ -980,7 +1013,7 @@ def rotation_only(poses, yaws, pitches, to_sec, *, died=False, cutoff=None):
     later observed pose are counted the same way. Returns ``None`` if nothing
     was left out.
     """
-    track = [(to_sec(tick), x, y, z) for tick, x, y, z in poses]
+    track = [(to_sec(row[0]), *row[1:4]) for row in poses]
     times = [row[0] for row in track]
     observed = set(times)
     rows, gaps, after_death = [], [], 0
@@ -1288,22 +1321,21 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     tracks = {}
     pose_ticks = {}
     recorded = {}  # real position records only
-    facings = {}   # yaws, held across silences at 5 Hz
+    facings = {}   # yaws with steady silences filled; at 5 Hz every silence
     frame_gaps = _frame_gap_ticks(frame_ticks)
     yaws = {}
     end_t = {}
     for h, name in h2n.items():
         track = merge_poses(pawn_samples.get(h, []), PAWN_PREF)
         recorded[name] = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
-        if not full:
-            # Aim metrics keep real records only, so full rate stays unfilled.
-            track = fill_still(track, tps, frame_gaps)
+        # Full rate feeds aim metrics, so it never carries a merely held value.
+        track = fill_still(track, tps, frame_gaps, None if full else MAX_GAP_SECONDS)
         pose_ticks[name] = track
-        track = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
+        track = [(to_sec(p[0]), *p[1:]) for p in track]
         yaw = [(to_sec(t), *heading) for t, heading in sorted(pawn_yaws.get(h, {}).items())]
         tracks[name] = track
         yaws[name] = yaw
-        facings[name] = yaw if full else fill_facing(yaw, [to_sec(tick) for tick in frame_gaps])
+        facings[name] = fill_facing(yaw, [to_sec(tick) for tick in frame_gaps], hold=not full)
         end_t[name] = track[-1][0] if track else 0.0
 
     # plant timing
@@ -1549,19 +1581,29 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             "handle": hex(h) if h is not None else None,
         })
 
+    round_end = to_sec(frames[-1][1])
+    deaths = {}
+    for event in events:
+        if event.get("type") in ("kill", "death") and event.get("victim"):
+            deaths.setdefault(event["victim"], []).append(event.get("t"))
+    if not full:
+        for name, track in tracks.items():
+            # An untimed death leaves no safe moment to hold to.
+            times = deaths.get(name, [round_end])
+            end = None if None in times else min(round_end, *times)
+            tracks[name] = hold_until(track, end)
+            if facings[name] and end is not None and end > facings[name][-1][0]:
+                last = facings[name][-1]
+                facings[name] = fill_facing([*facings[name], (end, last[1], HELD, None)], hold=True)
     out_tracks = {}
-    still_rows = {}
     for p in round_players:
         name = p["name"]
         if name in tracks:
             if full:
                 pitches = {to_sec(t): v for t, v in pawn_pitches.get(n2h[name], {}).items()}
-                out_tracks[name] = full_rate(tracks[name], yaws[name], pitches)
+                out_tracks[name] = full_rate(tracks[name], facings[name], pitches)
             else:
                 out_tracks[name] = downsample(tracks[name], facings[name], 0.2, True)
-                rows = still_row_ranges(out_tracks[name], downsample(recorded[name], [], 0.2, False))
-                if rows:
-                    still_rows[name] = rows
 
     # ---- gadgets
     gadgets = []
@@ -1612,8 +1654,6 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "build": str(build) if build is not None else None,
         "unsupportedFields": builds.unsupported_fields(build),
     }
-    if not full:
-        result["stillRows"] = still_rows
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported

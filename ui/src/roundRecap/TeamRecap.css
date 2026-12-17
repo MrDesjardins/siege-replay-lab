@@ -230,3 +230,5 @@
 .recap-damage p { color: var(--recap-muted); margin: 8px 0; }
 .recap-damage .recap-button[aria-pressed=true] { background: #79dbf5; color: #081825; }
 .recap-damage label { display: inline-flex; gap: 6px; align-items: center; }
+
+.team-recap a { color: #8fc7ff; }

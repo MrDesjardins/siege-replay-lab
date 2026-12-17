@@ -208,6 +208,8 @@ Some maps use an audited sheet assignment rather than optimizing the offset:
 
 ### 3. Registration (`research/map3d/build_map3d.py`)
 
+Eleven maps now use the [overhead camera fit](#overhead-camera-fit-2026-12-16) instead. This section describes the rest.
+
 The sheets of one map are pixel-aligned, so a single similarity transform per map is fitted:
 `pixel = s·R(θ)·diag(1, f)·world + t`. It is reported inverted as `pixelToWorld`. A full affine is
 deliberately avoided, because it would absorb error as shear. The objective has four terms:
@@ -255,6 +257,8 @@ x to the right, y up and the origin at the sheet's top-left corner, and the UI m
 on it.
 
 ## Results
+
+Earlier fits, kept for context. Current numbers are in the [overhead camera fit](#overhead-camera-fit-2026-12-16).
 
 Before values are from the registered JSON at the start of this analysis. The three previously
 fitted artifacts were retained as published. An em dash means there was only one local match.
@@ -401,6 +405,100 @@ available cache. The full audit against `main` timed out. All three published ar
 The separate `local/test-build` experimental fits remain in Git; they regress expected Kafe, Kanal
 and Oregon fit metrics, and changing Kanal or Oregon requires rechecking the stair sidecars.
 
+## Overhead camera fit (2026-12-16)
+
+Eleven maps are now placed by [`plan_camera.py`](../../research/map3d/plan_camera.py) instead of the registration in
+section 3: Bank, Border, Chalet, Clubhouse, Consulate, Fortress, Kafe, Kanal, Lair, Oregon and Villa. The other maps
+keep their earlier plan.
+
+### What was found
+
+1. **Game walls are parallel to the axes.** When players slide along a wall, their direction peaks at exactly 0° and 90°.
+   A plan is therefore never rotated.
+2. **The sheets are photographs from above, not flat drawings.** Fitting each floor by itself gave a scale that shrinks
+   with floor height on 10 of 11 maps (0.4 to 0.9% per metre on most). A free search for the centre came back to the middle
+   of the image, about (800, 450), on Kafe, Villa, Lair, Chalet and Consulate. One transform for all floors could not
+   fit both the basement and the top floor.
+
+So each map has one camera and each floor its own transform:
+
+```
+m(z) = m0 · (1 − slope · (z − z0))      metres per sheet pixel at floor height z
+world = (X + m · (u − 800),  Y − m · (v − 450))
+```
+
+Clubhouse, Oregon and Bank needed a camera axis away from the image centre (`--free-centre`), which also held on the
+matches left out.
+
+### Method
+
+| Step | Command | What it does |
+|---|---|---|
+| Contacts | `wall_contacts.py collect --replays <folder>` | Finds runs where a player slides along a wall, and 5 Hz tracks |
+| Fit | `plan_camera.py fit <slug> [--global-search] [--free-centre]` | Minimises solid-wall crossings; rewards walls 0.46 m from slide lines, prep positions indoors, and a plan no larger than play supports |
+| Place | `plan_camera.py apply <slug>` | Moves walls, windows, hatches and outlines; makes walls within 4° of an axis straight |
+| Open | `passages.py <slug> --geometry <file>` | Opens a solid wall where at least 3 matches and 6 player-rounds walk clearly through; drops strokes in the legend and roof terrain |
+
+- The size term matters: a plan drawn far too large also has few crossings, because everyone fits in one room.
+- Traced thickness is capped at 0.45 m. One pen stroke on Fortress's zoomed-out sheet covered up to 5.4 m. Indoor samples
+  standing inside a drawn wall fell from 2.5% to 0.5% there.
+- `extract.py` now closes rooms behind windows up to 1.6 m wide. This fixed holes in the Chalet 2F floor.
+
+### Results
+
+Crossings per 1,000 steps on matches the fit did not use. Matches were split in two groups, fitted on one and scored on
+the other, both ways. Lower is better; the audit flags 25.
+
+| Map | Matches | Before | Placed | Placed and opened |
+|---|---:|---:|---:|---:|
+| Bank | 6 | 27.9 / 26.2 | 15.9 / 14.9 | 4.6 / 3.1 |
+| Border | 8 | unregistered | 8.4 / 12.8 | 1.2 / 8.4 |
+| Chalet | 17 | 13.3 / 12.8 | 6.6 / 6.4 | 1.2 / 3.6 |
+| Clubhouse | 9 | 16.8 / 16.3 | 4.5 / 8.4 | 1.8 / 3.3 |
+| Consulate | 5 | 10.6 / 9.7 | 4.1 / 3.9 | 2.4 / 2.7 |
+| Fortress | 8 | unregistered | 22.2 / 22.4 | 2.0 / 2.6 |
+| Kafe | 12 | 10.1 / 11.2 | 0.5 / 1.5 | 0.1 / 1.5 |
+| Lair | 12 | 24.7 / 30.7 | 8.9 / 11.0 | 0.7 / 9.3 |
+| Oregon | 5 | 33.2 / 27.9 | 16.9 / 9.0 | 16.9 / 7.8 |
+| Villa | 7 | 29.6 / 33.1 | 11.1 / 10.9 | 1.1 / 6.7 |
+
+- Kanal has one match. Holding out rounds gave 2.6 and 8.7 placed, then 1.2 and 1.1 after tidying.
+- The weaker number is often the side trained on few matches; Lair's 9.3 comes from a fit on one match.
+- Defenders' prep positions are indoors at least 97.5% of the time on held-out matches, and at least 99% on most maps.
+- The unchanged [alignment audit](#alignment-audit-2026-12-13) over every collected match passes all eleven maps at 0.2 to
+  3.4. It was rerun on the final files, and no crossing figure moved after thickness was capped and roof terrain dropped. It flagged the earlier Bank, Kafe, Lair, Oregon and Villa plans. These published fits use those matches, so the
+  table above is the fair test.
+- Archived matches whose replays are gone were in the earlier fits and not in these. They still improved: Chalet 10.9 to 0.6,
+  Clubhouse 15.2 to 2.1, Kanal 13.5 to 1.5, Lair 22.0 and 27.9 to 1.2 and 0.6, Bank 24.1 to 2.4, Consulate 7.4 to 1.4,
+  Oregon 30.3 to 12.1.
+
+### Is the scale right
+
+Two checks that the results table does not cover:
+
+- **Change the scale and refit the position.** Crossings rise on both sides of the fitted value.
+
+| Scale | Bank | Border | Fortress | Lair |
+|---|---:|---:|---:|---:|
+| 5% smaller | 23.1 | 8.7 | 8.9 | 19.0 |
+| As fitted | 13.7 | 1.3 | 1.1 | 10.4 |
+| 5% larger | 20.9 | 12.3 | 6.8 | 21.3 |
+
+Bank and Lair used the plan before openings, Border and Fortress the published one.
+
+- **Printed hatches.** No fit used them. Their median size is 1.9 to 2.35 m on nine maps, and Border moved from 2.76 to
+  2.11 m. Lair reads 2.71 m; see [known issues](../KNOWN_ISSUES.md#some-hatch-symbols-measure-larger-than-others).
+
+### What was published
+
+Geometry, fit, and both audits for each map are in `research/map3d/candidates/<slug>/20261216T185307-*`. Border and Fortress
+also gained mined stairs (3 and 9 flights, at least 20 climbs each). Five maps were
+[held back](../KNOWN_ISSUES.md#some-maps-were-not-improved-by-the-new-placement-2026-12-16). `map_autobuild.py` skips maps
+placed this way, and `build_map3d.py` refuses to re-trace them in place.
+
+This shows that the plans agree with where players walk. It does not show exact wall positions, window heights or what a
+player could see. Nothing was compared with footage.
+
 ## Auto-built re-fits held back (2026-12-15)
 
 Importing saved matches in a source checkout let `map_autobuild.py` overwrite the tracked Border,
@@ -482,7 +580,7 @@ seeded build was added before any audit ran. The three-match builds were added a
 | 3 matches, `--seed-published` | fitted | 13.46 to 11.27 (one match) | FAIL, containment fell 0.0021 and 0.0035 (limit 0.002) and one unseen match |
 
 Nothing was published. A full search on two or three matches can settle on a wrong alignment, so seed from the
-published fit when one exists. Both seeded trials are saved as candidates. See [the open item](../KNOWN_ISSUES.md#the-better-chalet-re-fit-is-not-yet-accepted-2026-12-16).
+published fit when one exists. Both seeded trials are saved as candidates. The [overhead camera fit](#overhead-camera-fit-2026-12-16) later replaced the Chalet plan.
 
 ## Sheet scale cues and vector plans (2026-12-14)
 

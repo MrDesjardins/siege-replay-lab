@@ -68,7 +68,7 @@ export function movingActors(detail: EngagementDetail): string[] {
     const death = (actor.role === 'player' ? detail.engagement?.playerDeathT : actor.role === 'enemy' ? detail.engagement?.enemyDeathT : undefined) ?? actor.deathT ?? Infinity;
     return actor.track.some((row, i) => {
       const next = actor.track[i + 1];
-      return next && row.slice(0, 4).every(Number.isFinite) && next.slice(0, 4).every(Number.isFinite)
+      return next && row[6] !== 'held' && row.slice(0, 4).every(Number.isFinite) && next.slice(0, 4).every(Number.isFinite)
         && next[0] - row[0] <= 0.5 + 1e-9 && Math.min(next[0], window.t1, death) > Math.max(row[0], window.t0);
     });
   }).map((actor) => actor.name);

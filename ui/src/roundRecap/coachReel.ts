@@ -1,4 +1,4 @@
-import { displayHeading, recapHeading, sampleAt, sampleTrack, type NativePoint } from '../lib/nativeTracks.ts';
+import { displayHeading, measuredTrack, recapHeading, sampleAt, sampleTrack, type NativePoint } from '../lib/nativeTracks.ts';
 import type { RecapEvent, RecapRound, Team } from './model';
 import type { AimMatch } from '../aim/types';
 import type { NativeSample } from '../types';
@@ -64,9 +64,9 @@ function coachCaption(round: RecapRound, name: string, event: RecapEvent | null)
   const featured = round.players.find(player => player.name === name);
   const at = event.time - 0.5;
   // A claim about the moment before a death uses only what was recorded up to that death.
-  const own = victim ? sampleTrack(featured?.track).filter(sample => sample[0] <= event.time! + 1e-9) : featured?.track;
+  const own = measuredTrack(featured?.track).filter(sample => !victim || sample[0] <= event.time! + 1e-9);
   const subject = sampleAt(own, at, []);
-  const target = sampleAt(other?.track, at, []);
+  const target = sampleAt(measuredTrack(other?.track), at, []);
   // The yaw rule of the drawn body, so the caption never denies a heading the stage shows.
   // Only a yaw sampled within 50 ms of that instant is stated as measured.
   const sampled = nearestYaw(own, at, 0.05);

@@ -1987,6 +1987,7 @@
 .aim-coverage__legend span { display: inline-flex; align-items: center; gap: 4px; }
 .aim-coverage__key { width: 14px; height: 4px; border-radius: var(--radius-sm); background: var(--panel-3); }
 .aim-coverage__key.is-observed { background: var(--cyan); opacity: .9; }
+.aim-coverage__key.is-still { background: var(--cyan); opacity: .6; }
 .aim-coverage__key.is-interpolated { background: var(--cyan); opacity: .32; }
 .aim-coverage__key.is-live { background: var(--cyan); opacity: .28; }
 .aim-coverage__key.is-held { background: repeating-linear-gradient(-45deg, #ffb02e 0 3px, transparent 3px 6px); }
@@ -2000,6 +2001,7 @@
 .aim-coverage__seg { position: absolute; top: 0; bottom: 0; }
 .aim-coverage__seg.is-live { background: var(--cyan); opacity: .28; }
 .aim-coverage__seg.is-observed { background: var(--cyan); opacity: .9; }
+.aim-coverage__seg.is-still { background: var(--cyan); opacity: .6; }
 .aim-coverage__seg.is-interpolated { background: var(--cyan); opacity: .32; }
 .aim-coverage__seg.is-gap { background: repeating-linear-gradient(-45deg, var(--warning) 0 2px, transparent 2px 4px); opacity: .5; }
 .aim-coverage__seg.is-held { background: repeating-linear-gradient(-45deg, #ffb02e 0 6px, transparent 6px 12px); opacity: .9; }

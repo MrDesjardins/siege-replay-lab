@@ -1,5 +1,5 @@
 import type { EngagementActor, EngagementWindow, PlayableEngagement, SeriesPoint } from '../types';
-import { deathTime, gapThreshold, hasPosition, positionGaps, sampleLivePose, trackIndexAt, yawError, type Pose } from './sample.ts';
+import { deathTime, gapThreshold, hasPosition, positionGaps, measuredPose, trackIndexAt, yawError, type Pose } from './sample.ts';
 
 const EPS = 1e-9;
 export const PLACEMENT_RANGE = 30;
@@ -75,7 +75,7 @@ export function createPlacementModel(detail: PlayableEngagement) {
     const poseOf = (role: Role) => {
       const { actor, death } = source[role]!;
       const row = actor.track[indices[role]];
-      return sampleLivePose(actor.track, row?.[0] ?? t, death, gaps[role]);
+      return measuredPose(actor.track, row?.[0] ?? t, death, gaps[role]);
     };
     const me = poseOf('player');
     const them = poseOf('enemy');

@@ -182,15 +182,15 @@ def _stack(floors: list[dict]) -> None:
 
 def our_floors(slug: str) -> tuple[dict, list[dict]]:
     data = json.loads((MAPS / f"{slug}.json").read_text(encoding="utf8"))
-    (a, b, e), (c, d, f) = data["registration"]["pixelToWorld"]
-    det = a * d - b * c
-
-    def px(p):
-        x, y = p[0] - e, p[1] - f
-        return ((d * x - b * y) / det, (a * y - c * x) / det)
-
     floors = []
     for floor in data["floors"]:
+        (a, b, e), (c, d, f) = floor.get("pixelToWorld") or data["registration"]["pixelToWorld"]
+        det = a * d - b * c
+
+        def px(p):
+            x, y = p[0] - e, p[1] - f
+            return ((d * x - b * y) / det, (a * y - c * x) / det)
+
         walls = [(*px(w["a"]), *px(w["b"])) for w in floor["walls"]]
         soft = [(*px(w["a"]), *px(w["b"])) for w in floor["walls"] if w["kind"] == "breakable"]
         windows = [(*px(w["a"]), *px(w["b"])) for w in floor.get("windows") or []]

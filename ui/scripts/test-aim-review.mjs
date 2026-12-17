@@ -279,17 +279,16 @@ test('feed team kills need a validated same-team roster pair; otherwise copy sta
   assert.equal(generic.description, 'A eliminated Z');
 });
 
-test('event context names the missing fighter and does not extrapolate a pose', () => {
+test('event context names the missing victim and marks a held killer', () => {
   const stored = detail([{ t: 1, packetT: 1, type: 'kill', killer: 'A', victim: 'B', timestampSource: 'packet', packetBracketed: true }], [
     { name: 'A', role: 'player', team: 0, track: [[0, 0, 0, 0, 0], [1.6, 0, 0, 0, 0, null, true]] },
     { name: 'B', role: 'enemy', team: 1, track: [[0, 10, 0, 0, 180], [1.6, 10, 0, 0, null, null, true]], deathT: 1 },
   ]);
   const kill = replayEvents(stored).find((event) => event.kind === 'kill');
   const context = eventContext(stored, kill, null);
-  assert.deepEqual(context.missing, ['B', 'A']);
+  assert.deepEqual(context.missing, ['B']);
+  assert.deepEqual(context.ghosts.map((g) => [g.name, g.positionEvidence]), [['A', 'held']]);
   assert.match(context.notes.join(' '), /B: no observed pose at 1\.000 s/);
-  assert.match(context.notes.join(' '), /A: no observed pose at 1\.000 s/);
-  assert.match(context.notes.join(' '), /next observed row 1\.600 s/);
   assert.doesNotMatch(context.notes[0], /next observed row/);
   assert.match(context.notes.join(' '), /No position was extrapolated/);
 });
@@ -505,7 +504,7 @@ test('native roster life state names an untimed or extrapolated elimination inst
   assert.equal(nativeLifeState(trusted, 'A', 3).state, 'eliminated');
 });
 
-test('a follow view names a track gap instead of silently showing an above shot', () => {
+test('a follow view holds the last known pose through a track gap and says so', () => {
   const rows = [];
   for (let t = 160; t <= 165.6 + 1e-9; t += 0.2) rows.push([Number(t.toFixed(1)), 2, 2, 0, 74.6, null, true]);
   // Chalet repro: osean.y has no recorded position from 165.63 to 171.43 s.
@@ -519,11 +518,8 @@ test('a follow view names a track gap instead of silently showing an above shot'
   const window = { t0: 160, t1: 175 };
 
   const gap = followViewStatus(stored, 'enemy', 168, window);
-  assert.equal(gap.mode, 'above');
-  assert.equal(gap.reason, 'gap');
-  assert.match(gap.banner, /Enemy view paused — no recorded position for osean\.y \(track gap 165\.6–171\.4 s\); showing from above/);
-  assert.equal(gap.gap.from, 165.6);
-  assert.equal(gap.gap.to, 171.4);
+  assert.equal(gap.mode, 'first-person');
+  assert.match(gap.banner, /Enemy view held — last known position of osean\.y from 165\.6 s/);
   // Samples resume: the same preset returns to first person automatically.
   assert.equal(followViewStatus(stored, 'enemy', 171.6, window).mode, 'first-person');
   // After death there is no first-person view and the banner says so.

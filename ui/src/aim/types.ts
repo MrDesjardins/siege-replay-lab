@@ -366,8 +366,8 @@ export interface AimMatch {
   feedback: FeedbackItem[];
 }
 
-/** XYZ provenance: true = observed, false = resampled, null/absent = unknown. */
-export type PositionSample = [t: number, x: number, y: number, z: number, yaw: number | null, pitch?: number | null, observedPosition?: boolean | null];
+/** XYZ provenance: true = observed, "still" = between two records at the same spot, "held" = last known, false = resampled, null/absent = unknown. */
+export type PositionSample = [t: number, x: number, y: number, z: number, yaw: number | null, pitch?: number | null, observedPosition?: boolean | 'still' | 'held' | null];
 /** Null position rows delimit gaps. */
 export type TrackSample = PositionSample | [number, null, null, null, null, null?];
 

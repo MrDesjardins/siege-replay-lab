@@ -157,14 +157,15 @@ def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def artifact_transform(geometry):
+def artifact_transform(geometry, floor=None):
     """Project each artifact with its own registration.
 
     A baseline can be an older, unregistered drawing at its own scale; projecting
     its walls with the new fit's transform lands them in the wrong pixels.
     """
     registration = geometry["registration"]
-    return registration["pixelToWorld"], registration.get("metersPerPixel", 1.0)
+    return (map3d.floor_matrix(geometry, floor),
+            (floor or {}).get("metersPerPixel") or registration.get("metersPerPixel", 1.0))
 
 
 def track_segments(slug):
@@ -193,14 +194,14 @@ def track_segments(slug):
     return out
 
 
-def crossings_for(geometry, segs, m_per_px):
-    M = geometry["registration"]["pixelToWorld"]
+def crossings_for(geometry, segs):
     by_floor = {}
     for seg in segs:
         by_floor.setdefault(seg[0], []).append(seg)
     total = brk_c = sol_c = 0
     for floor_name, group in by_floor.items():
         floor = next(f for f in geometry["floors"] if f["name"] == floor_name)
+        M, m_per_px = artifact_transform(geometry, floor)
         corners = floor.get("imageCorners") or []
         if not corners:
             continue
@@ -269,15 +270,15 @@ def main(argv=None) -> int:
     for slug in (args.maps or list(map3d.MAPS)):
         new = load_json(GEOMETRY / f"{slug}.json")
         old = load_json(BASELINE / f"{slug}.json")
-        M, mpp = artifact_transform(new)
-        old_M, old_mpp = artifact_transform(old)
         tot_ink = tot_before = tot_after = 0
-        old_len = new_len = ink_area = skeleton_px = 0.0
+        old_len = new_len = ink_area = skeleton_m = 0.0
         per_floor = []
         for floor, old_floor in zip(new["floors"], old["floors"]):
             path = BLUEPRINTS / f"{slug}-{floor['sheet']}.jpg"
             if not path.is_file():
                 continue
+            M, mpp = artifact_transform(new, floor)
+            old_M, old_mpp = artifact_transform(old, old_floor)
             w, h, ras, cand, thick = _line_ink(path)
             sheet = extract_sheet(path, m_per_px=mpp)
             foot = ras.to_int(sheet.footprint)
@@ -291,7 +292,7 @@ def main(argv=None) -> int:
             old_len += breakable_length(old_floor, old_mpp)
             new_len += breakable_length(floor, mpp)
             ink_area += total
-            skeleton_px += total / max(1, thick)
+            skeleton_m += total / max(1, thick) * mpp
             per_floor.append({
                 "floor": floor["name"],
                 "inkPixels": total,
@@ -303,11 +304,10 @@ def main(argv=None) -> int:
             overlays.append((slug, floor["sheet"], floor["name"], total,
                              hit_after / total if total else 0.0,
                              path, w, h, ras, foot, cand, before_mask, after_mask))
-        skeleton_m = skeleton_px * mpp
         crossing = None
         segs = track_segments(slug)
         if segs:
-            n, b, s = crossings_for(new, segs, mpp)
+            n, b, s = crossings_for(new, segs)
             crossing = {"segments": n, "breakable": b, "solid": s}
         rows.append({
             "map": slug,

@@ -18,6 +18,7 @@ WHITE_MIN = 205        # all channels >= this -> candidate wall ink
 BLOB_R = 6             # white regions containing a (2r+1)^2 square are not lines
 LINE_R = 6             # axis-aligned wall runs must be >= 2r+1 px long
 CLOSE_R = 16           # seals door/window gaps when deriving the footprint
+SEAL_M = 1.6           # half of the widest window; finer sheets need more pixels
 MIN_WALL_AREA = 40     # px; smaller white specks are door ticks / furniture glints
 
 # Breakable-wall ink.  Ubisoft draws it two ways: bright yellow with near-black
@@ -753,6 +754,17 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
         if near & ras.rect_mask(int(cx - hw / 2), int(cy - hh / 2),
                                 int(cx + hw / 2) + 1, int(cy + hh / 2) + 1):
             sheet.hatches.append((cx, cy, hw, hh))
+    # Rooms behind wide windows leak out of the first footprint. Seal wider gaps
+    # and add only space that is then enclosed; the wall choice above is unchanged.
+    seal = min(40, round(SEAL_M / m_per_px))
+    if parts and seal > CLOSE_R:
+        sealed = ras.close_sq(ras.to_int(ras.paint(big)), seal)
+        rooms = ras.to_int(ras.fill_holes(ras.to_bytes(sealed))) & ~sealed
+        joined = ras.fill_holes(ras.to_bytes(ras.close_sq(foot_i | rooms, 4)))
+        blobs_f = ras.components(joined)
+        top = comp_area(blobs_f[0])
+        parts = [c for c in blobs_f if comp_area(c) >= max(400, 0.12 * top)]
+        foot = ras.paint([r for c in parts for r in c])
     sheet.footprint = foot
     sheet.outlines = [o for o in (trace_outline(ras, ras.paint(c)) for c in parts) if len(o) >= 3]
     sheet.outline = sheet.outlines[0] if sheet.outlines else []
