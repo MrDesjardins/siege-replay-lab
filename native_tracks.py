@@ -45,7 +45,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/21"  # 21: accept build 10079330, shot heading, unsupported field list
+EXTRACTOR = "native_tracks/22"  # 22: hold still players and steady facings at 5 Hz, keep the first shot of a burst
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -288,13 +288,25 @@ def _match_meta(rounds_json: Sequence[Mapping[str, Any]], recorder: str | None) 
     }
 
 
+def recorded_rows(round_record: Mapping[str, Any], name: str) -> list:
+    """A player's rows without standing-still filling.
+
+    Floor bands, the defender footprint and map fitting count rows, so a player
+    holding one spot for a minute must not outweigh the places others walked.
+    """
+    rows = round_record.get("tracks", {}).get(name) or []
+    skip = {i for first, last in (round_record.get("stillRows") or {}).get(name, ())
+            for i in range(first, last + 1)}
+    return [row for i, row in enumerate(rows) if i not in skip]
+
+
 def _bounds(rounds: Sequence[dict]) -> dict:
     zs: list[float] = []
     xs: list[float] = []
     ys: list[float] = []
     for round_record in rounds:
-        for track in round_record.get("tracks", {}).values():
-            for sample in track:
+        for name in round_record.get("tracks", {}):
+            for sample in recorded_rows(round_record, name):
                 if len(sample) < 4 or (len(sample) >= 7 and not sample[6]):
                     continue
                 xs.append(float(sample[1]))
@@ -344,7 +356,7 @@ def build_footprint(
             if player.get("side") == "Defense"
         }
         for name in defenders:
-            for sample in round_record.get("tracks", {}).get(name, []):
+            for sample in recorded_rows(round_record, name):
                 if (len(sample) < 4 or (len(sample) >= 7 and not sample[6])
                         or float(sample[0]) > PREP_SECONDS):
                     continue

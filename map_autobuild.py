@@ -153,12 +153,15 @@ def track_cache_doc(payload: Mapping[str, Any], match_name: str, slug: str | Non
     payloads ``collect_tracks`` caches. ``slug`` records an identification made
     from bomb-site names when r6-dissect only reports ``Map(<id>)``.
     """
+    from native_tracks import recorded_rows
+
     full = payload.get("trackRate") == "full"
     rounds = []
     for record in payload.get("rounds", []):
         players = {p.get("name"): p.get("side") for p in record.get("players", [])}
         tracks = {}
-        for name, samples in (record.get("tracks") or {}).items():
+        for name in record.get("tracks") or {}:
+            samples = recorded_rows(record, name)
             rows, last_bucket = [], None
             for s in samples:
                 if len(s) < 4:

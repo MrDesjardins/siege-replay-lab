@@ -75,6 +75,13 @@ ROUND_SECONDS = PREP_SECONDS + ACTION_SECONDS
 # trails, interpolation and coaching all use this same threshold.
 MAX_GAP_SECONDS = 1.5
 MAX_AIM_POSITION_GAP_SECONDS = 0.5
+# Position records are written while a pawn moves. A silence between two records
+# at the same spot is a player standing still: see docs/research/STILL_POSITIONS.md.
+STILL_MAX_MOVE_M = 0.5
+STILL_MIN_GAP_SECONDS = 0.15
+STILL_STEP_SECONDS = 0.12
+# Facing records are also written on change: the same page has the check.
+HELD_FACING_MAX_DEG = 2.0
 # Full-rate side channel for yaw/pitch ticks that have no position support.
 ROTATION_ONLY_SCHEMA = "rotation-only/1"
 ROTATION_ONLY_COLUMNS = ("tick", "t", "yaw", "yawType", "yawField", "pitch", "reason")
@@ -722,6 +729,50 @@ def owner_of(handle, descriptors, player_ids, name_by_id):
 # ---------------------------------------------------------------- geometry
 
 
+def fill_still(track, tps, gap_ticks=()):
+    """Fill silences between two records at the same spot.
+
+    ``track`` is the merged ``(tick, x, y, z)`` list. A silence stays open when the
+    pawn moved, when the recording itself has a hole there, or when no later
+    record closes it.
+    """
+    out = []
+    holes = sorted(gap_ticks)
+    step = max(1, int(STILL_STEP_SECONDS * tps))
+    for left, right in zip(track, track[1:]):
+        out.append(left)
+        if (right[0] - left[0] <= STILL_MIN_GAP_SECONDS * tps
+                or math.hypot(right[1] - left[1], right[2] - left[2]) > STILL_MAX_MOVE_M
+                or abs(right[3] - left[3]) > STILL_MAX_MOVE_M
+                or bisect.bisect_left(holes, right[0]) > bisect.bisect_right(holes, left[0])):
+            continue
+        for tick in range(int(left[0]) + step, int(right[0]), step):
+            f = (tick - left[0]) / (right[0] - left[0])
+            out.append((tick, *(left[i] + (right[i] - left[i]) * f for i in (1, 2, 3))))
+    out.extend(track[-1:])
+    return out
+
+
+def fill_facing(yaw, hole_times=()):
+    """Repeat a facing across silences that end within ``HELD_FACING_MAX_DEG`` of it.
+
+    ``yaw`` holds ``(seconds, radians, ...)`` rows. Added rows carry the facing
+    recorded before the silence. Other silences stay open.
+    """
+    out = []
+    holes = sorted(hole_times)
+    for left, right in zip(yaw, yaw[1:]):
+        out.append(left)
+        gap = right[0] - left[0]
+        if (gap <= STILL_MIN_GAP_SECONDS or ang_diff_deg(left[1], right[1]) > HELD_FACING_MAX_DEG
+                or bisect.bisect_left(holes, right[0]) > bisect.bisect_right(holes, left[0])):
+            continue
+        count = math.ceil(gap / STILL_STEP_SECONDS - 1e-9) - 1
+        out.extend((left[0] + i * STILL_STEP_SECONDS, *left[1:]) for i in range(1, count + 1))
+    out.extend(yaw[-1:])
+    return out
+
+
 def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
     if not track:
         return None
@@ -789,13 +840,14 @@ def shot_positions(tracks, ammo, time_for_tick, yaws):
         for drop in weapon["shots"]:
             tick, start = drop.get("tick"), drop.get("fromT")
             if (tick is None or start is None or drop.get("timeUnknown")
-                    or drop.get("timeBasis") != "group_tick" or drop.get("fromTimeBasis") != "group_tick"
-                    or drop.get("rounds", 0) <= 0):
+                    or drop.get("timeBasis") != "group_tick" or drop.get("rounds", 0) <= 0):
                 continue
+            # The counter is written when it changes, so the age of the previous
+            # reading says nothing about when this drop happened.
             # Assess *unrounded* elapsed time so an exact group match next to a
             # gap can never be mistaken for interpolation into that gap.
             t = time_for_tick(tick)
-            if t is None or not 0 <= start < t or t - start > .8 + 1e-9:
+            if t is None or not 0 <= start < t:
                 continue
             pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
             if pos is not None:
@@ -837,6 +889,24 @@ def downsample(track, yaw, step, heading_check):
         if head is not None:
             hd = signed_deg(head, 1)
         out.append([round(t, 2), round(p[0], 2), round(p[1], 2), round(p[2], 2), hd])
+    return out
+
+
+def still_row_ranges(rows, recorded_rows):
+    """Inclusive index ranges of 5 Hz rows that exist only because of ``fill_still``.
+
+    Both lists come from ``downsample`` on the same grid, because filling never
+    moves a track's first or last record.
+    """
+    kept = {row[0] for row in recorded_rows}
+    out = []
+    for i, row in enumerate(rows):
+        if row[0] in kept:
+            continue
+        if out and out[-1][1] == i - 1:
+            out[-1][1] = i
+        else:
+            out.append([i, i])
     return out
 
 
@@ -1217,15 +1287,23 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     # merge pose tracks and convert ticks to seconds
     tracks = {}
     pose_ticks = {}
+    recorded = {}  # real position records only
+    facings = {}   # yaws, held across silences at 5 Hz
+    frame_gaps = _frame_gap_ticks(frame_ticks)
     yaws = {}
     end_t = {}
     for h, name in h2n.items():
         track = merge_poses(pawn_samples.get(h, []), PAWN_PREF)
+        recorded[name] = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
+        if not full:
+            # Aim metrics keep real records only, so full rate stays unfilled.
+            track = fill_still(track, tps, frame_gaps)
         pose_ticks[name] = track
         track = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
         yaw = [(to_sec(t), *heading) for t, heading in sorted(pawn_yaws.get(h, {}).items())]
         tracks[name] = track
         yaws[name] = yaw
+        facings[name] = yaw if full else fill_facing(yaw, [to_sec(tick) for tick in frame_gaps])
         end_t[name] = track[-1][0] if track else 0.0
 
     # plant timing
@@ -1472,6 +1550,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         })
 
     out_tracks = {}
+    still_rows = {}
     for p in round_players:
         name = p["name"]
         if name in tracks:
@@ -1479,7 +1558,10 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                 pitches = {to_sec(t): v for t, v in pawn_pitches.get(n2h[name], {}).items()}
                 out_tracks[name] = full_rate(tracks[name], yaws[name], pitches)
             else:
-                out_tracks[name] = downsample(tracks[name], yaws[name], 0.2, True)
+                out_tracks[name] = downsample(tracks[name], facings[name], 0.2, True)
+                rows = still_row_ranges(out_tracks[name], downsample(recorded[name], [], 0.2, False))
+                if rows:
+                    still_rows[name] = rows
 
     # ---- gadgets
     gadgets = []
@@ -1526,10 +1608,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "gadgets": gadgets,
         "events": events,
         "validation": validation,
-        "_z_samples": [p[3] for tr in tracks.values() for p in tr],
+        "_z_samples": [p[3] for tr in recorded.values() for p in tr],
         "build": str(build) if build is not None else None,
         "unsupportedFields": builds.unsupported_fields(build),
     }
+    if not full:
+        result["stillRows"] = still_rows
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported
@@ -1572,9 +1656,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                  for event in kill_events],
                 ammo["weapons"])
             result["ammo"] = ammo
-            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, yaws)
+            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, facings)
             if not full:
-                poses = prep_poses(tracks, yaws, ammo)
+                poses = prep_poses(recorded, yaws, ammo)
                 if poses:
                     result["prepPoses"] = poses
     return result

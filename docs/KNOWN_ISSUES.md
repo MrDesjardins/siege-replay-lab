@@ -227,7 +227,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 ## Native actor and pose coverage is uneven
 
 - **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](RECORDING_COVERAGE.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
-- **Impact:** Do not fill missing angles or bridge unsupported paths. An excluded round can still have usable feed evidence.
+- **Impact:** Do not fill missing angles or bridge unsupported paths. The one exception is [a silence whose two ends match](research/STILL_POSITIONS.md), in 5 Hz tracks only. 3D & Aim still splits a standoff at such silences, which inflates its contact count. An excluded round can still have usable feed evidence.
 - **Next check:** Compare stationary, stair and pitch samples with independent footage; measure what is supported by source and build.
 
 ## Floor geometry remains schematic

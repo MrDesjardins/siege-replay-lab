@@ -35,6 +35,7 @@
 - [Match metadata and duplicate flags: header facts, inferred time and copy candidates](research/MATCH_METADATA.md)
 - [Entity and world-state candidates: inventory, event windows, labelled controls and what is not established](research/ENTITY_WORLD_STATE.md)
 - [Unused replay fields, tick table investigation and implementation plan](research/REPLAY_INVENTORY.md)
+- [Standing still in saved replays](research/STILL_POSITIONS.md) — why silences are not missing data, and what uses that
 - [Recording coverage](RECORDING_COVERAGE.md), [replay metric inventory](REPLAY_METRIC_INVENTORY.md), [native format](research/NATIVE_FORMAT_SPEC.md)
 - [Vertical aim and health investigation](research/AIM_PITCH_AND_HEALTH.md) — pitch coverage in match review and candidate health properties in saved rounds
 - [Stance in saved replays](research/STANCE.md) — Oregon control, the candidate standing/crouched/prone field, and the labelled gated display
