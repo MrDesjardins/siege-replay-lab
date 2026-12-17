@@ -2,7 +2,7 @@ export type ReviewWorkspace = 'replay' | 'deterministic' | 'recap' | 'custom' | 
 /** Parsed legacy map slugs collapse to the two real surfaces: Native 2D and 3D & Aim. */
 export type ReviewMapView = 'native' | 'aim';
 export type ReviewMapSlug = 'native' | 'blueprint' | 'tracks' | 'aim';
-export type ReviewCoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks';
+export type ReviewCoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks' | 'patterns';
 
 // `deterministic` is a legacy alias: it now opens the same full-width Coaching
 // workspace as `coaching`, and both stay accepted so older saved and Live links
@@ -12,7 +12,7 @@ export const REVIEW_WORKSPACE_SLUGS: readonly ReviewWorkspace[] = [
   'replay', 'deterministic', 'recap', 'custom', 'coaching', 'team', 'notes', 'aim',
 ];
 export const REVIEW_MAP_SLUGS: readonly ReviewMapSlug[] = ['native', 'blueprint', 'tracks', 'aim'];
-export const REVIEW_COACH_TABS: readonly ReviewCoachTab[] = ['findings', 'rounds', 'spacing', 'heatmap', 'picks'];
+export const REVIEW_COACH_TABS: readonly ReviewCoachTab[] = ['findings', 'rounds', 'spacing', 'heatmap', 'picks', 'patterns'];
 
 /** Blueprint and Tracks were removed as 2D views; old links open Native. */
 export function canonicalMapView(map: ReviewMapSlug | null | undefined): ReviewMapView | null {

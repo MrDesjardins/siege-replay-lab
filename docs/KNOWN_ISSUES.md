@@ -2,6 +2,27 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Death pattern cards for setup and room rules are unit-tested only (2026-12-17)
+
+- **Expected:** [Coaching -> Patterns](DEATH_PATTERNS.md) shows populated **Near an earlier placement** and room cards when deaths repeat near a placement or a printed label.
+- **Observed:** On the local saved library (30 matches, one player), the walk produced 14 area patterns and 8 deaths near an earlier placement, but no setup or room pattern reached 3 deaths across 2 matches. Those two card types rendered their empty states; their rules are covered by unit tests and the shared fixture only.
+- **Impact:** Populated setup and room cards and their **Open** links have not been inspected in a browser on saved evidence.
+- **Next check:** Analyse a larger saved library or another player with repeated nearby placements and rooms, then run `ui/scripts/check-death-patterns.cjs` and confirm the card counts and links.
+
+## Death pattern room proximity is a label-centre approximation (2026-12-17)
+
+- **Expected:** A room pattern means a death is in a named room.
+- **Observed:** It means the death is within 4 m horizontally of a printed RainbowReplays label point; labels are points, not room outlines, so large rooms can have deaths farther from the label and unnamed, and a label near a doorway can name a death just outside the room.
+- **Impact:** Room patterns are a review cue, not a room-membership claim.
+- **Next check:** Compare populated room cards with labelled footage or reviewed room polygons before changing the radius or wording.
+
+## Death pattern identity limits (2026-12-17)
+
+- **Expected:** Patterns follow one account and never mix evidence across changed files or map fits.
+- **Observed:** The player is followed by profile id when present, with a display-name fallback; two accounts sharing a display name and both carrying profile ids join the same name query. Cached records are keyed by algorithm, extractor, file revisions and duplicate skips and invalidated by the map and room-label file stamps. The service inventory resets when the replay root changes.
+- **Impact:** Name-only identity is weaker than profile-id identity, and a changed replay or map fit rebuilds the affected match before it counts again.
+- **Next check:** Revisit identity if a library has duplicate display names without profile ids.
+
 ## Small screens put replay controls below the fold (2026-12-17)
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).

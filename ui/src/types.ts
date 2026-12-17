@@ -1639,3 +1639,82 @@ export interface CoachingResponse {
   storyCriteria?: string;
   activeRound?: number;
 }
+
+/** One placement within 5 m of a death, observation only (docs/DEATH_PATTERNS.md). */
+export interface DeathPatternSetup {
+  label: string;
+  operator: string;
+  distance: number;
+  age: number;
+  time: number;
+  point: [number, number, number];
+}
+
+export interface DeathPatternRow {
+  matchId: string;
+  matchName: string | null;
+  playedAt: string | null;
+  round: number;
+  file: string;
+  revision: string;
+  eventIndex: number;
+  /** The decoded feed's event index, used by review links; null when the event has none. */
+  feedIndex: number | null;
+  t: number;
+  clock: string | null;
+  phase: string | null;
+  side: string | null;
+  operator: string | null;
+  floor: string;
+  point: [number, number, number];
+  room: string | null;
+  roomDistance: number | null;
+  setupCount: number;
+  setups: DeathPatternSetup[];
+}
+
+export type DeathPatternKind = 'setup' | 'room' | 'area';
+
+export interface DeathPattern {
+  id: string;
+  kind: DeathPatternKind;
+  map: string;
+  mapName: string | null;
+  floor: string;
+  side: string | null;
+  area: string | null;
+  deaths: number;
+  matches: number;
+  nearSetup: number;
+  rows: DeathPatternRow[];
+}
+
+export interface DeathPatternJob {
+  state: 'idle' | 'running' | 'done';
+  done: number;
+  total: number;
+  errors: { matchId: string; name: string; reason: string }[];
+}
+
+export interface DeathPatternsResponse {
+  schema: string;
+  player: string;
+  job: DeathPatternJob;
+  thresholds: { minDeaths: number; minMatches: number; setupRadiusM: number; roomRadiusM: number };
+  matches: {
+    total: number;
+    analysed: number;
+    pending: number;
+    considered: number;
+    excluded: { matchId: string; name: string | null; reason: string }[];
+  };
+  excludedFiles: { matchId: string; name: string | null; file: string; reason: string }[];
+  deaths: {
+    eligible: number;
+    noTimedPosition: number;
+    noSupportedFloor: number;
+    onUnregisteredMaps: number;
+    total: number;
+  };
+  patterns: DeathPattern[];
+}

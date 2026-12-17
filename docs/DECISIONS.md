@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Cross-match death patterns stay observations with explicit coverage
+
+- **Choice.** Add **Coaching -> Patterns** ([Death patterns](DEATH_PATTERNS.md)) grouping one player's eligible deaths by map, floor, side, nearby printed room name and earlier placement within 5 m, using the same eligibility rules and shared fixture as [Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17). Require at least 3 deaths in at least 2 matches per pattern. Follow the player by profile id with a display-name fallback. Cache one record per match keyed by algorithm, extractor, file revisions and duplicate skips, and invalidate on the map/room-label geometry stamp. Store only registered-floor deaths in cross-match patterns and report all other counts separately. List parser failures, unsupported round clocks and skipped duplicates instead of inventing records. Open a death by match, file, revision, feed event and elapsed time. Never use causal wording.
+- **Rationale.** A repeated nearby placement is a useful practice question, but saved replays do not establish trigger, damage, line of sight or cause. Explicit counts keep excluded files and unsupported floors visible rather than turning missing evidence into zero or into a pattern. Profile ids keep a renamed account together, while file revisions, extractor version and map geometry keep cached patterns from crossing evidence changes. Running the walk outside the library lock means it cannot change the open Review scope.
+- **Would change if.** Labelled captures establish gadget trigger or removal records, or an independent audit shows the 3-death/2-match threshold or 4 m label radius misses or invents recurring situations. Change thresholds from saved evidence, never per map. Revisit the name-based fallback if two accounts with the same display name need separating without profile ids.
+
 ## 2026-12-17 - Desktop first; phone layout is best effort
 
 The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.
