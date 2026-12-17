@@ -301,16 +301,25 @@ def cmd_check(args) -> int:
     results = {}
     started = time.perf_counter()
     mismatches = []
-    with futures.ProcessPoolExecutor(args.workers) as pool:
-        for n, (task, digest, size, blob, elapsed, _error) in enumerate(pool.map(_worker, tasks, chunksize=1), 1):
+
+    def consume(items):
+        for task, digest, size, blob, elapsed, _error in items:
             key = task_key(task)
             results[key] = elapsed
             if digest != reference[key]["sha256"]:
                 old = json.loads(gzip.decompress((ref_dir / f"{key}.json.gz").read_bytes()))
                 new = json.loads(gzip.decompress(blob))
                 mismatches.append((key, first_difference(old, new)))
-            if n % 25 == 0:
-                print(f"  {n}/{len(tasks)} units, {time.perf_counter() - started:.0f}s", flush=True)
+            if len(results) % 25 == 0:
+                print(f"  {len(results)}/{len(tasks)} units, {time.perf_counter() - started:.0f}s", flush=True)
+
+    sequential = [t for t in tasks if t[0] == "match"] if args.decode_workers > 1 else []
+    pooled = [t for t in tasks if t not in sequential]
+    if pooled:
+        with futures.ProcessPoolExecutor(args.workers) as pool:
+            consume(pool.map(_worker, pooled, chunksize=1))
+    for task in sequential:
+        consume([_worker(task)])
     rounds = sum(1 for k in results if k.startswith("round.") and k.endswith(".5hz"))
     local = sum(1 for k in results if k.startswith("round.l-") and k.endswith(".5hz"))
     public = rounds - local

@@ -165,7 +165,7 @@ def _nearby_refs(stream, init_offset):
     return observed, research
 
 
-def owner_map(stream, frames, players, entities, *, deadline=None):
+def owner_map(stream, frames, players, entities, *, deadline=None, shared=None):
     """Weapon entity -> inferred owner from unique persistent prefix refs.
 
     Only the observed ``-20`` and ``-27`` layouts name an owner. Other
@@ -175,7 +175,12 @@ def owner_map(stream, frames, players, entities, *, deadline=None):
     if not frames:
         return {}
     snapshot_start = frames[0][0]
-    properties = list(player_health.current_properties(stream))
+    if shared is not None:
+        properties = shared.get("properties")
+        if properties is None:
+            properties = shared["properties"] = list(player_health.current_properties(stream))
+    else:
+        properties = list(player_health.current_properties(stream))
     prefix = [row for row in properties if row[0] < snapshot_start]
     roster = {player["profileID"].casefold(): player["username"]
               for player in players if player.get("profileID")}
@@ -190,6 +195,7 @@ def owner_map(stream, frames, players, entities, *, deadline=None):
 
     candidates = {value for observed in observed_refs.values()
                   for value in observed.values()}
+    candidate_bytes = [(value, value.to_bytes(4, "little")) for value in candidates]
 
     block_players = defaultdict(set)
     for index, (offset, _ref, _value) in enumerate(prefix):
@@ -201,10 +207,11 @@ def owner_map(stream, frames, players, entities, *, deadline=None):
         if len(names) != 1:
             continue
         name = next(iter(names))
-        for position in range(offset, end - 4):
-            value = struct.unpack_from("<I", stream, position)[0]
-            if value in candidates:
+        for value, needle in candidate_bytes:
+            position = stream.find(needle, offset, end - 1)
+            while position != -1:
                 block_players[value].add(name)
+                position = stream.find(needle, position + 1, end - 1)
     result = {}
     for entity, observed in observed_refs.items():
         # Union every roster player implicated by a supported offset. If any
@@ -242,15 +249,24 @@ def _anchor_interpolator(anchors):
     return at
 
 
-def timed_rows(stream, frames, *, time_for_tick, anchors=None, deadline=None):
+def timed_rows(stream, frames, *, time_for_tick, anchors=None, deadline=None, shared=None):
     """Yield timed ammo observations with their timing basis."""
     if not frames:
         return
     snapshot_end = extract.frame_end(stream, frames)
     frame_ticks = {tick for _, tick, _ in frames}
-    countdowns = player_health.countdown_pairs(stream, snapshot_end)
-    timers = {ref for _, ref, _ in countdowns}
-    groups = player_health.timer_groups(stream, snapshot_end, timers, frame_ticks)
+    if shared is not None:
+        countdowns = shared.get("countdowns")
+        if countdowns is None:
+            countdowns = shared["countdowns"] = player_health.countdown_pairs(stream, snapshot_end)
+        groups = shared.get("groups")
+        if groups is None:
+            groups = shared["groups"] = player_health.timer_groups(
+                stream, snapshot_end, {ref for _, ref, _ in countdowns}, frame_ticks)
+    else:
+        countdowns = player_health.countdown_pairs(stream, snapshot_end)
+        groups = player_health.timer_groups(
+            stream, snapshot_end, {ref for _, ref, _ in countdowns}, frame_ticks)
     group_starts = [group[0] for group in groups]
     anchor_at = _anchor_interpolator(anchors) if anchors else None
     # Precompute the anchor span once. ``extract.packet_bracketed`` recomputes
@@ -388,7 +404,7 @@ def series_from_rows(rows):
     return weapons
 
 
-def tracks(stream, frames, raw, *, time_for_tick, anchors=None, deadline=None):
+def tracks(stream, frames, raw, *, time_for_tick, anchors=None, deadline=None, shared=None):
     """Per-round weapon ammunition series with inferred owners.
 
     Returns ``{"weapons": [...], "coverage": {...}}``. Each weapon carries
@@ -401,7 +417,7 @@ def tracks(stream, frames, raw, *, time_for_tick, anchors=None, deadline=None):
     if not builds.supports("ammo", raw.get("codeVersion")) or not frames:
         return empty
     rows = list(timed_rows(stream, frames, time_for_tick=time_for_tick,
-                           anchors=anchors, deadline=deadline))
+                           anchors=anchors, deadline=deadline, shared=shared))
     weapons = [weapon for weapon in series_from_rows(rows)
                if weapon["samples"]
                or any(event.get("t") is not None
@@ -410,7 +426,7 @@ def tracks(stream, frames, raw, *, time_for_tick, anchors=None, deadline=None):
         return empty
     entities = {int(weapon["entity"], 16) for weapon in weapons}
     owners = owner_map(stream, frames, raw.get("players") or [], entities,
-                       deadline=deadline)
+                       deadline=deadline, shared=shared)
     for weapon in weapons:
         info = owners.get(int(weapon["entity"], 16))
         weapon["owner"] = info["player"] if info else None
@@ -644,7 +660,7 @@ def kill_summaries(kills, weapons):
 
 
 def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
-                             fit=None, deadline=None):
+                             fit=None, deadline=None, feed=None):
     """Feed index -> packet-bracketed elimination time.
 
     Only an exact kill-feed packet inside the clock-anchor span defines an
@@ -669,8 +685,9 @@ def packet_elimination_times(stream, raw, indices, *, anchors=None, frames=None,
     if deadline is not None and time.monotonic() > deadline:
         raise DeadlineReached
     fit = extract.clock_fit(anchors) if fit is None else fit
-    names = [player["username"] for player in raw.get("players") or []]
-    feed = extract.parse_feed(stream, frames, names)
+    if feed is None:
+        names = [player["username"] for player in raw.get("players") or []]
+        feed = extract.parse_feed(stream, frames, names)
     if deadline is not None and time.monotonic() > deadline:
         raise DeadlineReached
     wanted = set(indices)
