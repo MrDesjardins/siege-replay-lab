@@ -387,8 +387,11 @@ class HelpersTest(unittest.TestCase):
             {**drop, "tick": 1, "fromT": 9.7, "t": 9.769},
             drop, {**drop, "fromTimeBasis": "clock_anchor"},
         ]}]}
-        self.assertEqual(native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get),
-                         [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9}])
+        self.assertEqual(native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(139.1, 0.5), (139.5, 2.0)]}),
+                         [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9, "heading": 28.6}])
+        # A facing older than 0.25 s is not the facing at the shot.
+        stale = native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(138.8, 0.5)]})
+        self.assertIsNone(stale[0]["heading"])
 
     def test_prep_poses_keep_only_observed_pairs_near_usable_updates(self):
         positions = {"a": [(t, 2, 3, 4) for t in (1, 2, 3, 4, 5, 45)]}

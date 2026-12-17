@@ -1,6 +1,6 @@
 ﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
-import { activityAt, activityHint, effectAt, FLASH_SECONDS, gadgetLabel, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { activityAt, activityHint, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
 import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { aimBlueprintSite } from '../lib/blueprintGlyphs';
 import { useBlueprintGlyphImage } from '../lib/useBlueprintGlyphImage';
@@ -1575,10 +1575,6 @@ function EncounterTracks({ activity, clock, detail, map, eventAt, stageRoot, flo
           <text x={10} y={4} fontSize={11} fontWeight={600} fill="#8dffe2" stroke="#0a1322" strokeWidth={3} paintOrder="stroke">{gadgetLabel(g.owner)}</text>
         </g>;
       })}
-      {active.shots.map(s => {
-        const [x,y] = xy(s.x,s.y);
-        return <circle key={s.owner} cx={x} cy={y} r={10+8*(clock.t-s.time)/FLASH_SECONDS} fill="none" stroke="#ffcd49" strokeWidth={2} />;
-      })}
     </g>}
     {states.map(({ a, death, pose, color, floorIndex: actorFloor, stance }) => {
       const main = a.role === 'player' || a.role === 'enemy';
@@ -1610,6 +1606,19 @@ function EncounterTracks({ activity, clock, detail, map, eventAt, stageRoot, flo
         </>}
       </g>;
     })}
+    {/* Above the player dots, which would cover the flash. */}
+    {active && <g pointerEvents="none">
+      {active.shots.map(s => {
+        const [x,y] = xy(s.x,s.y);
+        const unit = 1.4 * unitsPerPixel / view.scale, turn = s.heading === null ? 0 : -s.heading * 180 / Math.PI;
+        const muzzle = s.heading === null ? 0 : 17, length = Math.max(48, FACING_METRES * frame.scale / unit);
+        return <g key={s.owner} opacity={shotFade(s, clock.t)} transform={`translate(${x} ${y}) rotate(${turn}) scale(${unit})`}>
+          {s.heading !== null && <path d={`M${muzzle} -3 L${muzzle + length} 0 L${muzzle} 3Z`} fill={SHOT_COLORS.flash} stroke="#2a1200" strokeWidth={1.5} />}
+          {([[15, SHOT_COLORS.edge], [10, SHOT_COLORS.flash], [5, SHOT_COLORS.core]] as const).map(([radius, fill]) =>
+            <polygon key={radius} points={burst(radius).map(([u, v]) => `${u + muzzle},${v}`).join(' ')} fill={fill} />)}
+        </g>;
+      })}
+    </g>}
     {ghostPoints.length === 2 && <polyline className="aim-event-connector" points={ghostPoints.map(({ xy }) => xy.join(',')).join(' ')} />}
     {ghostPoints.map(({ name, xy: [x, y], role, offFloor }) => <g key={role} className="aim-event-ghost">
       <circle cx={x} cy={y} r={10} strokeDasharray={offFloor ? '3 3' : undefined} />

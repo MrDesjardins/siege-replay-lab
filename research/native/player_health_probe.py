@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 import subprocess
 
-from . import extract
-from .player_health import BUILD, inspect
+from . import builds, extract
+from .player_health import inspect
 
 
 BUNDLED_PARSER = Path(__file__).resolve().parents[2] / "r6d.exe"
@@ -15,7 +15,7 @@ BUNDLED_PARSER = Path(__file__).resolve().parents[2] / "r6d.exe"
 
 def audit_round(path, parser, *, trace=False):
     raw = json.loads(subprocess.run([str(parser), str(path)], check=True, capture_output=True, timeout=60).stdout)
-    if raw.get("codeVersion") != BUILD:
+    if not builds.supports("health", raw.get("codeVersion")):
         return Counter(otherBuildRounds=1)
     stream = extract.load_stream(path)
     rows = list(inspect(stream, extract.find_frames(stream), raw["players"]))

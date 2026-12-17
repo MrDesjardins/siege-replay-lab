@@ -2,6 +2,18 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Accept game builds per field, after a check against controls
+
+- **Choice.** Each build-gated field has its own list of accepted builds. Build `10079330` is accepted for ammo, HP and view pitch, and not for stance. The app names missing fields on an unchecked build.
+- **Rationale.** The 2026-12-15 update silently removed shots, HP, pitch and stance. Three fields match the old build and clear their controls; stance has too few samples. See [the check](research/GAME_BUILDS.md).
+- **Would change if.** Labelled footage disagrees with a field, or more prone samples confirm stance.
+
+## 2026-12-16 - Show shots as a muzzle flash with a facing line
+
+- **Choice.** Replace the gold ring with a flash and a short line that fades out, drawn through walls in 3D.
+- **Rationale.** The player could not see the ring. Replays give no impact point, so the line shows recorded facing and the help text says so.
+- **Would change if.** A decoded projectile or impact record gives the real path.
+
 ## 2026-12-16 - Archive match positions in Git
 
 - **Choice.** Track compressed positions for every imported match, nicknames included, in the public repository. Accept a deleted replay as audit evidence when its file hashes were recorded at decode time.

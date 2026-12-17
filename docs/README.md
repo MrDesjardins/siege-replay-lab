@@ -3,6 +3,7 @@
 ## Start here
 
 - [Replay activity, smoke marks, room labels and map checks](research/REPLAY_SCENES.md)
+- [Supported game builds](research/GAME_BUILDS.md) - what is read on each build, and how to check a new one after a game update
 - [Public replay test collection](research/PUBLIC_REPLAYS.md) - fetch, index and filter 179 pinned public recordings by map and regression case
 - [Incoming replay triage](research/REPLAY_INTAKE.md) — reproduce a report with saved files and turn it into a regression case
 

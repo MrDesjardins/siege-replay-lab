@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, annotationKey, gadgetLabel, effectAt, replayActivity, readEffects } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, annotationKey, FLASH_SECONDS, gadgetLabel, effectAt, replayActivity, readEffects, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
@@ -25,7 +25,7 @@ test('pulses follow elapsed time and floor, restoring exactly on rewind', () => 
   const hit = at(1.2);
   assert.equal(hit.shots.length,1);
   assert.ok(Math.abs(hit.shots[0].x-1)<1e-8);
-  assert.equal(at(1.5).shots.length,0);
+  assert.equal(at(1.1+FLASH_SECONDS+.01).shots.length,0);
   assert.deepEqual(at(1.2),hit);
   assert.equal(at(null).shots.length,0);
 });
@@ -154,4 +154,22 @@ test('reported corridor, edge, and Outback elevation agree across views without 
   const steps = saved('stairs/outback');
   assert.equal(steps.flights.length,5);
   assert.ok(steps.flights.every(f => f.from===0 && f.to===1 && f.evidence.climbs>=2));
+});
+
+test('a shot faces its recorded heading, or has no direction when none was recorded', () => {
+  const at = heading => activityAt(replayActivity({...round,shotPositions:[{...native.shotPositions[0],heading}]}),1.2,floors,'1F').shots[0];
+  assert.ok(Math.abs(at(90).heading-Math.PI/2)<1e-9);
+  assert.equal(at(0).heading,0);
+  assert.equal(at(null).heading,null);
+  assert.equal(at(undefined).heading,null);
+  assert.equal(shotFade(at(0),1.1),1);
+  assert.ok(shotFade(at(0),1.1+FLASH_SECONDS)<1e-9);
+});
+
+test('an unchecked game build says what is missing', () => {
+  assert.equal(unsupportedNotice({build:'1',unsupportedFields:[]}),null);
+  assert.equal(unsupportedNotice({}),null);
+  assert.match(unsupportedNotice({build:'10099999',unsupportedFields:['ammo','health','pitch','stance']}),
+    /game build 10099999\. The app can't read shots and ammo, HP, up\/down aim and stance/);
+  assert.match(unsupportedNotice({build:'2',unsupportedFields:['stance']}),/can't read stance from/);
 });

@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from . import extract
+from . import builds, extract
 
 
 MAX_INSPECT_ACTORS = 256
@@ -21,7 +21,7 @@ def _scan_poses(stream, build):
     if not frames:
         raise UnsupportedInspection("no supported snapshot frames were found")
     positions, gadgets, types, id_votes, _, yaws, pitches, stances = extract.scan_records(
-        stream, frames, pitch=str(build) == str(extract.PITCH_CODE_VERSION),
+        stream, frames, pitch=builds.supports("pitch", build),
         stance=extract.stance_supported(build),
     )
     return frames, positions, gadgets, types, pitches, id_votes, yaws, stances

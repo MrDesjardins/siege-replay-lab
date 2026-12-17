@@ -1,4 +1,4 @@
-import { activityAt, effectAt, FLASH_SECONDS, gadgetLabel, type Effect } from '../lib/replayActivity';
+import { type activityAt, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
 import { openingCenter, visibleChanges, type Opening } from '../roundRecap/destruction';
 import type { NativeProjection } from '../lib/nativeTracks';
 
@@ -62,17 +62,30 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     named.push([x,line,width]);
     tag(x,line,text,gadget.held ? '#62bda8' : '#8dffe2');
   }
+  ctx.lineJoin = 'round';
   for (const shot of shots) {
-    const age = (time-shot.time)/FLASH_SECONDS;
-    ctx.globalAlpha = 1-age*.8;
-    ctx.beginPath();
-    ctx.arc(px(shot.x),py(shot.y),11+age*10,0,Math.PI*2);
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#512700';
-    ctx.stroke();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#ffcd49';
-    ctx.stroke();
+    const fade = shotFade(shot,time), x = px(shot.x), y = py(shot.y);
+    ctx.globalAlpha = fade;
+    let mx = x, my = y;
+    if (shot.heading !== null) {
+      const ux = Math.cos(shot.heading), uy = -Math.sin(shot.heading);
+      const length = Math.max(48, FACING_METRES * scale);
+      mx = x + ux*17; my = y + uy*17;
+      const ex = x + ux*(17+length), ey = y + uy*(17+length);
+      for (const [width, color] of [[6,'#2a1200'],[3,SHOT_COLORS.flash]] as const) {
+        const ray = ctx.createLinearGradient(mx,my,ex,ey);
+        ray.addColorStop(0,color); ray.addColorStop(.4,color); ray.addColorStop(1,color+'00');
+        ctx.strokeStyle = ray; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.moveTo(mx,my); ctx.lineTo(ex,ey); ctx.stroke();
+      }
+    }
+    for (const [radius, color] of [[15,SHOT_COLORS.edge],[10,SHOT_COLORS.flash],[5,SHOT_COLORS.core]] as const) {
+      ctx.beginPath();
+      burst(radius).forEach(([u,v],i) => i ? ctx.lineTo(mx+u,my+v) : ctx.moveTo(mx+u,my+v));
+      ctx.closePath();
+      if (radius === 15) { ctx.strokeStyle = '#2a1200'; ctx.lineWidth = 3; ctx.stroke(); }
+      ctx.fillStyle = color; ctx.fill();
+    }
   }
   ctx.restore();
 }

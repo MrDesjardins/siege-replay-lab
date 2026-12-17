@@ -945,7 +945,8 @@ export interface NativeGadget {
   observedTrack?: NativeSample[];
 }
 
-export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number }
+/** `heading` is the recorded facing at the shot in degrees, or null. It is not a bullet path. */
+export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number; heading?: number | null }
 
 export interface NativeRoundValidation {
   pawnsMapped?: number | null;
@@ -968,6 +969,9 @@ export interface NativeRound {
   ammo?: NativeAmmo;
   gadgets?: NativeGadget[];
   shotPositions?: NativeShotPosition[];
+  /** Game build of the recording, and the fields nobody has checked on it. */
+  build?: string | null;
+  unsupportedFields?: string[];
   events: NativeEvent[];
   validation: NativeRoundValidation;
   ticksPerSecond?: number;

@@ -35,6 +35,7 @@ import {
 } from './lib/replay';
 import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { knownMapName } from './lib/mapLabels';
+import { unsupportedNotice } from './lib/replayActivity';
 import { usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
@@ -823,6 +824,8 @@ export default function App() {
     const matches = native?.rounds.filter((entry) => entry.number === indexedRound);
     return matches?.length === 1 ? matches[0] : null;
   }, [native, indexedRound]);
+  // A build that lacks only the stance candidate is noted in Activity instead.
+  const buildNotice = nativeRound?.unsupportedFields?.some(field => field !== 'stance') ? unsupportedNotice(nativeRound) : null;
   const coachingRound = coaching?.rounds.find((entry) => entry.number === currentRoundNumber);
   const selectedFindingItem = coachingRound?.findings.find((entry) => entry.id === selectedFinding) ?? null;
   const cueRevisionFor = (number: number) => {
@@ -2135,6 +2138,8 @@ export default function App() {
                     />
                   ) : null}
                   {invalidTime && <p className="inline-status" role="status">The linked elapsed time is outside this round’s supported playback range.</p>}
+
+                  {buildNotice && <p className="inline-status" role="status">{buildNotice}</p>}
 
                   {reviewMode === 'Replay' && (
                     <div className="review-replay" id="replay-workspace">

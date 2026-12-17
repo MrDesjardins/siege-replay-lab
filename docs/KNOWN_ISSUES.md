@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Build 10079330 has no stance, header details or diagnostics
+
+- **Expected:** matches recorded from 2026-12-15 on show everything older matches do.
+- **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accept only build `10050079`.
+- **Impact:** stance reads unknown, and these match cards lack format, overtime and duplicate labels.
+- **Next check:** rerun the build check once more rounds with prone players are saved, and check the header and tick clock layouts separately.
+
 ## Published hatches include furniture
 
 - **Expected:** `floor.hatches` in `research/map3d/<slug>.json` holds only the sheet's checkered floor traps.

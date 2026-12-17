@@ -1,14 +1,37 @@
-import type { NativeFloor, NativePayload, NativeSample, NativeShotPosition } from '../types';
+import type { NativeFloor, NativePayload, NativeSample } from '../types';
 import type { Map3D } from '../aim/types';
 import { floorForZ, sampleAt, sampleTrack } from './nativeTracks.ts';
 import type { RecapRound } from '../roundRecap/model';
 
-export const FLASH_SECONDS = .32;
-type Signal = NativeShotPosition;
+export const FLASH_SECONDS = .4;
+/** Length of the facing line in metres. It shows a direction, not where a bullet went. */
+export const FACING_METRES = 6;
+export const SHOT_COLORS = { core: '#fffbe0', flash: '#ffd23d', edge: '#ff7a1a' };
+type Signal = { owner: string; time: number; x: number; y: number; z: number };
+/** `heading` is in radians. */
+export type ShotSignal = Signal & { heading: number | null };
+
+/** Bright at the shot, gone at `FLASH_SECONDS`. */
+export const shotFade = (shot: Signal, time: number) => Math.max(0, 1 - ((time - shot.time) / FLASH_SECONDS) ** 2);
+
+/** Corners of an eight-point burst, alternating long and short. */
+export const burst = (radius: number): [number, number][] => Array.from({ length: 16 }, (_, i) => {
+  const r = radius * (i % 2 ? .42 : i % 4 ? .72 : 1), a = i * Math.PI / 8;
+  return [Math.cos(a) * r, Math.sin(a) * r];
+});
+
+const FIELD_NAMES: Record<string, string> = { ammo: 'shots and ammo', health: 'HP', pitch: 'up/down aim', stance: 'stance' };
+/** What is missing because this game build has not been checked, or null. */
+export function unsupportedNotice(round: { build?: string | null; unsupportedFields?: string[] } | null | undefined) {
+  const names = ['ammo', 'health', 'pitch', 'stance'].filter(f => round?.unsupportedFields?.includes(f)).map(f => FIELD_NAMES[f]);
+  if (!names.length) return null;
+  const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
+  return `This round was recorded on ${round?.build ? `game build ${round.build}` : 'an unknown game build'}. The app can't read ${list} from it yet.`;
+}
 /** `time` is the pose's own time; `held` means the track has stopped or is in a gap. `track` indexes `tracks`. */
 export type GadgetSignal = Signal & { held: boolean; track: number };
 export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
-export const activityHint = 'Gold pulses show likely shots from timed counter drops. Mint diamonds are likely drones, named after the player whose ID the track carries. A dim outline is the last recorded spot: the replay does not say when a drone is destroyed or picked up, so it stays until the round ends. Purple effects are your marks.';
+export const activityHint = 'Muzzle flashes show likely shots from timed counter drops. The short line is where the player was facing, not the bullet path. Mint diamonds are likely drones, named after the player whose ID the track carries. A dim outline is the last recorded spot: the replay does not say when a drone is destroyed or picked up, so it stays until the round ends. Purple effects are your marks.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
 // a wide interval, a stale pose or no inferred owner cannot anchor a flash.
@@ -40,13 +63,14 @@ function sampleIndex(track: NativeSample[], t: number) {
 }
 
 export function activityAt(data: ReturnType<typeof replayActivity>, time: number | null, floors: NativeFloor[], floor: string | null) {
-  const shots = new Map<string, Signal>();
+  const shots = new Map<string, ShotSignal>();
   const gadgets: GadgetSignal[] = [];
   if (time != null && Number.isFinite(time)) {
     const visible = (z: number) => !floor || floorForZ(z, floors) === floor;
     for (const flash of data.flashes) {
       if (flash.time > time) break;
-      if (time - flash.time < FLASH_SECONDS && visible(flash.z)) shots.set(flash.owner, flash);
+      if (time - flash.time < FLASH_SECONDS && visible(flash.z)) shots.set(flash.owner, { ...flash,
+        heading: Number.isFinite(flash.heading) ? flash.heading! * Math.PI / 180 : null });
     }
     data.tracks.forEach(({ owner, track }, index) => {
       const next = sampleIndex(track, time), before = track[next - 1];
