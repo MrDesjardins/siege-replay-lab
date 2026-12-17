@@ -1145,6 +1145,7 @@ export function NativeReplay({
       plan: registeredShown ? plan?.name : null,
       heatCells: heatCells.length,
       time,
+      view: { k: view.k, dx: view.dx, dy: view.dy },
       size: { w: width, h: height },
     };
   }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, geometry, heatCells, heatFloor, vector, light, offSheet, locked]);

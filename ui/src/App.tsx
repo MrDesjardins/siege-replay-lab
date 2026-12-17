@@ -215,7 +215,7 @@ export default function App() {
   const [manualSeek, setManualSeek] = useState(0);
   const [setupSeed, setSetupSeed] = useState<{ round: NativeRound; pair: Setup; at: number } | null>(null);
   const [setupReturn, setSetupReturn] = useState<{
-    round: DecodedRound; eventIndex: number | null; time: number; floor: string | null;
+    matchId: string; round: DecodedRound; eventIndex: number | null; time: number; floor: string | null;
     view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
   } | null>(null);
   const [setupViewSeed, setSetupViewSeed] = useState<{
@@ -1318,6 +1318,7 @@ export default function App() {
     if ((mode === 'Replay' || mode === 'Coaching') && setupReturn && setupReturn.round === decodeRound) {
       const back = setupReturn;
       setSetupReturn(null);
+      setupReturnInRecap.current = false;
       setSetupViewSeed({
         key: `${back.round.fileRevision ?? ''}:${back.time}:${back.view.k}:${back.view.dx}:${back.view.dy}:${back.fit}`,
         round: back.round, view: back.view, fit: back.fit,
@@ -1506,12 +1507,30 @@ export default function App() {
     }
   }, [decode, events, nativeRound, setNativeTime]);
 
+  const setupReturnInRecap = useRef(false);
   useEffect(() => {
-    if (reviewMode !== 'Team Recap') {
-      setSetupSeed(null);
-      setSetupReturn(null);
+    if (reviewMode === 'Team Recap') { setupReturnInRecap.current = setupReturn !== null; return; }
+    setSetupSeed(null);
+    if (reviewMode !== 'Replay' && reviewMode !== 'Coaching') { setSetupReturn(null); setupReturnInRecap.current = false; }
+  }, [reviewMode, setupReturn]);
+
+  // Browser Back from the 3D cut lands in Replay without going through
+  // handleWorkspace, and the round can resolve a render later. Restore the saved
+  // pan and zoom once the same decoded round is back, drop them for any other.
+  useEffect(() => {
+    if (!setupReturn || !setupReturnInRecap.current || (reviewMode !== 'Replay' && reviewMode !== 'Coaching') || !decodeRound) return;
+    setupReturnInRecap.current = false;
+    // The decoded round may be a new object after navigation; its file revision names it.
+    if (decode?.id === setupReturn.matchId && decodeRound.number === setupReturn.round.number &&
+        decodeRound.fileRevision && decodeRound.fileRevision === setupReturn.round.fileRevision) {
+      const back = setupReturn;
+      setSetupViewSeed({
+        key: `${decodeRound.fileRevision}:${back.time}:${back.view.k}:${back.view.dx}:${back.view.dy}:${back.fit}`,
+        round: decodeRound, view: back.view, fit: back.fit,
+      });
     }
-  }, [reviewMode]);
+    setSetupReturn(null);
+  }, [setupReturn, reviewMode, decodeRound, decode?.id]);
 
   useEffect(() => {
     if (!setupCueSeed) return;
@@ -1550,7 +1569,7 @@ export default function App() {
           }
         }
         setSetupSeed({ round: nativeRound, pair, at });
-        setSetupReturn({ round: decodeRound, eventIndex, time: back.time, floor: back.floor,
+        setSetupReturn({ matchId: decode.id, round: decodeRound, eventIndex, time: back.time, floor: back.floor,
           view: back.view, fit: back.fit });
         navigateReview({ workspace: 'Team Recap', t: at, floor: pair.floor, eventIndex: null });
       },
