@@ -290,15 +290,14 @@ def decoded_eliminations(events: Sequence[Mapping[str, Any]]) -> dict[str, tuple
     rejected as ambiguous rather than picking one.
     """
     by_victim: dict[str, list[Mapping[str, Any]]] = {}
-    for index, event in enumerate(events):
+    for event in events:
         if not isinstance(event, Mapping):
             continue
         kind = event.get("type")
-        if kind not in ("kill", "death"):
+        if (kind not in ("kill", "death") or event.get("timestampSource") != "packet"
+                or event.get("packetBracketed") is False):
             continue
         victim = event.get("victim")
-        if kind == "death" and not victim:
-            victim = event.get("killer")
         if not victim:
             continue
         by_victim.setdefault(str(victim), []).append(event)
@@ -308,7 +307,7 @@ def decoded_eliminations(events: Sequence[Mapping[str, Any]]) -> dict[str, tuple
         pool = named or found
         event, reason = _one_timed_event(pool, "elimination")
         if event is None and reason == "no timed decoded elimination event" and named:
-            # An untimed named kill may borrow the time of its standalone death.
+            # Use the timed death as the timing event when the kill has no time.
             event, reason = _one_timed_event(found, "elimination")
         result[victim] = (event, reason)
     return result
@@ -336,7 +335,7 @@ def check_clock_events(rows: Iterable[Mapping[str, Any]], record: Mapping[str, A
                                 reason=elapsed_missing_reason(row, alignment)))
             continue
         if row["value"] == "kill":
-            event, reason = eliminations.get(row["player"], (None, "no timed decoded elimination for that victim"))
+            event, reason = eliminations.get(row["player"], (None, "no packet-timed elimination for that victim"))
         else:
             event, reason = plant, plant_reason
         if event is None:
@@ -599,6 +598,8 @@ def main(argv: list[str] | None = None) -> int:
         report = compare(labels, load_record(args), tolerance=args.tolerance)
     except OSError as error:
         cli.error(f"could not read labels ({type(error).__name__})")
+    except (UnicodeError, csv.Error):
+        cli.error("labels must be a valid UTF-8 CSV")
     except (LabelError, SourceError) as error:
         cli.error(str(error))
     if args.json:

@@ -26,6 +26,7 @@ import math
 import random
 import statistics
 import subprocess
+import tempfile
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -94,7 +95,8 @@ def job(args):
         doc = map3d.load_map(slug)
         raw = json.loads(subprocess.run([str(parser), str(rec)], capture_output=True, check=True, timeout=120).stdout)
         raw.setdefault("matchFeedback", [])
-        payload = native_tracks.build_payload(rec.parent, [raw], round_pairs=[(rec, raw)], match_id=rec.parent.name)
+        with tempfile.TemporaryDirectory(prefix="srl-research-") as cache:
+            payload = native_tracks.build_payload(rec.parent, [raw], round_pairs=[(rec, raw)], cache_dir=Path(cache), match_id=rec.parent.name)
         record, = payload["rounds"]
         tracks = {name: [r[:4] for r in rows] for name, rows in record["tracks"].items()}
         stream = extract.load_stream(rec)
@@ -180,8 +182,9 @@ def map_slug(recs, parser):
 
     for rec in recs:
         try:
-            label = json.loads(subprocess.run([str(parser), str(rec)], capture_output=True, check=True,
-                                              timeout=120).stdout).get("map")
+            data = json.loads(subprocess.run([str(parser), str(rec)], capture_output=True, check=True,
+                                              timeout=120).stdout)
+            label = data.get("map") if isinstance(data, dict) else None
         except (subprocess.SubprocessError, ValueError, OSError):
             continue
         name = label.get("name") if isinstance(label, dict) else label

@@ -21,6 +21,7 @@ import argparse
 import json
 import statistics
 import subprocess
+import tempfile
 import sys
 from collections import Counter
 from pathlib import Path
@@ -97,8 +98,9 @@ def main(argv: list[str] | None = None) -> int:
                 raw = json.loads(subprocess.run([str(args.parser), str(rec)], capture_output=True,
                                                 check=True, timeout=120).stdout)
                 raw.setdefault("matchFeedback", [])
-                payload = native_tracks.build_payload(folder, [raw], round_pairs=[(rec, raw)],
-                                                      match_id=folder.name)
+                with tempfile.TemporaryDirectory(prefix="srl-research-") as cache:
+                    payload = native_tracks.build_payload(folder, [raw], round_pairs=[(rec, raw)],
+                                                          cache_dir=Path(cache), match_id=folder.name)
                 record, = payload["rounds"]
             except Exception as error:  # keep the scan going; only the type is kept (messages can quote paths)
                 print(f"{name} {rec.name}: unreadable ({type(error).__name__})", flush=True)

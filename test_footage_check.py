@@ -242,22 +242,27 @@ class CompareTests(unittest.TestCase):
         def report(events):
             return fc.compare(labels, {**record(), "events": events})["clock_event"]["results"][0]
 
-        standalone = report([{"type": "death", "t": 100.4, "victim": "P2", "timestampSource": "feed_clock"}])
+        standalone = report([{"type": "death", "t": 100.4, "victim": "P2", "timestampSource": "packet"}])
         self.assertEqual(standalone["result"], "agree")
         self.assertEqual(standalone["eventType"], "death")
-        named = report([{"type": "death", "t": 105.0, "victim": "P2", "feedIndex": 0},
-                        {"type": "kill", "t": 100.4, "victim": "P2", "killer": "P1", "feedIndex": 1,
-                         "timestampSource": "packet"}])
+        for event in [
+            {"type": "death", "t": 100.4, "victim": "P2", "timestampSource": "feed_clock"},
+            {"type": "kill", "t": 100.4, "victim": "P2", "timestampSource": "packet", "packetBracketed": False},
+            {"type": "death", "t": 100.4, "killer": "P2", "timestampSource": "packet"},
+        ]:
+            self.assertEqual(report([event])["result"], "no decoded value")
+        named = report([{"type": "death", "t": 105.0, "victim": "P2", "timestampSource": "packet", "feedIndex": 0},
+                        {"type": "kill", "t": 100.4, "victim": "P2", "killer": "P1", "timestampSource": "packet", "feedIndex": 1}])
         self.assertEqual((named["result"], named["eventType"], named["decodedT"]), ("agree", "kill", 100.4))
-        duplicate = report([{"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 0},
-                            {"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 1}])
+        duplicate = report([{"type": "kill", "t": 100.4, "victim": "P2", "timestampSource": "packet", "feedIndex": 0},
+                            {"type": "kill", "t": 100.4, "victim": "P2", "timestampSource": "packet", "feedIndex": 1}])
         self.assertEqual(duplicate["result"], "agree")
-        ambiguous = report([{"type": "kill", "t": 100.4, "victim": "P2", "feedIndex": 0},
-                            {"type": "kill", "t": 102.0, "victim": "P2", "feedIndex": 1}])
+        ambiguous = report([{"type": "kill", "t": 100.4, "victim": "P2", "timestampSource": "packet", "feedIndex": 0},
+                            {"type": "kill", "t": 102.0, "victim": "P2", "timestampSource": "packet", "feedIndex": 1}])
         self.assertEqual(ambiguous["result"], "no decoded value")
         self.assertIn("ambiguous", ambiguous["reason"])
-        deaths = report([{"type": "death", "t": 100.4, "victim": "P2", "feedIndex": 0},
-                         {"type": "death", "t": 102.0, "victim": "P2", "feedIndex": 1}])
+        deaths = report([{"type": "death", "t": 100.4, "victim": "P2", "timestampSource": "packet", "feedIndex": 0},
+                         {"type": "death", "t": 102.0, "victim": "P2", "timestampSource": "packet", "feedIndex": 1}])
         self.assertEqual(deaths["result"], "no decoded value")
         self.assertIn("ambiguous", deaths["reason"])
 
@@ -306,6 +311,18 @@ class CliTests(unittest.TestCase):
         path = Path(directory) / "payload.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
+
+    def test_payload_cli_rejects_invalid_utf8_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = Path(tmp) / "labels.csv"
+            labels.write_bytes(bytes([255]))
+            payload = self.write_payload(tmp, record())
+            stderr = io.StringIO()
+            with redirect_stderr(stderr), self.assertRaises(SystemExit) as stopped:
+                fc.main([str(labels), "--payload", str(payload)])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("valid UTF-8 CSV", stderr.getvalue())
+            self.assertNotIn(str(labels), stderr.getvalue())
 
     def test_payload_cli_round_selection_and_cross_round_refusal(self):
         other = {**record(), "number": 2}
