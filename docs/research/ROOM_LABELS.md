@@ -59,7 +59,8 @@ Comparison only. **No published geometry or registration was changed.**
 | consulate | 0.1472 | 0.1554 | | villa | 0.1720 | 0.1542 |
 | kafe | 0.1674 | 0.1815 | | | | |
 
-- **Nighthaven** is the outlier. The [hatch cue](MAP_SVG_PLAN.md#scale-audit-phase-0) also reads lower than our fit (0.145). A saved-track check of both scales on Nighthaven, Coastline and Villa was **inconclusive**: it preferred a 1.3 to 1.5 times change even on Coastline, where the scales agree, and its Nighthaven fit degenerated on two floors.
+- **Nighthaven** was the outlier. **Resolved 2026-12-16:** the [camera re-fit](MAP3D.md#second-pass-roofs-printed-doors-and-three-more-maps-2026-12-16-evening) gives 0.136, within 2% of this source. The table's *our* column predates the camera fits; the current published scales agree with the source within about 3% on the fitted maps.
+- Before that, the [hatch cue](MAP_SVG_PLAN.md#scale-audit-phase-0) also reads lower than our fit (0.145). A saved-track check of both scales on Nighthaven, Coastline and Villa was **inconclusive**: it preferred a 1.3 to 1.5 times change even on Coastline, where the scales agree, and its Nighthaven fit degenerated on two floors.
 - **Unregistered maps** get a second scale estimate: Border 0.0624, Emerald Plains 0.0570, Favela 0.0537, Fortress 0.259, House 0.0591, Plane 0.206, Skyscraper 0.0771, Stadium Bravo 0.1247, Theme Park 0.1018, Tower 0.0865, Yacht 0.1494. Most agree with the hatch estimate; Stadium Bravo does not (0.1561). The app still shows the hatch estimate.
 - **Lower floors usually fit at a slightly larger scale than upper ones** (Oregon 0.0905, 0.0884, 0.0864), as expected if the sheets are perspective renders. One transform per map therefore leaves some error on each floor.
 - **Stadium Alpha and Bravo 1F and 2F look swapped**, and **Kanal's floor names look one too low**. See [Known issues](../KNOWN_ISSUES.md#stadium-and-kanal-floor-names-look-wrong).

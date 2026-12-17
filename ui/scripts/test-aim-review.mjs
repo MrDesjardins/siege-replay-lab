@@ -43,7 +43,7 @@ test('Coastline 2F west deck replaces the outlines of the lower rooms', () => {
   assert.ok(!balcony.belowDeck({ a: [28.155, 36.103], b: [28.155, 36.103] })); // noSleep_rb6 indoors.
   const lowerPartition = floor.walls.find(wall => wall.kind === 'breakable' && wall.a[0] < 20 && wall.a[1] > 59);
   assert.ok(lowerPartition && !balcony.walls.includes(lowerPartition));
-  const adjacentWall = floor.walls.find(wall => Math.abs(wall.a[0] - 24.91) < 0.04 && wall.a[0] === wall.b[0] && wall.b[1] < 45);
+  const adjacentWall = floor.walls.find(wall => Math.abs(wall.a[0] - 25.03) < 0.04 && wall.a[0] === wall.b[0] && wall.b[1] < 45);
   assert.ok(adjacentWall && balcony.walls.includes(adjacentWall));
   assert.ok(balcony.windows.length < floor.windows.length);
   assert.equal(coastlineBalcony(map, map.floors[0]), null);

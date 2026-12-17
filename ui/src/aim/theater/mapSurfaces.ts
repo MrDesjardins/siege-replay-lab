@@ -1,4 +1,4 @@
-import type { Map3D, Map3DFloor, Map3DStairFlight, Map3DWall, Vec2 } from '../types';
+import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import type { FloorMode } from './view';
 
 export function actionFloorStates(count: number, mode: FloorMode, indices: readonly number[]): ('active' | 'ghost' | 'hidden')[] {
@@ -121,26 +121,6 @@ export function overlaps(a: Vec2[], b: Vec2[]): boolean {
 
 const STAIRS = new WeakMap<Map3D, BlueprintStair[]>();
 
-/** Player-reviewed display alignment; source treads stay on the recorded climb. */
-function reviewedStairPlacement(map: Map3D, flight: Map3DStairFlight, stair: BlueprintStair): BlueprintStair {
-  const corners = map.floors[flight.from]?.imageCorners;
-  if (map.map !== 'nighthaven' || flight.from !== 1 || flight.to !== 2 || !corners || !flight.cells.length) return stair;
-  const xs = flight.cells.map(cell => cell[0]), ys = flight.cells.map(cell => cell[1]);
-  const near = (value: number, expected: number) => Math.abs(value - expected) < 1;
-  // Identify the southwest Lab flight by its source bounds, never a generated index.
-  if (!near(Math.min(...xs), 21.5) || !near(Math.max(...xs), 26.25) ||
-      !near(Math.min(...ys), -19.25) || !near(Math.max(...ys), -12.25)) return stair;
-  // The reported stair is the L drawn 24 source pixels west on the 1F/2F sheets.
-  // Move only visible columns and their slab opening. `treads` deliberately keeps
-  // the saved-climb coordinates for foot placement and rappel exclusion.
-  const origin = sheetPoint(corners, [0, 0]), shifted = sheetPoint(corners, [-24, 0]);
-  const dx = shifted[0] - origin[0], dy = shifted[1] - origin[1];
-  return { ...stair,
-    columns: stair.columns.map(column => ({ ...column, x: column.x + dx, y: column.y + dy })),
-    opening: stair.opening?.map(([x, y]) => [x + dx, y + dy]) ?? null,
-  };
-}
-
 /**
  * Stair flights for a fitted map, mined from saved climbs. Each cell becomes a
  * column from the lower slab up to its tread, quantized to steps between the
@@ -173,11 +153,11 @@ export function blueprintStairs(map: Map3D): BlueprintStair[] {
       }
     }
     if (!treads.size) continue;
-    out.push(reviewedStairPlacement(map, flight, {
+    out.push({
       from: flight.from, to: flight.to, cell, rise, columns, treads,
       opening: high.length >= 3 ? hull(high) : null,
       evidence: { climbs: flight.evidence?.climbs ?? 0, confidence: flight.confidence ?? 'observed' },
-    }));
+    });
   }
   // Slab holes must not overlap or ShapeGeometry cannot triangulate them.
   const kept: BlueprintStair[] = [];

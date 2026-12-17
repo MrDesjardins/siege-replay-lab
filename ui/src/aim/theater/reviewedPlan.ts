@@ -17,7 +17,8 @@ const doorways: Record<string, Vec2[]> = {
 type Span = Pick<Map3DWall, 'a' | 'b'>;
 const disputedWalls: Record<string, [Vec2, Vec2][]> = {
   // Full-rate Nighthaven R3 crosses both strokes, including the return at 127.941 s.
-  'nighthaven/1F': [[[970,334],[1018,334]], [[981.5,332],[981.5,425]]],
+  // Endpoints are what is left after the 2026-12-16 openings.
+  'nighthaven/1F': [[[975.9,333.8],[1018,333.8]], [[981.4,332],[981.4,357.3]]],
 };
 // Legacy published spans traced from the printed bomb-site diamonds. Match
 // both endpoints on the original sheet to preserve nearby real walls.
@@ -66,14 +67,17 @@ export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFlo
       uncertain.push(w);
       return [];
     }
-    // Parallel backing strokes of the two reviewed openings. Keep adjacent
-    // spans intact; these overrides are only for the displayed map.
-    if (key === 'coastline/1F' && matches(w,[857,601.5],[875,601.5])) return [];
-    if (key === 'outback/2F' && matches(w,[1023.5,510.9],[1023.5,527])) return [];
-    if (key === 'outback/2F' && matches(w,[853,251],[936,251])) {
-      // Player-reported exterior guard with a level route across its centre.
-      rails.push(segment([858,251],[871,251],.1), segment([903,251],[929,251],.1));
-      passages.push(segment([871,251],[903,251],.1));
+    // The backing strokes behind the reviewed Coastline 1F and Outback 2F
+    // openings are opened in the published data since 2026-12-16.
+    // Player-reported Outback exterior guard: the data opens its printed door,
+    // and the two pieces either side are a low guard, not a wall.
+    if (key === 'outback/2F' && matches(w,[853,251],[875.9,251])) {
+      rails.push(segment([858,251],[875.9,251],.1));
+      passages.push(segment([875.9,251],[897.7,251],.1));
+      return [];
+    }
+    if (key === 'outback/2F' && matches(w,[897.7,251],[936,251])) {
+      rails.push(segment([897.7,251],[929,251],.1));
       return [];
     }
     if (key === 'coastline/1F' && matches(w,[757,430],[845,430])) {

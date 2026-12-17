@@ -83,14 +83,17 @@ test('marked smoke is scoped to the file revision and visible only during its in
 });
 
 test('reviewed Coastline and Outback doorways have no parallel solid backing spans', () => {
-  for (const [slug, level, index] of [['coastline', '1F', 19], ['outback', '2F', 60]]) {
+  // The published openings removed both backing strokes; nothing solid may cross the doorway.
+  for (const [slug, level, from, to] of [['coastline', '1F', [866,596], [866,607]], ['outback', '2F', [1018,519], [1030,519]]]) {
     const map = saved(slug);
     const floor = map.floors.find(f => f.name === level);
-    const wall = floor.walls[index];
-    assert.equal(wall.kind, 'solid');
+    const [o, r, , b] = floor.imageCorners;
+    const at = ([u, v]) => o.map((c, i) => c + (r[i]-c)*u/1600 + (b[i]-c)*v/900);
+    const [p, q] = [at(from), at(to)];
+    const side = ([x,y], [u,v], [s,t]) => (u-x)*(t-y) - (v-y)*(s-x);
     const shown = reviewedPlan(map, floor, floor);
-    assert.ok(!shown.walls.includes(wall), `${slug} ${level}`);
-    assert.ok(shown.walls.includes(floor.walls[index - 1]));
+    assert.ok(!shown.walls.some(w => w.kind === 'solid' && side(w.a,w.b,p)*side(w.a,w.b,q) < 0 && side(p,q,w.a)*side(p,q,w.b) < 0),
+      `${slug} ${level}`);
   }
 });
 
@@ -117,7 +120,7 @@ test('Nighthaven R3 disputed solid spans are guides, with the adjoining geometry
   const returnedThrough = shown.uncertain.find(w => crosses(w, ...returnStep));
   assert.ok(returnedThrough);
   assert.ok(!shown.walls.some(w => w.kind === 'solid' && crosses(w, ...returnStep)));
-  assert.deepEqual(shown.walls, floor.walls.filter((_, i) => i !== 22 && i !== 39));
+  assert.deepEqual(shown.walls, floor.walls.filter((_, i) => i !== 30 && i !== 47));
   assert.deepEqual(shown.windows, floor.windows);
   assert.deepEqual(shown.passages, []);
   const reversed = { ...floor, walls: floor.walls.map(w => ({ ...w, a: w.b, b: w.a })) };

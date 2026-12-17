@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Give roofs their own level, open printed doors on one pass, and publish ten more fits
+
+- **Choice.** When a roof sheet has no height band and at least 200 samples stand 3.2 m or more above the top storey, the roof gets its own band. A door printed as a dark slot in a white wall opens when one player walks clearly through it; other walls still need 3 matches and 6 player-rounds. Fits ignore printed doors, except Outback. Nighthaven, Coastline and Outback are placed by camera from a starting point read by eye; Bank, Border, Chalet, Kafe, Lair, Oregon and Villa were placed again. Clubhouse, Consulate, Fortress and Kanal keep the afternoon plan. The Nighthaven Lab stair display shift of 2026-12-14 is removed.
+- **Rationale.** Roof runners were counted as walking through second-floor walls. A printed slot and a replay pass are independent evidence of the same door. Each published map beat or matched its previous plan on held-out matches, and Nighthaven's new scale agrees with a second source, its hatch size and the player's stair report. See [the second pass](research/MAP3D.md#second-pass-roofs-printed-doors-and-three-more-maps-2026-12-16-evening).
+- **Would change if.** A labelled view shows a slot that is not a door, a new match of one of these maps scores worse than the plan it replaced, or footage places the Lab stair elsewhere.
+
 ## 2026-12-16 - Place each map with one overhead camera and publish eleven maps
 
 - **Choice.** A map has one camera: no rotation, and a scale that shrinks steadily with floor height. Each floor has its own `pixelToWorld`. Bank, Border, Chalet, Clubhouse, Consulate, Fortress, Kafe, Kanal, Lair, Oregon and Villa now ship this way. Walls within 4° of an axis are made exactly straight. A traced wall is opened where players of at least three matches walk through it.
@@ -90,6 +96,8 @@ Record consequential choices with a date, rationale, and what would change the d
 - **Would change if.** The player prefers the official sheet, a measured in-game distance contradicts a fitted scale, or the extractor's hatches are fixed and verified. See [the plan record](research/MAP_SVG_PLAN.md).
 
 ## 2026-12-14 - Align the reported Nighthaven Lab stair to the print only
+
+**Superseded 2026-12-16:** the conflict came from Nighthaven's scale; the shift was removed when the plan was re-fitted.
 
 - **Choice.** Move the southwest 1F→2F flight's rendered columns and slab opening 24 source pixels west to the printed L. Keep its mined sidecar cells, support `treads`, replay XYZ and rappel exclusion unchanged.
 - **Rationale.** The player marked the printed stair as the expected location and explicitly chose it after being told that 10 climbs by 8 players across 7 rounds and two matches support the original rendered position. The current fit passes the two-match wall audit, so neither a global refit nor rewriting the climb evidence is justified. The override is deliberately narrow and survives a sidecar remine by matching source bounds rather than a flight index. Visible treads can now differ from recorded support.

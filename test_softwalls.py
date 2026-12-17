@@ -97,20 +97,26 @@ class HatchTests(unittest.TestCase):
 
 
 class KeepRegistrationTests(unittest.TestCase):
-    def test_coastline_registration_is_byte_identical(self):
+    def test_camera_placed_maps_are_not_retraced(self):
+        import build_map3d
+
+        with self.assertRaises(SystemExit):
+            build_map3d.rebuild_keep_registration("coastline", log=lambda *_: None)
+
+    def test_calypso_registration_is_byte_identical(self):
         blueprints = ROOT / "ui" / "public" / "blueprints"
-        if not (blueprints / "coastline-2.jpg").is_file():
+        if not (blueprints / "calypso-2.jpg").is_file():
             self.skipTest("optional blueprint pack is not installed")
         import build_map3d
 
-        source = ROOT / "research" / "map3d" / "coastline.json"
+        source = ROOT / "research" / "map3d" / "calypso.json"
         before = json.loads(source.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             old_out, old_debug = build_map3d.OUT_DIR, build_map3d.DEBUG_DIR
             build_map3d.OUT_DIR = build_map3d.DEBUG_DIR = Path(tmp)
             try:
-                build_map3d.rebuild_keep_registration("coastline", log=lambda *_: None)
-                after = json.loads((Path(tmp) / "coastline.json").read_text(encoding="utf-8"))
+                build_map3d.rebuild_keep_registration("calypso", log=lambda *_: None)
+                after = json.loads((Path(tmp) / "calypso.json").read_text(encoding="utf-8"))
             finally:
                 build_map3d.OUT_DIR, build_map3d.DEBUG_DIR = old_out, old_debug
         self.assertEqual(json.dumps(before["registration"], sort_keys=True),

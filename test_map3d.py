@@ -26,13 +26,13 @@ RECORDED = {
     "calypso": (1.0, 0.0014, None),
     "chalet": (1.0, 0.0032, 1.0),
     "clubhouse": (0.9746, 0.0059, 0.9748),
-    "coastline": (0.9977, 0.0251, 0.9962),
+    "coastline": (0.999, 0.0149, 0.9987),
     "consulate": (1.0, 0.0032, 1.0),
     "fortress": (0.9972, 0.0052, 0.9961),
     "kafe": (1.0, 0.0063, 1.0),
     "kanal": (0.9921, 0.0014, 0.9882),
     "lair": (1.0, 0.0087, 1.0),
-    "nighthaven": (0.9964, 0.0361, 0.943),
+    "nighthaven": (0.9997, 0.0031, 0.9997),
     "oregon": (1.0, 0.0085, 1.0),
     "villa": (1.0, 0.0093, 1.0),
 }
@@ -372,7 +372,7 @@ class MinedStairTests(unittest.TestCase):
         for flight in stairs["flights"]:
             self.assertLess(flight["from"], flight["to"])
             self.assertTrue(all(len(cell) == 3 for cell in flight["cells"]))
-        renumbered = [{"name": "1F"}, {"name": "B"}, {"name": "2F"}, {"name": "Roof"}]
+        renumbered = [{"name": "1F"}, {"name": "B"}, {"name": "Roof"}, {"name": "2F"}]
         self.assertIsNone(map3d.load_stairs("chalet", renumbered))
         self.assertIsNone(map3d.load_stairs("../chalet"))
         self.assertIsNone(map3d.load_stairs("nosuchmap"))
@@ -390,9 +390,9 @@ class MinedStairTests(unittest.TestCase):
                     self.assertEqual([names[flight["from"]], names[flight["to"]]], flight["floors"])
 
     def test_kafe_villa_and_oregon_sidecars_load(self):
-        # Ordinal climb identities (source file + round index) are 39/31; Oregon
-        # publishes 95 because the adjacent-band rule rejects its 2F->Roof fragments.
-        for slug, flights, climbs in (("kafe", 15, 39), ("villa", 12, 31), ("oregon", 15, 95)):
+        # Mined on the 2026-12-16 camera plans. Villa's roof now has its own band, so
+        # its 2F->Roof climbs count; Oregon's unbanded 3F still blocks 2F->Roof.
+        for slug, flights, climbs in (("kafe", 24, 83), ("villa", 24, 91), ("oregon", 16, 137)):
             with self.subTest(map=slug):
                 stairs = map3d.load_stairs(slug)
                 self.assertIsNotNone(stairs)
