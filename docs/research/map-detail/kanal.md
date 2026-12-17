@@ -1,5 +1,7 @@
 # Kanal detail assignments
 
+> **Floor names changed 2026-12-17.** The tables below were generated with the old names. Read old 1F as **B1**, old 2F as **1F** and old 3F as **2F**; sheet numbers did not change. [Why](../MAP3D.md#kanal-floor-names-2026-12-17).
+
 [Map context](../MAP_DETAIL_QUEUE.md#kanal) · [How to read a task](README.md) · [Shared playbook](../MAP_DETAIL_PLAN.md)
 
 **Fitted registration.** Compare the existing fit with saved climbs. Check fragment IDs below before proposing any connected stair.

@@ -1,0 +1,47 @@
+"""Synthetic tests for research/map3d/floor_names_probe.py (no replay needed)."""
+import importlib.util
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent
+_SPEC = importlib.util.spec_from_file_location(
+    "floor_names_probe", REPO / "research" / "map3d" / "floor_names_probe.py")
+probe = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(probe)
+
+DOC = {"floors": [{"name": "B", "zBand": [-3.7, -1.6]}, {"name": "B1", "zBand": [-1.6, 1.5]},
+                  {"name": "2F", "zBand": [5.9, 9.7]}, {"name": "Roof", "zBand": None}]}
+
+
+class FloorNamesProbeTests(unittest.TestCase):
+    def record(self):
+        return {"prepSeconds": 45,
+                "players": [{"name": "d1", "side": "Defense"}, {"name": "a1", "side": "Attack"}],
+                "tracks": {"d1": [[1.0, 5, 5, 7.4], [30.0, 5, 6, 7.5], [44.0, 5, 6, 7.4],
+                                  [46.0, 5, 6, 0.6],        # after prep: ignored
+                                  [10.0, 0, 0, 7.4],        # no position: ignored
+                                  [11.0, 5, 5, None]],      # no height: ignored
+                           "a1": [[1.0, 9, 9, 0.6]]}}        # attacker: ignored
+
+    def test_only_positioned_defender_prep_samples_count(self):
+        self.assertEqual(sorted(probe.defender_prep_heights(self.record())), [7.4, 7.4, 7.5])
+
+    def test_summary_reports_median_and_bins_and_unknown_when_empty(self):
+        info = probe.summarize(probe.defender_prep_heights(self.record()))
+        self.assertEqual(info["samples"], 3)
+        self.assertEqual(info["median"], 7.4)
+        self.assertEqual(info["bins"][0], (7.5, 3))
+        self.assertEqual(probe.summarize([]), {"samples": 0, "median": None, "bins": []})
+
+    def test_band_name_and_site_prefix(self):
+        self.assertEqual(probe.band_name(DOC, 7.4), "2F")
+        self.assertEqual(probe.band_name(DOC, 0.6), "B1")
+        self.assertIsNone(probe.band_name(DOC, 4.0))      # between published bands
+        self.assertIsNone(probe.band_name(DOC, None))
+        self.assertEqual(probe.site_floor_prefix("B1 Kayaks, B1 Supply Room"), "B1")
+        self.assertIsNone(probe.site_floor_prefix(""))
+        self.assertIsNone(probe.site_floor_prefix(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

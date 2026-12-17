@@ -42,12 +42,13 @@ People should see the stage and playback controls when opening a review. On save
 - **Impact:** Lair's hatch symbols may be drawn larger than in game.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
-## Stadium and Kanal floor names look wrong
+## Stadium floor names and stacking look wrong
 
-- **Expected:** a floor name matches the sheet it labels.
-- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F and our 2F (sheet 3) matches its 1F. Swapping them on one saved match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Kanal, our 1F/2F/3F match its Basement/1F/2F, and decoded sites agree ("B1 Kayaks", "2F Server Room").
+- **Expected:** a floor name matches the sheet it labels, and the sheet on a lower elevation band is the lower floor.
+- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F drawing and our 2F (sheet 3) matches its 1F (wall match 0.81 and 0.78 for Alpha, 0.80 and 0.89 for Bravo; the other pairing scores 0.20-0.35). Swapping them on one saved Alpha match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Alpha, sheet 2 sits on the 30.21-35.30 m band and sheet 3 on 35.30-62.51 m, so if RainbowReplays is right the two sheets are stacked the wrong way round. That is a re-fit, not only a rename. Bravo is unregistered (no local replay).
+- **Not available:** no decoded site name for either map. The only local Alpha match is a Quick Match (the header names no site; the map identity rests on the player's label), and no local Bravo replay exists. The Kanal check (a site name plus defender heights) could not be repeated. The only independent evidence is one third-party drawing and one match.
 - **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
-- **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
+- **Next check:** a Stadium Alpha or Bravo round whose header names a site (a standard or Custom bomb round), compared with the defenders' prep height as in [`floor_names_probe.py`](../research/map3d/floor_names_probe.py); or labelled footage. If it agrees, change the sheet order in `map3d.MAPS` for both maps and re-fit Alpha in a separate change. Kanal was fixed on 2026-12-17: [evidence](research/MAP3D.md#kanal-floor-names-2026-12-17). See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
 
 ## Gadget points outside the published plan (2026-12-16)
 

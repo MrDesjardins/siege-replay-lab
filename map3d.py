@@ -61,7 +61,12 @@ MAPS: dict[str, dict[str, Any]] = {
     "kanal": {
         "title": "Kanal",
         "native": ["KanalY10", "Kanal", "Map(441408792952)"],
-        "sheets": [(1, "B"), (2, "1F"), (3, "2F"), (4, "3F"), (5, "Roof")],
+        # The game names the three building floors B1, 1F and 2F, and they are
+        # sheets 2, 3 and 4: defenders at "B1 Kayaks" stand at z 0.6 m, at
+        # "2F Server Room" at 7.4 m (one match, five rounds; see
+        # docs/research/MAP3D.md#kanal-floor-names-2026-12-17).  Sheet 1 is a
+        # near-empty overview below the lowest floor; its name "B" is provisional.
+        "sheets": [(1, "B"), (2, "B1"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },
     "oregon": {
         "title": "Oregon",

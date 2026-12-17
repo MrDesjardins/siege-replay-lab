@@ -223,7 +223,7 @@ class RegistrationRegressionTests(unittest.TestCase):
             ("nighthaven", 36.7, "2F"),
             ("bank", 1.6, "1F"),    # lobby mezzanine
             ("kanal", -3.2, "B"),   # sparse basement
-            ("kanal", 5.6, "2F"),   # bridge landings
+            ("kanal", 5.6, "1F"),   # bridge landings (the game's 1F is sheet 3)
             ("kanal", 10.5, "Roof"),
             ("oregon", 4.6, "2F"),  # attic split level
             ("oregon", 8.4, None),  # no confirmed 3F walking band
@@ -232,6 +232,38 @@ class RegistrationRegressionTests(unittest.TestCase):
             with self.subTest(map=slug, z=z):
                 floor = map3d.floor_for_z(map3d.load_map(slug), z)
                 self.assertEqual(floor["name"] if floor else None, expected)
+
+
+class KanalFloorNameTests(unittest.TestCase):
+    """Kanal's floors carry the game's names (2026-12-17).
+
+    Observed on one saved match (five rounds, build 10050079): the header site
+    of each round names its floor, and the defenders stand at one height during
+    preparation.  "B1 Kayaks" rounds: median z 0.6 m (rounds 3 and 5).
+    "2F Server Room" rounds: median z 7.4 m (rounds 1, 2 and 4).  The
+    RainbowReplays wall match agrees (its Basement, 1F, 2F are sheets 2, 3, 4).
+    """
+
+    PREP_HEIGHT = {"B1 Kayaks, B1 Supply Room": 0.6, "2F Server Room, 2F Radar Room": 7.4}
+
+    def test_a_decoded_site_floor_holds_the_defenders_height(self):
+        doc = map3d.load_map("kanal")
+        for site, z in self.PREP_HEIGHT.items():
+            prefix = site.split(" ", 1)[0]
+            with self.subTest(site=site):
+                floor = map3d.floor_for_z(doc, z)
+                self.assertIsNotNone(floor)
+                self.assertEqual(floor["name"], prefix)
+
+    def test_names_follow_the_sheets_and_the_published_files_agree(self):
+        expected = [(1, "B"), (2, "B1"), (3, "1F"), (4, "2F"), (5, "Roof")]
+        self.assertEqual(map3d.MAPS["kanal"]["sheets"], expected)
+        doc = map3d.load_map("kanal")
+        self.assertEqual([(f["sheet"], f["name"]) for f in doc["floors"]], expected)
+        stairs = map3d.load_stairs("kanal", doc["floors"])
+        self.assertTrue(stairs)
+        pairs = {tuple(flight["floors"]) for flight in stairs["flights"]}
+        self.assertEqual(pairs, {("B1", "1F"), ("1F", "2F"), ("2F", "Roof")})
 
 
 class ClimbRegressionTests(unittest.TestCase):
