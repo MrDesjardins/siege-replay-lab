@@ -137,6 +137,18 @@ function finite(value: unknown): value is number {
 }
 
 const CLEANED_TRACKS = new WeakMap<NativeSample[], NativeSample[]>();
+const MEASURED_TRACKS = new WeakMap<NativeSample[], NativeSample[]>();
+
+/** A track without last-known poses, for statements and cameras that need recorded evidence. */
+export function measuredTrack(track: NativeSample[] | undefined): NativeSample[] {
+  const samples = sampleTrack(track);
+  let measured = MEASURED_TRACKS.get(samples);
+  if (!measured) {
+    measured = samples.some(sample => sample[5] === 'held') ? samples.filter(sample => sample[5] !== 'held') : samples;
+    MEASURED_TRACKS.set(samples, measured);
+  }
+  return measured;
+}
 
 export function sampleTrack(track: NativeSample[] | undefined): NativeSample[] {
   if (!Array.isArray(track)) return [];

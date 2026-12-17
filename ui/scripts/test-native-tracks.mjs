@@ -10,6 +10,7 @@ import {
   nativeEventForFeed,
   nativeEventHealth,
   nativeEventLocation,
+  measuredTrack,
   plantReading,
   poseRendered,
   projectBounds,
@@ -91,6 +92,7 @@ test('decoder rows tagged held are drawn as the last known pose, with its age', 
     assert.deepEqual([pose.x, pose.heading, pose.positionSource, pose.held, pose.t], [1, 10, 'held', true, 0]);
   }
   assert.equal(sampleAt(rows, 2.2, []).positionSource, 'observed');
+  assert.deepEqual(measuredTrack(rows).map(row => row[0]), [0, 2.2]);
   assert.equal(sampleAt([[0, 1, 2, 3, 10], [1, 1, 2, 3, 10, 'still']], 1, []).positionSource, 'observed');
 });
 

@@ -118,6 +118,12 @@ class TrackMathTest(unittest.TestCase):
         self.assertAlmostEqual(still_metrics["distanceM"], 0.0)
         self.assertAlmostEqual(still_metrics["stationaryS"], 10.0, places=1)
 
+    def test_held_rows_stay_a_gap(self):
+        held = [[t / 5, 10, 0, 0, None, "held"] for t in range(1, 50)]
+        track = coaching.clean_track([[0, 10, 0, 0, None], *held, [10, 10, 0, 0, None], [10.2, 10, 0, 0, None, "still"]])
+        self.assertEqual([row["t"] for row in track], [0, 10, 10.2])
+        self.assertAlmostEqual(coaching.track_metrics(track, FLOORS, None, 240)["stationaryS"], 0.2)
+
     def test_floor_timeline_records_floor_changes(self):
         track = coaching.clean_track(
             [[0, 0, 0, 2], [1, 0, 0, 2], [2, 0, 0, 6], [3, 0, 0, 6], [4, 0, 0, 2],
