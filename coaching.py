@@ -3058,9 +3058,40 @@ def match_objective(native: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def build_coaching(native: Mapping[str, Any], player: str | None = None) -> dict[str, Any]:
-    """Build the coaching payload for every decoded round of a native match."""
+def build_coaching_rounds(native: Mapping[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Build every round and the match aggregate; nothing here depends on the player.
+
+    This is the expensive part of ``build_coaching``. Callers that serve
+    several players of one match can build it once and pass it back in.
+    """
     floors = (native.get("bounds") or {}).get("floors") or []
+    native_rounds = native.get("rounds") or []
+    if not native_rounds:
+        raise ValueError("native payload has no rounds")
+    footprint = match_footprint(native)
+    built = [
+        build_round(
+            round_record, floors,
+            footprint_cells=footprint,
+            footprint_source="match",
+        )
+        for round_record in native_rounds
+    ]
+    return built, aggregate(built)
+
+
+def build_coaching(
+    native: Mapping[str, Any],
+    player: str | None = None,
+    *,
+    rounds: tuple[list[dict[str, Any]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build the coaching payload for every decoded round of a native match.
+
+    ``rounds`` is an earlier ``build_coaching_rounds(native)`` result for the
+    same payload; it skips the round build. The result shares those objects,
+    so callers must not mutate them.
+    """
     native_rounds = native.get("rounds") or []
     if not native_rounds:
         raise ValueError("native payload has no rounds")
@@ -3074,16 +3105,7 @@ def build_coaching(native: Mapping[str, Any], player: str | None = None) -> dict
         # Fall back to the first roster name so the payload is still usable.
         recorder = next(iter(sorted(roster_names)), None)
 
-    footprint = match_footprint(native)
-    built = [
-        build_round(
-            round_record, floors,
-            footprint_cells=footprint,
-            footprint_source="match",
-        )
-        for round_record in native_rounds
-    ]
-    aggregates = aggregate(built)
+    built, aggregates = rounds if rounds is not None else build_coaching_rounds(native)
     findings = [item for round_record in built for item in round_record["findings"]]
     do_well = _focus([item for item in findings if item["category"] in _POSITIVE], recorder)
     fixes = _focus([item for item in findings if item["severity"] in ("high", "medium", "low")
@@ -3124,6 +3146,7 @@ __all__ = [
     "analyze_opening",
     "analyze_trades",
     "build_coaching",
+    "build_coaching_rounds",
     "build_round",
     "caught_together",
     "clean_track",
