@@ -69,7 +69,9 @@ The Azami and Tachanka damage rounds were received and checked. Their player-rep
 
 ## 4. Entity and world-state controls (wanted 2026-12-14)
 
-None received. These settle the open questions in the [entity probe report](research/ENTITY_WORLD_STATE.md). Use a standard-clock recording, keep the HUD clock in the video, and note the video time and map landmark of every action.
+One player-reported [Villa claymore death](research/ENTITY_WORLD_STATE.md#a-still-deployable-one-labelled-claymore-death) is available. The paired controls are still missing. Use a standard-clock recording, keep the HUD clock in the video, and note the video time and map landmark of every action.
+
+For the [operator cross-check](research/GADGET_DISCOVERY.md), capture the final loadout after repicks. Keep the same operator and spot in the comparison round. Separate actions by at least 10 s. Label equip, cancel, release or placement, impact, activation, pickup or destruction, and visible effect end separately. Include a no-use round and a different secondary on the same operator. Prioritize Hibana claymore vs stun, Ace SELMA vs stun, Kapkan triggered vs intact, Wamai interception vs idle, and Goyo canister vs ignition. For smoke and flash, keep a second POV where possible and note whether a visible effect occurred.
 
 - **Plant start and cancel:** one completed plant, one plant released partway, and one round with no plant attempt where an attacker still interacts with things (rappel, breach, barricade). Note when **Planting…** appears and disappears and who planted. Repeat the completed and canceled pair for a defender disable. This tests the [plant marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker): the same record about 7 s before completion, also on a cancel, and never in the quiet round.
 - **Death-time object:** one elimination with the body and anything it drops in view, one death without a killer (a fall), and one down followed by a revive. Say what appears on screen.

@@ -1,6 +1,8 @@
 ﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
-import { activityAt, activityHint, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { GadgetIcon } from '../components/GadgetIcon';
+import { ICON_SIZE } from '../lib/gadgetIcons';
+import { activityAt, activityHint, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
 import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { aimBlueprintSite } from '../lib/blueprintGlyphs';
 import { useBlueprintGlyphImage } from '../lib/useBlueprintGlyphImage';
@@ -1573,6 +1575,13 @@ function EncounterTracks({ activity, clock, detail, map, eventAt, stageRoot, flo
         return <g key={'g'+g.track} transform={`translate(${x} ${y}) scale(${unitsPerPixel / view.scale})`} opacity={g.held ? .7 : 1}>
           <path d="M0 -6 L6 0 L0 6 L-6 0Z" fill={g.held ? '#063b35' : '#48ffd0'} stroke={g.held ? '#48ffd0' : '#063b35'} />
           <text x={10} y={4} fontSize={11} fontWeight={600} fill="#8dffe2" stroke="#0a1322" strokeWidth={3} paintOrder="stroke">{gadgetLabel(g.owner)}</text>
+        </g>;
+      })}
+      {active.candidates.map(c => {
+        const [x,y] = xy(c.x,c.y);
+        return <g key={'candidate'+c.index} transform={`translate(${x} ${y}) scale(${unitsPerPixel / view.scale})`}>
+          <g transform={`translate(${-ICON_SIZE/2} ${-ICON_SIZE/2})`}><GadgetIcon label={c.label} held={c.held} /></g>
+          {!c.held && <text x={16} y={4} fontSize={11} fontWeight={600} fill="#ffe6a3" stroke="#0a1322" strokeWidth={3} paintOrder="stroke">{candidateLabel(c)}</text>}
         </g>;
       })}
     </g>}

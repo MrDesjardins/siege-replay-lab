@@ -128,6 +128,17 @@ This does not establish destruction, pickup or drone type. The app therefore hol
 python -m research.native.drone_end_probe --parser out/parser-fix/r6d.exe --every 8
 ```
 
+## A still deployable: one labelled claymore death
+
+2026-12-16, build `10079330`, Villa window case, round 1. **Player label:** the recording player (defender) vaulted out a first-floor window and died to an attacker's claymore. The feed has the kill at 1:29, not a headshot. The killer was an attacker on Hibana. The feed has no weapon field. Method: read-only scratch probes built on `extract.process_round` and `scene_probe.snapshot_records`. They list the attacker's own handles, and every positioned handle within 4–5 m of the death spot.
+
+- **Corrected after the [operator cross-check](GADGET_DISCOVERY.md).** The original descriptor search missed a direct roster reference and two alternate tags. A `61` tag at 44.74 s precedes the off-map `c01f` record at 44.91 s. The `c003` position at 59.703 s is 1.2 m from the death spot. Its final eight bytes match Hibana's roster ID. The linked player was 0.4 m away. A `c004` follows at 60.74 s. A four-byte `63` tag appears at 138.597 s, about 0.7 s before the estimated death. A second Hibana-linked object of this subtype appears at 68.738 s elsewhere and has no such end tag.
+- **Repeat control.** No other `c003` within 5 cm in 65 Villa files, including 16 local and 49 league files on builds 9883691, 9918362, 9950954, 10050079 and 10079330. This weakens the fixed-point explanation. It cannot exclude changes to scene coordinates between builds.
+- **The pattern is not specific.** Handles with one `c003` and one `c004` appear 1–9 times in all ten rounds of the Villa window case. Some come during prep, and one spot repeats across rounds. The pattern looks like "something was set down", not "claymore".
+- **Rejected lead.** The attacker's handles include two groups of six with identical start points, at 134.9 s and 137.3 s. Five of each group fly straight through 3.5–7.5 m within 0.2 s. One fell 5 m under gravity from the attacker's floor, bounced and settled 1.6 m from the player at the moment of death. Firing six objects together is consistent with Hibana's X‑KAIROS pellets, not a claymore. The match also fits poorly: these handles appear 2 s before the death, and the player says the claymore was already there.
+
+The roster ID, subtype `cc00`, player report and XYZ support a **Claymore?** marker at the record time. The ID's exact role, object identity, trigger, removal and kill attribution still need independent controls.
+
 ## Static reference against observed change
 
 The probe reads no floor plan, mesh or other reference geometry, and reports **no geometry change**. It only asks whether a resting position repeats, to 5 cm, in another round on the same map.

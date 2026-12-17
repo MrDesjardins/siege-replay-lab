@@ -286,6 +286,39 @@ class StanceRoundWiringTests(unittest.TestCase):
             self.assertEqual(pose_probe.summarize(stream, build=10050079)["pawnCandidates"][0]["stanceByTick"], [[30, 1]])
 
 
+class GadgetCandidateWiringTests(unittest.TestCase):
+    def build(self, candidates):
+        frame, size = StanceRoundWiringTests.frame(
+            30, REC_MAGIC + bytes.fromhex("b803") + b"\x00" * 192 + struct.pack("<Q", 42))
+        clock = {"a": 0.004, "b": 0.0, "tps": 250.0,
+                 "anchors": [(0, 0, 45), (0, 2500, 35), (0, 30000, 105), (0, 32500, 95)],
+                 "phase": ["prep", "prep", "action", "action"], "reset": None}
+        raw = {"players": [{"id": 42, "username": "A", "teamIndex": 0,
+                            "operator": {"name": "Ace"}}],
+               "teams": [{}, {}], "codeVersion": 10050079, "matchFeedback": []}
+        frames = [(0, 30, size)]
+        with (mock.patch.object(native_extract, "load_stream", return_value=frame),
+              mock.patch.object(native_extract, "find_frames", return_value=frames),
+              mock.patch.object(native_extract, "clock_fit", return_value=clock),
+              mock.patch("research.native.gadget_evidence.timed_candidates",
+                         return_value=candidates) as timed):
+            return process_round(None, raw, 1, []), timed, frames
+
+    def test_candidates_are_optional_and_stay_apart_from_drones(self):
+        sample = [{"time": 12.5, "operator": "Ace", "label": "SELMA?",
+                   "x": 1.0, "y": 2.0, "z": 3.0}]
+        out, timed, frames = self.build(sample)
+        self.assertEqual(out["gadgetCandidates"], sample)
+        self.assertEqual(out["gadgets"], [])
+        stream, passed_frames, round_json, fit = timed.call_args.args
+        self.assertTrue(stream)
+        self.assertEqual(passed_frames, frames)
+        self.assertEqual(round_json["codeVersion"], 10050079)
+        self.assertEqual(fit["a"], 0.004)
+        empty, _, _ = self.build([])
+        self.assertNotIn("gadgetCandidates", empty)
+
+
 class FeedbackClockTests(unittest.TestCase):
     def test_objective_locates_use_the_prep_action_and_defuse_countdowns(self):
         kind = "locateobjective"

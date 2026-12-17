@@ -4,8 +4,22 @@ import * as THREE from 'three';
 import type { Map3D } from '../aim/types';
 import { floorForZ } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
-import { activityAt, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect, type replayActivity } from '../lib/replayActivity';
+import { activityAt, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect, type replayActivity } from '../lib/replayActivity';
 import { OVERLAY_LAYER } from './layers';
+import { drawGadgetIcon, gadgetIcon, HELD_OPACITY, ICON_SIZE } from '../lib/gadgetIcons';
+
+function iconTexture(label: string, held: boolean) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ICON_SIZE * 4;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(4, 4);
+    drawGadgetIcon(ctx, label, ICON_SIZE / 2, ICON_SIZE / 2, held);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 // Left edge of the label, clear of the diamond at any zoom.
 const LABEL_ANCHOR = new THREE.Vector2(-.1, .5);
@@ -16,7 +30,7 @@ const LABEL_WIDTH = 512, LABEL_HEIGHT = 64;
 // Rows a label may move to when names would cover each other, nearest first.
 const LABEL_ROWS = [0, 1, -1, 2, -2, 3, -3, 4, -4];
 
-function labelTexture(text: string) {
+function labelTexture(text: string, color = '#8dffe2') {
   const canvas = document.createElement('canvas');
   canvas.width = LABEL_WIDTH;
   canvas.height = LABEL_HEIGHT;
@@ -30,7 +44,7 @@ function labelTexture(text: string) {
     ctx.beginPath();
     ctx.roundRect(0, 6, width, LABEL_HEIGHT - 12, 8);
     ctx.fill();
-    ctx.fillStyle = '#8dffe2';
+    ctx.fillStyle = color;
     ctx.fillText(text, 14, LABEL_HEIGHT / 2 + 2, LABEL_WIDTH - 28);
   }
   const texture = new THREE.CanvasTexture(canvas);
@@ -87,7 +101,12 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
 }) {
   const activity = useRef<THREE.Group>(null);
   const labels = useMemo(() => signals.tracks.map(({ owner }) => labelTexture(gadgetLabel(owner))), [signals]);
-  useEffect(() => () => labels.forEach(texture => texture.dispose()), [labels]);
+  const candidateLabels = useMemo(() => signals.candidates.map(candidate => labelTexture(candidateLabel(candidate), '#ffe6a3')), [signals]);
+  const icons = useMemo(() => new Map([...new Set(signals.candidates.map(c => c.label))].map(label =>
+    [label, { fresh: iconTexture(label, false), held: gadgetIcon(label).placement ? iconTexture(label, true) : null }]
+  )), [signals]);
+  useEffect(() => () => icons.forEach(({ fresh, held }) => { fresh.dispose(); held?.dispose(); }), [icons]);
+  useEffect(() => () => [...labels, ...candidateLabels].forEach(texture => texture.dispose()), [labels, candidateLabels]);
   const screen = useMemo(() => new THREE.Vector3(), []);
   const flash = useMemo(flashTexture, []);
   const facing = useMemo(facingGeometry, []);
@@ -106,7 +125,7 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
       group.visible = time !== null;
       if (group.visible && time !== null) {
         for (const child of group.children) child.visible = false;
-        const { shots, gadgets } = activityAt(signals, time, floors, selectedFloor);
+        const { shots, gadgets, candidates } = activityAt(signals, time, floors, selectedFloor);
 
         shots.forEach((shot, i) => {
           const {x,y,z,heading} = shot;
@@ -130,6 +149,15 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
           line.material.opacity = fade;
         });
         const named: { x: number; y: number; right: number }[] = [];
+        const placeLabel = (position: THREE.Vector3, label: THREE.Sprite, texture: THREE.Texture) => {
+          const at = screen.copy(position).project(camera);
+          const left = (at.x + 1) * size.width / 2, middle = (1 - at.y) * size.height / 2;
+          const right = left + texture.userData.pixels + LABEL_WIDTH * LABEL_PIXELS / LABEL_HEIGHT * .1;
+          const row = LABEL_ROWS.find(n => named.every(o => Math.abs(o.y - (middle - n * LABEL_PIXELS)) >= LABEL_PIXELS - 1
+            || o.x > right || o.right < left)) ?? 0;
+          named.push({ x: left, y: middle - row * LABEL_PIXELS, right });
+          label.center.set(LABEL_ANCHOR.x, LABEL_ANCHOR.y - row);
+        };
         gadgets.forEach(({x,y,z,held,track}) => {
           if (visibleFloors && !visibleFloors.includes(floorForZ(z, floors) ?? '')) return;
           const diamond = group.children[signals.capacity+track] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -143,14 +171,7 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
             : 2 * camera.position.distanceTo(diamond.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
           const height = view * LABEL_PIXELS / size.height / diamond.scale.x;
           label.scale.set(height * LABEL_WIDTH / LABEL_HEIGHT, height, 1);
-          // Drones cluster at a doorway; give each name its own line there.
-          const at = screen.copy(diamond.position).project(camera);
-          const left = (at.x + 1) * size.width / 2, middle = (1 - at.y) * size.height / 2;
-          const right = left + labels[track].userData.pixels + LABEL_WIDTH * LABEL_PIXELS / LABEL_HEIGHT * .1;
-          const row = LABEL_ROWS.find(n => named.every(o => Math.abs(o.y - (middle - n * LABEL_PIXELS)) >= LABEL_PIXELS - 1
-            || o.x > right || o.right < left)) ?? 0;
-          named.push({ x: left, y: middle - row * LABEL_PIXELS, right });
-          label.center.set(LABEL_ANCHOR.x, LABEL_ANCHOR.y - row);
+          placeLabel(diamond.position, label, labels[track]);
         });
         effects.forEach((effect, i) => {
           if ((selectedFloor && selectedFloor !== effect.floor) || (visibleFloors && !visibleFloors.includes(effect.floor))) return;
@@ -162,6 +183,27 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
           mesh.position.set(effect.x,effect.y,level.zBase + (effect.kind === 'smoke' ? 1 : .45));
           mesh.scale.setScalar(Math.max(pose.size,pulse * .65));
           mesh.material.opacity = pose.opacity * (effect.kind === 'smoke' ? .42 : .94);
+        });
+        const candidateBase = signals.capacity + signals.tracks.length + effects.length;
+        candidates.forEach(candidate => {
+          if (visibleFloors && !visibleFloors.includes(floorForZ(candidate.z, floors) ?? '')) return;
+          const cue = group.children[candidateBase + candidate.index] as THREE.Group;
+          const icon = cue.children[0] as THREE.Sprite;
+          const label = cue.children[1] as THREE.Sprite;
+          cue.visible = true;
+          cue.position.set(candidate.x, candidate.y, candidate.z + .18);
+          const textures = icons.get(candidate.label)!;
+          icon.material.map = candidate.held ? textures.held : textures.fresh;
+          icon.material.opacity = candidate.held ? HELD_OPACITY : 1;
+          const view = camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom) / camera.zoom
+            : 2 * camera.position.distanceTo(cue.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
+          const edge = view * ICON_SIZE / size.height;
+          icon.scale.set(edge, edge, 1);
+          label.visible = !candidate.held;
+          if (candidate.held) return;
+          const height = view * LABEL_PIXELS / size.height;
+          label.scale.set(height * LABEL_WIDTH / LABEL_HEIGHT, height, 1);
+          placeLabel(cue.position, label, candidateLabels[candidate.index]);
         });
       }
     }
@@ -187,6 +229,14 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
         {e.kind === 'smoke' ? <sphereGeometry args={[1,24,16]} /> : <octahedronGeometry />}
         <meshBasicMaterial color="#ce9aff" transparent toneMapped={false} depthWrite={false} />
       </mesh>)}
+      {signals.candidates.map((candidate,i) => <group key={'candidate-'+i}>
+        <sprite renderOrder={5} raycast={ignore}>
+          <spriteMaterial map={icons.get(candidate.label)!.fresh} transparent toneMapped={false} depthWrite={false} />
+        </sprite>
+        <sprite center={LABEL_ANCHOR} raycast={ignore} renderOrder={6}>
+          <spriteMaterial map={candidateLabels[i]} transparent depthTest={false} depthWrite={false} toneMapped={false} />
+        </sprite>
+      </group>)}
     </group>
   );
 }

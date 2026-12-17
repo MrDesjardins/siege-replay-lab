@@ -9,6 +9,8 @@ A game update can change the replay format. Shots and ammo, HP, view pitch and s
 
 On an unchecked build, Match Review names the missing fields above the replay. When only stance is missing, the note is in **Activity** instead. Positions, facing and the kill feed have no build list.
 
+The separate [gadget candidate gate](GADGET_DISCOVERY.md#saved-file-findings--2026-12-16) checks two groups of builds and exact record layouts. Empty data can also mean missing clock anchors or ambiguous roster evidence. To evaluate another build, run the linked probe and compare its field offsets, operator controls, timing and positions before enabling its layouts. This gate does not enable any of the other fields above.
+
 ## Check a new build
 
 ```powershell

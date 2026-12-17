@@ -2,6 +2,10 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Python 3.10 dependency resolution (2026-12-17)
+
+The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
+
 ## Discord paste of a saved reel is not checked live (2026-12-16)
 
 - **Expected:** after a reel is recorded, Ctrl+V in Discord attaches the video, and Explorer opens with it selected.
@@ -45,10 +49,14 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
 - **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
 
+## Gadget points outside the published plan (2026-12-16)
+
+The [saved-file check](research/GADGET_DISCOVERY.md#playback-and-map-checks) expected a registered sheet location for each timed point. Eighteen Clubhouse basement points project above the sheet (rounded y from -143 to -14 px, 16 possible canisters and two possible frags). The Activity jump now centers the observation even beyond the player footprint. Another 11 have no matching height band (Clubhouse 1, Kafe 2, Lair 3, Oregon 5). A point can fall outside a selected floor or the displayed drawing. Compare the Clubhouse basement edge and unbanded elevations with labelled footage and exterior positions before changing a fit. Do not snap observations into the building.
+
 ## Replay activity and map uncertainty (2026-12-14)
 
 - **Coastline and Outback.** The reported Coastline R4 route should stay in the corridor. At 95.79 s the projection still sits about 0.6 m beyond the printed edge. On Outback R1 at 105.97 s the new 2F scene has a proposed guard and stairs, but their extents remain estimates. Prep containment also falls by 0.31 and 0.63 percentage points against a fresh legacy control. Room labels and apparent occlusion can be wrong. Check a third Outback match and labelled corridor, landing and railing footage against the [recorded points](research/REPLAY_SCENES.md).
-- **Gadgets and smoke.** Expected automatic placement and effect intervals remain unavailable. A likely drone stays at its last recorded position until the round ends, even if it was destroyed or picked up, because [no such record is known](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found). A device that never moved may have no track. Smoke and device marks are manual. Compare the [paired captures](CUSTOM_MATCH_CAPTURE.md) before assigning types or durations.
+- **Gadgets and smoke.** [Roster-linked markers](research/GADGET_DISCOVERY.md) can miss uses, particularly after repicks or without a clock fit. In [Villa R1](research/ENTITY_WORLD_STATE.md#a-still-deployable-one-labelled-claymore-death) a possible claymore has a later tag near a death, but the tag's cause is unknown. A dim dashed icon marks an earlier placement. It can remain after destruction or pickup. Throw icons disappear after two seconds. Device lifetimes and effect intervals remain unknown. Smoke areas are manual. A likely drone stays at its last recorded position through round end. Compare [paired captures](CUSTOM_MATCH_CAPTURE.md) before interpreting end tags, naming effects or claiming destruction.
 
 ## Library metadata is header evidence only (2026-12-14)
 
@@ -163,7 +171,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 ## Gadget ownership, gadget kind and the trigger actor are not decoded
 
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
-- **Observed:** A kill event carries the credited killer and victim, not a weapon or gadget field, and non-pawn tracks have no verified class, ownership or lifecycle. On saved Coastline R6, KRAKEN-ENT (Kapkan) is credited with noSleep_rb6's death at 0:34 despite being eliminated at 1:21; the kill is provably posthumous but the device and trigger are undecoded.
+- **Observed.** In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks), Kapkan received posthumous kill credit at 0:34 after elimination at 1:19 on the feed. A nearby EDD candidate has an end tag 0.265 s before the kill. The event supplies no weapon, device or trigger field.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
 - **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
 

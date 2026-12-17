@@ -1,20 +1,56 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, annotationKey, FLASH_SECONDS, gadgetLabel, effectAt, replayActivity, readEffects, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
-import { eliminationPoint, nativeEventLocation } from '../src/lib/nativeTracks.ts';
+import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, CANDIDATE_SECONDS, FLASH_SECONDS, gadgetLabel, effectAt, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
+import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
+import { gadgetIcon } from '../src/lib/gadgetIcons.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:4 }, { name:'2F', zMin:4, zMax:8 }];
 const drop = {fromT:1, t:1.1, rounds:1, timeBasis:'group_tick'};
 const tracks = {a:[[1,0,0,3,0],[1.2,2,0,3,0],[2,3,0,3,0]]};
 const entity = {owner:'a',ownerBasis:'prefix',shots:[drop]};
+const candidate = {time:3,operator:'Ace',label:'SELMA?',x:2,y:2,z:3};
 const native = {number:1,players:[],events:[],tracks, durationSeconds:15,
   ammo:{weapons:[entity]}, shotPositions:[{owner:'a',time:1.1,x:1,y:0,z:3}],
+  gadgetCandidates:[candidate],
   gadgets:[{owner:'a',track:[[1,0,0,5,null],[1.5,1,0,5,null],[2,1,0,5,null],[2.5,1,0,5,null]],
     observedTrack:[[1,0,0,5,null],[1.5,1,0,5,null],[5,2,0,5,null]]}]};
 const round = buildRecapRound({number:1},native);
+
+test('a jump centers a final-frame point outside the destination player footprint', () => {
+  const point = { ...candidate, x: 60, y: -25, time: .245 };
+  const model = buildRecapRound({number:1}, {...native, durationSeconds: .245, gadgetCandidates: [point]});
+  const active = activityAt(replayActivity(model), model.duration, floors, '1F').candidates;
+  assert.equal(active.length, 1);
+  const projection = projectBounds({x:[0,10],y:[0,10]},640,360,38);
+  assert.ok(projection.px(point.x) > 640 && projection.py(point.y) > 360);
+  const view = candidateView(active[0], projection, 640, 360);
+  assert.equal(projection.px(point.x) + view.dx, 320);
+  assert.equal(projection.py(point.y) + view.dy, 180);
+  assert.deepEqual(active[0], {...point, index:0, held:false});
+});
+
+test('cross-floor Activity seeks pause at the candidate before replacing the route', () => {
+  for (const combined of [true, false]) {
+    let floor = '2F', time = 1, playing = true, jumps = 0;
+    const controls = {
+      onPlaying(value) { playing = value; },
+      onTime(value) { if (floor === '2F') time = value; },
+      onFloor(value) { floor = value; },
+    };
+    if (combined) controls.onEventBack = (value, nextFloor) => {
+      jumps++;
+      controls.onPlaying(false);
+      controls.onTime(value);
+      controls.onFloor(nextFloor);
+    };
+    seekActivity(candidate.time, '1F', controls);
+    assert.deepEqual([time, floor, playing, jumps], [3, '1F', false, Number(combined)]);
+    assert.equal(activityAt(replayActivity(round), time, floors, floor).candidates.length, 1);
+  }
+});
 
 test('pulses follow elapsed time and floor, restoring exactly on rewind', () => {
   const data = replayActivity(round);
@@ -53,6 +89,65 @@ test('a drone that stops writing poses stays at its last one, marked as held, an
   assert.deepEqual(activityAt(data,14,floors,'1F').gadgets,[]);
   assert.equal(gadgetLabel('a'),'a · drone?');
   assert.match(activityHint,/does not say when a drone is destroyed or picked up/);
+});
+
+test('a throw shows for two seconds on its own floor and nowhere else', () => {
+  const data = replayActivity(round);
+  const at = (t,floor='1F') => activityAt(data,t,floors,floor).candidates;
+  assert.deepEqual(at(2.99),[]);
+  assert.deepEqual(at(3).map(c => [c.operator,c.label,c.index]),[['Ace','SELMA?',0]]);
+  assert.deepEqual(at(3+CANDIDATE_SECONDS-.01).map(c => c.index),[0]);
+  assert.deepEqual(at(3+CANDIDATE_SECONDS),[]);
+  assert.deepEqual(at(4,'2F'),[]);
+  assert.equal(candidateLabel(candidate),'Ace · SELMA?');
+  const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
+  assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates,[]);
+});
+
+test('every known type has a distinct icon and only placement records leave history', () => {
+  const placements = ['Claymore?', 'EDD?', 'Volcán?', 'Jammer?', 'Battery?', 'ADS?', 'Banshee?'];
+  const throws = ['SELMA?', 'Mag-NET?', 'Kiba?', 'Razorbloom?', 'Grzmot?', 'Gu?', 'Electroclaw?',
+    'Mine?', 'Gas?', 'Frag?', 'Flash?', 'Smoke?', 'Nitro?'];
+  const labels = [...placements, ...throws, 'Unknown?'];
+  const paths = labels.map(label => gadgetIcon(label).path);
+  assert.equal(new Set(paths).size, labels.length);
+  const data = replayActivity({...round, gadgetCandidates:labels.map(label => ({...candidate,label}))});
+  const at = t => activityAt(data,t,floors,'1F').candidates;
+  assert.equal(at(3).length, labels.length);
+  assert.ok(at(4.99).every(c => !c.held));
+  assert.deepEqual(at(5).map(c => c.label), placements);
+  assert.ok(at(5).every(c => c.held));
+  assert.deepEqual(at(round.duration), at(5));
+  assert.deepEqual(at(round.duration + .01), []);
+});
+
+test('placement history keeps independent positions, stable indices and the original observation time on rewind', () => {
+  const a = {...candidate, label:'Claymore?', operator:'Hibana'};
+  const b = {...a, x:9, time:7};
+  const data = replayActivity({...round, gadgetCandidates:[b, {...candidate,time:1,z:6}, a]});
+  const at = (t,floor='1F') => activityAt(data,t,floors,floor).candidates;
+  assert.deepEqual(at(12), [{...a,index:1,held:true},{...b,index:2,held:true}]);
+  assert.deepEqual(at(12,'2F'), []);
+  assert.deepEqual(at(7), [{...a,index:1,held:true},{...b,index:2,held:false}]);
+  assert.deepEqual(at(3), [{...a,index:1,held:false}]);
+  assert.deepEqual(at(2.99), []);
+  assert.deepEqual(at(null), []);
+  assert.equal(at(6)[0].time, 3);
+});
+
+test('invalid or out-of-round candidates are dropped and an old payload has none', () => {
+  const bad = {...native,gadgetCandidates:[
+    candidate,
+    {...candidate,time:NaN},
+    {...candidate,time:16},
+    {...candidate,time:-1,x:NaN},
+    {...candidate,label:''},
+    {...candidate,label:'SELMA'},
+    {...candidate,operator:' '},
+    null,
+  ]};
+  assert.deepEqual(replayActivity(buildRecapRound({number:1},bad)).candidates,[candidate]);
+  assert.deepEqual(replayActivity(buildRecapRound({number:1},{...native,gadgetCandidates:undefined})).candidates,[]);
 });
 
 test('a gadget keeps its own track number when the floor filter hides an earlier one', () => {

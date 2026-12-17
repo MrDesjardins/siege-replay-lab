@@ -56,6 +56,8 @@ a = Analysis(
         "map_autobuild",
         "research.native",
         "research.native.extract",
+        "research.native.gadget_evidence",
+        "research.native.scene_probe",
         "research.native.match_metadata",
         "research.native.player_health",
         "research.native.pose_probe",

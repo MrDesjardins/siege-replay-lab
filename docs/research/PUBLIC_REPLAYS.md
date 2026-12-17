@@ -2,6 +2,14 @@
 
 Collected 2026-12-14, extended 2026-12-16, from Ubisoft league match downloads and the [r6-dissect fixture tree](https://github.com/redraskal/r6-dissect/tree/e6c2ca80f7f895e320ca0f8ded0f30136888ffac/dissect/test/data/replays). The [source catalog](../../research/public_replays.json) pins each public page, download URL, byte length, SHA-256, input class and expected map counts. The [collection tool](../../research/public_replays.py) keeps the downloaded files, names, per-file hashes and derived cases under ignored `out/`. No existing game folder or app configuration needs to change.
 
+## Where the league files live
+
+The extracted league root is `out/public-replays/MatchReplay/` relative to the checkout. On this machine it is `C:\code\siege-replay-lab\out\public-replays\MatchReplay`. Read `Match-*/*.rec` there. The game's own Ubisoft `MatchReplay` directory is a second, separate source. The parent `out/public-replays/` contains ZIPs, 11 parser fixtures and the original case index. The compressed map tracks lack the entity records needed for gadget research.
+
+On 2026-12-16 the 46 catalogued league archives account for 795 round files in 83 folders (168 + 627). A disk inventory found 807 files in 84 folders. Matching filenames to ZIP members identified the extra 12 as `Match-2026-06-21_16-36-16-29796` from [rejected source 8539](../KNOWN_ISSUES.md#two-public-downloads-cannot-be-used-2026-12-16). Exclude that folder before parsing. A folder may be a restart. Count distinct file hashes separately from completed matches. The old 179-file index includes the fixtures and misses the extension.
+
+The [operator study](GADGET_DISCOVERY.md) read all 795 league files directly, including 49 Villa files (9 original and 40 added). Its scan leaves the case index unchanged.
+
 ## Use the collection
 
 From the repository root on a fresh machine, fetch all sources once. They total 6,659,857,050 bytes before extraction; allow about twice that once expanded. To try one download first, use `python -m research.public_replays fetch --source 8600`.

@@ -1,9 +1,10 @@
-import { type activityAt, burst, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
+import { type activityAt, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
 import { openingCenter, visibleChanges, type Opening } from '../roundRecap/destruction';
 import type { NativeProjection } from '../lib/nativeTracks';
+import { drawGadgetIcon, HELD_OPACITY } from '../lib/gadgetIcons';
 
 export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativeProjection, floor: string | null, time: number,
-  { shots, gadgets }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[]) {
+  { shots, gadgets, candidates }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[]) {
   const { px, py, scale } = projection;
   ctx.save();
   ctx.lineWidth = 2;
@@ -61,6 +62,19 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     while (named.some(([u,v,w]) => Math.abs(v-line) < 17 && x < u+w && u < x+width)) line += 17;
     named.push([x,line,width]);
     tag(x,line,text,gadget.held ? '#62bda8' : '#8dffe2');
+  }
+  for (const candidate of candidates) {
+    const x = px(candidate.x), y = py(candidate.y);
+    ctx.globalAlpha = candidate.held ? HELD_OPACITY : 1;
+    drawGadgetIcon(ctx, candidate.label, x, y, candidate.held);
+    ctx.globalAlpha = 1;
+    if (candidate.held) continue;
+    const text = candidateLabel(candidate), width = ctx.measureText(text).width + 8;
+    const left = x + 8;
+    let line = y;
+    while (named.some(([u,v,w]) => Math.abs(v-line) < 17 && left < u+w && u < left+width)) line += 17;
+    named.push([left,line,width]);
+    tag(left, line, text, '#ffe6a3');
   }
   ctx.lineJoin = 'round';
   for (const shot of shots) {

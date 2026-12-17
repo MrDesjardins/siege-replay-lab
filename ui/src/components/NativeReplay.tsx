@@ -1,8 +1,9 @@
-import { activityAt, activityHint, annotationKey, readEffects, replayActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
+import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, readEffects, replayActivity, seekActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
 import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { drawActivity } from './drawActivity';
+import { GadgetIcon } from './GadgetIcon';
 import { HealthBar } from './HealthBar';
 import { healthAt, healthText } from '../lib/health';
 import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
@@ -11,7 +12,7 @@ import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 } from 'react';
 import type {
-  BlueprintCalibration, CoachingFinding, NativeEvent, NativePayload, NativePlayer, NativeRound,
+  BlueprintCalibration, CoachingFinding, NativeEvent, NativeGadgetCandidate, NativePayload, NativePlayer, NativeRound,
 } from '../types';
 import {
   availableFloors,
@@ -19,6 +20,7 @@ import {
   deathTimes,
   eliminationPoint,
   fallbackFloor, floorBounds,
+  floorForZ,
   headingVector,
   isAlive,
   isTrustedEliminationTime,
@@ -325,7 +327,7 @@ export function NativeReplay({
   const dragRef = useRef<{ id: number; x: number; y: number; dx: number; dy: number } | null>(null);
   const dragged = useRef(false);
   useEffect(() => {
-    const node = wrapRef.current;
+    const node = canvasRef.current;
     if (!node) return;
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey || !event.deltaY) return;
@@ -348,6 +350,7 @@ export function NativeReplay({
   const geometrySlug = matchMap(payload).slug ?? slug;
   const geometry = mapResult?.slug === geometrySlug ? mapResult.map : undefined;
   const [showActivity, setShowActivity] = useState(true);
+  const [jumpTarget, setJumpTarget] = useState<NativeGadgetCandidate | null>(null);
   const [tool, setTool] = useState<Effect['kind'] | null>(null);
   const [effectDuration, setEffectDuration] = useState(5);
   const [effectRevision, setEffectRevision] = useState(0);
@@ -364,7 +367,8 @@ export function NativeReplay({
   };
   const activityEnabled = display === 'Native' && showActivity;
   const model = useMemo(() => activityEnabled ? buildRecapRound({ number: round.number }, round) : null, [round, activityEnabled]);
-  const activity = useMemo(() => model && replayActivity(model), [model]);
+  const activity = useMemo(() => model && replayActivity(fixedSize
+    ? { ...model, gadgetCandidates: undefined } : model), [model, fixedSize]);
   const changes = useMemo(() => {
     if (!geometry || !model) return [];
     const auto = automaticOpenings(geometry, model);
@@ -552,6 +556,17 @@ export function NativeReplay({
     setFitMode('floor');
     setView({ k: 1, dx: 0, dy: 0 });
   }, [locatedEvent]);
+
+  // A jump can also change the floor. Pan once, after that floor's fit reset.
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const band = floorForZ(jumpTarget.z, floors);
+    if (activity?.candidates.includes(jumpTarget)) {
+      if (band && band !== effectiveFloor) return;
+      setView(candidateView(jumpTarget, baseProjection, size.w, size.h));
+    }
+    setJumpTarget(null);
+  }, [jumpTarget, activity, floors, effectiveFloor, baseProjection, size.w, size.h]);
 
   useEffect(() => { setSheet(null); }, [effectiveFloor, slug]);
 
@@ -1152,12 +1167,7 @@ export function NativeReplay({
         {nativeEventLocationLabel(locatedEvent)} · {clockLabel(locatedEvent.t, plantT)} · {eventFloor ? `Floor ${eventFloor}` : 'Floor unavailable'}
       </span>
       {eventFloor && !visibleEventPoint && <button type="button" className="map-btn native-floor-bar__event-link" onClick={() => {
-        if (onEventBack) onEventBack(locatedEvent.t, eventFloor);
-        else {
-          onFloor(eventFloor);
-          onTime(locatedEvent.t);
-        }
-        onPlaying(false);
+        seekActivity(locatedEvent.t, eventFloor, { onEventBack, onTime, onFloor, onPlaying });
         setView({ k: 1, dx: 0, dy: 0 });
         canvasRef.current?.focus({ preventScroll: true });
       }}>Back to event · {eventFloor}</button>}
@@ -1273,7 +1283,27 @@ export function NativeReplay({
               <label><input type="checkbox" checked={showActivity} onChange={e => setShowActivity(e.target.checked)} /> Show activity</label>
               <p>{activityHint} Cyan marks estimated openings. Pink marks come from 3D Team Recap.</p>
               {unsupportedNotice(round) && <p>{unsupportedNotice(round)}</p>}
-              {activity && <p>{activity.flashes.length} timed drops · {activity.tracks.length} possible gadgets</p>}
+              {activity && <p>{activity.flashes.length} timed drops · {activity.tracks.length} likely drones · {activity.candidates.length} gadget candidates</p>}
+              {activity && activity.candidates.length > 0 && <div className="native-candidate-list">
+                <p>Jump to a possible gadget use. Times are seconds since prep started.</p>
+                <ul>
+                  {activity.candidates.map((candidate, index) => {
+                    const band = floorForZ(candidate.z, floors);
+                    return <li key={index}>
+                      <button type="button" onClick={event => {
+                        seekActivity(candidate.time, band ?? floor, { onEventBack, onTime, onFloor, onPlaying });
+                        setJumpTarget(candidate);
+                        const panel = event.currentTarget.closest('details');
+                        if (panel) panel.open = false;
+                        canvasRef.current?.focus({ preventScroll: true });
+                      }}>
+                        <span><GadgetIcon label={candidate.label} size={22} />{candidateLabel(candidate)}</span>
+                        <span>{band ?? 'Unknown floor'} · {candidate.time.toFixed(1)} s</span>
+                      </button>
+                    </li>;
+                  })}
+                </ul>
+              </div>}
               {canMark ? <>
                 <label>Mark for <select value={effectDuration} onChange={e => setEffectDuration(Number(e.target.value))}>
                   {[1,3,5,10,15,30,60].map(n => <option value={n} key={n}>{n} s</option>)}

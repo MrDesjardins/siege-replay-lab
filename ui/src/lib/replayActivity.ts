@@ -1,9 +1,12 @@
-import type { NativeFloor, NativePayload, NativeSample } from '../types';
+import type { NativeFloor, NativeGadgetCandidate, NativePayload, NativeSample } from '../types';
 import type { Map3D } from '../aim/types';
-import { floorForZ, sampleAt, sampleTrack } from './nativeTracks.ts';
+import { floorForZ, sampleAt, sampleTrack, type NativeProjection } from './nativeTracks.ts';
 import type { RecapRound } from '../roundRecap/model';
+import { gadgetIcon } from './gadgetIcons.ts';
 
 export const FLASH_SECONDS = .4;
+/** Duration of the bright, labelled observation before placement icons dim. */
+export const CANDIDATE_SECONDS = 2;
 /** Length of the facing line in metres. It shows a direction, not where a bullet went. */
 export const FACING_METRES = 6;
 export const SHOT_COLORS = { core: '#fffbe0', flash: '#ffd23d', edge: '#ff7a1a' };
@@ -30,12 +33,14 @@ export function unsupportedNotice(round: { build?: string | null; unsupportedFie
 }
 /** `time` is the pose's own time; `held` means the track has stopped or is in a gap. `track` indexes `tracks`. */
 export type GadgetSignal = Signal & { held: boolean; track: number };
+/** `index` points back into `replayActivity().candidates`, so a fixed pool can draw it. */
+export type GadgetCandidateSignal = NativeGadgetCandidate & { index: number; held: boolean };
 export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
-export const activityHint = 'Muzzle flashes show likely shots from timed counter drops. The short line is where the player was facing, not the bullet path. Mint diamonds are likely drones, named after the player whose ID the track carries. A dim outline is the last recorded spot: the replay does not say when a drone is destroyed or picked up, so it stays until the round ends. Purple effects are your marks.';
+export const activityHint = 'Muzzle flashes show likely shots. The short line shows facing direction. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, throws disappear and placements stay dim with a dashed rim. A dim icon marks a past observation. Whether the device is still there is unknown. Purple effects are your marks.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
 // a wide interval, a stale pose or no inferred owner cannot anchor a flash.
-export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 'deaths' | 'gadgets' | 'shotPositions'>) {
+export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 'deaths' | 'gadgets' | 'gadgetCandidates' | 'shotPositions'>) {
   const names = new Set(round.players.map(p => p.name));
   const flashes = (round.shotPositions ?? []).filter(({owner, time, x, y, z}) =>
     names.has(owner) && [time,x,y,z].every(Number.isFinite) && time >= 0 &&
@@ -45,11 +50,38 @@ export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 
     const track = sampleTrack(g.observedTrack);
     return track.length ? [{ owner: g.owner, track }] : [];
   });
-  return { flashes, tracks, capacity: names.size };
+  // Only a finite point inside the round is drawable. The operator and the
+  // uncertain label come from the decoder; an old payload simply has none.
+  const candidates = (Array.isArray(round.gadgetCandidates) ? round.gadgetCandidates : []).filter(c => c &&
+    typeof c.operator === 'string' && c.operator.trim() && typeof c.label === 'string' && c.label.endsWith('?') &&
+    [c.time, c.x, c.y, c.z].every(Number.isFinite) && c.time >= 0 && c.time <= round.duration);
+  candidates.sort((a,b) => a.time - b.time);
+  return { flashes, tracks, candidates, capacity: names.size, duration: round.duration };
 }
 
 /** Owner and type are both inferred, so the label keeps its question mark. */
 export const gadgetLabel = (owner: string) => owner + ' · drone?';
+/** The linked operator stays visible beside the uncertain gadget hypothesis. */
+export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label'>) =>
+  candidate.operator + ' · ' + candidate.label;
+
+/** Center the observed point using the destination floor's unzoomed projection. */
+export function candidateView(point: NativeGadgetCandidate, projection: NativeProjection, width: number, height: number) {
+  return { k: 1, dx: width / 2 - projection.px(point.x), dy: height / 2 - projection.py(point.y) };
+}
+
+/** A floor change can synchronously change the route and invalidate a subsequent seek. */
+export function seekActivity(time: number, floor: string | null, controls: {
+  onEventBack?: (time: number, floor: string | null) => void;
+  onTime: (time: number) => void;
+  onFloor: (floor: string | null) => void;
+  onPlaying: (playing: boolean) => void;
+}) {
+  if (controls.onEventBack) return controls.onEventBack(time, floor);
+  controls.onPlaying(false);
+  controls.onTime(time);
+  controls.onFloor(floor);
+}
 
 /** Index of the first sample at or after `t`. */
 function sampleIndex(track: NativeSample[], t: number) {
@@ -65,6 +97,7 @@ function sampleIndex(track: NativeSample[], t: number) {
 export function activityAt(data: ReturnType<typeof replayActivity>, time: number | null, floors: NativeFloor[], floor: string | null) {
   const shots = new Map<string, ShotSignal>();
   const gadgets: GadgetSignal[] = [];
+  const candidates: GadgetCandidateSignal[] = [];
   if (time != null && Number.isFinite(time)) {
     const visible = (z: number) => !floor || floorForZ(z, floors) === floor;
     for (const flash of data.flashes) {
@@ -72,6 +105,14 @@ export function activityAt(data: ReturnType<typeof replayActivity>, time: number
       if (time - flash.time < FLASH_SECONDS && visible(flash.z)) shots.set(flash.owner, { ...flash,
         heading: Number.isFinite(flash.heading) ? flash.heading! * Math.PI / 180 : null });
     }
+    // Rebuild history from the cursor. A held point does not imply survival,
+    // and a thrower's position must never become a persistent landing point.
+    data.candidates.forEach((candidate, index) => {
+      if (candidate.time > time || time > data.duration) return;
+      const held = time >= candidate.time + CANDIDATE_SECONDS;
+      if (held && !gadgetIcon(candidate.label).placement) return;
+      if (visible(candidate.z)) candidates.push({ ...candidate, index, held });
+    });
     data.tracks.forEach(({ owner, track }, index) => {
       const next = sampleIndex(track, time), before = track[next - 1];
       const exact = track[next]?.[0] === time;
@@ -83,7 +124,7 @@ export function activityAt(data: ReturnType<typeof replayActivity>, time: number
       if (point && visible(point.z)) gadgets.push({ owner, ...point, held: !live, track: index });
     });
   }
-  return { shots: [...shots.values()], gadgets };
+  return { shots: [...shots.values()], gadgets, candidates };
 }
 
 export function annotationKey(layer: 'wall' | 'effect', id: string | null, number: number, map: string | undefined, payload: NativePayload | string | null) {

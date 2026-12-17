@@ -1675,8 +1675,17 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             "players": rotation,
         }
     if __package__:
-        from . import player_health, weapon_ammo
+        from . import gadget_evidence, player_health, weapon_ammo
 
+        # Observed object points linked to a roster slot, kept apart from the
+        # moving ``gadgets`` above. Empty or unsupported builds add no key.
+        candidates = gadget_evidence.timed_candidates(stream, frames, round_json, fit)
+        if candidates:
+            result["gadgetCandidates"] = candidates
+            # Preserve endpoint precision when rounding to centiseconds would
+            # put the final observation outside playback.
+            if candidates[-1]["time"] > result["durationSeconds"]:
+                result["durationSeconds"] = round(to_sec(frames[-1][1]), 6)
         health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec)
         if health:
             result["health"] = health

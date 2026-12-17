@@ -946,6 +946,20 @@ export interface NativeGadget {
   observedTrack?: NativeSample[];
 }
 
+/**
+ * One observed object point the decoder could link to a roster slot. `operator`
+ * is the linked player's parser name and `label` names a hypothesis, so it
+ * always keeps its question mark.
+ */
+export interface NativeGadgetCandidate {
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  operator: string;
+  label: string;
+}
+
 /** `heading` is the recorded facing at the shot in degrees, or null. It is not a bullet path. */
 export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number; heading?: number | null }
 
@@ -969,6 +983,8 @@ export interface NativeRound {
   health?: HealthTracks;
   ammo?: NativeAmmo;
   gadgets?: NativeGadget[];
+  /** Roster-linked object observations, separate from the moving `gadgets`. */
+  gadgetCandidates?: NativeGadgetCandidate[];
   shotPositions?: NativeShotPosition[];
   /** Game build of the recording, and the fields nobody has checked on it. */
   build?: string | null;

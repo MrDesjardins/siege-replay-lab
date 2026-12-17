@@ -1,0 +1,269 @@
+"""Roster-linked object observations. The record time is not an effect time."""
+from collections import Counter, defaultdict
+import math
+from statistics import median
+import struct
+import unicodedata
+
+from . import extract, scene_probe
+
+# The two suffix layouts were observed on different build families.
+OLD = {9598646, 9625601, 9714772, 9769907, 9785623}
+NEW = {9867974, 9879602, 9883691, 9901603, 9918362, 9950954, 10050079, 10079330}
+BUILDS = OLD | NEW
+
+# Shared records have no exclusive operator. Restrict the display to pairings
+# seen without a role conflict in the audit. The probe retains unseen pairs.
+COHORTS = {
+    "c01f.46.cc00": {"Ace", "Ash", "Brava", "Buck", "Capitao", "Flores", "Grim", "Hibana",
+                     "Kali", "Maverick", "Striker", "Thatcher", "Twitch", "Zofia"},
+    "c01f.45.6400": {"Blackbeard", "Deimos", "Finka", "Gridlock", "IQ", "Jackal", "Lion",
+                     "Maverick", "Osa", "Sens", "Sledge", "Striker"},
+    "c01f.45.6500": {"Ace", "Amaru", "Buck", "Flores", "Hibana", "Lion", "Maverick",
+                     "Nomad", "Ram", "Striker", "Thermite"},
+    "c01f.45.6600": {"Blitz", "Dokkaebi", "Glaz", "Kali", "Montagne", "Ram", "Rauora",
+                     "Striker", "Thermite", "Twitch", "Ying"},
+    "c01f.45.6800": {"Bandit", "Kaid", "Mira", "Mozzie", "Mute", "Pulse", "Rook", "Sentry",
+                     "Tubarao", "Valkyrie", "Wamai", "Warden"},
+}
+
+# Inventory layout -> (operator constraint, display hypothesis, allowed records).
+# Shared equipment is identified by layout, never inferred from a pick alone.
+RULES = {
+    "c01f.46.cc00": (None, "Claymore?", ("c003.47",)),
+    "c01f.46.d300": ("Kapkan", "EDD?", ("c003.47",)),
+    "c01f.46.e600": ("Goyo", "Volcán?", ("c003.47",)),
+    "c01f.46.cb00": ("Mute", "Jammer?", ("c003.47",)),
+    "c01f.46.d100": ("Bandit", "Battery?", ("c003.47",)),
+    "e01f.69.d400": ("Jager", "ADS?", ("c003.47", "e003.67")),
+    "e01f.84.1702": ("Ace", "SELMA?", ("e007.84", "e007.89")),
+    "e01f.66.8400": ("Wamai", "Mag-NET?", ("e007.66", "e007.71")),
+    "e01f.68.2102": ("Azami", "Kiba?", ("e007.68", "e007.73")),
+    "e01f.76.2002": ("Thorn", "Razorbloom?", ("e007.76", "e007.81")),
+    "e01f.65.7300": ("Ela", "Grzmot?", ("e007.65", "e007.70")),
+    "e01f.65.7900": ("Lesion", "Gu?", ("e007.65", "e007.70")),
+    "e01f.65.8100": ("Kaid", "Electroclaw?", ("e007.65", "e007.70")),
+    "e01f.72.8700": ("Fenrir", "Mine?", ("e007.72", "e007.77")),
+    "e01f.89.1502": ("Melusi", "Banshee?", ("e003.87", "c003.47")),
+    "c01f.45.6a00": ("Smoke", "Gas?", ("c007.48", "c007.53")),
+    "c01f.45.6400": (None, "Frag?", ("c007.48", "c007.53")),
+    "c01f.45.6500": (None, "Flash?", ("c007.48", "c007.53")),
+    "c01f.45.6600": (None, "Smoke?", ("c007.48", "c007.53")),
+    "c01f.45.6800": (None, "Nitro?", ("c007.48", "c007.53")),
+}
+
+
+def normalized(s):
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if c.isalnum())
+
+
+def matched_layout(hit, build):
+    """Match the object bytes independently of roster, role and clock."""
+    if not hit["placeholder"] or build not in BUILDS:
+        return None
+    initial, record = hit["signature"].split("/")
+    if initial not in RULES:
+        return None
+    layouts = RULES[initial][2]
+    if record not in layouts:
+        return None
+    if record.startswith(("e007.", "c007.")):
+        generation = int(build in NEW)
+        if record != layouts[generation] or hit["tail"] != (8, 13)[generation]:
+            return None
+    return initial
+
+
+def candidate_label(hit, operator, build):
+    initial = matched_layout(hit, build)
+    if initial is None or not isinstance(operator, str):
+        return None
+    required, label, _ = RULES[initial]
+    return label if operator in ((required,) if required else COHORTS[initial]) else None
+
+
+def reference_offset(r):
+    """Candidate u64 field, relative to the start of the tagged payload."""
+    key = r[4:6].hex()
+    if key in ("c003", "e003") and 47 <= len(r) <= 100 and r[38] == 2:
+        return 39
+    if key in ("c007", "e007") and 48 <= len(r) <= 100 and r[38] == 1:
+        if len(r) >= 53 and r[-14] == 14 and r[-1] == 1:
+            return len(r) - 13
+        if r[-9] == 2:
+            return len(r) - 8
+    return None
+
+
+def subtype(r):
+    """Two bytes of the inventory record, retained with their layout."""
+    if len(r) >= 45 and r[42] == 1:
+        return r[43:45].hex()
+    if len(r) >= 45 and r[-3] == 1:
+        return r[-2:].hex()
+    return "?"
+
+
+def point(r):
+    xyz = struct.unpack_from("<3f", r, 6)
+    if all(math.isfinite(x) and abs(x) < 1000 for x in xyz) and xyz[2] > -90 and any(xyz):
+        return xyz
+
+
+def observations(records, players, *, build=None, layout_counts=None):
+    """Return one roster-linked observation per unambiguous object plus controls.
+
+    Player slots and handles are round-local. Never join across a second creation
+    tag or a record after a terminal tag. Keep unresolved layouts in the audit.
+    """
+    counts = Counter(p.get("id") for p in players)
+    slots = {p["id"]: i for i, p in enumerate(players)
+             if type(p.get("id")) is int and p["id"] > 0 and counts[p["id"]] == 1}
+    initial, references, ends = {}, defaultdict(list), {}
+    created, invalid = set(), set()
+    controls = Counter()
+    counted, pending_layouts = set(), set()
+    for tick, handle, flags, r in records:
+        # Unknown lifecycle variants cannot safely bridge two observations.
+        if ((flags and r[:4] == extract.FRAME_RECORD_TAGS[1])
+                or (r[:4] == extract.FRAME_RECORD_TAGS[3] and (flags or len(r) != 4))):
+            pending_layouts.discard(handle)
+            invalid.add(handle)
+            continue
+        if flags or len(r) < 4:
+            continue
+        if handle in ends:
+            invalid.add(handle)
+        if r[:4] == extract.FRAME_RECORD_TAGS[1]:
+            pending_layouts.discard(handle)
+            if handle in created or handle in initial or handle in references:
+                invalid.add(handle)
+            created.add(handle)
+        elif r == extract.FRAME_RECORD_TAGS[3]:
+            pending_layouts.discard(handle)
+            ends[handle] = tick
+        elif r[:4] == extract.REC_MAGIC and len(r) >= 6:
+            if r[4:6] in (b"\xc0\x1f", b"\xe0\x1f", b"\xf0\x1f") and len(r) >= 45:
+                if handle in initial or handle in references:
+                    invalid.add(handle)
+                if layout_counts is not None:
+                    pending_layouts.add(handle)
+                initial[handle] = (r[4:6].hex(), len(r), subtype(r), r[6:18] == struct.pack("<3f", 0, 0, -100))
+            if r[4:6] not in (b"\xc0\x03", b"\xe0\x03", b"\xc0\x07", b"\xe0\x07"):
+                continue
+            offset = reference_offset(r)
+            if offset is None:
+                continue
+            controls["fields"] += 1
+            xyz = point(r)
+            tail = len(r) - offset
+            if layout_counts is not None and xyz and handle in pending_layouts:
+                # An occurrence control, including unmatched IDs and rejected links.
+                start, size, code, placeholder = initial[handle]
+                signature = f"{start}.{size}.{code}/{r[4:6].hex()}.{len(r)}"
+                layout = matched_layout(dict(signature=signature, placeholder=placeholder, tail=tail), build)
+                if layout and (handle, layout) not in counted:
+                    layout_counts[layout] += 1
+                    counted.add((handle, layout))
+            slot = slots.get(struct.unpack_from("<Q", r, offset)[0])
+            if struct.unpack_from("<Q", r, offset - 1)[0] in slots:
+                controls["shifted"] += 1
+            if slot is None:
+                controls["unmatched"] += 1
+                invalid.add(handle)
+                continue
+            if xyz is None:
+                invalid.add(handle)
+                continue
+            references[handle].append((slot, tick, xyz, r[4:6].hex(), len(r), tail))
+    hits = []
+    for handle, rows in references.items():
+        if handle in invalid or len({row[0] for row in rows}) != 1:
+            controls["ambiguous"] += 1
+            continue
+        slot, tick, xyz, kind, length, tail = rows[0]
+        start, size, code, placeholder = initial.get(handle, ("-", 0, "?", False))
+        hits.append(dict(slot=slot, tick=tick, xyz=xyz, tail=tail, end=ends.get(handle),
+                         signature=f"{start}.{size}.{code}/{kind}.{length}", placeholder=placeholder))
+    return hits, controls
+
+
+def usable_fit(fit):
+    anchors = fit.get("anchors") or []
+    phases = fit.get("phase") or []
+    # Several league recordings fit at ~29.4 ticks/s. Check phase residuals
+    # instead of treating the stance decoder's 40 Hz cutoff as universal.
+    if (len(anchors) < 4 or len(phases) != len(anchors)
+            or not 1/600 <= fit["a"] <= 1/20 or not math.isfinite(fit["b"])):
+        return False
+    ordered = [name for name in ("prep", "action", "postplant") for _ in range(phases.count(name))]
+    if phases != ordered or any(y[1] <= x[1] for x, y in zip(anchors, anchors[1:])):
+        return False
+    for phase, start in (("prep", extract.PREP_SECONDS), ("action", extract.ROUND_SECONDS)):
+        errors = []
+        previous = None
+        for (_, tick, seconds), name in zip(anchors, phases):
+            if name != phase or seconds == previous:
+                continue
+            if previous is not None and seconds > previous:
+                # clock_fit can leave a rising post-plant reset in the action tail.
+                break
+            previous = seconds
+            errors.append(abs(fit["a"] * tick + fit["b"] - (start - seconds)))
+        # Keep the original whole-phase quality veto even when a reset or
+        # repeated second would otherwise remove a large residual.
+        phase_errors = [abs(fit["a"] * tick + fit["b"] - (start - seconds))
+                        for (_, tick, seconds), name in zip(anchors, phases) if name == phase]
+        if len(errors) < 2 or median(errors) > 3 or median(phase_errors) > 3:
+            return False
+    return True
+
+
+def timed_candidates(stream, frames, round_json, fit):
+    """Use the native replay's elapsed fit only between observed clock anchors."""
+    if round_json.get("codeVersion") not in BUILDS or not usable_fit(fit):
+        return []
+    try:
+        hits, _ = observations(scene_probe.snapshot_records(stream, frames), round_json["players"])
+    except (ValueError, struct.error):
+        # An unrecognized envelope should not cost the viewer the entire round.
+        return []
+    return markers(hits, round_json, fit)
+
+
+def supported_intervals(fit):
+    """The fitted clock stops at the reset. Check later intervals separately."""
+    anchors, phases = fit["anchors"], fit["phase"]
+    # A rising countdown can also start a new group still tagged as action.
+    reset = next((i for i, phase in enumerate(phases) if phase == "postplant" or
+                  (phase == "action" and phases[i-1] == "action" and anchors[i][2] > anchors[i-1][2])),
+                 len(anchors))
+    yield anchors[0][1], anchors[reset-1][1]
+    for i in range(reset, len(anchors) - 1):
+        _, t1, s1 = anchors[i]
+        _, t2, s2 = anchors[i+1]
+        if (phases[i] == phases[i+1] and 0 <= s2 < s1 <= extract.DEFUSE_SECONDS
+                and abs((t2 - t1) * fit["a"] - (s1 - s2)) <= 3):
+            yield t1, t2
+
+
+def markers(hits, round_json, fit):
+    if not usable_fit(fit):
+        return []
+    intervals = list(supported_intervals(fit))
+    result = []
+    for hit in hits:
+        player = round_json["players"][hit["slot"]]
+        operator = (player.get("operator") or {}).get("name")
+        label = candidate_label(hit, operator, round_json.get("codeVersion"))
+        role = player.get("roleName")
+        if not label or (role and normalized(role) != normalized(operator)):
+            continue
+        tick = hit["tick"]
+        t = fit["a"] * tick + fit["b"]
+        if t < 0 or not any(start <= tick <= end for start, end in intervals):
+            continue
+        x, y, z = hit["xyz"]
+        result.append(dict(time=round(t, 6), operator=operator, label=label,
+                           x=round(x, 3), y=round(y, 3), z=round(z, 3)))
+    return sorted(result, key=lambda item: item["time"])

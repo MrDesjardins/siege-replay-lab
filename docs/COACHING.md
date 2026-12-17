@@ -111,8 +111,10 @@ findings use it without pretending to know more:
   **damage source not decoded** rather than **device or other**. Only the firm
   variant suppresses `untraded_death`, because only then is no gunfight possible;
   a hedged claim leaves the death eligible as an untraded duel. Packet death
-  evidence is preferred over an earlier zero-HP run. Saved Coastline R6: KRAKEN-ENT (Kapkan) is credited with
-  noSleep_rb6's 0:34 death after being eliminated at 1:21, 46.9 s earlier.
+  evidence is preferred over an earlier zero-HP run. In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks),
+  Kapkan received kill credit 46.9 s after elimination. The two feed labels
+  are 1:19 and 0:34. The elapsed-time display estimates 1:21 at elimination.
+  A nearby candidate object leaves the coaching verdict unchanged.
 - **`caught_together`** - a spacing heuristic, not decoded utility state. When a
   teammate's death tick is within `0.25 s` of another teammate losing at least
   `25 HP` within `5 m` on the same floor, the coach emits one cue for both

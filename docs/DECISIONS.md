@@ -2,6 +2,14 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Keep a dim history of observed placements
+
+[Replay activity](research/REPLAY_SCENES.md#reading-activity) uses the same icon in the list, 2D and 3D. After two seconds the label disappears. A dim dashed icon preserves the position of each stationary placement so viewers can revisit an earlier deployment at a later encounter. A throw can first appear at the operator's hand, so its icon disappears with the label. Unknown types also expire. Revisit this distinction if we validate landing, pickup, removal or activation records. No decoder or cache change is needed.
+
+## 2026-12-16 - Show roster-linked object observations with tentative labels
+
+The [operator study](research/GADGET_DISCOVERY.md) found distinct layouts for stationary objects and short throws. Preserve their observed point and estimated replay time separately from drone tracks. A two-second display window keeps events readable without assuming persistence. Suppress conflicting roster labels, unknown layouts and unchecked builds. A roster pick alone never emits a marker. Revisit individual names and timing after held-out labelled use and non-use cases. Keep effects, trigger attribution, visibility and coaching outside these rules.
+
 ## 2026-12-16 - Hand reels to Discord through the local service, and follow the longest-lived enemy in the 2D reel
 
 - **Choice.** The local service saves every exported reel to `Videos\Siege Replay Lab`, puts the file on the Windows clipboard, and opens Explorer with it selected. If that fails, the browser downloads the reel as before. The enemy 2D reel follows the enemy who stays alive longest: alive at round end first, then the latest elimination, then the most samples. It plays the whole round from prep start at 6×. "Enemy" means the team other than the recording player's.
