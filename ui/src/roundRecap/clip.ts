@@ -49,7 +49,8 @@ export function recapBitrate(durationMs: number): number {
 export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud, transition, signal }: {
   canvas: HTMLCanvasElement;
   durationMs: number;
-  beforeFrame?: (elapsedMs: number) => void;
+  /** Prepare the source canvas for this frame; a returned promise is awaited before capture. */
+  beforeFrame?: (elapsedMs: number) => void | Promise<void>;
   renderHud: (ctx: CanvasRenderingContext2D, width: number, height: number) => void;
   /** Crossfade progress 0..1 at this frame, or null outside a transition. */
   transition?: (elapsedMs: number) => number | null;
@@ -71,8 +72,10 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
   const previous = document.createElement('canvas');
   previous.width = width; previous.height = height;
   const previousCtx = previous.getContext('2d');
-  const paint = (elapsedMs: number) => {
-    beforeFrame?.(elapsedMs);
+  const paint = async (elapsedMs: number) => {
+    const ready = beforeFrame?.(elapsedMs);
+    if (ready) await ready;
+    signal?.throwIfAborted();
     if (!canvas.width || !canvas.height) throw new Error('The replay stage is not ready.');
     ctx.fillStyle = '#09111e';
     ctx.fillRect(0, 0, width, height);
@@ -111,7 +114,7 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
         for (let i = 0; i < total; i++) {
           signal?.throwIfAborted();
           if (failure) throw failure;
-          paint(i * 1000 / fps);
+          await paint(i * 1000 / fps);
           const timestamp = Math.round(i * 1_000_000 / fps);
           const frame = new VideoFrame(stage, { timestamp, duration: Math.round((i + 1) * 1_000_000 / fps) - timestamp });
           try { encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 }); } finally { frame.close(); }
@@ -134,7 +137,7 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
   if (!stage.captureStream || typeof MediaRecorder === 'undefined') throw new Error('This browser cannot record the recap. Try a current version of Edge or Chrome.');
   const format = FORMATS.find(entry => MediaRecorder.isTypeSupported(entry.mimeType));
   if (!format) throw new Error('This browser does not support MP4 or WebM recording.');
-  paint(0);
+  await paint(0);
   const stream = stage.captureStream(30);
   try {
     const recorder = new MediaRecorder(stream, { mimeType: format.mimeType, videoBitsPerSecond: 2_350_000 });
@@ -173,11 +176,11 @@ export async function captureRecap({ canvas, durationMs, beforeFrame, renderHud,
       const start = performance.now();
       deadline = setTimeout(() => fail(new Error('The recording did not finish. Try again with the tab visible.')), durationMs + 5000);
       const tick = (now: number) => {
-        try {
-          paint(Math.min(durationMs, now - start));
+        paint(Math.min(durationMs, now - start)).then(() => {
+          if (failed) return;
           if (now - start >= durationMs) recorder.stop();
           else frame = requestAnimationFrame(tick);
-        } catch (error) { fail(error); }
+        }, fail);
       };
       frame = requestAnimationFrame(tick);
     });

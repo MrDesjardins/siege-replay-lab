@@ -65,6 +65,7 @@ import { BlueprintView } from './components/BlueprintView';
 import { RoundLab } from './components/RoundLab';
 import { RoundPlayback } from './components/RoundPlayback';
 import { NativeReplay } from './components/NativeReplay';
+import { EnemyReel } from './components/EnemyReel';
 import { NativeCoaching } from './components/NativeCoaching';
 import { HeatmapControls } from './components/HeatmapControls';
 import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
@@ -2181,6 +2182,8 @@ export default function App() {
                                 onTime={setNativeTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
                           </div>
+                          <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
+                            fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
                           {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
                             selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
                             story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}

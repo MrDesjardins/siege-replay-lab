@@ -2,6 +2,13 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Discord paste of a saved reel is not checked live (2026-12-16)
+
+- **Expected:** after a reel is recorded, Ctrl+V in Discord attaches the video, and Explorer opens with it selected.
+- **Observed:** a real `POST /api/app/clips` on this machine saved the clip and put it on the clipboard as a file drop. The route, naming and fallback pass their tests. Pasting into Discord and the Explorer window were not observed.
+- **Impact:** if Discord refuses the pasted file, the user can still drag it from the Explorer window or the clips folder. Free Discord accounts cannot upload files over 10 MB. The default six-moment 3D reel (about 100 s) is about 19 MB, so choose fewer chapters for those accounts.
+- **Next check:** record either reel in the installed app, paste into a Discord channel, and confirm that Explorer selected the file. See [Send a reel to Discord](ROUND_RECAP.md#send-a-reel-to-discord-2026-12-16).
+
 ## Build 10079330 has no stance, header details or diagnostics
 
 - **Expected:** matches recorded from 2026-12-15 on show everything older matches do.

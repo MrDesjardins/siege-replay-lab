@@ -279,3 +279,33 @@ export function fetchAimEngagement(id: number): Promise<EngagementDetail> {
 export function fetchMap3D(slug: string): Promise<Map3D> {
   return request<Map3D>(`/api/aim/map3d/${encodeURIComponent(slug)}`);
 }
+
+/** A reel saved by the local service for a one-step Discord handoff. */
+export interface SavedClip {
+  name: string;
+  path: string;
+  folder: string;
+  bytes: number;
+  /** The file itself is on the Windows clipboard: Ctrl+V in Discord attaches it. */
+  copied: boolean;
+  /** Explorer opened on the clips folder with the file selected. */
+  revealed: boolean;
+}
+
+/** Save a recorded reel to the clips folder, copy it as a file and show it in Explorer. */
+export function saveClip(blob: Blob, stem: string): Promise<SavedClip> {
+  const type = blob.type.split(';')[0].trim().toLowerCase();
+  return request<SavedClip>('/api/app/clips', {
+    method: 'POST',
+    body: blob,
+    headers: { 'Content-Type': type === 'video/webm' ? 'video/webm' : 'video/mp4', 'X-SRL-Clip-Name': stem },
+  });
+}
+
+export function copyClip(name: string): Promise<SavedClip> {
+  return request<SavedClip>('/api/app/clips/copy', { method: 'POST', body: JSON.stringify({ name }) });
+}
+
+export function revealClip(name: string): Promise<SavedClip> {
+  return request<SavedClip>('/api/app/clips/reveal', { method: 'POST', body: JSON.stringify({ name }) });
+}

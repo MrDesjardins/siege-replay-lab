@@ -50,6 +50,7 @@ import { matchMap } from '../lib/matchMap';
 import { registeredReplayBands, registeredReplayFloor, registeredSheetFloor, sheetTransform } from '../lib/replayFloorPlan';
 import { plantWindow } from '../lib/reviewModel';
 import { recorderTeam, teamRelation } from '../lib/teamLabels';
+import { teamFloorTimeline } from '../lib/enemyReel';
 import { TimelineMarkers } from './TimelineMarkers';
 import { HEAT_GRADIENT, heatCellAt, heatCellRect, heatColor, heatValue, type HeatmapLayer } from '../lib/heatmapCells';
 import './NativeReplay.css';
@@ -275,6 +276,17 @@ export interface NativeReplayProps {
   onHeatmapToggle?: (on: boolean) => void;
   /** Scope and phase pickers shown inside the on-map heatmap legend. */
   heatmapControls?: React.ReactNode;
+  /**
+   * Draw at exactly this canvas size with a device pixel ratio of 1, for the
+   * enemy 2D reel recorder. Hover and drag state are ignored.
+   */
+  fixedSize?: { w: number; h: number; top?: number };
+  /**
+   * When the focused player has no position (attackers during prep), follow
+   * the floor where this team's players and likely drones are instead of the
+   * site floor. Used by the enemy 2D reel.
+   */
+  followTeam?: number;
 }
 
 /** A two-point calibration fits a scale per axis, so both pixel deltas must be non-zero. */
@@ -286,11 +298,12 @@ function worldFromPixelValid(calibration: BlueprintCalibration): boolean {
 export function NativeReplay({
   round, payload, fileRevision, matchId, build, mapLabel, time, onTime, playing, onPlaying,
   speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null, chrome = true, display, transport,
-  heatmap = null, heatmapRegistration = null, heatmapOn = false, onHeatmapToggle, heatmapControls,
+  heatmap = null, heatmapRegistration = null, heatmapOn = false, onHeatmapToggle, heatmapControls, fixedSize, followTeam,
 }: NativeReplayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
+  const [measuredSize, setSize] = useState({ w: FALLBACK_W, h: FALLBACK_H });
+  const size = fixedSize ?? measuredSize;
   const [hovered, setHovered] = useState<string | null>(null);
   const [hoverCluster, setHoverCluster] = useState<string[]>([]);
   const [heatHover, setHeatHover] = useState<{ x: number; y: number; dwellS: number } | null>(null);
@@ -370,6 +383,10 @@ export function NativeReplay({
     return out;
   }, [round]);
 
+  const teamFloorAt = useMemo(() => followTeam === undefined ? null : teamFloorTimeline({
+    team: followTeam, players: round.players, tracks: cleanedTracks, drones: activity?.tracks ?? [], floors, duration,
+  }), [followTeam, round.players, cleanedTracks, activity, floors, duration]);
+
   const effectiveFloor = useMemo(() => {
     if (floor && floorChoices.includes(floor)) return floor;
     if (locatedEvent && time >= locatedEvent.t && time - locatedEvent.t <= EVENT_OVERLAY_SECONDS) {
@@ -378,8 +395,10 @@ export function NativeReplay({
     }
     const point = focus ? sampleAtHeld(cleanedTracks[focus], time, floors) : null;
     if (point?.floor) return point.floor;
+    const teamFloor = teamFloorAt?.(time);
+    if (teamFloor && floorChoices.includes(teamFloor)) return teamFloor;
     return fallbackFloor(floorChoices, round.site);
-  }, [floor, focus, cleanedTracks, time, floors, floorChoices, locatedEvent, round]);
+  }, [floor, focus, cleanedTracks, time, floors, floorChoices, locatedEvent, round, teamFloorAt]);
   const subject = hovered ?? focus ?? payload.match.recordingPlayer;
   const current = subject && sampleAt(cleanedTracks[subject], time, floors);
   const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
@@ -483,22 +502,24 @@ export function NativeReplay({
     };
   }, [fitMode, payload, round, effectiveFloor, eventPoint, floors]);
 
+  // The reel recorder keeps the top band free for its title.
+  const reserveTop = fixedSize?.top ?? 0;
   const baseProjection = useMemo(
-    () => projectBounds(bounds, size.w, size.h, PAD),
-    [bounds, size.w, size.h],
+    () => projectBounds(bounds, size.w, size.h - reserveTop, PAD),
+    [bounds, size.w, size.h, reserveTop],
   );
 
   const projection = useMemo<NativeProjection>(() => {
     const cx = size.w / 2;
-    const cy = size.h / 2;
+    const cy = (size.h - reserveTop) / 2;
     const k = view.k;
     return {
       ...baseProjection,
       scale: baseProjection.scale * k,
       px: (x: number) => cx + (baseProjection.px(x) - cx) * k + view.dx,
-      py: (y: number) => cy + (baseProjection.py(y) - cy) * k + view.dy,
+      py: (y: number) => cy + (baseProjection.py(y) - cy) * k + view.dy + reserveTop,
     };
-  }, [baseProjection, size.w, size.h, view]);
+  }, [baseProjection, size.w, size.h, view, reserveTop]);
 
   useLayoutEffect(() => {
     setHeatHover(null);
@@ -587,7 +608,7 @@ export function NativeReplay({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = fixedSize ? 1 : Math.min(2, window.devicePixelRatio || 1);
     const width = size.w;
     const height = size.h;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
@@ -969,9 +990,11 @@ export function NativeReplay({
       time,
       size: { w: width, h: height },
     };
-  }, [size, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, geometry, heatCells, heatFloor, vector, light]);
+  }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, geometry, heatCells, heatFloor, vector, light]);
 
-  useEffect(() => {
+  // A layout effect, so a flushSync'd time step (the enemy reel recorder) has
+  // drawn before the frame is captured.
+  useLayoutEffect(() => {
     draw();
   }, [draw]);
 

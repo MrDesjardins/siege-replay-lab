@@ -13,6 +13,7 @@ import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { teamName } from '../lib/teamLabels';
 import type { CoachingStoryItem, DecodeRound, NativePayload, NativeRound } from '../types';
 import { captureRecap, recapFormatLabel } from './clip';
+import { clipStem, useClipHandoff } from '../components/ClipHandoff';
 import { coachChapters, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
 import { buildRecapRound, externalSeekPending, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
@@ -156,8 +157,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const [exporting, setExporting] = useState(false);
   useEffect(() => { if (playing || exporting) setTool(null); }, [playing, exporting]);
   const [exportStatus, setExportStatus] = useState<ExportStatus | null>(null);
-  const [shareFile, setShareFile] = useState<File | null>(null);
-  const [showDownloadHelp, setShowDownloadHelp] = useState(false);
+  const handoff = useClipHandoff(`${meta.map} · Round ${meta.round}`);
   const [progress, setProgress] = useState(0);
   const current = useRef(moment);
   const stageFrame = useRef<StageFrame>({ ...moment, overview: false });
@@ -515,7 +515,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     setExporting(true);
     setProgress(0);
     setExportStatus(null);
-    setShowDownloadHelp(false);
+    handoff.reset();
     try {
       const { blob, extension } = await captureRecap({ canvas: stage.canvas, durationMs: duration * 1000, signal: controller.signal,
         beforeFrame: elapsed => {
@@ -537,11 +537,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         transition: () => lastTransition,
       });
       controller.signal.throwIfAborted();
-      const name = `siege-${meta.map.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'replay'}-r${meta.round}-team-recap.${extension}`;
-      const file = new File([blob], name, { type: blob.type });
-      saveRecapFile(file);
-      setShareFile(file);
-      setExportStatus({ message: `${extension.toUpperCase()} downloaded. Use Share for Discord or drag the file from Downloads.` });
+      await handoff.deliver(blob, clipStem(meta.map, meta.round, 'team-recap'), extension);
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
       setExportStatus({ message: cancelled ? 'Recording cancelled.' : reason instanceof Error ? reason.message : 'Could not record the recap.', error: !cancelled });
@@ -554,30 +550,6 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       if (stage.canvas.isConnected) update(previous, true, undefined, false, wasPreviewing);
       setExporting(false);
     }
-  };
-
-  const copyForDiscord = async () => {
-    if (!shareFile) return;
-    try {
-      if (typeof ClipboardItem !== 'undefined' && ClipboardItem.supports?.(shareFile.type)) {
-        await navigator.clipboard.write([new ClipboardItem({ [shareFile.type]: shareFile })]);
-        setShowDownloadHelp(false);
-        setExportStatus({ message: 'Video copied. Paste it into Discord.' });
-        return;
-      }
-    } catch { /* Try the system share sheet when the clipboard refuses the file. */ }
-    try {
-      if (navigator.canShare?.({ files: [shareFile] })) {
-        await navigator.share({ files: [shareFile], title: `${meta.map} · Round ${meta.round}` });
-        setShowDownloadHelp(false);
-        setExportStatus({ message: 'Video sent to the share sheet.' });
-        return;
-      }
-    } catch (reason) {
-      if (reason instanceof DOMException && reason.name === 'AbortError') return;
-    }
-    setShowDownloadHelp(true);
-    setExportStatus({ message: `This browser can’t copy video files. Drag ${shareFile.name} from Downloads into Discord.` });
   };
 
   const detail = moment.event ? describe(moment.event) : null;
@@ -615,11 +587,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
           : <button className="recap-button" type="button" onClick={() => void download()} disabled={!stage || stageFailed || !teamDuration || teamDuration > REEL_MAX_SECONDS || mapLoading || loading || !aimCoach}>
             <DownloadIcon /> Download team coaching reel
           </button>}
-        {!exporting && shareFile && <button className="recap-button" type="button" onClick={() => void copyForDiscord()}>Share for Discord</button>}
-        {!exporting && showDownloadHelp && shareFile && <>
-          <button className="recap-button" type="button" onClick={() => saveRecapFile(shareFile)}>Download video again</button>
-          <span>Open your browser’s Downloads (Ctrl+J in Edge or Chrome on Windows), then choose <strong>Show in folder</strong> beside this video.</span>
-        </>}
+        {!exporting && handoff.panel}
         {exporting ? <span role="status">Recording · {Math.round(progress * 100)}% · Keep this tab visible</span>
           : exportStatus ? <span role={exportStatus.error ? 'alert' : 'status'}>{exportStatus.message}</span>
             : <span>{teamDuration
@@ -857,17 +825,6 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       </div></aside>
     </div>
   </section>;
-}
-
-function saveRecapFile(file: File) {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = file.name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function describe(event: RecapEvent) {

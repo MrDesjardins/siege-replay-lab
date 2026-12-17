@@ -2,6 +2,12 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-16 - Hand reels to Discord through the local service, and follow the longest-lived enemy in the 2D reel
+
+- **Choice.** The local service saves every exported reel to `Videos\Siege Replay Lab`, puts the file on the Windows clipboard, and opens Explorer with it selected. If that fails, the browser downloads the reel as before. The enemy 2D reel follows the enemy who stays alive longest: alive at round end first, then the latest elimination, then the most samples. It plays the whole round from prep start at 6×. "Enemy" means the team other than the recording player's.
+- **Rationale.** The player asked for one quick way to get a video into Discord. A browser page cannot copy a video file or open Downloads, but the loopback service runs as the user. On this machine, `Set-Clipboard -LiteralPath` put the file on the clipboard as a file. Following the longest-lived enemy keeps the floor on the enemy side for most of the round, A fixed speed keeps the clock easy to read. The first version used 10× (a 225 s round in 22.5 s); the player found it too fast, so it is 6× (37.5 s). See [Enemy 2D reel](ROUND_RECAP.md#enemy-2d-reel-2026-12-16).
+- **Would change if.** Discord stops accepting a pasted file, the player wants a different save folder or a choice of enemy, or a reel needs to stay under a smaller upload limit than 6× gives.
+
 ## 2026-12-16 - Give roofs their own level, open printed doors on one pass, and publish ten more fits
 
 - **Choice.** When a roof sheet has no height band and at least 200 samples stand 3.2 m or more above the top storey, the roof gets its own band. A door printed as a dark slot in a white wall opens when one player walks clearly through it; other walls still need 3 matches and 6 player-rounds. Fits ignore printed doors, except Outback. Nighthaven and Outback are placed by camera from a starting point read by eye; Bank, Border, Chalet, Kafe, Lair, Oregon and Villa were placed again. A fit is published when crossings on all matches fall and no held-out half gets worse by more than about 0.5 per 1,000 steps. Coastline, Clubhouse and Consulate failed that; Fortress and Kanal barely moved. All five keep their plan, and their candidates are saved. The Nighthaven Lab stair display shift of 2026-12-14 is removed.

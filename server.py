@@ -14,6 +14,7 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches/{id}/coaching?player=NAME&round=N
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
+    POST /api/app/clips             raw video (session token): save, copy, reveal
 
     Aim hub (docs/AIM_API.md section 2):
     GET  /api/aim/status
@@ -80,6 +81,7 @@ if str(_HERE) not in sys.path:
 import app_paths  # noqa: E402  (installed vs. source filesystem locations)
 import asset_installer  # noqa: E402  (first-run Ubisoft asset download)
 import updater  # noqa: E402  (GitHub Releases update checks and install)
+import clip_share  # noqa: E402  (save exported reels for Discord)
 from match_stats import build_match_stats
 from team_review import build_team_review
 from round_lab import build_round_lab, review_round as round_review
@@ -2644,6 +2646,8 @@ class ReplayHTTPServer(ThreadingHTTPServer):
         self.app = app if app is not None else AppRuntime(library)
         self.assets = assets
         self.updates = updates
+        # Exported reels: saved to Videos, copied as a file, shown in Explorer.
+        self.clips = clip_share.ClipShare()
         if assets_dir is not None:
             self.assets_dir = Path(assets_dir)
         elif assets is not None:
@@ -2967,6 +2971,9 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             body = self._read_json(64 * 1024)
             self._send_json(200, self.server.app.set_replay_root(body.get("path")))
             return
+        if segments[:3] == ["api", "app", "clips"]:
+            self._api_clips(method, segments)
+            return
         if segments == ["api", "app", "shutdown"]:
             if method != "POST":
                 raise ApiError(405, "method not allowed")
@@ -2976,6 +2983,55 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, name="srl-shutdown", daemon=True).start()
             return
         raise ApiError(404, "not found")
+
+    def _api_clips(self, method: str, segments: list[str]) -> None:
+        """Save an exported reel and hand it to Discord (docs/ROUND_RECAP.md).
+
+        ``POST /api/app/clips`` takes the raw video (``Content-Type: video/mp4``
+        or ``video/webm``) and a slug in ``X-SRL-Clip-Name``. ``.../copy`` and
+        ``.../reveal`` take ``{"name"}`` of a saved clip.
+        """
+        if method != "POST":
+            raise ApiError(405, "method not allowed")
+        # Check the token before reading a body that may be tens of megabytes.
+        self._require_app_token()
+        clips = self.server.clips
+        try:
+            if segments == ["api", "app", "clips"]:
+                kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                ext = {"video/mp4": "mp4", "video/webm": "webm"}.get(kind)
+                if ext is None:
+                    self._discard_body()
+                    raise ApiError(415, "Clips must be sent as video/mp4 or video/webm.")
+                length = self._body_length()
+                if length <= 0:
+                    raise ApiError(400, "The clip is empty.")
+                if length > clip_share.MAX_CLIP_BYTES:
+                    self.close_connection = True
+                    raise ApiError(413, "The clip is too large.")
+                try:
+                    data = self.rfile.read(length)
+                except TimeoutError:
+                    self.close_connection = True
+                    raise ApiError(408, "request body read timed out")
+                if len(data) != length:
+                    self.close_connection = True
+                    raise ApiError(400, "incomplete request body")
+                result = clips.save(data, self.headers.get("X-SRL-Clip-Name"), ext)
+            elif segments == ["api", "app", "clips", "copy"]:
+                result = clips.copy(self._read_json(4096).get("name"))
+            elif segments == ["api", "app", "clips", "reveal"]:
+                result = clips.reveal(self._read_json(4096).get("name"))
+            else:
+                self._discard_body()
+                raise ApiError(404, "not found")
+        except clip_share.ClipError as exc:
+            raise ApiError(400, str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise ApiError(404, "That clip is no longer in the clips folder.") from exc
+        except OSError as exc:
+            raise ApiError(500, f"Could not save the clip: {exc.strerror or exc}") from exc
+        self._send_json(200, result)
 
     def _api_matches(self, method: str, segments: list[str], query: str) -> None:
         self.server.library._require_root()

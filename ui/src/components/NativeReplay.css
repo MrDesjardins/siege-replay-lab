@@ -810,3 +810,15 @@
 @media (max-width: 640px) {
   .native-heat-legend { top: auto; bottom: 48px; }
 }
+
+/* Enemy 2D reel (EnemyReel.tsx) and the shared Discord handoff (ClipHandoff.tsx). */
+.enemy-reel { margin: var(--space-2, 8px) 0; }
+.enemy-reel__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.enemy-reel__note { color: var(--muted); font-size: var(--text-xs, 12px); }
+.enemy-reel__note[role=alert] { color: var(--warning, #f5a524); }
+/* Offscreen but laid out: the recorder canvas must keep its real size. */
+.enemy-reel__stage { position: fixed; left: -20000px; top: 0; width: 1280px; pointer-events: none; }
+.clip-handoff { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--text-xs, 12px); }
+.clip-handoff__message { color: var(--text); }
+.clip-handoff__message[role=alert] { color: var(--warning, #f5a524); }
+.clip-handoff__path { color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
