@@ -19,6 +19,7 @@ export function AssetNotice({ initial = null }: { initial?: AssetStatus | null }
     try { window.localStorage.setItem('srl.assetNotice.dismissed', '1'); } catch { /* private mode */ }
   };
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -98,26 +99,28 @@ export function AssetNotice({ initial = null }: { initial?: AssetStatus | null }
   }
 
   const failure = error ?? (phase === 'error' ? status?.error ?? null : null);
+  const showDetails = expanded || phase === 'error';
   return <aside className="asset-notice" role="status">
-    <div className="asset-notice__text">
-      <strong>Map sheets and operator icons aren’t installed</strong>
-      <span>
-        Download about 60 MB from Ubisoft. Blueprints and icons stay out of the public
-        release, so the app fetches them only when you ask.
-      </span>
-      {status && status.blueprints.expected > 0 && (
-        <span className="asset-notice__count">
-          Installed: {status.blueprints.have}/{status.blueprints.expected} map sheets,{' '}
-          {status.operators.have}/{status.operators.expected} operator icons.
-        </span>
-      )}
-      {failure && <span className="asset-notice__error" role="alert">{failure}</span>}
-    </div>
-    <div className="asset-notice__actions">
+    {phase === 'error' ? <strong>Artwork download failed</strong> :
+      <button type="button" className="asset-notice__toggle" aria-expanded={showDetails}
+        onClick={() => setExpanded(!expanded)}>
+        {showDetails ? 'Hide download details' : 'Get map sheets and icons'} <span aria-hidden="true">{showDetails ? '−' : '+'}</span>
+      </button>}
+    <button type="button" className="link-btn" onClick={dismiss}>Not now</button>
+    {showDetails && <div className="asset-notice__details">
+      <div className="asset-notice__text">
+        <span>You can keep reviewing while missing artwork downloads.</span>
+        {status && status.blueprints.expected > 0 && (
+          <span className="asset-notice__count">
+            Installed: {status.blueprints.have}/{status.blueprints.expected} map sheets,{' '}
+            {status.operators.have}/{status.operators.expected} operator icons.
+          </span>
+        )}
+        {failure && <span className="asset-notice__error" role="alert">{failure}</span>}
+      </div>
       <button type="button" className="btn btn--primary btn--compact" disabled={busy} onClick={() => void install()}>
         {busy ? 'Starting…' : 'Download (~60 MB from Ubisoft)'}
       </button>
-      <button type="button" className="link-btn" onClick={dismiss}>Not now</button>
-    </div>
+    </div>}
   </aside>;
 }

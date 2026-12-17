@@ -1,9 +1,9 @@
-import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, readEffects, replayActivity, seekActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
+import { activityAt, annotationKey, candidateView, readEffects, replayActivity, seekActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
 import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { drawActivity } from './drawActivity';
-import { GadgetIcon } from './GadgetIcon';
+import { ReplayActivityMenu } from './ReplayActivityMenu';
 import { HealthBar } from './HealthBar';
 import { healthAt, healthText } from '../lib/health';
 import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
@@ -350,12 +350,14 @@ export function NativeReplay({
   const geometrySlug = matchMap(payload).slug ?? slug;
   const geometry = mapResult?.slug === geometrySlug ? mapResult.map : undefined;
   const [showActivity, setShowActivity] = useState(true);
+  const [origin, setOrigin] = useState<{ key: string; time: number; floor: string | null } | null>(null);
   const [jumpTarget, setJumpTarget] = useState<NativeGadgetCandidate | null>(null);
   const [tool, setTool] = useState<Effect['kind'] | null>(null);
   const [effectDuration, setEffectDuration] = useState(5);
   const [effectRevision, setEffectRevision] = useState(0);
   const [storageError, setStorageError] = useState(false);
   const effectKey = annotationKey('effect', matchId, round.number, geometry?.map, fileRevision ?? payload);
+  useEffect(() => { setOrigin(null); }, [effectKey]);
   const wallKey = annotationKey('wall', matchId, round.number, geometry?.map, payload);
   const effects = useMemo(() => readEffects(effectKey, geometry, duration), [effectKey, geometry, duration, effectRevision]);
   const saveEffects = (next: Effect[]) => {
@@ -852,8 +854,6 @@ export function NativeReplay({
       ctx.restore();
     }
 
-    if (activity) drawActivity(ctx, projection, effectiveFloor, time,
-      activityAt(activity, time, floors, effectiveFloor), registeredShown ? changes : [], effects);
     const rosterIndex = new Map(round.players.map((player, index) => [player.name, index + 1]));
     const currentPoints = new Map<string, ReturnType<typeof sampleAtHeld>>();
     const stanceFor = (name: string): StanceReading | null => {
@@ -873,6 +873,21 @@ export function NativeReplay({
       const point = pointFor(player.name);
       if (!point || point.floor !== effectiveFloor) continue;
       candidates.push(player);
+    }
+    const reserved: Rect[] = [];
+    if (activity) {
+      reserved.push(...placed);
+      for (const player of candidates) {
+        const point = pointFor(player.name)!;
+        reserved.push({ x: projection.px(point.x)-13, y: projection.py(point.y)-13, w: 30, h: 30 });
+      }
+      const existing = reserved.length;
+      drawActivity(ctx, projection, effectiveFloor, time,
+        activityAt(activity, time, floors, effectiveFloor), registeredShown ? changes : [], effects, size, reserved);
+      reserved.splice(0, existing);
+    }
+    for (const player of candidates) {
+      const point = pointFor(player.name)!;
       const x = projection.px(point.x);
       const y = projection.py(point.y);
       const emphasized = highlight.includes(player.name) || player.name === focus;
@@ -911,11 +926,11 @@ export function NativeReplay({
       ctx.font = emphasized ? '600 12px ui-sans-serif, system-ui, sans-serif' : '12px ui-sans-serif, system-ui, sans-serif';
       const textWidth = ctx.measureText(text).width;
       let placedLabel = false;
-      const offsets = emphasized ? [[12, -20], [12, 18], [-textWidth - 18, -20], [-textWidth - 18, 18]] : [[12, -20]];
+      const offsets = emphasized || reserved.length ? [[12, -20], [12, 18], [-textWidth - 18, -20], [-textWidth - 18, 18]] : [[12, -20]];
       for (const [ox, oy] of offsets) {
         const rect: Rect = { x: x + ox - 2, y: y + oy - 2, w: textWidth + 10, h: 18 };
         if (rect.x < 4 || rect.y < 4 || rect.x + rect.w > size.w - 4 || rect.y + rect.h > size.h - 4) continue;
-        if (placed.some((other) => overlaps(rect, other))) continue;
+        if (placed.some(other => overlaps(rect, other)) || reserved.some(other => overlaps(rect, other))) continue;
         drawLabel(ctx, text, rect.x, rect.y, rect.w, rect.h, emphasized, labelInk, labelPaper);
         placed.push({ ...rect, text });
         placedLabel = true;
@@ -928,7 +943,7 @@ export function NativeReplay({
           const by = y + oy;
           const rect: Rect = { x: bx - 9, y: by - 9, w: 18, h: 18 };
           if (rect.x < 4 || rect.y < 4 || rect.x + rect.w > size.w - 4 || rect.y + rect.h > size.h - 4) continue;
-          if (placed.some((other) => overlaps(rect, other))) continue;
+          if (placed.some(other => overlaps(rect, other)) || reserved.some(other => overlaps(rect, other))) continue;
           drawBadge(ctx, rosterIndex.get(player.name) ?? 0, bx, by, labelInk, labelPaper);
           const badge = { ...rect, text: String(rosterIndex.get(player.name) ?? 0) };
           placed.push(badge);
@@ -1277,33 +1292,16 @@ export function NativeReplay({
               else if (event.key === '0') { event.preventDefault(); setView({ k: 1, dx: 0, dy: 0 }); }
             }}
           />
-          {display === 'Native' && <details className="native-activity" onToggle={e => { if (!e.currentTarget.open) setTool(null); }}>
-            <summary title={activityHint}>Activity {showActivity ? '' : '· Off'}</summary>
-            <div>
-              <label><input type="checkbox" checked={showActivity} onChange={e => setShowActivity(e.target.checked)} /> Show activity</label>
-              <p>{activityHint} Cyan marks estimated openings. Pink marks come from 3D Team Recap.</p>
-              {unsupportedNotice(round) && <p>{unsupportedNotice(round)}</p>}
-              {activity && <p>{activity.flashes.length} timed drops · {activity.tracks.length} likely drones · {activity.candidates.length} gadget candidates</p>}
-              {activity && activity.candidates.length > 0 && <div className="native-candidate-list">
-                <p>Jump to a possible gadget use. Times are seconds since prep started.</p>
-                <ul>
-                  {activity.candidates.map((candidate, index) => {
-                    const band = floorForZ(candidate.z, floors);
-                    return <li key={index}>
-                      <button type="button" onClick={event => {
-                        seekActivity(candidate.time, band ?? floor, { onEventBack, onTime, onFloor, onPlaying });
-                        setJumpTarget(candidate);
-                        const panel = event.currentTarget.closest('details');
-                        if (panel) panel.open = false;
-                        canvasRef.current?.focus({ preventScroll: true });
-                      }}>
-                        <span><GadgetIcon label={candidate.label} size={22} />{candidateLabel(candidate)}</span>
-                        <span>{band ?? 'Unknown floor'} · {candidate.time.toFixed(1)} s</span>
-                      </button>
-                    </li>;
-                  })}
-                </ul>
-              </div>}
+          {display === 'Native' && !fixedSize && <>
+            <ReplayActivityMenu key={effectKey} activity={activity} height={size.h} floors={floors}
+              enabled={showActivity} onEnabled={setShowActivity} onClearTool={() => setTool(null)}
+              notice={unsupportedNotice(round)}
+              onJump={(candidate, band) => {
+                setOrigin(previous => previous?.key === effectKey ? previous : { key: effectKey, time, floor });
+                seekActivity(candidate.time, band ?? floor, { onEventBack, onTime, onFloor, onPlaying });
+                setJumpTarget(candidate);
+                canvasRef.current?.focus({ preventScroll: true });
+              }}>
               {canMark ? <>
                 <label>Mark for <select value={effectDuration} onChange={e => setEffectDuration(Number(e.target.value))}>
                   {[1,3,5,10,15,30,60].map(n => <option value={n} key={n}>{n} s</option>)}
@@ -1314,8 +1312,16 @@ export function NativeReplay({
                 {!!effects.length && <button className="map-btn" type="button" onClick={() => saveEffects(effects.slice(0,-1))}>Undo last mark ({effects.length})</button>}
                 {storageError && <p role="alert">The browser could not save this change.</p>}
               </> : <p>Pause on a fitted registered plan with activity on to mark smoke or a gadget.</p>}
-            </div>
-          </details>}
+            </ReplayActivityMenu>
+            {origin?.key === effectKey && <button type="button" className="map-btn native-activity-back"
+              onClick={() => {
+                seekActivity(origin.time, origin.floor, { onEventBack, onTime, onFloor, onPlaying });
+                setJumpTarget(null);
+                setOrigin(null);
+                setView({ k: 1, dx: 0, dy: 0 });
+                canvasRef.current?.focus({ preventScroll: true });
+              }}>Back to {origin.time.toFixed(1)} s</button>}
+          </>}
           <div className="native-map-actions" role="group" aria-label="Map zoom and fit">
             {onHeatmapToggle ? <button type="button" className="map-btn map-btn--heat" aria-pressed={heatmapOn}
               onClick={() => onHeatmapToggle(!heatmapOn)}

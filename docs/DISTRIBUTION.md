@@ -54,6 +54,10 @@ explicit "not installed" fallbacks (floor-plan message and operator initials).
   `<data>\assets\operators` (development: `out/assets/...`). Downloads go to a
   `.staging-*` directory inside the assets root and each completed file is moved
   into place with an atomic replace.
+- **Missing artwork.** Open **Get map sheets and icons** above the workspace
+  to see the installed counts and download option. Expanding the details
+  makes no download request. **Not now** dismisses the offer locally.
+  [Review 6](reviews/review-6.md) checked that the offer clears the stage.
 - **Consent by click.** Nothing is downloaded until the UI sends
   `POST /api/app/assets/install`. The request needs the session token, starts
   one background thread (a second click is a no-op), and never blocks the

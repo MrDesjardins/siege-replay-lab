@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, CANDIDATE_SECONDS, FLASH_SECONDS, gadgetLabel, effectAt, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, CANDIDATE_SECONDS, FLASH_SECONDS, filterCandidates, gadgetLabel, effectAt, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
-import { gadgetIcon } from '../src/lib/gadgetIcons.ts';
+import { gadgetCallout, gadgetIcon } from '../src/lib/gadgetIcons.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:4 }, { name:'2F', zMin:4, zMax:8 }];
 const drop = {fromT:1, t:1.1, rounds:1, timeBasis:'group_tick'};
@@ -18,6 +18,29 @@ const native = {number:1,players:[],events:[],tracks, durationSeconds:15,
   gadgets:[{owner:'a',track:[[1,0,0,5,null],[1.5,1,0,5,null],[2,1,0,5,null],[2.5,1,0,5,null]],
     observedTrack:[[1,0,0,5,null],[1.5,1,0,5,null],[5,2,0,5,null]]}]};
 const round = buildRecapRound({number:1},native);
+
+test('activity search combines floor, operator and gadget without depending on accents or punctuation', () => {
+  const fire = { ...candidate, label:'Volcán?', operator:'Goyo', z:5 };
+  const disk = { ...candidate, label:'Mag-NET?', operator:'Wamai' };
+  const rows = [candidate, fire, disk];
+  assert.deepEqual(filterCandidates(rows,floors,'  '), rows);
+  assert.deepEqual(filterCandidates(rows,floors,'volcan GOYO 2f'), [fire]);
+  assert.deepEqual(filterCandidates(rows,floors,'magnet'), [disk]);
+  assert.deepEqual(filterCandidates(rows,floors,'1f ace'), [candidate]);
+  assert.deepEqual(filterCandidates(rows,floors,'2F ace'), []);
+});
+
+test('gadget callouts clear a player, avoid a previous icon and flip at the right edge', () => {
+  const occupied = [{ x:145, y:145, w:30, h:30 }];
+  const first = gadgetCallout(160,160,120,364,318,occupied);
+  assert.equal(first.cx,160);
+  assert.ok(first.box.y + first.box.h < 145);
+  const next = gadgetCallout(160,160,0,364,318,[...occupied,first.box]);
+  assert.ok(next.box.y > 175);
+  assert.equal(gadgetCallout(333,160,130,364,318,[]).side,-1);
+  const dense = gadgetCallout(10,10,130,100,80,[{x:0,y:0,w:100,h:80}]);
+  assert.deepEqual([dense.cx,dense.cy,dense.side],[10,10,0]);
+});
 
 test('a jump centers a final-frame point outside the destination player footprint', () => {
   const point = { ...candidate, x: 60, y: -25, time: .245 };

@@ -65,6 +65,16 @@ export const gadgetLabel = (owner: string) => owner + ' · drone?';
 export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label'>) =>
   candidate.operator + ' · ' + candidate.label;
 
+export function filterCandidates(candidates: NativeGadgetCandidate[], floors: NativeFloor[], query: string) {
+  const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}|-/gu, '').toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/);
+  if (!terms[0]) return candidates;
+  return candidates.filter(c => {
+    const text = normalize(`${c.operator} ${c.label} ${floorForZ(c.z, floors) ?? ''}`);
+    return terms.every(term => text.includes(term));
+  });
+}
+
 /** Center the observed point using the destination floor's unzoomed projection. */
 export function candidateView(point: NativeGadgetCandidate, projection: NativeProjection, width: number, height: number) {
   return { k: 1, dx: width / 2 - projection.px(point.x), dy: height / 2 - projection.py(point.y) };

@@ -1,10 +1,11 @@
 import { type activityAt, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
 import { openingCenter, visibleChanges, type Opening } from '../roundRecap/destruction';
 import type { NativeProjection } from '../lib/nativeTracks';
-import { drawGadgetIcon, HELD_OPACITY } from '../lib/gadgetIcons';
+import { drawGadgetIcon, gadgetCallout, HELD_OPACITY, ICON_INK } from '../lib/gadgetIcons';
 
 export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativeProjection, floor: string | null, time: number,
-  { shots, gadgets, candidates }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[]) {
+  { shots, gadgets, candidates }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[],
+  viewport: { w: number; h: number }, occupied: { x: number; y: number; w: number; h: number }[]) {
   const { px, py, scale } = projection;
   ctx.save();
   ctx.lineWidth = 2;
@@ -63,18 +64,27 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     named.push([x,line,width]);
     tag(x,line,text,gadget.held ? '#62bda8' : '#8dffe2');
   }
+  for (const [x,y,w] of named) occupied.push({ x: x+8, y: y-9, w, h: 17 });
+  ctx.font = '600 12px system-ui';
   for (const candidate of candidates) {
     const x = px(candidate.x), y = py(candidate.y);
+    if (x < 0 || y < 0 || x > viewport.w || y > viewport.h) continue;
+    const text = candidateLabel(candidate);
+    const width = candidate.held ? 0 : ctx.measureText(text).width + 10;
+    const { cx, cy, side, box } = gadgetCallout(x, y, width, viewport.w, viewport.h, occupied);
+    occupied.push(box);
     ctx.globalAlpha = candidate.held ? HELD_OPACITY : 1;
-    drawGadgetIcon(ctx, candidate.label, x, y, candidate.held);
+    if (cx !== x || cy !== y) {
+      ctx.beginPath();
+      ctx.moveTo(x,y);
+      ctx.lineTo(cx,cy);
+      ctx.strokeStyle = ICON_INK;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    drawGadgetIcon(ctx, candidate.label, cx, cy, candidate.held);
     ctx.globalAlpha = 1;
-    if (candidate.held) continue;
-    const text = candidateLabel(candidate), width = ctx.measureText(text).width + 8;
-    const left = x + 8;
-    let line = y;
-    while (named.some(([u,v,w]) => Math.abs(v-line) < 17 && left < u+w && u < left+width)) line += 17;
-    named.push([left,line,width]);
-    tag(left, line, text, '#ffe6a3');
+    if (!candidate.held && side) tag(side > 0 ? cx + 8 : box.x - 8, cy, text, '#ffe6a3');
   }
   ctx.lineJoin = 'round';
   for (const shot of shots) {

@@ -1058,7 +1058,7 @@ kbd {
 
 .match-item__meta {
   font-size: var(--text-xs);
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .match-item__chevron {

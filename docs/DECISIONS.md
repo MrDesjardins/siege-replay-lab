@@ -2,6 +2,10 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Keep the observation anchored and the first jump reversible
+
+A player can cover an earlier placement at the exact moment someone is looking for it. In native 2D, reserve screen space around players and connect the displaced icon to the original projection. Never change XYZ or use the offset for a measurement. When no label fits, keep the icon and its list entry. Activity remembers the first time and floor in memory for that round revision so people can visit more than one point and return in one action. Back fits the map. Revisit view restoration when [comparing two moments](reviews/review-6.md) or if dense clusters still hide important markers.
+
 ## 2026-12-17 - Keep a dim history of observed placements
 
 [Replay activity](research/REPLAY_SCENES.md#reading-activity) uses the same icon in the list, 2D and 3D. After two seconds the label disappears. A dim dashed icon preserves the position of each stationary placement so viewers can revisit an earlier deployment at a later encounter. A throw can first appear at the operator's hand, so its icon disappears with the label. Unknown types also expire. Revisit this distinction if we validate landing, pickup, removal or activation records. No decoder or cache change is needed.

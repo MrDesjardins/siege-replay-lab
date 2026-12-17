@@ -2,6 +2,10 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Small screens put replay controls below the fold (2026-12-17)
+
+People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch.
+
 ## Python 3.10 dependency resolution (2026-12-17)
 
 The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
@@ -201,8 +205,8 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 - **Expected:** The download and camera reset buttons remain clickable when scrolled into view.
 - **Observed:** In Edge on saved Lair R4 (`5a6ff235289aeb6e`), the open review rail intercepted the reel download button at 390×844, and the missing-assets notice intercepted Reset camera at 1440×900.
-- **Impact:** The controls still work with keyboard focus and Enter; the overlapping UI can block pointer activation.
-- **Next check:** Repeat with the rail collapsed and with assets installed, then verify that both overlays leave a way to reach the controls at each size.
+- **Fixed for the artwork offer, 2026-12-17.** The [offer](DISTRIBUTION.md#first-run-ubisoft-assets) now occupies space above the workspace. In saved Villa R1 its collapsed and expanded bounds cleared Team Recap at 1440×900, 390×844 and 360×640.
+- **Remaining impact and next check.** The open rail can block pointer activation. Repeat the Lair case with the rail open and collapsed, verify the close control and focus return, then check the reel button with pointer and keyboard.
 
 ## A figure with unknown yaw keeps an earlier facing
 
