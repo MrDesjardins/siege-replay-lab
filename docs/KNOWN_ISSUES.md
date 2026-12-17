@@ -27,7 +27,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 - **Expected:** a floor trap reads about the same size on every fitted map.
 - **Observed (2026-12-16):** medians are 1.9 to 2.35 m on nine re-fitted maps. Border went from 2.76 to 2.11 m. Lair still reads 2.71 m. Changing Lair's scale by 5% either way [doubles its crossings](research/MAP3D.md#is-the-scale-right), so its scale is kept and its symbol is probably larger.
-- **Resolved for Nighthaven (2026-12-16, evening):** its plan was drawn 40% too large (0.190 m/px). The [second pass](research/MAP3D.md#second-pass-roofs-printed-doors-and-three-more-maps-2026-12-16-evening) fits 0.136, which agrees with RainbowReplays (0.139), brings its hatch to about 1.98 m, and puts the reported Lab stair climbs on the printed stair.
+- **Resolved for Nighthaven (2026-12-16, evening):** its plan was drawn 40% too large (0.190 m/px). The [second pass](research/MAP3D.md#second-pass-roofs-printed-doors-and-two-more-maps-2026-12-16-evening) fits 0.136, which agrees with RainbowReplays (0.139), brings its hatch to about 1.98 m, and puts the reported Lab stair climbs on the printed stair.
 - **Impact:** Lair's hatch symbols may be drawn larger than in game.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
@@ -114,9 +114,9 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 - **Expected:** every fitted map gains from the [overhead camera fit](research/MAP3D.md#overhead-camera-fit-2026-12-16).
 - **Observed:** Nighthaven's scale could not be pinned down. Outback showed no clear gain. Coastline's wall contacts agreed better but its crossings did not fall. Stadium Alpha has one match and stayed over the gate (27.6). Calypso has no new match. All five kept their earlier plan. Maps with no saved match remain unregistered.
-- **Update (2026-12-16, evening):** Nighthaven, Coastline and Outback are now placed, from a [starting point read by eye](research/MAP3D.md#second-pass-roofs-printed-doors-and-three-more-maps-2026-12-16-evening). Outback is the weakest placed map: 8.3 to 11.6 crossings per 1,000 steps on held-out matches. Stadium Alpha and Calypso still keep their earlier plan.
-- **Impact:** on Stadium Alpha and Calypso players can still cross drawn walls; on Outback, less often.
-- **Next check:** save two more Stadium Alpha or Calypso matches, or download public ones, and fit from a placement read by eye. For Stadium Alpha also try its 1F and 2F sheets swapped.
+- **Update (2026-12-16, evening):** Nighthaven and Outback are now placed, from a [starting point read by eye](research/MAP3D.md#second-pass-roofs-printed-doors-and-two-more-maps-2026-12-16-evening). Outback is the weakest placed map: 8.3 to 11.6 crossings per 1,000 steps on held-out matches. The Coastline candidate lines up better with the printed doors and hatches but crossed more walls (5.7 against 4.7 per 1,000 steps), so it was not published. Stadium Alpha and Calypso still keep their earlier plan.
+- **Impact:** on Coastline, Stadium Alpha and Calypso players can still cross drawn walls; on Outback, less often.
+- **Next check:** refit Coastline when two more matches are saved. Save or download Stadium Alpha and Calypso matches and fit from a placement read by eye; for Stadium Alpha also try its 1F and 2F sheets swapped.
 
 ## Re-fitted maps keep tracing errors (2026-12-16)
 
@@ -319,7 +319,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 ## Mined stairs were not re-checked against the new plans
 
 - **Expected:** stair treads stay clear of solid walls after a plan moves.
-- **Observed:** Border and Fortress flights were mined with the new plans, and on 2026-12-16 evening also Bank, Chalet, Coastline, Consulate, Kafe, Lair, Nighthaven, Oregon, Outback and Villa. Clubhouse and Kanal keep earlier flights, which are stored in game coordinates and did not move with the walls. An older Lair trial overlapped its 1F-to-2F flight near `(41.75, 14.75)`; Lair was mined again in the evening pass (28 flights) and that spot was not re-checked. No map's treads were counted against its walls.
+- **Observed:** Border and Fortress flights were mined with the new plans, and on 2026-12-16 evening also Bank, Chalet, Consulate, Kafe, Lair, Nighthaven, Oregon, Outback and Villa. Clubhouse, Coastline and Kanal keep earlier flights, which are stored in game coordinates and did not move with the walls. An older Lair trial overlapped its 1F-to-2F flight near `(41.75, 14.75)`; Lair was mined again in the evening pass (28 flights) and that spot was not re-checked. No map's treads were counted against its walls. `stairs.py --check` reports Clubhouse (46 flights/368 climbs stored, 48/377 mined) and Kanal stale.
 - **Impact:** a flight can touch a wall on screen.
 - **Next check:** count tread overlaps per map with the published plans, then compare that Lair flight with footage.
 

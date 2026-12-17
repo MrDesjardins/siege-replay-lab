@@ -101,7 +101,7 @@ class KeepRegistrationTests(unittest.TestCase):
         import build_map3d
 
         with self.assertRaises(SystemExit):
-            build_map3d.rebuild_keep_registration("coastline", log=lambda *_: None)
+            build_map3d.rebuild_keep_registration("chalet", log=lambda *_: None)
 
     def test_calypso_registration_is_byte_identical(self):
         blueprints = ROOT / "ui" / "public" / "blueprints"

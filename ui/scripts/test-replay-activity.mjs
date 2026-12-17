@@ -83,7 +83,8 @@ test('marked smoke is scoped to the file revision and visible only during its in
 });
 
 test('reviewed Coastline and Outback doorways have no parallel solid backing spans', () => {
-  // The published openings removed both backing strokes; nothing solid may cross the doorway.
+  // Coastline's backing stroke is removed for display, Outback's by the published openings;
+  // either way nothing solid may cross the doorway.
   for (const [slug, level, from, to] of [['coastline', '1F', [866,596], [866,607]], ['outback', '2F', [1018,519], [1030,519]]]) {
     const map = saved(slug);
     const floor = map.floors.find(f => f.name === level);

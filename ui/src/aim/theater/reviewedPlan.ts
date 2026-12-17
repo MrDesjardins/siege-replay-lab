@@ -67,8 +67,9 @@ export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFlo
       uncertain.push(w);
       return [];
     }
-    // The backing strokes behind the reviewed Coastline 1F and Outback 2F
-    // openings are opened in the published data since 2026-12-16.
+    // Parallel backing stroke of the reviewed Coastline 1F opening. Keep adjacent
+    // spans intact; display only. Outback 2F's is opened in the data since 2026-12-16.
+    if (key === 'coastline/1F' && matches(w,[857,601.5],[875,601.5])) return [];
     // Player-reported Outback exterior guard: the data opens its printed door,
     // and the two pieces either side are a low guard, not a wall.
     if (key === 'outback/2F' && matches(w,[853,251],[875.9,251])) {

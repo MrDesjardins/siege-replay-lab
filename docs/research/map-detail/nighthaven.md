@@ -76,7 +76,7 @@ The viewer masks eleven spans and a hatch from the printed Roof key. The propose
 
 ## Lab stair display review (2026-12-14)
 
-**Superseded 2026-12-16.** The disagreement came from the plan's scale (0.190 m/px instead of about 0.136). With the [re-fitted plan](../MAP3D.md#second-pass-roofs-printed-doors-and-three-more-maps-2026-12-16-evening) the saved climbs fall on the printed L, so the 24 px display shift below was removed and `test-map-details.mjs` now checks that the flight lies over the printed stair. The rest of this section is the record of the earlier review.
+**Superseded 2026-12-16.** The disagreement came from the plan's scale (0.190 m/px instead of about 0.136). With the [re-fitted plan](../MAP3D.md#second-pass-roofs-printed-doors-and-two-more-maps-2026-12-16-evening) the saved climbs fall on the printed L, so the 24 px display shift below was removed and `test-map-details.mjs` now checks that the flight lies over the printed stair. The rest of this section is the record of the earlier review.
 
 A player-marked 1F Orbit screenshot identified the southwest 1F→2F flight (F3 in the old table) sitting east of the L-shaped stair printed beside the hatch. Its source cells span x 21.5–26.25 and y −19.25…−12.25. The print and saved climbs disagree: the current sidecar records 10 climbs by 8 players across 7 rounds in both build-`10050079` matches, following the same L shape at the original location. A two-match sheet audit measured 19.38 solid-wall crossings per 1,000 steps (18.78 and 19.99 separately), below the 25 gate; this does not resolve the local landmark conflict. No independent in-game footage was checked.
 

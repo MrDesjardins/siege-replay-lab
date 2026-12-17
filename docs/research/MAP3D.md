@@ -499,9 +499,9 @@ placed this way, and `build_map3d.py` refuses to re-trace them in place.
 This shows that the plans agree with where players walk. It does not show exact wall positions, window heights or what a
 player could see. Nothing was compared with footage.
 
-### Second pass: roofs, printed doors and three more maps (2026-12-16, evening)
+### Second pass: roofs, printed doors and two more maps (2026-12-16, evening)
 
-Three of the maps held back above are now placed, and seven of the eleven were placed again from their original tracing.
+Two of the maps held back above are now placed, and seven of the eleven were placed again from their original tracing.
 Sources: every collected match of build `9625601` to `10079330`, including the Kafe and Nighthaven matches played that
 evening (6 and 5 rounds).
 
@@ -528,7 +528,7 @@ before this pass. Each map is split both ways.
 | Map | Matches | Published plan | New, placed | New, placed and opened |
 |---|---:|---:|---:|---:|
 | Nighthaven | 11 | 21.9 / 22.1 | 11.6 / 14.6 | **0.8 / 7.0** |
-| Coastline | 4 | 4.9 / 4.3 | 4.9 / 6.1 | 3.3 / 5.1 |
+| Coastline (not published) | 4 | 4.9 / 4.3 | 4.9 / 6.1 | 3.3 / 5.1 |
 | Outback | 5 | 18.8 / 17.3 | 16.3 / 16.1 | 11.6 / 8.3 |
 | Oregon | 5 | 16.9 / 7.8 | 11.4 / 9.4 | **3.3 / 2.3** |
 | Bank | 6 | 4.6 / 3.1 | 15.8 / 15.6 | 2.8 / 3.2 |
@@ -539,31 +539,36 @@ before this pass. Each map is split both ways.
 | Kafe | 13 | 0.1 / 1.5 | 0.3 / 0.6 | 0.1 / 0.5 |
 
 For the first three maps the published column is the plan before the overhead camera; for the rest it is the
-afternoon's opened plan. These ten were published. Clubhouse and Consulate were refitted too but each scored worse on one
-half (12.2 against 8.4 placed, 5.9 against 3.9), and Fortress and Kanal barely moved, so all four keep the afternoon plan.
+afternoon's opened plan. Rule: publish when crossings on all matches fall and no held-out half gets worse by more than
+about 0.5 per 1,000. Nine maps passed. Villa (1.1 to 1.4), Border (1.2 to 1.5) and Bank (3.1 to 3.2) got slightly worse
+on one half and better on the other. Coastline failed: crossings on all matches rose from 4.7 to 5.7 and one half from
+4.3 to 5.1, even though its overlay looks better (below), so it keeps its earlier plan. Clubhouse (8.4 to 12.2 placed) and
+Consulate (3.9 to 5.9) failed on one half, and Fortress and Kanal barely moved; all four keep the afternoon plan.
 
 **Checks that no fit used.**
 
 - **Matches played after the fit.** Kafe's evening match crossed 0.04 times per 1,000 steps on the afternoon plan (other
-  matches 0.21; the plan before the camera fit about 11). Two matches played after this pass: Villa (5 rounds) 1.02, against
-  0.83 for the afternoon plan and 31.3 before the camera fit; Consulate (4 rounds) 2.67 on the unchanged plan, against 7.07
+  matches 0.21; the plan before the camera fit about 11). The new Kafe plan includes that match, so it has no unseen-match
+  test. Two matches played after this pass: Villa (5 rounds) 1.02 on the new plan, slightly worse than the 0.83 of the
+  afternoon plan it replaces (31.3 before the camera fit); Consulate (4 rounds) 2.67 on its unchanged plan, against 7.07
   before.
 - **Second source.** RainbowReplays draws Nighthaven at 0.139 m/px; the new fit gives 0.136 at 1F, against 0.190 before
-  ([room labels](ROOM_LABELS.md#what-it-says-about-our-walls)). Coastline 0.0784 against 0.0811, Outback 0.100 against
-  0.1017.
+  ([room labels](ROOM_LABELS.md#what-it-says-about-our-walls)). Outback 0.100 against 0.1017. The Coastline candidate
+  (0.0784) is further from the source's 0.0811 than its published plan (0.0799).
 - **Printed hatch size.** The earlier Nighthaven median of 2.76 m scales to about 1.98 m at the new scale, inside the 1.9 to
   2.35 m of the other maps.
 - **The reported Lab stair.** On 2026-12-14 the player marked the Nighthaven Lab stair as drawn east of the printed L, and
   the display moved it 24 px by hand. With the new scale the saved climbs land on the printed L, so that override was
   removed ([review](map-detail/nighthaven.md#lab-stair-display-review-2026-12-14)).
 - **Overlays.** Player paths drawn on the sheets pass through the printed doorways and around the printed tables on
-  Nighthaven 2F and Coastline 2F; on the old Coastline plan they cut the 2F hatches and door frames by up to about 0.8 m.
+  Nighthaven 2F and the Coastline 2F candidate; on the published Coastline plan they cut the 2F hatches and door frames by
+  up to about 0.8 m. This is why the Coastline candidate is worth another look with more matches.
 
-Three display patches keyed to old wall endpoints were updated: the Nighthaven 1F R3 guides now match what is left of those two walls, the Outback 2F exterior guard is two low rails either side of its printed door, and the Coastline 1F and Outback 2F backing strokes are opened by the data itself.
+Three display patches keyed to old wall endpoints were updated: the Nighthaven 1F R3 guides now match what is left of those two walls, the Outback 2F exterior guard is two low rails either side of its printed door, and the Outback 2F backing stroke is opened by the data itself.
 
-Stairs were mined again for the ten maps, and for Villa and Consulate once their evening matches were cached. Candidates are
-in `research/map3d/candidates/<slug>/20261216T2047*` to `T2053*`. Stadium Alpha (one match) and Calypso (no match) are still
-not placed by camera. Nothing was compared with footage.
+Stairs were mined again for the nine maps, and for Villa and Consulate once their evening matches were cached. Candidates,
+Coastline's included, are in `research/map3d/candidates/<slug>/20261216T2047*` to `T2053*`. Coastline, Stadium Alpha (one
+match) and Calypso (no match) are still not placed by camera. Nothing was compared with footage.
 
 ## Auto-built re-fits held back (2026-12-15)
 
