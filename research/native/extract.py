@@ -122,19 +122,20 @@ def load_stream(path):
         data = replay.read()
     offs = find_all(data, ZSTD_MAGIC)
     dec = zstandard.ZstdDecompressor()
-    out = bytearray()
+    view = memoryview(data)
+    parts = []
     for k, off in enumerate(offs):
         end = offs[k + 1] if k + 1 < len(offs) else len(data)
-        chunk = data[off:end]
+        chunk = view[off:end]
         try:
             obj = dec.decompressobj()
-            out += obj.decompress(chunk)
+            parts.append(obj.decompress(chunk))
         except Exception:
             try:
-                out += dec.decompress(chunk)
+                parts.append(dec.decompress(chunk))
             except Exception:
                 pass
-    return bytes(out)
+    return b"".join(parts)
 
 
 def _snapshot_chain(stream, start, check=None):
@@ -582,6 +583,13 @@ def clock_validated(fit, transitions=None, tolerance=0.75, min_anchors=6, min_sh
 
 
 
+_REC_MAGIC_PATTERN = re.compile(re.escape(REC_MAGIC))
+_XYZ = struct.Struct("<3f")
+_U64 = struct.Struct("<Q")
+# Two record-type bytes as a little-endian integer -> the lowercase hex name used as key.
+_TYPE_HEX = [f"{value & 255:02x}{value >> 8:02x}" for value in range(65536)]
+
+
 def scan_records(stream, frames, *, pitch=False, stance=False):
     """Collect poses, ids and descriptor payloads in one pass."""
     pawn_samples = collections.defaultdict(list)    # handle -> [(tick,x,y,z,type)]
@@ -593,30 +601,43 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
     id_votes = collections.defaultdict(collections.Counter)
     descriptors = collections.defaultdict(list)
 
+    magic = _REC_MAGIC_PATTERN
+    unpack_header = RECORD_HEADER.unpack_from
+    unpack_xyz = _XYZ.unpack_from
+    unpack_id = _U64.unpack_from
+    pawn_pos_types = frozenset(PAWN_POS_TYPES)
+    gadget_types = frozenset(GADGET_TYPES)
+    desc_types = frozenset(DESC_TYPES)
+    stance_types = frozenset(STANCE_RECORD_TYPES)
+    yaw_offsets = PAWN_YAW_OFFSETS
+    isfinite = math.isfinite
+
     for off, tick, sz in frames:
-        seg = stream[off + 14:off + 12 + sz]
-        for m in re.finditer(re.escape(REC_MAGIC), seg):
+        # Search the frame body in place; offsets stay absolute in the stream.
+        base, end = off + 14, off + 12 + sz
+        for m in magic.finditer(stream, base, end):
             i = m.start()
-            if i < 12:
+            if i - base < 12:
                 continue
-            h, z, ln = struct.unpack_from("<III", seg, i - 12)
-            if z != 0 or ln < 18 or i + ln > len(seg):
+            h, z, ln = unpack_header(stream, i - 12)
+            if z != 0 or ln < 18 or i + ln > end:
                 continue
-            typ = seg[i + 4:i + 6].hex()
+            typ = _TYPE_HEX[stream[i + 4] | stream[i + 5] << 8]
             type_counts[h][typ] += 1
             if ln >= 200:
-                pid = struct.unpack_from("<Q", seg, i + ln - 8)[0]
+                pid = unpack_id(stream, i + ln - 8)[0]
                 id_votes[h][pid] += 1
-            if typ in DESC_TYPES and 150 <= ln <= 400:
+            if typ in desc_types and 150 <= ln <= 400:
                 if len(descriptors[h]) < 2:
-                    descriptors[h].append(seg[i:i + ln])
-            if typ in PAWN_POS_TYPES or typ in GADGET_TYPES:
-                xyz = struct.unpack_from("<3f", seg, i + 6)
-                if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
-                    samples = gadget_samples if typ in GADGET_TYPES else pawn_samples
+                    descriptors[h].append(stream[i:i + ln])
+            if typ in pawn_pos_types or typ in gadget_types:
+                xyz = unpack_xyz(stream, i + 6)
+                if isfinite(xyz[0]) and isfinite(xyz[1]) and isfinite(xyz[2]) \
+                        and abs(xyz[0]) < 1000 and abs(xyz[1]) < 1000 and abs(xyz[2]) < 1000:
+                    samples = gadget_samples if typ in gadget_types else pawn_samples
                     samples[h].append((tick, *xyz, typ))
-            if stance and typ in STANCE_RECORD_TYPES:
-                payload = seg[i + 6:i + ln]
+            if stance and typ in stance_types:
+                payload = stream[i + 6:i + ln]
                 value = pawn_stance(payload, typ)
                 if value is not None:
                     _merge_stance(pawn_stances[h], tick, value)
@@ -624,8 +645,8 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
                     # Structurally a stance record but not an observed layout:
                     # keep an explicit unknown boundary rather than a guess.
                     _merge_stance(pawn_stances[h], tick, None)
-            if typ in PAWN_YAW_OFFSETS or typ == "b801" or typ.startswith("38"):
-                payload = seg[i + 6:i + ln]
+            if typ in yaw_offsets or typ == "b801" or typ.startswith("38"):
+                payload = stream[i + 6:i + ln]
                 old = pawn_yaws.get(h, {}).get(tick)
                 if old is None or old[2] != "body":
                     found = pawn_heading(payload, typ)
