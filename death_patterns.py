@@ -26,7 +26,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import map3d
 
-ALGORITHM = "death-patterns/1"
+ALGORITHM = "death-patterns/2"
 SCHEMA = "death-patterns/1"
 
 # Horizontal distance for "near an earlier placement" (setupReview.SETUP_RADIUS).
@@ -331,7 +331,7 @@ def _event_victim_name(event: Mapping[str, Any]) -> str | None:
     kind = event.get("type")
     if kind not in ("kill", "death"):
         return None
-    name = event.get("victim") or (event.get("killer") if kind == "death" else None)
+    name = event.get("victim")
     return name if isinstance(name, str) and name else None
 
 

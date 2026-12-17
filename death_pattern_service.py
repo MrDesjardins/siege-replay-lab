@@ -484,7 +484,11 @@ class DeathPatternService:
                 pending_real |= real
             stored = folder_records.get(match.id)
             if stored is not None and stored.get("record") is not None:
-                readable_real |= real
+                sources = stored["record"].get("_sources") or []
+                readable_real.update(source["realMatch"] for source in sources if source.get("realMatch"))
+                if not sources:
+                    readable_real |= real
+        pending_real -= readable_real
         excluded_matches = []
         excluded_real_seen: set[frozenset[str]] = set()
         for match in matches:

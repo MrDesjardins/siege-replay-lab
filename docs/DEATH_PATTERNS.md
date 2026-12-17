@@ -78,12 +78,11 @@ implementations are tested against the same shared fixture,
   match, so **Open** links name a player that exists in that round.
 - If two accounts with the same display name have different profile ids, the
   query fails closed with a clear message instead of unioning them. The
-  Patterns tab shows no rows in that state. When the selected decoded match
-  supplies the verified profile id (`?profile=...`), the query narrows to that
-  account. Once a profile is resolved, name-only roster, death and skipped rows
+  Patterns tab uses the selected display name and shows no rows in that state.
+  Local API callers can narrow the query to a verified profile (`?profile=...`). Once a profile is resolved, name-only roster, death and skipped rows
   are not mixed in.
 - One stored record per match folder is keyed by the replay root,
-  `death-patterns/1`, the current `native_tracks.EXTRACTOR`, every file's
+  `death-patterns/2`, the current `native_tracks.EXTRACTOR`, every file's
   revision fingerprint and the duplicate preference set. The record also
   stores a geometry stamp of the map and room labels; a map re-fit or changed
   room labels rebuilds it. A changed replay file, extractor or replay root
@@ -95,9 +94,9 @@ implementations are tested against the same shared fixture,
 - Real match and round identity comes from the library's private header
   `matchKey` on the server. Replay perspectives and duplicate copies of one
   real match/round are counted once; pattern `matches`, considered matches and
-  service totals count distinct real matches. The private key, profile ids and
-  raw source fields are stripped from every response row and are never sent to
-  the browser.
+  service totals count distinct real matches. A readable match counts even
+  when another recording of it is pending. Pattern results omit private match
+  keys, profile ids and raw source fields.
 - Copies are preferred by played time, match and file name, but a readable copy
   wins over an unreadable or unsupported one: a parser failure, unsupported
   round clock or missing preferred copy never suppresses evidence from another
@@ -192,3 +191,7 @@ committed.
   memory with no pagination. Library duplicate inventory hashes at most 256 MiB
   of new duplicate copies per list, as elsewhere in the app. Revisit pagination
   or an index only if a measured large library makes these calls slow.
+
+- If a file disappears during inventory verification, its folder may need a
+  retry. Header metadata that becomes readable without a file revision change
+  can retain an older grouping until the inventory refreshes.

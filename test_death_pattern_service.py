@@ -283,6 +283,18 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(result["matches"]["excluded"], [])
         self.assertEqual([item["matchId"] for item in result["excludedFiles"]], ["a"])
 
+    def test_readable_match_counts_as_analysed_with_pending_second_perspective(self):
+        first = make_match(self.dir, "a", ["R01.rec"])
+        second = make_match(self.dir, "b", ["R01.rec"])
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        service, library = self.service([first], metadata=metadata)
+        self.run_job(service)
+        library.matches = [first, second]
+        library.file_meta[str(second.files[0].path)] = metadata[("b", "R01.rec")]
+        result = service.results("Me")["matches"]
+        self.assertEqual((result["total"], result["analysed"], result["pending"]), (1, 1, 0))
+
     def test_inventory_refreshes_when_the_preferred_duplicate_copy_is_removed(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
         metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},

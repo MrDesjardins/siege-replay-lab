@@ -121,6 +121,12 @@ class ExtractMatchTest(unittest.TestCase):
         self.assertEqual(record["counts"]["victimNotInRoster"], 1)
         self.assertEqual(record["deaths"], [])
 
+    def test_a_death_without_a_victim_does_not_use_the_killer(self):
+        round_record = native_round(1, "Me", "Defense")
+        round_record["events"][0].update(type="death", victim=None, killer="Me")
+        record = dp.extract_match({}, [round_record], [("a", "ra")], self.floors, slug="villa", registered=True)
+        self.assertEqual(record["deaths"], [])
+
     def test_an_ambiguous_same_name_victim_is_omitted_and_roster_pairs_survive(self):
         round_record = native_round(1, "Me", "Defense")
         round_record["players"].append({"name": "Me", "profileId": "p-Other", "side": "Attack", "operator": "Ash"})
