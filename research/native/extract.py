@@ -828,15 +828,17 @@ def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
             a[3] + (b[3] - a[3]) * f)
 
 
-def heading_at(yaw, t, max_age=0.5, future_age=0.25):
+def heading_at(yaw, t, max_age=0.5, future_age=0.25, times=None):
     """Use the last yaw at or before t; only fall back a little forward.
 
     Kill-feed packets can trail the shot by a fraction of a second, and b803
     records have gaps on some entities, so a short lookahead is tolerated.
+    ``times`` is the precomputed ``[p[0] for p in yaw]``; pass it when calling
+    in a loop so the list is not rebuilt per call.
     """
     if not yaw:
         return None
-    ts = [p[0] for p in yaw]
+    ts = times if times is not None else [p[0] for p in yaw]
     k = bisect.bisect_right(ts, t) - 1
     cand = None
     if k >= 0 and t - ts[k] <= max_age:
@@ -865,6 +867,7 @@ def shot_positions(tracks, ammo, time_for_tick, yaws):
     """
     out = []
     times = {}
+    yaw_times = {}
     for weapon in ammo["weapons"]:
         owner = weapon.get("owner")
         track = tracks.get(owner)
@@ -887,7 +890,10 @@ def shot_positions(tracks, ammo, time_for_tick, yaws):
             pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
             if pos is not None:
                 x, y, z = (round(v, 3) for v in pos)
-                facing = heading_at(yaws.get(owner), t, max_age=.25, future_age=.1)
+                owner_yaws = yaws.get(owner)
+                if owner not in yaw_times:
+                    yaw_times[owner] = [p[0] for p in owner_yaws] if owner_yaws else None
+                facing = heading_at(owner_yaws, t, max_age=.25, future_age=.1, times=yaw_times[owner])
                 out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
                             "heading": signed_deg(facing, 1) if facing is not None else None})
     return out
@@ -910,6 +916,7 @@ def downsample(track, yaw, step, heading_check):
         return [[round(max(0.0, track[0][0]), 2), round(track[0][1], 2),
                  round(track[0][2], 2), round(track[0][3], 2), None]]
     times = [p[0] for p in track]
+    yaw_times = [p[0] for p in yaw] if yaw else None
     recorded = [p[0] for p in track if len(p) < 5]
     out = []
     n = int(math.floor((t1 - t0) / step))
@@ -920,8 +927,8 @@ def downsample(track, yaw, step, heading_check):
         right = times[min(right_index, len(times) - 1)]
         if right - left > MAX_GAP_SECONDS and left < t < right:
             continue
-        p = interp_pos(track, t)
-        head = heading_at(yaw, t, max_age=2.0) if heading_check else None
+        p = interp_pos(track, t, times)
+        head = heading_at(yaw, t, max_age=2.0, times=yaw_times) if heading_check else None
         hd = None
         if head is not None:
             hd = signed_deg(head, 1)
