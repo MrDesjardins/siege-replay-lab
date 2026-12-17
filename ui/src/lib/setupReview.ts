@@ -112,6 +112,24 @@ export function manualSeekInterruptsPlayback(approachActive: boolean, comparison
   return approachActive || comparisonActive;
 }
 
+/** A saved cue names its placement exactly; a Coaching finding that only names
+ * the death starts with the nearest earlier placement instead. Never both. */
+export function pickSetupChoice(
+  choices: readonly Setup[],
+  wanted: { time: number; x: number; y: number; z: number } | null,
+): Setup | null {
+  if (!wanted) return choices[0] ?? null;
+  return choices.find(choice => choice.candidate.time === wanted.time && choice.candidate.x === wanted.x &&
+    choice.candidate.y === wanted.y && choice.candidate.z === wanted.z) ?? null;
+}
+
+/** A Coaching finding can start Rewind only from a timed kill or death in the feed. */
+export function setupTargetForEvent(event: NativeEvent | null | undefined) {
+  if (!event || !['kill', 'death'].includes(event.type) || !Number.isInteger(event.feedIndex) ||
+      (event.feedIndex as number) < 0 || !Number.isFinite(event.t) || event.t < 0) return null;
+  return { eventIndex: event.feedIndex as number, eventT: event.t };
+}
+
 export function setupComparisonReturn(state: SetupComparison | null) {
   return state ? { time: state.time, floor: state.floor, view: state.view, fit: state.fit } : null;
 }

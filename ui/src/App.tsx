@@ -38,7 +38,7 @@ import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { knownMapName } from './lib/mapLabels';
 import { unsupportedNotice } from './lib/replayActivity';
 import { SetupCue } from './components/SetupCue';
-import { manualSeekInterruptsPlayback, type Setup } from './lib/setupReview';
+import { manualSeekInterruptsPlayback, setupTargetForEvent, type Setup } from './lib/setupReview';
 import { hasWebGL } from './lib/webgl';
 import { resolveSetupCue, setupCueReminder, usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
@@ -223,7 +223,7 @@ export default function App() {
   } | null>(null);
   const [setupCueSeed, setSetupCueSeed] = useState<{
     key: string; matchId: string; round: number; revision: string; eventIndex: number | null;
-    eventT: number; candidate: { time: number; x: number; y: number; z: number };
+    eventT: number; candidate: { time: number; x: number; y: number; z: number } | null;
   } | null>(null);
   const [nativeSpeed, setNativeSpeed] = useState(1);
   const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
@@ -1675,6 +1675,24 @@ export default function App() {
     requestAnimationFrame(() => focusNativeWorkspace());
   };
 
+  // A Coaching finding about an elimination can start Rewind the setup on the
+  // map above it. The comparison, Save cue and validation are the Replay ones.
+  const coachingRewindTarget = (item: CoachingFinding) => {
+    if (!native || !decode || !decodeRound || item.jump.round !== null && roundIndexFor(item.jump.round) !== roundIndex) return null;
+    const event = nativeEventFor(nativeRound, item.jump.eventId);
+    const target = setupTargetForEvent(event);
+    return event && target ? { event, ...target } : null;
+  };
+  const handleCoachingRewind = (item: CoachingFinding) => {
+    const found = coachingRewindTarget(item);
+    const revision = decodeRound?.fileRevision;
+    if (!found || !decode || !nativeRound || !revision) return;
+    setSetupCueSeed({ key: `finding:${item.id}:${found.eventIndex}:${revision}`, matchId: decode.id,
+      round: nativeRound.number, revision, eventIndex: found.eventIndex, eventT: found.eventT, candidate: null });
+    navigateReview({ workspace: 'Coaching', eventIndex: found.eventIndex, t: found.eventT, floor: null, encounter: null });
+    requestAnimationFrame(() => focusNativeWorkspace());
+  };
+
   const cueUnavailable = (cue: PracticeCue) => {
     if (cue.category === 'setup_review') {
       const resolved = resolveSetupCue(cue, { matches, decode });
@@ -2275,6 +2293,8 @@ export default function App() {
                                   time={nativeTime}
                                   onSelectRound={handleSelectCoachingRound}
                                   onJump={handleCoachingJump}
+                                  onRewind={handleCoachingRewind}
+                                  canRewind={item => coachingRewindTarget(item) !== null}
                                   onSeekTime={handleCoachingSeek}
                                   focusPlayer={nativeFocus ?? player}
                                   onFocusPlayer={handleFocusOnMap}

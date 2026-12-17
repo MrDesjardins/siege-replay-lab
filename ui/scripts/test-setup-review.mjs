@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, reconcileSetupComparison, setupComparisonReturn, setupProjection } from '../src/lib/setupReview.ts';
+import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
   { name:'Outside bands', zMin:-Infinity, zMax:Infinity }];
@@ -118,4 +118,26 @@ test('an event change or hidden Activity keeps the saved return point', () => {
   assert.equal(manualSeekInterruptsPlayback(false, false), false);
   assert.equal(manualSeekInterruptsPlayback(true, false), true);
   assert.equal(manualSeekInterruptsPlayback(false, true), true);
+});
+
+test('a Coaching finding starts from the nearest placement, a saved cue only from its exact one', () => {
+  const second = {...clay,time:86,x:-2};
+  const result = find({gadgetCandidates:[second,clay]});
+  assert.equal(result.count,2);
+  assert.equal(pickSetupChoice(result.choices,null), result.choices[0]);
+  assert.equal(pickSetupChoice(result.choices,null).candidate, clay);
+  assert.equal(pickSetupChoice(result.choices,second).candidate, second);
+  assert.equal(pickSetupChoice(result.choices,{...second,x:-2.001}), null);
+  assert.equal(pickSetupChoice(result.choices,{...clay,time:clay.time+1e-3}), null);
+  assert.equal(pickSetupChoice([],null), null);
+  assert.equal(pickSetupChoice([],clay), null);
+});
+
+test('only a timed feed kill or death can be the target of a Coaching rewind', () => {
+  const kill = {...event,feedIndex:3};
+  assert.deepEqual(setupTargetForEvent(kill), { eventIndex:3, eventT:139.272 });
+  assert.deepEqual(setupTargetForEvent({...kill,type:'death',feedIndex:0}), { eventIndex:0, eventT:139.272 });
+  for (const invalid of [null,undefined,{...kill,type:'plant'},{...kill,feedIndex:null},{...kill,feedIndex:undefined},
+    {...kill,feedIndex:-1},{...kill,feedIndex:1.5},{...kill,t:NaN},{...kill,t:-1}])
+    assert.equal(setupTargetForEvent(invalid), null);
 });

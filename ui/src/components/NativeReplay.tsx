@@ -3,7 +3,7 @@ import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { hasWebGL } from '../lib/webgl';
-import { activeSetupPair, exitSetupComparison, findSetups, onSheet, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison } from '../lib/setupReview';
+import { activeSetupPair, exitSetupComparison, findSetups, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison } from '../lib/setupReview';
 import { SetupCard } from './SetupCard';
 import { SetupReview } from './SetupReview';
 import { drawActivity } from './drawActivity';
@@ -275,7 +275,8 @@ export interface NativeReplayProps {
     key: string;
     eventIndex: number | null;
     eventT: number;
-    candidate: { time: number; x: number; y: number; z: number };
+    /** Null starts from the nearest earlier placement (a Coaching finding). */
+    candidate: { time: number; x: number; y: number; z: number } | null;
     onApplied?: () => void;
   } | null;
   setupReview?: {
@@ -473,12 +474,12 @@ export function NativeReplay({
     if (!setupCue || !setups || !setupEvent) return;
     if (appliedCue.current === setupCue.key) return;
     if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) return;
-    const match = setups.choices.find((choice) =>
-      choice.candidate.time === setupCue.candidate.time &&
-      choice.candidate.x === setupCue.candidate.x &&
-      choice.candidate.y === setupCue.candidate.y &&
-      choice.candidate.z === setupCue.candidate.z);
-    if (!match) return;
+    const match = pickSetupChoice(setups.choices, setupCue.candidate);
+    if (!match) {
+      // A finding-started Rewind with no placement leaves the panel's own reason on screen.
+      if (!setupCue.candidate && !setups.choices.length) { appliedCue.current = setupCue.key; setupCue.onApplied?.(); }
+      return;
+    }
     appliedCue.current = setupCue.key;
     setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
       time: match.event.t, floor: match.floor, view: { k: 1, dx: 0, dy: 0 }, fit: fitMode,
