@@ -2,6 +2,20 @@
 
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
 
+## Typical setups heat view is public-league only (2026-12-17)
+
+- **Expected:** a placement heat view grouped by map, site and side, with the builds in scope and coverage shown, without exposing local-player data.
+- **Observed:** the [offline cache](research/TYPICAL_SETUPS.md) built from 795 public league round files on 10 maps and 11 builds (0 failures, 4,554 observations in 527 files). Five maps that appear only in local files are absent. Site strings come from the parser and can be localised or combined (for example Lair shows both English and Chinese labels), so the site filter treats them as separate values. The bomb-site filter counts round files while the coverage panel counts observations. A missing cache shows an explicit unavailable state; an older-rule file is stale only after the rules digest is compared.
+- **Impact:** the view can undercount placements and split one site across label variants. It is not a recommendation, not a complete inventory, and does not show whether a device stayed, worked or was seen. No local matches are included by design.
+- **Next check:** compare a site label set with a labelled capture or a canonical site source before normalising labels; rebuild the cache after gadget rule or marker changes. See [the saved-corpus check](research/TYPICAL_SETUPS.md#saved-corpus-check-2026-12-17).
+
+## Gadget probes still do not establish identity, ownership or lifecycle (2026-12-17)
+
+- **Expected:** gadget type, owner and removal/destruction would be named from decoded fields and confirmed against footage.
+- **Observed:** the [type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) found strong agreement between the roster link and nearest recent pawn (19,106/19,314, 98.9%) but only 12.9% with handle order, and 28 unlisted single-role layout leads remain unnamed. Terminal tags occurred on 4,173 of 6,855 moving drone tracks and 20,101 of 36,860 inventory placeholder handles, almost always before round end; only 228 tagged drone tracks had the recording player on the opposing side (all local files) and 87 of those had a recorded shot within 2.5 s before the tag.
+- **Impact:** agreement is consistency, not proof; a terminal tag could be destruction, pickup, removal, a stationary tail or cleanup. Labels stay tentative, the dim placement history can remain after removal, and a likely drone stays at its last position through round end. The local-only shot evidence is not published as local-player data.
+- **Next check:** a labelled capture of a placement, pickup/removal or drone destruction with known owner and type, and a verified loadout source. Compare before promoting any new layout or using terminal tags in playback.
+
 ## Small screens put replay controls below the fold (2026-12-17)
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
@@ -177,7 +191,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed.** In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks), Kapkan received posthumous kill credit at 0:34 after elimination at 1:19 on the feed. A nearby EDD candidate has an end tag 0.265 s before the kill. The event supplies no weapon, device or trigger field.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
-- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner. The [2026-12-17 type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) added consistency counts and terminal-tag coverage but did not change this.
 
 ## Live Review does not attribute off-roster victims to a team
 

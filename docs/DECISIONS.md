@@ -2,6 +2,24 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Use the header role when it differs from the parser operator
+
+- **Choice.** For gadget candidate matching, when the parser operator label differs from the header role, use the canonical header role if a rule knows it and mark the candidate `basis: "header role"`; a differing role no rule knows yields no operator. `native_tracks/25` adds the marker and the Activity list shows `*`. The [type probe](research/GADGET_DISCOVERY.md#header-role-against-parser-operator-2026-12-17) found the header role matched 69 of 69 differing exclusive-layout links (0 of 69 parser) and 179 of 179 differing claymore-layout links (87 of 179 parser). The [heat view](research/TYPICAL_SETUPS.md) joins side by normalised operator or header role.
+- **Rationale.** On this corpus the parser operator differed on about half of league attacker slots, and the old conflict check dropped real observations (733 points carry the header-role basis on the 940-file scan). The role is part of the same roster header; the marker keeps the substitution visible. The claymore list is a recollection, not an independently fetched or build-checked source.
+- **Would change if.** Labelled capture or a verified loadout source contradicts the header role on a layout, or a repick/swap makes the header role stale. Then revisit the substitution or require a second independent signal.
+
+## 2026-12-17 - Keep gadget identity, ownership and lifecycle claims unknown
+
+- **Choice.** The [type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) are research only. Do not promote new layouts to named gadgets, do not use nearest-pawn or handle-order ownership as proof, and do not treat a terminal tag as destruction or removal. Keep the dim placement history and the held drone position unchanged.
+- **Rationale.** Ownership signals agree strongly with the roster link where both exist (19,106/19,314, 98.9%) but handle order agrees only 12.9%, and no signal is checked against footage. Terminal tags are common on both moving drone tracks (4,173/6,855) and inventory placeholder handles (20,101/36,860) and almost always occur before round end, so they fit removal, destruction, pickup, stationary tails or cleanup equally. The recorded-player shot check exists on only 228 tagged tracks and only in local files.
+- **Would change if.** An annotated or controlled capture labels placement, removal, destruction and pickup events, or a verified loadout source confirms a new layout. Then promote only the validated part and add the negative control.
+
+## 2026-12-17 - Pool public-league placements only, in an offline cache
+
+- **Choice.** The [Typical setups heat view](research/TYPICAL_SETUPS.md) builds one aggregate file from the public league replay collection only (`python typical_setups.py build`), stores no paths, hashes, names or match keys, and serves it from `/api/setups` without scanning on request. Local or personal matches never enter the cache or page. The page shows build scope and coverage (round files read, timed, with observations) and filters by map, site, side, phase, floor and tentative kind.
+- **Rationale.** The aggregate is large and slow to scan, and local-player data must not be published into a shared-looking workspace view. A missing or stale cache is an explicit state rather than an empty-looking result. Site strings come from the parser and can be localised, so the view does not invent a canonical site name.
+- **Would change if.** A user explicitly asks for a separate opt-in local aggregate, or the public collection format changes enough to require a new cache schema.
+
 ## 2026-12-17 - Desktop first; phone layout is best effort
 
 The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.

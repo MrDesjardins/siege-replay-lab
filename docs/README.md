@@ -3,7 +3,8 @@
 ## Start here
 
 - [Replay activity, smoke marks, room labels and map checks](research/REPLAY_SCENES.md)
-- [Gadget discovery plan, operator controls and results](research/GADGET_DISCOVERY.md) — how possible uses are located and which effects remain unknown
+- [Gadget discovery plan, operator controls and results](research/GADGET_DISCOVERY.md) — how possible uses are located, which effects remain unknown, and the type, ownership and lifecycle probes
+- [Typical setups heat view](research/TYPICAL_SETUPS.md) — public-league placements grouped by map, site, side, floor and build scope
 - [Supported game builds](research/GAME_BUILDS.md) - what is read on each build, and how to check a new one after a game update
 - [Public league replay collection](research/PUBLIC_REPLAYS.md) — `out/public-replays/MatchReplay/` holds 795 catalogued round files plus local exceptions. The original case index covers only the first batch.
 - [Incoming replay triage](research/REPLAY_INTAKE.md) — reproduce a report with saved files and turn it into a regression case

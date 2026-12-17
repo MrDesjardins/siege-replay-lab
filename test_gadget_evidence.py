@@ -82,10 +82,33 @@ class GadgetEvidenceTests(unittest.TestCase):
         self.assertFalse(display(placement(), player))
         self.assertEqual(display(placement("d300"), player)[0]["label"], "EDD?")
         self.assertFalse(display(placement("ffff")))
-        self.assertFalse(display(placement(), dict(PLAYER, roleName="ACE")))
+        # A differing header role is used, and an unknown or misfitting one is not.
+        self.assertFalse(display(placement(), dict(PLAYER, roleName="SLEDGE")))
+        self.assertFalse(display(placement(), dict(PLAYER, roleName="Not An Operator")))
         self.assertFalse(display(placement(), dict(PLAYER, operator={"name": "Operator(12)"}, roleName=None)))
         self.assertFalse(display(placement()[1:]))
         self.assertFalse(display(placement(), build=123))
+
+    def test_header_role_replaces_a_differing_parser_operator_and_says_so(self):
+        # Parser operator Nomad cannot carry a claymore; the header role Capitao can.
+        player = dict(PLAYER, operator={"name": "Nomad"}, roleName="CAPITAO")
+        self.assertEqual(display(placement(), player), [dict(
+            operator="Capitao", label="Claymore?", time=.3, x=4, y=6, z=7, basis="header role")])
+        # Spelling differences between the two labels are not a conflict.
+        self.assertNotIn("basis", display(placement(), dict(PLAYER, roleName="hibana"))[0])
+        # An exclusive layout still needs its operator, from either label.
+        exclusive = placement("d300")
+        kapkan = dict(PLAYER, operator={"name": "Mute"}, roleName="KAPKAN")
+        self.assertEqual(display(exclusive, kapkan)[0]["label"], "EDD?")
+        self.assertFalse(display(exclusive, dict(kapkan, roleName="Mute")))
+        self.assertFalse(display(exclusive, dict(kapkan, operator={"name": "Kapkan"}, roleName="MUTE")))
+        # Ordinary matches are unchanged: no extra key.
+        self.assertEqual(display(placement()), [dict(operator="Hibana", label="Claymore?",
+                                                     time=.3, x=4, y=6, z=7)])
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Operator(1)"}, roleName=None)),
+                         ("Operator(1)", None))
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Nomad"}, roleName="Solid Snake")),
+                         (None, "header role"))
 
     def test_two_suffix_generations(self):
         player = dict(id=PID, operator=dict(name="Wamai"))

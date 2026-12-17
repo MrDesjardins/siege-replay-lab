@@ -47,7 +47,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/24"  # 24: roster-linked gadget candidates; 23: standing still and steady facing at full rate, last known value held at 5 Hz
+EXTRACTOR = "native_tracks/25"  # 25: gadget candidates accept a differing header role (basis "header role"); 24: roster-linked gadget candidates; 23: standing still and steady facing at full rate, last known value held at 5 Hz
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS

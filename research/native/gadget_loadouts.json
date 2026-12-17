@@ -1,0 +1,16 @@
+{
+  "schema": "gadget-loadouts/1",
+  "provenance": "Recalled by the author of this study from the public in-game loadouts of operators in seasons Y11S2 to Y11S4. NOT fetched, NOT checked against the game build, and operator loadouts change between patches. Ubisoft's per-operator pages (https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/operators/<operator>) are the intended reference; they were not read for this table. Treat membership as a hypothesis the data can contradict. A web search on 2026-12-17 returned only a four-year-old third-party claymore list (https://www.gamepur.com/guides/all-operators-with-claymores-in-rainbow-six-siege), too old to use.",
+  "claymore": {
+    "side": "attack",
+    "note": "Operators believed to have a claymore among their secondary gadget choices. Lion, Osa, Sens and Zero are the least certain.",
+    "operators": ["Ace", "Ash", "Brava", "Buck", "Capitao", "Flores", "Grim", "Hibana", "Kali", "Lion", "Maverick", "Osa", "Sens", "Striker", "Thatcher", "Twitch", "Zero", "Zofia"]
+  },
+  "exclusive": {
+    "note": "Operator-specific gadgets the rules already treat as one-operator layouts. Used only to name the expected operator of each layout.",
+    "Kapkan": "Entry Denial Device", "Goyo": "Volcan shield", "Mute": "Signal disruptor", "Bandit": "Shock wire battery",
+    "Jager": "Active Defense System", "Ace": "S.E.L.M.A. Aqua Breacher", "Wamai": "Mag-NET system", "Azami": "Kiba barrier",
+    "Thorn": "Razorbloom shell", "Ela": "Grzmot mine", "Lesion": "Gu mine", "Kaid": "Electroclaw", "Fenrir": "F-NATT dread mine",
+    "Melusi": "Banshee sonic defense", "Smoke": "Remote gas grenade"
+  }
+}

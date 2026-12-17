@@ -50,6 +50,7 @@ const MAX_UPDATE_POLL_FAILURES = 10;
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
+import { isSetupsHash } from './lib/typicalSetups';
 import { LiveReview } from './live/LiveReview';
 import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
@@ -101,6 +102,7 @@ import { matchMap } from './lib/matchMap';
 import { replayFloorBands } from './lib/replayFloorPlan';
 
 const AimHub = lazy(() => import('./aim/AimHub'));
+const TypicalSetups = lazy(() => import('./setups/TypicalSetups'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
 const TeamRecap = lazy(() => import('./roundRecap/TeamRecap'));
 const CustomInspector = lazy(() => import('./custom/CustomInspector'));
@@ -157,7 +159,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export default function App() {
   const hash = useHash();
-  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isLiveHash(hash) ? 'Live' : hash === '#decode' || (!hash || hash === '#') ? 'Decode' : 'Review';
+  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isSetupsHash(hash) ? 'Setups' : isLiveHash(hash) ? 'Live' : hash === '#decode' || (!hash || hash === '#') ? 'Decode' : 'Review';
   const [matches, setMatches] = useState<MatchSummary[] | null>(null);
   const [matchesLoading, setMatchesLoading] = useState(true);
   const [matchesError, setMatchesError] = useState<string | null>(null);
@@ -1991,6 +1993,23 @@ export default function App() {
           </AppHeader>
           {updateNotice}
           <LiveReview />
+        </div>
+        {folderDialog}
+      </>
+    );
+  }
+
+  if (appMode === 'Setups') {
+    return (
+      <>
+        <div className="app app--aim">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} reviewHref={reviewScopeHref() ?? undefined} {...headerControls} />
+          {updateNotice}
+          <main className="main" id="main">
+            <Suspense fallback={<div className="setups-page"><p>Loading typical setups…</p></div>}>
+              <TypicalSetups hash={hash} />
+            </Suspense>
+          </main>
         </div>
         {folderDialog}
       </>

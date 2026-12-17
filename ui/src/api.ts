@@ -13,6 +13,7 @@ import type {
   UpdateStatus,
 } from './types';
 import { needsSrlToken, readSrlToken } from './lib/appToken';
+import type { SetupsIndex, SetupsMap } from './lib/typicalSetups';
 import type {
   AimMatch,
   AimOverview,
@@ -274,6 +275,15 @@ export function fetchAimMatch(matchId: string, player?: string | null,
 
 export function fetchAimEngagement(id: number): Promise<EngagementDetail> {
   return request<EngagementDetail>(`/api/aim/engagements/${encodeURIComponent(id)}`);
+}
+
+/** Typical gadget setups pooled from public league rounds; a missing cache file is an explicit empty state. */
+export function fetchSetupsIndex(): Promise<SetupsIndex> {
+  return request<SetupsIndex>('/api/setups');
+}
+
+export function fetchSetupsMap(slug: string): Promise<SetupsMap> {
+  return request<SetupsMap>(`/api/setups/${encodeURIComponent(slug)}`);
 }
 
 export function fetchMap3D(slug: string): Promise<Map3D> {

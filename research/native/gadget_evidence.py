@@ -57,6 +57,32 @@ def normalized(s):
     return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if c.isalnum())
 
 
+# Operator names the rules can match, keyed by their normalised header-role spelling.
+CANONICAL = {normalized(name): name
+             for name in {r[0] for r in RULES.values() if r[0]}.union(*COHORTS.values())}
+HEADER_ROLE = "header role"
+# Bump when marker eligibility or operator resolution changes so offline
+# aggregates (typical_setups) know their cached file is stale.
+MARKER_VERSION = 2
+
+
+def resolved_operator(player):
+    """Operator for rule matching, and where it came from.
+
+    On the 2026-12-17 scan (`docs/research/GADGET_DISCOVERY.md#header-role-against-parser-operator-2026-12-17`)
+    46% of attacker slots had a parser operator that differs from the header role,
+    and the role matched the layout in 179 of 179 claymore and 69 of 69 Ace cases
+    where the parser operator matched no better than chance. So a differing, known
+    role replaces the parser operator, and the marker says so. A differing role
+    that no rule knows yields no operator.
+    """
+    operator = (player.get("operator") or {}).get("name")
+    role = player.get("roleName")
+    if not role or not isinstance(operator, str) or normalized(role) == normalized(operator):
+        return operator, None
+    return CANONICAL.get(normalized(role)), HEADER_ROLE
+
+
 def matched_layout(hit, build):
     """Match the object bytes independently of roster, role and clock."""
     if not hit["placeholder"] or build not in BUILDS:
@@ -254,16 +280,18 @@ def markers(hits, round_json, fit):
     result = []
     for hit in hits:
         player = round_json["players"][hit["slot"]]
-        operator = (player.get("operator") or {}).get("name")
+        operator, basis = resolved_operator(player)
         label = candidate_label(hit, operator, round_json.get("codeVersion"))
-        role = player.get("roleName")
-        if not label or (role and normalized(role) != normalized(operator)):
+        if not label:
             continue
         tick = hit["tick"]
         t = fit["a"] * tick + fit["b"]
         if t < 0 or not any(start <= tick <= end for start, end in intervals):
             continue
         x, y, z = hit["xyz"]
-        result.append(dict(time=round(t, 6), operator=operator, label=label,
-                           x=round(x, 3), y=round(y, 3), z=round(z, 3)))
+        item = dict(time=round(t, 6), operator=operator, label=label,
+                    x=round(x, 3), y=round(y, 3), z=round(z, 3))
+        if basis:
+            item["basis"] = basis
+        result.append(item)
     return sorted(result, key=lambda item: item["time"])
