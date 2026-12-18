@@ -188,6 +188,8 @@ test('a setup-cue seed only matches the route it opened', () => {
   assert.equal(setupCueRouteMatches(coaching, link({ workspace: 'coaching' })), true);
   assert.equal(setupCueRouteMatches(coaching, link({ workspace: null })), false);
   assert.equal(setupCueRouteMatches(coaching, link({ workspace: 'replay' })), false);
+});
+
 // The same cases run against the Python port in test_death_patterns.py, which
 // the cross-match death patterns use. Change one side, change both.
 test('the shared eligibility fixture holds for every case', () => {
