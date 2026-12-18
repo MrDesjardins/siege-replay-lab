@@ -79,6 +79,84 @@ def round_payload(number, *, site, score=(1, 0), recording_profile="pA"):
     }
 
 
+class ParseManyTest(unittest.TestCase):
+    """Several r6d.exe processes may run at once; order and errors stay as before."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        parser = tmp / "r6d.exe"
+        parser.write_bytes(b"")
+        self.library = server.ReplayLibrary(tmp, parser=parser, cache_dir=tmp / "c")
+        self.items = [server.ReplayFile(name=f"R0{i}.rec", path=tmp / f"R0{i}.rec", size=1, mtime_ns=0)
+                      for i in (1, 2, 3)]
+
+    def test_results_keep_file_order_whatever_finishes_first(self):
+        import time
+        from unittest import mock
+
+        def parse(item, **_):
+            time.sleep(0.05 if item.name == "R01.rec" else 0)
+            return {"roundNumber": item.name}
+
+        with mock.patch.object(server, "PARSER_THREADS", 3), mock.patch.object(self.library, "_parse", parse):
+            rows = self.library._parse_many(self.items)
+        self.assertEqual([row["roundNumber"] for row in rows], ["R01.rec", "R02.rec", "R03.rec"])
+
+    def test_the_earliest_failing_file_decides_the_error(self):
+        from unittest import mock
+
+        def parse(item, **_):
+            if item.name != "R01.rec":
+                raise server.ApiError(502, f"parser failed on {item.name}")
+            return {}
+
+        with mock.patch.object(server, "PARSER_THREADS", 3), mock.patch.object(self.library, "_parse", parse):
+            with self.assertRaises(server.ApiError) as caught:
+                self.library._parse_many(self.items)
+        self.assertEqual(caught.exception.message, "parser failed on R02.rec")
+
+    def test_one_thread_or_one_file_parses_in_the_calling_thread(self):
+        import threading
+        from unittest import mock
+        seen = []
+
+        def parse(item, **_):
+            seen.append(threading.current_thread())
+            return {}
+
+        with mock.patch.object(server, "PARSER_THREADS", 1), mock.patch.object(self.library, "_parse", parse):
+            self.library._parse_many(self.items)
+        with mock.patch.object(server, "PARSER_THREADS", 4), mock.patch.object(self.library, "_parse", parse):
+            self.library._parse_many(self.items[:1])
+        self.assertEqual(set(seen), {threading.current_thread()})
+
+    def test_error_returns_without_waiting_for_later_running_parsers(self):
+        import threading
+        import time as _time
+        from unittest import mock
+
+        release = threading.Event()
+
+        def parse(item, **_):
+            if item.name == "R01.rec":
+                return {}
+            if item.name == "R02.rec":
+                raise server.ApiError(502, "parser failed on R02.rec")
+            release.wait(2.0)
+            return {}
+
+        started = _time.perf_counter()
+        with mock.patch.object(server, "PARSER_THREADS", 3), mock.patch.object(self.library, "_parse", parse):
+            with self.assertRaises(server.ApiError) as caught:
+                self.library._parse_many(self.items)
+        elapsed = _time.perf_counter() - started
+        release.set()
+        self.assertEqual(caught.exception.message, "parser failed on R02.rec")
+        self.assertLess(elapsed, 0.5)
+
+
 class ServerTestBase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

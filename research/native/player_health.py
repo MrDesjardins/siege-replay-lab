@@ -56,7 +56,7 @@ def prefix_owners(stream, snapshot_start, prefix, players):
 
 def countdown_pairs(stream, snapshot_end):
     pairs = []
-    for offset in extract.find_all(stream, extract.CLOCK_MAGIC):
+    for offset in extract.find_all(stream, extract.CLOCK_MAGIC, snapshot_end + TAG_OFFSET):
         start = offset - TAG_OFFSET
         if start < snapshot_end:
             continue
@@ -76,7 +76,8 @@ def countdown_pairs(stream, snapshot_end):
 def timer_groups(stream, snapshot_end, timers, ticks):
     """Find bounded timer-bearing groups whose header tick matches a snapshot."""
     groups = []
-    for offset in extract.find_all(stream, MILLISECONDS_TAG):
+    shift = GROUP_TIMER_OFFSET + TAG_OFFSET
+    for offset in extract.find_all(stream, MILLISECONDS_TAG, snapshot_end + shift):
         timer_start = offset - TAG_OFFSET
         start = timer_start - GROUP_TIMER_OFFSET
         if start < snapshot_end:
@@ -96,17 +97,31 @@ def timer_groups(stream, snapshot_end, timers, ticks):
     return groups
 
 
-def inspect(stream, frames, players):
+def inspect(stream, frames, players, *, shared=None):
     if not frames:
         raise ValueError("No snapshot frame chain")
     snapshot_start = frames[0][0]
     snapshot_end = extract.frame_end(stream, frames)
-    properties = list(current_properties(stream))
+    if shared is None:
+        properties = list(current_properties(stream))
+        countdowns = countdown_pairs(stream, snapshot_end)
+        groups = timer_groups(stream, snapshot_end, {ref for _, ref, _ in countdowns},
+                              {tick for _, tick, _ in frames})
+    else:
+        properties = shared.get("properties")
+        if properties is None:
+            properties = shared["properties"] = list(current_properties(stream))
+        countdowns = shared.get("countdowns")
+        if countdowns is None:
+            countdowns = shared["countdowns"] = countdown_pairs(stream, snapshot_end)
+        groups = shared.get("groups")
+        if groups is None:
+            groups = shared["groups"] = timer_groups(
+                stream, snapshot_end, {ref for _, ref, _ in countdowns},
+                {tick for _, tick, _ in frames})
     prefix = [row for row in properties if row[0] < snapshot_start]
     owner = prefix_owners(stream, snapshot_start, prefix, players)
-    countdowns = countdown_pairs(stream, snapshot_end)
     offsets = [offset for offset, _, _ in countdowns]
-    groups = timer_groups(stream, snapshot_end, {ref for _, ref, _ in countdowns}, {tick for _, tick, _ in frames})
     group_starts = [group[0] for group in groups]
 
     for offset, ref, value in properties:
@@ -133,12 +148,12 @@ def inspect(stream, frames, players):
         yield row
 
 
-def tracks(stream, frames, raw, *, time_for_tick):
+def tracks(stream, frames, raw, *, time_for_tick, shared=None):
     """Project snapshot-matched observations onto the caller's playback axis."""
     if not builds.supports("health", raw.get("codeVersion")) or not frames:
         return {}
     rows_by_player = defaultdict(list)
-    for row in inspect(stream, frames, raw.get("players") or []):
+    for row in inspect(stream, frames, raw.get("players") or [], shared=shared):
         if row["player"] is not None:
             rows_by_player[row["player"]].append(row)
 

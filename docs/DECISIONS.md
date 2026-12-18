@@ -2,6 +2,35 @@
 
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
 
+## 2026-12-17 - Keep native decode in Python with process pools; defer Rust
+
+- **Choice.** Keep the native replay decoder in Python and use the bounded spawn
+  process pool for multi-round matches (`SRL_DECODE_WORKERS`, default
+  `min(4, logical_cpus // 2)`), the parser thread pool for `r6d.exe`
+  (`SRL_PARSER_THREADS`) and the duplicate-scan/record-loop optimizations in
+  [Decode performance](research/DECODE_PERFORMANCE.md). Do not add a Rust
+  extension or rewrite the decoder now.
+- **Rationale.** On the local fixed-fixture alternating runs (medians over
+  three runs per code) the 5 Hz per-round median fell from 1.116 s to 0.424 s
+  and the full-rate median from 0.694 s to 0.494 s against baseline `d8c7187`.
+  On three multi-round matches the process pool cut cold sequential decode by
+  2.25-2.83x at 5 Hz and 2.57-2.64x at full rate; parser threads cut `r6d.exe`
+  wall time by 2.0-3.3x. The profile still puts most remaining time in Python
+  record and gadget object loops. The repository has no Cargo crate, Rust build,
+  PyInstaller or CI packaging for one, and the external parser is already Go. A
+  Rust module would add a cross-platform build and FFI/data boundary to
+  maintain beside the Python research probes. The strict canonical equivalence
+  check (496 units: 487 decoded identical plus 9 matching `no parser output`
+  skips, with cache reload parity 27/27 and 24/24 eligible match units verified
+  in the pool) makes future changes measurable without changing the stack now.
+- **Would change if.** A single-round cold 5 Hz decode stays above about 1 s on
+  target hardware after the Python work (locally it is about 0.42-0.60 s on a
+  24-logical-CPU machine with a warm disk), low-core machines need more speed
+  than the pool can give, frozen/installer timings show a problem, or
+  `r6d.exe` is rewritten or replaced. Start with a small Rust
+  record-scan/gadget-walk extension against the same strict canonical check, not
+  a full decoder rewrite.
+
 ## 2026-12-17 - Desktop first; phone layout is best effort
 
 The app is used mostly on a computer. Desktop widths (1440×900 and similar) are the acceptance target for new work. Keep the phone fixes already landed and don't break narrow layouts knowingly, but phone and touch checks no longer block a packet or a release. Revisit if phone use becomes common or someone asks for a mobile review flow.

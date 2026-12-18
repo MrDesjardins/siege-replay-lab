@@ -24,13 +24,16 @@ POSITION_RECORDS = {'8003', 'e007', 'c003', 'c00b', 'c01f'}
 
 def snapshot_records(stream, frames):
     """Walk the declared envelopes, including the alternate frame tags."""
+    frame_header = extract.FRAME_HEADER.unpack_from
+    record_header = extract.RECORD_HEADER.unpack_from
+    tags = extract.FRAME_RECORD_TAGS
     for start, tick, size in frames:
-        count = extract.FRAME_HEADER.unpack_from(stream, start)[3]
+        count = frame_header(stream, start)[3]
         offset, end = start + 14, start + 12 + size
         for _ in range(count):
-            if offset + 16 > end or not stream.startswith(extract.FRAME_RECORD_TAGS, offset + 12):
+            if offset + 16 > end or not stream.startswith(tags, offset + 12):
                 raise ValueError(f'Unrecognized record envelope at tick {tick}, offset {offset}')
-            handle, flags, length = extract.RECORD_HEADER.unpack_from(stream, offset)
+            handle, flags, length = record_header(stream, offset)
             next_offset = offset + 12 + length
             if length < 4 or next_offset > end:
                 raise ValueError(f'Invalid record length at tick {tick}, offset {offset}')
