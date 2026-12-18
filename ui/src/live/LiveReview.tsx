@@ -83,6 +83,18 @@ function LiveSaveLink({ round, source, player, className, children }: {
 }) {
   const [bound, setBound] = useState<LiveReviewRound | null>(null);
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
+  // A republish of the same file while the link was pressed or focused replaces
+  // it with a disabled button, which can never blur or release. End the binding
+  // on the next pointer release or focus move so the current save is offered
+  // again, never in the middle of the press.
+  const republished = view.disabled && bound !== null && !sameLiveSave(bound, round);
+  useEffect(() => {
+    if (!republished) return undefined;
+    const release = () => setBound(null);
+    const events = ['pointerup', 'pointercancel', 'focusin'] as const;
+    for (const name of events) window.addEventListener(name, release, true);
+    return () => { for (const name of events) window.removeEventListener(name, release, true); };
+  }, [republished]);
   if (view.disabled) {
     return <button type="button" className={className} disabled
       title="The displayed round's source file changed or was removed.">{children}</button>;

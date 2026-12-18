@@ -373,6 +373,36 @@ async function main() {
       } finally { await context.close(); }
     });
 
+    await step('5. SIMULATED Live republish between pointer down and up on Review last round', async () => {
+      const response = await fetch(base.origin + '/api/live-review');
+      const live = await response.json();
+      if (!live.round) return 'SKIPPED: the server has no readable last save to stub from';
+      const republished = JSON.parse(JSON.stringify(live));
+      republished.round.fileRevision = 'd'.repeat(64);
+      let current = live;
+      const { context, page, errors } = await newPage(browser);
+      try {
+        await page.route('**/api/live-review*', route => route.fulfill({ json: current }));
+        await page.goto(base.origin + '/#live');
+        const link = page.getByRole('link', { name: 'Review last round' });
+        await link.waitFor();
+        await link.hover();
+        await page.mouse.down();
+        current = republished;
+        await page.getByRole('button', { name: 'Check now' }).evaluate(b => b.click());
+        await page.waitForTimeout(5500);
+        await page.mouse.up();
+        await page.waitForTimeout(500);
+        const hash = await page.evaluate(() => location.hash);
+        assert.ok(hash.startsWith('#live'), 'the release navigated to ' + hash.slice(0, 30));
+        const fresh = page.getByRole('link', { name: 'Review last round' });
+        await fresh.waitFor({ timeout: 8000 });
+        assert.ok((await fresh.getAttribute('href')).includes(republished.round.fileRevision), 'the link does not offer the republished save after the press');
+        assert.equal(errors.length, 0, errors[0]);
+        return 'the press did not navigate to either save; the republished save is offered afterwards (SIMULATED service response)';
+      } finally { await context.close(); }
+    });
+
     // ---- A1.6 Reduced motion ---------------------------------------------------------------
     await step('6. Reduced motion: approach replay is user-started, pausable and ends at the death', async () => {
       const { context, page, errors } = await newPage(browser, { reducedMotion: 'reduce' });
