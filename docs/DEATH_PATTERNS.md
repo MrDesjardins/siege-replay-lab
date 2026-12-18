@@ -168,6 +168,19 @@ Local screenshots, the analysis response and the browser harness live under
 ignored `out/patterns/`; the player name, match ids and replay files are not
 committed.
 
+### Earlier replay-link cross-check
+
+The original worker independently opened all 101 eligible death rows in a
+30-match library for one account (game build `10050079`, extractor
+`native_tracks/24`). At desktop width the Rewind panel agreed with the
+stored placement label, operator and distance for single observations, and
+with the count for multiple observations. No offset attributable to the link
+was reported. Seventeen deaths had an earlier observation within 5 m and
+39 were within 4 m of a printed room label. Neither subset formed a recurring
+pattern at the configured threshold. This compares two app paths against the
+same saved data on the earlier implementation. The current account,
+deduplication and extractor changes still need their own saved-library run.
+
 ## Limits
 
 - No comparison with independently labelled in-game footage; this does not
