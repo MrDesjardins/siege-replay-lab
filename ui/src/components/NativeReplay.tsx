@@ -386,6 +386,7 @@ export function NativeReplay({
   // drew unlabelled preparation cells.
   const geometrySlug = matchMap(payload).slug ?? slug;
   const geometry = mapResult?.slug === geometrySlug ? mapResult.map : undefined;
+  const mapSettled = !geometrySlug || mapResult?.slug === geometrySlug;
   const [showActivity, setShowActivity] = useState(true);
   const [origin, setOrigin] = useState<{ key: string; time: number; floor: string | null } | null>(null);
   const [jumpTarget, setJumpTarget] = useState<NativeGadgetCandidate | null>(null);
@@ -473,7 +474,9 @@ export function NativeReplay({
   }, [manualSeek]);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
-    if (!setupCue || !setups || !setupEvent) return;
+    // Floors come from the registered map, so wait for it: a pair resolved on the
+    // coarse native bands would be dropped (or placed on the wrong floor) once it loads.
+    if (!setupCue || !setups || !setupEvent || !mapSettled) return;
     // Start one task later: when the map mounts together with a new route, the
     // App applies that route's floor in its own effect, after this one.
     const timer = window.setTimeout(() => {
@@ -485,7 +488,7 @@ export function NativeReplay({
         if (!setupCue.candidate && !setups.choices.length) { appliedCue.current = setupCue.key; setupCue.onApplied?.(); }
         return;
       }
-      appliedCue.current = setupCue.key;
+        appliedCue.current = setupCue.key;
       setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
         time: match.event.t, floor: match.floor, view: { k: 1, dx: 0, dy: 0 }, fit: fitMode,
         eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
@@ -493,7 +496,7 @@ export function NativeReplay({
       canvasRef.current?.focus({ preventScroll: true });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex, matchId, round.number, fileRevision]);
+  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex, matchId, round.number, fileRevision, mapSettled]);
   // The seed stays until the comparison it started has ended, so a decode reload
   // that remounts the map starts it again instead of losing it.
   const cueRan = useRef<string | null>(null);
