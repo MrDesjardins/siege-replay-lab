@@ -10,6 +10,19 @@ from research.native import bench_decode
 
 
 class BenchDecodeHelpersTest(unittest.TestCase):
+    def test_failed_parser_marker_excludes_older_output_from_manifest_and_decode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            replay = Path(directory) / "round.rec"
+            replay.write_bytes(b"fixture")
+            cache = Path(directory) / "output.json"
+            cache.write_text('{"round": 1}', encoding="utf-8")
+            task = ("round", "local", str(replay), "5hz")
+            with mock.patch.object(bench_decode, "r6d_cache_path", return_value=cache):
+                self.assertEqual(bench_decode.r6d_json("local", replay), {"round": 1})
+                cache.with_suffix(".fail").write_text("exit 1", encoding="utf-8")
+                self.assertIsNone(bench_decode.r6d_json("local", replay))
+                self.assertEqual(bench_decode._task_inputs(task)[1], [None])
+
     def test_canonical_is_strict_json_and_has_no_default_str(self):
         self.assertEqual(bench_decode.canonical({"b": 1, "a": [2]}), b'{"a":[2],"b":1}')
         with self.assertRaises(TypeError):

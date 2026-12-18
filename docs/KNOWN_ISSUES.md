@@ -19,7 +19,7 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Parser thread cap is per call and error path does not wait for later parsers (2026-12-17)
 
 - **Expected:** multi-round decode can parse with several `r6d.exe` processes without holding the library lock for later files on failure.
-- **Observed:** `SRL_PARSER_THREADS` caps parser processes per `_parse_many` call, not globally across concurrent requests. Results keep file order and the earliest failing file raises. On the first error, pending files are cancelled and the call returns without waiting for already-running parser processes (they finish in the background up to the parser timeout), so `decode`'s library lock is not held for later files; a synthetic test covers the bounded return. The running parser processes are not killed.
+- **Observed:** `SRL_PARSER_THREADS` caps parser processes per `_parse_many` call, not globally across concurrent requests. Results keep file order and the earliest failing file raises. The call waits for earlier files to preserve error order. Once it reaches the failing file, pending work is cancelled and later parser processes can finish in the background up to the parser timeout. A synthetic test covers this return path. The running parser processes are not killed.
 - **Impact:** concurrent requests can each start up to the cap, and an error can leave parser processes running briefly in the background. The parser thread pool and error path were tested synthetically, not with real concurrent decodes on saved matches.
 - **Next check:** if concurrent requests become common, add a global parser-process limit or kill running parser processes on error; measure lock wait and process counts under parallel requests.
 

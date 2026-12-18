@@ -203,6 +203,8 @@ def r6d_cache_path(kind: str, path: Path) -> Path:
 
 def r6d_json(kind: str, path: Path) -> dict | None:
     cache = r6d_cache_path(kind, path)
+    if cache.with_suffix(".fail").is_file():
+        return None
     try:
         return json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -240,10 +242,13 @@ def cmd_r6d(args) -> int:
         kind, path = job
         body, _elapsed, error = run_r6d(path)
         target = r6d_cache_path(kind, path)
+        failure = target.with_suffix(".fail")
         if body is None:
-            target.with_suffix(".fail").write_text(error, encoding="utf-8")
+            failure.write_text(error, encoding="utf-8")
+            target.unlink(missing_ok=True)
         else:
             target.write_bytes(body)
+            failure.unlink(missing_ok=True)
         return bool(error)
 
     with futures.ThreadPoolExecutor(args.workers) as pool:
@@ -471,7 +476,7 @@ def _task_inputs(task, file_cache=None, parser_cache=None) -> tuple[list, list]:
     parser_outputs = []
     for path in paths:
         cache = r6d_cache_path(kind, path)
-        if cache.is_file():
+        if cache.is_file() and not cache.with_suffix(".fail").is_file():
             parser_outputs.append({"sha256": _sha256_file(cache, parser_cache),
                                    "bytes": cache.stat().st_size})
         else:
@@ -716,7 +721,7 @@ def cmd_check(args) -> int:
     parity_failed = []
     for task in ok_matches:
         meta = meta_by_key.get(task_key(task)) or {}
-        if meta.get("cache_parity") is True:
+        if meta.get("cache_parity") is True and meta.get("cache_reload_mode") == "cache":
             parity_ok += 1
         else:
             parity_failed.append(task_key(task))

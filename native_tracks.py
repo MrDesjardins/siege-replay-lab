@@ -578,7 +578,7 @@ def _discard_pool(pool) -> None:
         if current:
             _POOL = None
             _POOL_WORKERS = 0
-    pool.shutdown(wait=False, cancel_futures=current)
+    pool.shutdown(wait=False, cancel_futures=False)
 
 
 def _get_pool(workers: int, info: dict | None = None) -> concurrent.futures.ProcessPoolExecutor:
@@ -727,7 +727,9 @@ def build_payload(
         if isinstance(cached, dict) and cached.get("cacheKey") == key:
             cached["cached"] = True
             if stats is not None:
+                stats.clear()
                 stats.update({
+                    "workers_configured": decode_workers() if decode_rounds is None else 1,
                     "mode": "cache", "guard": "cache_hit", "cache_hit": True,
                     "rounds": len(recs), "bytes": sum(item["size"] for item in fingerprints),
                     "workers_requested": decode_workers() if decode_rounds is None else 1,

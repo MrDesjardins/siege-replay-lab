@@ -67,7 +67,7 @@ Committed on the work branch in addition to the earlier partial work:
   (`default min(4, logical_cpus // 2)`), keeping file order and the earliest
   error. The cap is per `_parse_many` call, not a global parser-process limit
   across concurrent requests. On the first error, pending files are cancelled
-  and the call returns without waiting for already-running parser processes
+  and the call returns without waiting for later running parser processes
   (they finish on their own timeout), so a caller holding the library lock is
   not held for later files up to the parser timeout. `multiprocessing.freeze_support()`
   is called in the entry point so a frozen build does not start another server
