@@ -198,6 +198,22 @@ class CompareTests(unittest.TestCase):
         values, reason = fc.hp_in_force([[50.0, 100, 0, False], [60.0, 80, 0, True], [70.0, 60, 0, False]], 60.0, 1.0)
         self.assertEqual(values, [100, 80])
 
+    def test_stance_prefers_video_and_marks_hud_transition_window_unknown(self):
+        rec = {**record(), "stance": {"P1": {"timed": [[58, 0], [60.4, 1]]}}}
+        rows = [
+            ["anchor", "", "100", "2:05", "action", "", "", ""],
+            ["anchor", "", "130", "1:35", "action", "", "", ""],
+            ["stance", "", "", "2:45", "action", "P1", "crouched", ""],
+            ["stance", "", "60.6", "2:45", "action", "P1", "crouched", ""],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        results = fc.compare(labels, rec)["stance"]["results"]
+        self.assertEqual([(r["basis"], r["result"]) for r in results],
+                         [("hud", "no decoded value"), ("video", "agree")])
+        with self.assertRaisesRegex(fc.SourceError, "standard 45 s"):
+            fc.compare(labels, {**rec, "prepSeconds": 60})
+
     def test_stance_compares_timed_transitions_only(self):
         report = self.run_compare([
             ["stance", "", "", "2:05", "action", "P1", "crouched", ""],      # elapsed 100: 1 (from 70 s)

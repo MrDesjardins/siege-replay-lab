@@ -235,7 +235,10 @@ def align_video(anchors: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def label_elapsed(row: Mapping[str, Any], alignment: Mapping[str, Any]) -> tuple[float | None, str]:
-    """Elapsed seconds for a label and the basis: ``hud`` (preferred), ``video`` or ``none``."""
+    """Prefer aligned video time when comparing states or a post-plant event."""
+    if (row.get("check") != "clock_event" and row.get("video_s") is not None
+            and alignment.get("offset") is not None):
+        return row["video_s"] - alignment["offset"], "video"
     if row.get("remaining_s") is not None and row.get("phase") in ("prep", "action"):
         elapsed = elapsed_from_hud(row["phase"], row["remaining_s"])
         if elapsed is not None:
@@ -489,6 +492,14 @@ def check_stance(rows: Iterable[Mapping[str, Any]], record: Mapping[str, Any], a
                                 ("no timed stance (raw ticks only, clock not validated)" if entry else "no decoded stance for that player")))
             continue
         value, reason = stance_at(timed, elapsed)
+        if value is not None and basis == "hud":
+            prior, _ = stance_at(timed, elapsed - 1)
+            if prior != value or any(
+                len(row) >= 2 and isinstance(row[0], (int, float))
+                and elapsed - 1 < row[0] <= elapsed + 1 and row[1] != value
+                for row in timed
+            ):
+                value, reason = None, "stance changes within the HUD timing window; use an aligned video label"
         if value is None:
             out.append(_verdict("no decoded value", row, labeledElapsed=round(elapsed, 3), basis=basis, reason=reason))
             continue
@@ -508,6 +519,8 @@ def compare(labels: Sequence[Mapping[str, Any]], record: Mapping[str, Any], *,
             tolerance: float = DEFAULT_TOLERANCE_S) -> dict[str, Any]:
     """Run every check present in ``labels`` against one decoded round record."""
     validate_rounds(labels, record.get("number"))
+    if record.get("prepSeconds", PREP_SECONDS) != PREP_SECONDS:
+        raise SourceError("the comparison requires the standard 45 s prep clock")
     by_check = {name: [r for r in labels if r["check"] == name] for name in CHECKS}
     alignment = align_video(by_check["anchor"])
     report: dict[str, Any] = {"alignment": alignment, "toleranceS": tolerance,
