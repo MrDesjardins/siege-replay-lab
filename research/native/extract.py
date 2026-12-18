@@ -666,7 +666,9 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
 
     for off, tick, sz in frames:
         # Search the frame body in place; offsets stay absolute in the stream.
-        base, end = off + 14, off + 12 + sz
+        # Clamp the declared end so a directly supplied truncated frame behaves
+        # like the previous slice-based scan.
+        base, end = off + 14, min(off + 12 + sz, len(stream))
         for m in magic.finditer(stream, base, end):
             i = m.start()
             if i - base < 12:

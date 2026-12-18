@@ -132,6 +132,30 @@ class ParseManyTest(unittest.TestCase):
             self.library._parse_many(self.items[:1])
         self.assertEqual(set(seen), {threading.current_thread()})
 
+    def test_error_returns_without_waiting_for_later_running_parsers(self):
+        import threading
+        import time as _time
+        from unittest import mock
+
+        release = threading.Event()
+
+        def parse(item, **_):
+            if item.name == "R01.rec":
+                return {}
+            if item.name == "R02.rec":
+                raise server.ApiError(502, "parser failed on R02.rec")
+            release.wait(2.0)
+            return {}
+
+        started = _time.perf_counter()
+        with mock.patch.object(server, "PARSER_THREADS", 3), mock.patch.object(self.library, "_parse", parse):
+            with self.assertRaises(server.ApiError) as caught:
+                self.library._parse_many(self.items)
+        elapsed = _time.perf_counter() - started
+        release.set()
+        self.assertEqual(caught.exception.message, "parser failed on R02.rec")
+        self.assertLess(elapsed, 0.5)
+
 
 class ServerTestBase(unittest.TestCase):
     def setUp(self):

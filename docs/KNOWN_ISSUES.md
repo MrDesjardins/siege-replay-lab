@@ -5,9 +5,23 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Public decode equivalence covers one round per folder (2026-12-17)
 
 - **Expected:** decoder output changes are checked against the available saved corpus.
-- **Observed:** the canonical reference in [Decode performance](research/DECODE_PERFORMANCE.md) covers all 150 local round files (147 with parser output) and one round from each of the 83 public folders (83 of 795 catalogued public files), in 5 Hz and full mode, plus 30 local match payloads. All 496 units matched after the 2026-12-17 changes; the other 712 public files were not equivalence-checked.
-- **Impact:** a decoder difference that appears only on an unchecked public build, round or file could pass the check. The reference spans 10 public maps and 11 public builds, but not every file.
+- **Observed:** the strict canonical reference in [Decode performance](research/DECODE_PERFORMANCE.md) covers all 150 local round files (147 with parser output) and one round from each of the 83 public folders (83 of 795 catalogued public files), in 5 Hz and full mode, plus 30 local match payloads. The manifest records opaque unit IDs, replay/parser-output hashes, parser binary hash, code hashes and harness version/hash; missing/extra units or changed inputs fail. All 496 units matched after the 2026-12-17 changes: 487 decoded units identical and 9 matching `no parser output` skips (cache reload parity 27/27 match payloads). The other 712 public files were not equivalence-checked.
+- **Impact:** a decoder difference that appears only on an unchecked public build, round or file could pass the check. The reference spans 10 public maps and 11 public builds, but not every file; only 5 Hz match payloads are compared, and wall-clock `builtAt`/`cached` fields are excluded from match units.
 - **Next check:** extend the reference with more public rounds per folder, or run the canonical check on the full public collection before changing shared record parsing or a build-gated field.
+
+## Decode pool guards and unmeasured build/runtime cases (2026-12-17)
+
+- **Expected:** the process pool helps multi-round decode and is verified when requested; single-round matches stay on the sequential path.
+- **Observed:** only the default decoder, more than one round and at least 4 MiB enter the pool (fixed configured worker count; `SRL_DECODE_WORKERS` default `min(4, logical_cpus // 2)`). On 30 match units, 24 eligible units entered the pool (`launch=1`, `reuse=23`, jobs 140/140, fallbacks 0); three decoded single-round units stayed sequential (`single_round=3`) and three units were expected `no parser output` skips. Pool fallback covers pool creation/submission exceptions and `BrokenExecutor`/`CancelledError` during result retrieval; other result exceptions propagate as decoder errors. The concurrency regression and a real Windows spawn overlap test pass.
+- **Impact:** single-round matches and tiny inputs do not get pool speed-up by design. A frozen/PyInstaller build, Inno installer, low-core machine, and other-platform pool failures were not run or timed (`multiprocessing.freeze_support()` is only in `server.py`'s entry point; local timing is on 24 logical CPUs with warm disk).
+- **Next check:** run the installed/frozen app and a 2-4 core machine on a multi-round match, confirm pool child start-up and fallback behavior, and time single-round cold 5 Hz decode against the Rust revisit threshold in [Decode performance](research/DECODE_PERFORMANCE.md).
+
+## Parser thread cap is per call and error path does not wait for later parsers (2026-12-17)
+
+- **Expected:** multi-round decode can parse with several `r6d.exe` processes without holding the library lock for later files on failure.
+- **Observed:** `SRL_PARSER_THREADS` caps parser processes per `_parse_many` call, not globally across concurrent requests. Results keep file order and the earliest failing file raises. On the first error, pending files are cancelled and the call returns without waiting for already-running parser processes (they finish in the background up to the parser timeout), so `decode`'s library lock is not held for later files; a synthetic test covers the bounded return. The running parser processes are not killed.
+- **Impact:** concurrent requests can each start up to the cap, and an error can leave parser processes running briefly in the background. The parser thread pool and error path were tested synthetically, not with real concurrent decodes on saved matches.
+- **Next check:** if concurrent requests become common, add a global parser-process limit or kill running parser processes on error; measure lock wait and process counts under parallel requests.
 
 ## Small screens put replay controls below the fold (2026-12-17)
 

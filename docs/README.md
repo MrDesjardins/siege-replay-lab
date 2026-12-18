@@ -22,7 +22,7 @@
 - [Match Review walkthrough](MATCH_REVIEW.md), [coaching formulas](COACHING.md), and [review scorecard](SCORECARD.md)
 - [Aim reconstruction and test walkthrough](AIM_REVIEW.md), [Aim API](AIM_API.md), and [Lair encounter example](LAIR_ENCOUNTER_REVIEW.md)
 - [Decode diagnostics](DECODE_DIAGNOSTICS.md) — optional scoreboard, clock and parser evidence for one decoded round
-- [Decode performance](research/DECODE_PERFORMANCE.md) — per-round and whole-match timings, equivalence coverage and the Rust tradeoff
+- [Decode performance](research/DECODE_PERFORMANCE.md) — per-round and whole-match timings, strict reference coverage, pool guards and the Rust tradeoff
 - [Live Review](LIVE_REVIEW.md) and [3D Team Recap and clips](ROUND_RECAP.md)
 - [Custom 3D inspection](CUSTOM_3D.md) — raw-tick movement, pitch, gadget candidates, and manual annotations
 - [Import annotated encounters and anchored POV](ENCOUNTER_IMPORT.md)

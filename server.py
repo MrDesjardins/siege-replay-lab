@@ -922,19 +922,29 @@ class ReplayLibrary:
 
         Results keep the order of ``items``. If several files fail, the error of
         the earliest one in file order is raised, as the sequential loop did.
+        The cap is per call, not a global parser-process limit. On the first
+        error, pending files are cancelled and this returns without waiting for
+        already-running parser processes (they finish on their own timeout), so
+        a caller holding the library lock is not held for up to the parser
+        timeout by later files.
         """
         items = list(items)
         if len(items) < 2 or PARSER_THREADS < 2:
             return [self._parse(item) for item in items]
         self._require_parser()
-        with concurrent.futures.ThreadPoolExecutor(
-                max_workers=min(PARSER_THREADS, len(items)), thread_name_prefix="srl-r6d") as pool:
+        pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(PARSER_THREADS, len(items)), thread_name_prefix="srl-r6d")
+        pending = []
+        try:
             pending = [pool.submit(self._parse, item) for item in items]
-            try:
-                return [future.result() for future in pending]
-            finally:
-                for future in pending:
-                    future.cancel()
+            results = [future.result() for future in pending]
+        except BaseException:
+            for future in pending:
+                future.cancel()
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+        return results
 
     def matches(self) -> list[Match]:
         """Current inventory (fresh scan)."""
