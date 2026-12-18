@@ -74,7 +74,9 @@ python research/fetch_blueprints.py
 python research/fetch_operator_icons.py
 ```
 
-Point the service at the folder containing your saved match folders.
+For a local session with automatic crash recovery, run `python run_local.py` and open [Siege Replay Lab](http://127.0.0.1:8765/). Keep the launcher window open. Ctrl+C stops it. The launcher retries unexpected exits on the same port, stops after five consecutive short failures and logs exits to `out/local-launcher.log`. Restart the launcher after signing out or closing its window.
+
+For a direct launch with an explicit replay folder:
 
 ```powershell
 python server.py --root "C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games\Tom Clancy's Rainbow Six Siege X\MatchReplay"

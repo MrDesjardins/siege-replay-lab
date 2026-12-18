@@ -39,3 +39,7 @@ Full-rate decode of 45 saved rounds on `10050079` (seven matches, 2026-12-12 and
 - **Held back:** stance. Six prone values are too few to confirm the layout. Little is lost: the clock check would have shown timed stance in one of the 35 rounds.
 - **Not established:** agreement with the in-game HUD. No footage was used.
 - **Not checked:** the [tick clock, header details](TICK_CLOCK.md), scoreboard candidates and decode diagnostics still accept only `10050079`.
+
+### Build 10079330 stance follow-up, 2026-12-17
+
+Kafe R6 (`eca59340d997dd74`, revision `213aa069?`) was rechecked after the late-plant clock fix (completion 200.298 s). The exact stance extension still has no accepted value for the reporting player `noSleep_rb6` after the plant; its only post-plant prone evidence is record type `3005` at `206.159-207.848`, `217.770-218.081` and `228.684-229.365 s`. The extension values remain too sparse and miss the reported case, so stance stays **No** for `10079330`. See [the R6 check](STANCE.md#build-10079330-and-kafe-r6-2026-12-17).

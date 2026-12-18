@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getMap3D, getMatch } from '../aim/data';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from '../aim/theater/interiorReference';
 import type { Map3D } from '../aim/types';
-import { activityHint, annotationKey, effectAt, readEffects } from '../lib/replayActivity';
+import { activityHint, activityIndex, candidateLabel, annotationKey, effectAt, readEffects } from '../lib/replayActivity';
 import { reviewedPlan, roomAt, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { recapFloor } from './model';
 import { RoomLabelCredit } from '../components/RoomLabelCredit';
@@ -86,6 +86,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const [showInterior, setShowInterior] = useState(true);
   const mapLoading = Boolean(slug && mapResult?.slug !== slug);
   const floors = useMemo(() => map ? registeredReplayBands(map) : native?.bounds.floors ?? [], [map, native]);
+  const observations = useMemo(() => activityIndex(model.gadgetCandidates ?? [], floors), [model, floors]);
   const hasSpatial = model.players.some(p => p.track.length) || model.eliminations.some(e => e.actorPosition || e.targetPosition);
   const geometry = map ? map.registration.status === 'fitted' ? 'Registered map' : 'Approximate registration' : hasSpatial ? 'Native coordinate grid' : 'No map registration';
   const propsLabel = showInterior && interior.floors > 0 ? (interior.volumes ? 'Approx. blueprint props' : 'Blueprint outlines') : null;
@@ -251,14 +252,14 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const events = onlyEliminations ? model.eliminations : model.events;
   const handleFailure = useCallback(() => { setStageFailed(true); recording.current?.abort(new Error('The 3D stage stopped while recording.')); }, []);
 
-  const update = useCallback((next: Moment, refresh = true, cinematic?: StageFrame['cinematic'], instant = false, report = false) => {
+  const update = useCallback((next: Moment, refresh = true, cinematic?: StageFrame['cinematic'], instant = false, report = false, floor = floorChoice) => {
     current.current = next;
     // A re-render can refresh the current moment without supplying a camera.
     // Only releaseCinematic switches the stage back to the interactive view.
     const shot = cinematic ?? stageFrame.current.cinematic;
     stageFrame.current = {
       ...next, overview: !shot && overview, instant,
-      floorMode: floorChoice === 'auto' || floorChoice === 'all' ? floorChoice : { floor: floorChoice },
+      floorMode: floor === 'auto' || floor === 'all' ? floor : { floor },
       viewKey: viewKey.current, viewReset: viewReset.current, facingKey: facingKey.current,
       pivot: next.pivot !== undefined ? next.pivot : stageFrame.current.pivot,
       cinematic: shot,
@@ -421,7 +422,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const compassAngle = useCallback(() => stage?.compassAngle() ?? 0, [stage]);
   // Seeking keeps the current framing (and who it follows). It never returns to
   // the map view; use Map overview or Reset camera for that.
-  const seek = (time: number, focus?: Pick<Moment, 'focusPlayers' | 'focusPoints'>) => {
+  const seek = (time: number, focus?: Pick<Moment, 'focusPlayers' | 'focusPoints'>, floor = floorChoice) => {
     explicitSeek.current = true;
     const next = Math.min(model.duration, Math.max(0, time));
     // Like a media player: a seek during full-round playback keeps playing from
@@ -434,7 +435,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     reelTime.current = 0;
     releaseCinematic();
     if (focus) { setOverview(false); reframe(); }
-    update({ time: next, event: null, chapter: null, ...focus }, true, undefined, false, true);
+    update({ time: next, event: null, chapter: null, ...focus }, true, undefined, false, true, floor);
   };
   useEffect(() => {
     if (!externalSeekPending(appliedSeekRevision.current, seekRequest)) return;
@@ -690,15 +691,15 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const stageElement = <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
     onContextMenu={event => { if (stage) event.preventDefault(); }}>
-    {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point) => {
-      const floor = map?.floors.find(f => f.walls.includes(wall));
+    {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point, floorName) => {
+      const floor = map?.floors.find(f => f.name === floorName);
       if (!floor || !tool || moment.time === null) return;
       saveMarks([...marks, { wall, floor: floor.name, time: moment.time, along: wallDistance(wall, point), kind: tool, source: 'marked' }]);
       setTool(null);
     } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} site={meta.site} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
     {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
       <div className="recap-plant-banner" role="status">
-        Defuser planted (decoded) · {clockLabel(model.plantTime, model.plantTime)}
+        Defuser planted · {fmtSeconds(model.plantTime)} elapsed{model.likelyPlanter && ` · Likely planter: ${model.likelyPlanter}`}
       </div>
     )}
     {!compact && <div className="recap-stage__top">
@@ -754,9 +755,38 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     <button type="button" className="recap-button recap-step" title="Previous event" aria-label="Previous event" disabled={exporting || !events.length || activeId === events[0]?.id} onClick={() => selectAdjacent(-1)}>‹</button>
     <button type="button" className="recap-button recap-step" title="Next event" aria-label="Next event" disabled={exporting || !events.length || activeId === events.at(-1)?.id} onClick={() => selectAdjacent(1)}>›</button>
   </>;
+  const prone = useMemo(() => model.players.flatMap(player => (player.possibleProne ?? []).map(([start,end]) =>
+    ({name: player.name, start, end}))).sort((a,b) => a.start-b.start), [model]);
   const stageOptionControls = <>
+    {stage && prone.length > 0 && <select aria-label="Jump to possible prone" disabled={exporting} value=""
+      style={{maxWidth:'min(15rem, 100%)'}} onChange={event => {
+        if (!event.target.value) return;
+        const {name,start,end} = prone[Number(event.target.value)];
+        chooseFloor(null);
+        seek((start + end) / 2, {focusPlayers:[name]}, 'auto');
+      }}>
+      <option value="" disabled>Possible prone · {prone.length}</option>
+      {prone.map(({name,start,end},i) => <option key={i} value={i}>{start.toFixed(2)}–{end.toFixed(2)} s · {name}</option>)}
+    </select>}
     {!stageFailed && <button type="button" className="recap-button" aria-pressed={showActivity}
       onClick={() => setShowActivity(v => !v)} title={activityHint}>Activity</button>}
+    {stage && observations.length > 0 && <select aria-label="Jump to gadget observation" value="" disabled={exporting}
+      style={{ maxWidth: 'min(15rem, 100%)' }} onChange={event => {
+        const row = observations[Number(event.target.value)];
+        if (!row || !event.target.value) return;
+        const nextFloor = row.floor ?? 'auto';
+        setShowActivity(true);
+        setFloorChoice(nextFloor);
+        onFloor?.(row.floor);
+        clearPivot();
+        const { x, y, z } = row.candidate;
+        seek(row.time, { focusPoints: [[x, y, z]] }, nextFloor);
+      }}>
+      <option value="" disabled>Gadgets · {observations.length}</option>
+      {observations.map(row => <option key={row.index} value={row.index}>
+        {row.time.toFixed(1)} s · {candidateLabel(row.candidate)} · {row.floor ?? '—'}
+      </option>)}
+    </select>}
     {!stageFailed && interior.floors > 0 && <button type="button" className="recap-button" aria-pressed={showInterior}
       disabled={exporting} onClick={() => setShowInterior(value => !value)} title={INTERIOR_REFERENCE_HINT}>Blueprint props</button>}
     {stage && (map?.floors.length || floors.length) ? <label>Floor{' '}
@@ -827,13 +857,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       <button type="button" className="recap-button" disabled={exporting || !marks.length}
         onClick={() => saveMarks(marks.slice(0, -1))}>Undo mark</button>
     </div>
-    <p>Choose a shape and click an amber wall. Cyan shows estimates. Pink shows your marks, {unsaved?.key === storageKey ? 'temporary until you leave this view' : 'saved for this tab and round'}. Enabled changes appear in 3D exports.</p>
+    <p>Choose a shape and click an amber wall. Paired ticks above the wall and lines on the floor mark the passage. Cyan shows estimates. Pink shows your marks, {unsaved?.key === storageKey ? 'temporary until you leave this view' : 'saved for this tab and round'}. Enabled changes appear in 3D exports.</p>
     {changes.length > 0 && <div className="recap-controls">{changes.map((change, i) =>
       <button key={i} type="button" className="recap-button" disabled={exporting} onClick={() => {
         const [x, y] = openingCenter(change);
         const z = map.floors.find(f => f.name === change.floor)!.zBase;
         chooseFloor(change.floor);
-        seek(change.time, { focusPoints: [[x, y, z + 0.6]] });
+        seek(change.time, { focusPoints: [[x, y, z + 0.6]] }, change.floor);
       }}>{change.floor} · {change.time.toFixed(2)}s · {change.source === 'marked' ? 'Marked ' + change.kind :
         change.kind === 'activity' ? 'Prep · possible damage' : change.kind === 'hatch' ? 'Estimated open hatch' :
         change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</button>)}</div>}
@@ -1033,6 +1063,7 @@ function useCompactLayout() {
 }
 
 function describe(event: RecapEvent) {
+  if (/^(defuserplantcomplete|plant)$/i.test(event.kind)) return { lead: null, verb: '', subject: 'Defuser planted' };
   if (event.result === 'kill') return { lead: event.actor ?? 'Unknown attacker', verb: 'eliminated', subject: event.target ?? 'Unknown victim' };
   if (event.result === 'death') return { lead: null, verb: '', subject: `${event.target ?? 'Unknown victim'} eliminated · killer unattributed` };
   const label = event.kind.replace(/([a-z])([A-Z])/g, '$1 $2');

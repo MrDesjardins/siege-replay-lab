@@ -52,7 +52,7 @@ export function gadgetCallout(x: number, y: number, labelWidth: number, width: n
 const paths = new Map<string, Path2D>();
 
 /** Shared by the replay canvas and the camera-facing 3D sprite textures. */
-export function drawGadgetIcon(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, held: boolean) {
+export function drawGadgetIcon(ctx: CanvasRenderingContext2D, label: string, x: number, y: number, held: boolean, size = ICON_SIZE) {
   const { path } = gadgetIcon(label);
   let glyph = paths.get(path);
   if (!glyph) {
@@ -61,7 +61,7 @@ export function drawGadgetIcon(ctx: CanvasRenderingContext2D, label: string, x: 
   }
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(ICON_SIZE / 24, ICON_SIZE / 24);
+  ctx.scale(size / 24, size / 24);
   ctx.translate(-12, -12);
   ctx.fillStyle = ICON_BG;
   ctx.strokeStyle = ICON_INK;

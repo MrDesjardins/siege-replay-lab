@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
-import { furnitureParts, outlineCenter, railParts } from '../src/aim/theater/details/build.ts';
+import './test-rotation-coverage.mjs';
+import { furnitureParts, outlineCenter, propSurface, railParts } from '../src/aim/theater/details/build.ts';
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent, detailSheet } from '../src/aim/theater/details/registry.ts';
 import { interiorReference } from '../src/aim/theater/interiorReference.ts';
@@ -492,4 +493,84 @@ test('a continuous hatch drop opens a slab hole after a stable landing and close
     geometry.dispose();
   }
   mat.dispose();
+});
+
+test('active-floor furniture and references are opaque and write depth while other floors fade', () => {
+  const active = propSurface('active');
+  assert.deepEqual([active.opacity, active.transparent, active.depthWrite], [1, false, true]);
+  for (const state of ['below', 'ghost']) {
+    const look = propSurface(state);
+    assert.ok(look.opacity > 0 && look.opacity < active.opacity);
+    assert.equal(look.transparent, true);
+    assert.equal(look.depthWrite, false);
+    assert.ok(look.edgeOpacity < active.edgeOpacity);
+  }
+  assert.equal(propSurface('hidden').opacity, 0);
+  const seeThrough = propSurface('active', true);
+  assert.deepEqual([seeThrough.transparent, seeThrough.depthWrite], [true, false]);
+  assert.ok(seeThrough.opacity > 0 && seeThrough.opacity < active.opacity);
+});
+
+test('table silhouettes keep four legs, a single top and an apron frame instead of a solid slab', () => {
+  const outline = [[0,0],[2.4,0],[2.4,1],[0,1]];
+  const parts = furnitureParts('table', outline, .75);
+  assert.equal(parts.filter(p => p.kind === 'leg').length, 4);
+  assert.equal(parts.filter(p => p.kind === 'top').length, 1);
+  const apron = parts.filter(p => p.kind === 'trim');
+  assert.equal(apron.length, 4, 'one apron rail per edge');
+  const center = [1.2, .5];
+  const pointInPolygon = ([x, y], poly) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  assert.ok(apron.every(rail => !pointInPolygon(center, rail.outline)), 'apron leaves the middle open under the top');
+  const area = poly => Math.abs(poly.reduce((sum, [x, y], i) => {
+    const [u, v] = poly[(i + 1) % poly.length];
+    return sum + x * v - u * y;
+  }, 0) / 2);
+  assert.ok(apron.reduce((sum, rail) => sum + area(rail.outline), 0) < area(outline) * .5);
+  for (const rail of apron) {
+    assert.ok(rail.outline.every(([x, y]) => x >= 0 && x <= 2.4 && y >= 0 && y <= 1));
+    assert.ok(area(rail.outline) > 0);
+  }
+  const legs = parts.filter(p => p.kind === 'leg');
+  for (const leg of legs) {
+    assert.ok(leg.center[0] > 0 && leg.center[0] < 2.4 && leg.center[1] > 0 && leg.center[1] < 1);
+    assert.deepEqual(leg.size, [.075, .075]);
+    assert.equal(leg.z1, parts.find(p => p.kind === 'top').z0, 'inset legs reach the tabletop');
+  }
+  assert.equal(Math.min(...parts.map(p => p.z0)), 0);
+  assert.equal(Math.max(...parts.map(p => p.z1)), .75);
+});
+
+test('published furniture parts stay inside their traced footprint after the local-centre transform', () => {
+  for (const { slug } of BLUEPRINT_MAPS) {
+    const map = savedMap(slug);
+    for (const floor of map.floors) {
+      const content = detailContent(slug, floor);
+      for (const item of content.furniture) {
+        const xs = item.outline.map(([x]) => x), ys = item.outline.map(([, y]) => y);
+        const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        const center = outlineCenter(item.outline);
+        const localBounds = [minX - center[0], maxX - center[0], minY - center[1], maxY - center[1]];
+        for (const part of furnitureParts(item.profile, item.outline, item.heightM, item.fanGrid)) {
+          const points = part.outline ?? [part.center];
+          for (const [x, y] of points) {
+            const local = [x - center[0], y - center[1]];
+            assert.ok(Number.isFinite(local[0]) && Number.isFinite(local[1]));
+            const slack = part.size ? Math.max(...part.size) / 2 : 1e-6;
+            assert.ok(local[0] >= localBounds[0] - slack && local[0] <= localBounds[1] + slack
+              && local[1] >= localBounds[2] - slack && local[1] <= localBounds[3] + slack, [slug, floor.name, item.id, part.kind].join('/'));
+          }
+        }
+        const parts = furnitureParts(item.profile, item.outline, item.heightM, item.fanGrid);
+        if (item.profile !== 'block') assert.ok(parts.find(part => part.kind === 'top'), [slug, floor.name, item.id].join('/'));
+        assert.equal(Math.max(...parts.map(part => part.z1)), item.heightM, [slug, floor.name, item.id].join('/'));
+      }
+    }
+  }
 });

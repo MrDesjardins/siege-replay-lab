@@ -147,6 +147,11 @@
   font-size: var(--text-xs);
   font-weight: 700;
 }
+.review-roster__result {
+  color: var(--faint);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
 .review-roster__count {
   margin-inline-start: auto;
   color: var(--faint);
@@ -154,6 +159,49 @@
   font-size: var(--text-xs);
 }
 .review-roster ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.review-roster__row { display: grid; gap: 0; }
+.review-roster__rowline { display: flex; align-items: stretch; gap: 2px; min-width: 0; }
+.review-roster__rowline .review-roster__player { flex: 1; min-width: 0; }
+.review-roster__mapbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.review-roster__floors { display: inline-flex; gap: 4px; flex-wrap: wrap; margin-inline-start: auto; }
+.review-roster__jump { display: flex; flex-wrap: wrap; gap: 5px; }
+.review-roster__jump button {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--panel-3);
+  color: var(--text);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.review-roster__jump button:hover { border-color: var(--cyan); }
+.review-roster__map {
+  flex: none;
+  width: 30px;
+  min-width: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.review-roster__map svg { width: 15px; height: 15px; }
+.review-roster__map:hover { background: var(--panel-3); color: var(--text); }
+.review-roster__map.is-focus { border-color: var(--cyan); background: var(--panel-2); color: var(--cyan); }
+.review-roster__map:focus-visible,
+.review-roster__details > summary:focus-visible,
+.review-roster__player:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .review-roster__player {
   display: flex;
   align-items: center;
@@ -173,10 +221,33 @@
 .review-roster__player.is-absent { opacity: .65; }
 .review-roster__text { display: grid; min-width: 0; flex: 1; }
 .review-roster__name { font-size: var(--text-xs); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-roster__meta { color: var(--muted); font-size: var(--text-xs); }
+.review-roster__meta { color: var(--muted); font-size: var(--text-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-roster__tags { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
 .review-roster__tags .tag { font-size: var(--text-xs); padding: 1px 4px; }
+.review-roster__state.is-dead { color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: var(--radius-md); padding: 1px 5px; }
+.review-roster__state.is-reported { color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent); border-radius: var(--radius-md); padding: 1px 5px; }
+.review-roster__state.is-downed { color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent); border-radius: var(--radius-md); padding: 1px 5px; }
+.review-roster__state.is-revived { color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 50%, transparent); border-radius: var(--radius-md); padding: 1px 5px; }
+.review-roster__details { margin: 0 0 2px 36px; min-width: 0; }
+.review-roster__details > summary {
+  width: fit-content;
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.review-roster__details > summary:hover { color: var(--text); }
+.review-roster__facts { display: grid; gap: 3px; margin: 4px 0; font-size: var(--text-xs); }
+.review-roster__facts > div { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 6px; align-items: center; }
+.review-roster__facts dt { color: var(--faint); font-weight: 600; }
+.review-roster__facts dd { margin: 0; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 .review-roster__decode { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; }
+
+@media (max-width: 900px) {
+  .review-roster__map { width: 36px; min-width: 36px; }
+  .review-roster__details { margin-left: 30px; }
+}
 
 .tag--danger { color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: var(--radius-md); padding: 1px 5px; }
 

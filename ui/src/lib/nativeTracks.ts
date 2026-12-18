@@ -132,6 +132,18 @@ export function plantTime(round: NativeRound): number | null {
   return plantReading(round)?.t ?? null;
 }
 
+/** Never use the feed's actor pose as the location of the planted device. */
+export function plantedDefuserLocation(round: NativeRound, floors: Parameters<typeof floorForZ>[1]) {
+  const location = round.plantedDefuser;
+  const plant = plantReading(round);
+  if (location?.source !== 'plant_snapshot' || plant?.source !== 'clock_reset'
+    || ![location.x, location.y, location.z, location.observedAt].every(finite)
+    || location.observedAt < 0 || location.observedAt >= plant.t) return null;
+  const floor = floorForZ(location.z, floors);
+  if (!floor || floor === 'Outside bands') return null;
+  return { x: location.x, y: location.y, floor, t: plant.t };
+}
+
 function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }

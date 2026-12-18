@@ -4,8 +4,8 @@
 
 ## Use it
 
-1. Open **Decode Maps** and decode a match. The app moves to Match Review.
-2. Return to **Decode Maps**. **Decode diagnostics** appears under the match list.
+1. Open **Match Review → Advanced picker** (`#decode`) and decode a match. The app moves to Match Review.
+2. Return to **Advanced picker** (`#decode`). **Decode diagnostics** appears under the match list.
 3. Choose a round and press **Run diagnostics**. **Turn off** clears the result.
 
 Nothing is read until the button is pressed. Decode, Match Review, coaching, Live Review and Aim import never run it, and none of them reads its output. Start the service with `--no-diagnostics` to remove the panel and refuse the endpoint.

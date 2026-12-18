@@ -5,6 +5,8 @@ Reads saved Rainbow Six Siege replays from a configured root and never writes
 to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
 
     GET  /api/matches
+    GET  /api/matches/decode-queue
+    POST /api/matches/decode-queue  {"all": true} | {"matches": ["<match id>", ...]} (session token)
     GET  /api/live-review          latest readable saved round
     POST /api/matches/{id}/decode   {"files": [...]?}
     POST /api/matches/{id}/diagnostics  {"file", "revision"} (session token; on request only)
@@ -103,6 +105,9 @@ from research.native import (  # noqa: E402  (raw replay evidence)
 
 MAX_BODY_BYTES = 1 << 20
 MAX_CACHE_ENTRIES = 16
+# Parsed round JSON is shared between foreground and queued decodes so the
+# same file revision is never parsed twice concurrently.
+MAX_RAW_CACHE_ENTRIES = 64
 # Results that a later attempt could change, so they are not cached.
 DIAGNOSTICS_RETRY_REASONS = frozenset({"time_budget_exceeded", "out_of_memory", "unreadable"})
 PARSER_TIMEOUT_SECONDS = 180
@@ -301,6 +306,13 @@ class _Snapshot:
 class _CacheEntry:
     fingerprint: tuple[tuple[str, Path, int, int], ...]
     snapshot: _Snapshot
+
+
+@dataclass
+class _ParseJob:
+    event: threading.Event
+    result: dict | None = None
+    error: BaseException | None = None
 
 
 @dataclass
@@ -578,6 +590,16 @@ class ReplayLibrary:
         self._lock = threading.RLock()
         self._cache: OrderedDict[tuple, _CacheEntry] = OrderedDict()
         self._last: dict[str, _Snapshot] = {}
+        # Verified full-match snapshots kept apart from the active foreground
+        # scope so gallery readiness and full reopens survive a narrow open and
+        # LRU eviction of the general decode cache.
+        self._full: dict[str, _Snapshot] = {}
+        self._foreground_gen: dict[str, int] = {}
+        # Bumped atomically with the root switch; old parses, progress updates
+        # and publications are rejected instead of landing in the new root.
+        self._generation = 0
+        self._raw_cache: OrderedDict[tuple, dict] = OrderedDict()
+        self._inflight: dict[tuple, _ParseJob] = {}
         self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
         # Player-independent coaching rounds per match, keyed by the file
         # revisions and the floor bands they were built with. Own lock so a
@@ -607,6 +629,18 @@ class ReplayLibrary:
         # background index and returns its state for the response. Wired to
         # AimService by create_server; absent when no Aim store is configured.
         self.live_index: Callable[[Match, dict], dict] | None = None
+        # Background review-decode queue. It parses outside ``_lock`` and only
+        # publishes under it with a fresh stamp and foreground precedence.
+        self._queue_lock = threading.Lock()
+        self._queue_entries: dict[str, dict] = {}
+        self._queue_sort: dict[str, tuple[float, str]] = {}
+        self._queue_order: list[str] = []
+        self._queue_running = False
+        self._queue_thread: threading.Thread | None = None
+        self._queue_active_id: str | None = None
+        self._queue_progress = {"done": 0, "total": 0}
+        self._batch_id = 0
+        self._queue_epoch = 0
 
     # -- root/parser state ------------------------------------------------
 
@@ -635,24 +669,43 @@ class ReplayLibrary:
             )
 
     def set_root(self, root: os.PathLike[str] | str) -> Path:
-        """Rebind the replay root and drop every cache tied to the old one."""
+        """Rebind the replay root and drop every cache tied to the old one.
+
+        The generation and queue epoch are bumped while both locks are held so
+        a concurrent decode, raw parse, progress update or queue publication
+        cannot observe a half-switched root or publish old-root work into it.
+        """
         resolved = _real(root)
         with self._lock:
-            self.root = resolved
-            self._cache.clear()
-            self._last.clear()
-            self._native.clear()
-            with self._coaching_lock:
-                self._coaching_rounds.clear()
-            with self._metadata_lock:
-                self._metadata.clear()
-                self._hashes.clear()
-            self._diagnostics.clear()
-            self._live_cache.clear()
-            self._live_result = {"state": "checking", "round": None}
-            self._live_order = None
-            self._live_source_file = None
-            self._live_spatial_story = None
+            with self._queue_lock:
+                self._generation += 1
+                self._queue_epoch = self._generation
+                self.root = resolved
+                self._cache.clear()
+                self._last.clear()
+                self._full.clear()
+                self._foreground_gen.clear()
+                self._raw_cache.clear()
+                self._inflight.clear()
+                self._native.clear()
+                with self._coaching_lock:
+                    self._coaching_rounds.clear()
+                with self._metadata_lock:
+                    self._metadata.clear()
+                    self._hashes.clear()
+                self._diagnostics.clear()
+                self._live_cache.clear()
+                self._live_result = {"state": "checking", "round": None}
+                self._live_order = None
+                self._live_source_file = None
+                self._live_spatial_story = None
+                self._queue_entries.clear()
+                self._queue_sort.clear()
+                self._queue_order.clear()
+                self._queue_running = False
+                self._queue_thread = None
+                self._queue_active_id = None
+                self._queue_progress = {"done": 0, "total": 0}
         return resolved
 
     # -- inventory --------------------------------------------------------
@@ -793,9 +846,27 @@ class ReplayLibrary:
             context = contexts[match.id]
             played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
             snapshot = self._last.get(match.id)
-            stale = set(self._stale_files(match, snapshot)) if snapshot else set()
-            decoded = [item.name for item in snapshot.files if item.name not in stale] if snapshot else []
-            raw_rounds = tuple(raw for item, raw in zip(snapshot.files, snapshot.raw_rounds, strict=True) if item.name not in stale) if snapshot else ()
+            full = self._full.get(match.id)
+            # Pick the snapshot with the most current files; on a tie prefer the
+            # foreground one (and a wider snapshot when it knows a changed file).
+            # A verified full snapshot wins over an active narrow scope, so the
+            # gallery stays ready after opening one exact round.
+            best_fresh: list[tuple[ReplayFile, dict]] = []
+            best_stale: set[str] = set()
+            best_score: tuple[int, int] = (-1, -1)
+            for candidate in (snapshot, full):
+                if candidate is None:
+                    continue
+                stale = set(self._stale_files(match, candidate))
+                fresh = [(item, raw) for item, raw in zip(candidate.files, candidate.raw_rounds, strict=True)
+                         if item.name not in stale]
+                score = (len(fresh), len(candidate.files))
+                if score > best_score:
+                    best_score = score
+                    best_fresh = fresh
+                    best_stale = stale
+            decoded = [item.name for item, _ in best_fresh]
+            raw_rounds = tuple(raw for _, raw in best_fresh)
             played_at = context["playedAt"]
             if played_at is None and played:
                 played_at = datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat()
@@ -805,7 +876,7 @@ class ReplayLibrary:
                 "files": [item.name for item in match.files],
                 "decodedFiles": decoded,
                 "fileRevisions": {item.name: _inspection_revision(item) for item in match.files},
-                "changedFiles": [item.name for item in match.files if item.name in stale],
+                "changedFiles": [item.name for item in match.files if item.name in best_stale],
                 "playedAt": played_at,
                 # Map and roster come only from the in-memory decode snapshot and
                 # stay null without one. Mode falls back to the header match
@@ -1341,11 +1412,157 @@ class ReplayLibrary:
                     raise _StaleRevision(f"replay file {item.name!r} changed after Live Review verified it")
         return selected, tuple(self._parse(item) for item in selected)
 
+    def _verify_unchanged(self, selected: Sequence[ReplayFile],
+                          generation: int | None = None) -> None:
+        """Safe stamp: every sealed file must still have its parsed size and mtime."""
+        if generation is not None:
+            with self._lock:
+                if generation != self._generation:
+                    raise ApiError(409, "the replay folder changed while decoding; try again")
+        for item in selected:
+            try:
+                unchanged = _real(item.path) == item.path and _file_stamp(item.path) == (item.size, item.mtime_ns)
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                raise ApiError(409, f"replay file {item.name!r} changed while it was being decoded; try again")
+
+    def _raw_for(self, item: ReplayFile, generation: int) -> dict:
+        """Parse one sealed file outside the library lock, sharing work by stamp.
+
+        Concurrent foreground and background decodes of the same revision wait
+        on one parser run instead of spawning duplicates. The root generation
+        is part of the key and checked before returning or caching, so work
+        started under an old root can never seed the new root's cache.
+        """
+        key = (generation, item.fingerprint())
+        with self._lock:
+            if generation != self._generation:
+                raise ApiError(409, "the replay folder changed while decoding; try again")
+            cached = self._raw_cache.get(key)
+            if cached is not None:
+                self._raw_cache.move_to_end(key)
+                return cached
+            job = self._inflight.get(key)
+            if job is None:
+                job = _ParseJob(threading.Event())
+                self._inflight[key] = job
+                owner = True
+            else:
+                owner = False
+        if not owner:
+            job.event.wait()
+            with self._lock:
+                if generation != self._generation:
+                    raise ApiError(409, "the replay folder changed while decoding; try again")
+            if job.error is not None:
+                if isinstance(job.error, ApiError):
+                    raise ApiError(job.error.status, job.error.message, job.error.extra)
+                raise job.error
+            return job.result
+        try:
+            raw = self._parse(item)
+            # A file replaced during parsing must not enter the shared cache or
+            # be published under the old stamp.
+            try:
+                unchanged = _real(item.path) == item.path and _file_stamp(item.path) == (item.size, item.mtime_ns)
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                raise ApiError(409, f"replay file {item.name!r} changed while it was being decoded; try again")
+            with self._lock:
+                if generation != self._generation:
+                    raise ApiError(409, "the replay folder changed while decoding; try again")
+                self._raw_cache[key] = raw
+                self._raw_cache.move_to_end(key)
+                while len(self._raw_cache) > MAX_RAW_CACHE_ENTRIES:
+                    self._raw_cache.popitem(last=False)
+                if self._inflight.get(key) is job:
+                    self._inflight.pop(key, None)
+        except BaseException as exc:
+            job.error = exc
+            with self._lock:
+                if self._inflight.get(key) is job:
+                    self._inflight.pop(key, None)
+            job.event.set()
+            raise
+        job.result = raw
+        job.event.set()
+        return raw
+
+    def _snapshot_raws_locked(self, match_id: str) -> dict[tuple, dict]:
+        """Raw rounds from current snapshots, keyed by the file's exact stamp."""
+        raw: dict[tuple, dict] = {}
+        for snapshot in (self._last.get(match_id), self._full.get(match_id)):
+            if snapshot is None:
+                continue
+            for item, round_raw in zip(snapshot.files, snapshot.raw_rounds, strict=True):
+                raw[item.fingerprint()] = round_raw
+        return raw
+
+    def _match_ready_locked(self, match: Match) -> bool:
+        """True when a verified full snapshot covers every current file."""
+        names = {item.name for item in match.files}
+        for snapshot in (self._full.get(match.id), self._last.get(match.id)):
+            if snapshot is None:
+                continue
+            if names.issubset({item.name for item in snapshot.files}) and not self._stale_files(match, snapshot):
+                return True
+        return False
+
+    def _decode_queue_order_key(self, match: Match) -> tuple[float, str]:
+        """Newest-first key matching the gallery's played-at ordering."""
+        infos = [self._file_metadata(item) for item in match.files]
+        context = match_metadata.match_context(infos, folder=match.name)
+        played_at = context["playedAt"]
+        played = aim_engine.played_at_from_name(match.name) if match.name.startswith("Match-") else None
+        if played_at is None and played:
+            played_at = datetime.fromtimestamp(self._live_match_time(match) / 10**9, timezone.utc).isoformat()
+        stamp: float | None = None
+        if isinstance(played_at, str) and played_at:
+            try:
+                stamp = datetime.fromisoformat(played_at.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                stamp = None
+        return (stamp if stamp is not None else float("-inf"), match.name.casefold())
+
+    def _readiness_locked(self, match: Match) -> tuple[list[str], list[str]]:
+        """Current files and changed files from the best verified snapshot.
+
+        A verified full snapshot wins over a narrower active scope, so a list
+        or decode response keeps showing the whole match as ready after one
+        exact round is opened.
+        """
+        best_names: list[str] = []
+        best_stale: set[str] = set()
+        best_score: tuple[int, int] = (-1, -1)
+        for candidate in (self._last.get(match.id), self._full.get(match.id)):
+            if candidate is None:
+                continue
+            stale = set(self._stale_files(match, candidate))
+            fresh = [item.name for item in candidate.files if item.name not in stale]
+            score = (len(fresh), len(candidate.files))
+            if score > best_score:
+                best_score = score
+                best_names = fresh
+                best_stale = stale
+        changed = [item.name for item in match.files if item.name in best_stale]
+        return best_names, changed
+
+    def _decode_response(self, match: Match, result: dict, cached: bool,
+                         revision_file: str | None = None) -> dict:
+        out = _with_cached(result, cached, revision_file=revision_file)
+        ready, changed = self._readiness_locked(match)
+        out["readyFiles"] = ready
+        out["changedFiles"] = changed
+        return out
+
     def decode(self, match_id: str, files=None, revision: str | None = None,
                *, revision_file: str | None = None, current_only: bool = False) -> dict:
         self._require_root()
         self._require_parser()
         with self._lock:
+            generation = self._generation
             matches = self._scan()
             match = self._find(matches, match_id)
             selected = self._seal(match, self._select(match, files))
@@ -1367,28 +1584,301 @@ class ReplayLibrary:
                         409,
                         "the replay file changed since this link was created; reopen the round",
                     )
-            prior = self._last.get(match.id)
-            reusable = {item.fingerprint(): raw for item, raw in zip(prior.files, prior.raw_rounds, strict=True)} if prior else {}
-            if current_only and any(item.fingerprint() not in reusable for item in selected):
-                raise ApiError(409, "the selected files are no longer review ready; refresh the library and decode them")
             fingerprint = tuple(item.fingerprint() for item in selected)
             key = (match.id, tuple(item.name for item in selected))
-
+            reusable = self._snapshot_raws_locked(match.id)
+            if current_only and any(item.fingerprint() not in reusable for item in selected):
+                raise ApiError(409, "the selected files are no longer review ready; refresh the library and decode them")
+            request_id = self._foreground_gen.get(match.id, 0) + 1
+            self._foreground_gen[match.id] = request_id
             entry = self._cache.get(key)
             if entry is not None and entry.fingerprint == fingerprint:
                 self._cache.move_to_end(key)
                 self._last[match.id] = entry.snapshot
-                return _with_cached(entry.snapshot.result, True, revision_file=source.name if source else None)
+                if {item.name for item in match.files}.issubset({item.name for item in entry.snapshot.files}):
+                    self._full[match.id] = entry.snapshot
+                return self._decode_response(match, entry.snapshot.result, True,
+                                             source.name if source else None)
+            full = self._full.get(match.id)
+            if (full is not None and full.files == tuple(selected)
+                    and not self._stale_files(match, full)):
+                # The verified full snapshot survives LRU eviction of the
+                # general cache, so reopening the whole match never reparses.
+                self._cache[key] = _CacheEntry(fingerprint, full)
+                self._cache.move_to_end(key)
+                while len(self._cache) > MAX_CACHE_ENTRIES:
+                    self._cache.popitem(last=False)
+                self._last[match.id] = full
+                return self._decode_response(match, full.result, True,
+                                             source.name if source else None)
 
-            raw_rounds = tuple(reusable[item.fingerprint()] if item.fingerprint() in reusable else self._parse(item) for item in selected)
-            result = _build_decode(match, selected, raw_rounds)
-            snapshot = _Snapshot(tuple(selected), raw_rounds, result)
+        # Parse and build outside the shared lock so review, native and
+        # inventory requests keep answering while a replay is decoded.
+        raw_rounds = tuple(
+            reusable.get(item.fingerprint()) or self._raw_for(item, generation) for item in selected
+        )
+        self._verify_unchanged(selected, generation)
+        result = _build_decode(match, selected, raw_rounds)
+        snapshot = _Snapshot(tuple(selected), raw_rounds, result)
+        with self._lock:
+            if generation != self._generation:
+                raise ApiError(409, "the replay folder changed while decoding; try again")
+            self._verify_unchanged(selected, generation)
             self._cache[key] = _CacheEntry(fingerprint, snapshot)
             self._cache.move_to_end(key)
             while len(self._cache) > MAX_CACHE_ENTRIES:
                 self._cache.popitem(last=False)
-            self._last[match.id] = snapshot
-            return _with_cached(result, False, revision_file=source.name if source else None)
+            # A slower, earlier selection may warm the cache but cannot steal focus.
+            if request_id == self._foreground_gen.get(match.id):
+                self._last[match.id] = snapshot
+            if {item.name for item in match.files}.issubset({item.name for item in selected}):
+                self._full[match.id] = snapshot
+            return self._decode_response(match, result, False,
+                                         source.name if source else None)
+
+    # -- background review-decode queue -----------------------------------
+
+    def _queue_progress_update(self, match_id: str, done: int, total: int,
+                               file_name: str | None, epoch: int) -> None:
+        with self._queue_lock:
+            if epoch != self._queue_epoch:
+                return
+            entry = self._queue_entries.get(match_id)
+            if (entry is not None and entry.get("state") == "running"
+                    and entry.get("epoch") == epoch):
+                entry["filesDone"] = done
+                entry["filesTotal"] = total
+                entry["file"] = file_name
+
+    def _decode_queued_match(self, match_id: str, epoch: int) -> str:
+        """Decode one full match for the queue without holding the library lock."""
+        self._require_root()
+        self._require_parser()
+        with self._lock:
+            if epoch != self._queue_epoch or epoch != self._generation:
+                return "skipped"
+            matches = self._scan()
+            match = self._find(matches, match_id)
+            selected = self._seal(match, list(match.files))
+            if not selected:
+                return "skipped"
+            if self._match_ready_locked(match):
+                return "skipped"
+            fingerprint = tuple(item.fingerprint() for item in selected)
+            key = (match.id, tuple(item.name for item in selected))
+            reusable = self._snapshot_raws_locked(match.id)
+            started_gen = self._foreground_gen.get(match.id, 0)
+            entry = self._cache.get(key)
+            cached = entry.snapshot if entry is not None and entry.fingerprint == fingerprint else None
+        total = len(selected)
+        if cached is not None:
+            raw_rounds = cached.raw_rounds
+            result = cached.result
+            snapshot = cached
+            self._queue_progress_update(match_id, total, total, None, epoch)
+        else:
+            rounds: list[dict] = []
+            for index, item in enumerate(selected):
+                self._queue_progress_update(match_id, index, total, item.name, epoch)
+                raw = reusable.get(item.fingerprint())
+                if raw is None:
+                    raw = self._raw_for(item, epoch)
+                rounds.append(raw)
+                self._queue_progress_update(match_id, index + 1, total, item.name, epoch)
+            raw_rounds = tuple(rounds)
+            self._verify_unchanged(selected, epoch)
+            result = _build_decode(match, selected, raw_rounds)
+            snapshot = _Snapshot(tuple(selected), raw_rounds, result)
+        with self._lock:
+            if epoch != self._queue_epoch or epoch != self._generation:
+                return "skipped"
+            self._verify_unchanged(selected, epoch)
+            self._cache[key] = _CacheEntry(fingerprint, snapshot)
+            self._cache.move_to_end(key)
+            while len(self._cache) > MAX_CACHE_ENTRIES:
+                self._cache.popitem(last=False)
+            # A full-match decode is always the verified full snapshot, even
+            # while a narrower foreground scope stays active for review.
+            self._full[match.id] = snapshot
+            existing = self._last.get(match.id)
+            foreground_published = self._foreground_gen.get(match.id, 0) != started_gen
+            existing_fresh = existing is not None and not self._stale_files(match, existing)
+            if not (foreground_published or existing_fresh):
+                self._last[match.id] = snapshot
+        return "done"
+
+    def _decode_queue_worker(self, epoch: int) -> None:
+        while True:
+            with self._queue_lock:
+                if epoch != self._queue_epoch:
+                    return
+                match_id = None
+                for candidate in self._queue_order:
+                    entry = self._queue_entries.get(candidate)
+                    if (entry is not None and entry.get("state") == "queued"
+                            and entry.get("epoch") == epoch):
+                        match_id = candidate
+                        break
+                if match_id is None:
+                    self._queue_running = False
+                    self._queue_active_id = None
+                    self._queue_thread = None
+                    return
+                self._queue_order = [item for item in self._queue_order if item != match_id]
+                entry = self._queue_entries[match_id]
+                entry["state"] = "running"
+                entry["filesDone"] = 0
+                entry["file"] = None
+                entry["error"] = None
+                self._queue_active_id = match_id
+            try:
+                self._decode_queued_match(match_id, epoch)
+            except Exception as exc:  # noqa: BLE001 - one bad match must not stop the queue
+                with self._queue_lock:
+                    if epoch != self._queue_epoch:
+                        return
+                    entry = self._queue_entries.get(match_id)
+                    if (entry is not None and entry.get("state") == "running"
+                            and entry.get("epoch") == epoch):
+                        entry["state"] = "failed"
+                        entry["error"] = (exc.message if isinstance(exc, ApiError)
+                                          else (str(exc) or exc.__class__.__name__))
+                        entry["file"] = None
+                    self._queue_active_id = None
+                    self._queue_progress["done"] += 1
+            else:
+                with self._queue_lock:
+                    if epoch != self._queue_epoch:
+                        return
+                    entry = self._queue_entries.get(match_id)
+                    if entry is not None and entry.get("epoch") == epoch:
+                        self._queue_entries.pop(match_id, None)
+                        self._queue_sort.pop(match_id, None)
+                    self._queue_active_id = None
+                    self._queue_progress["done"] += 1
+
+    def _decode_queue_status_locked(self) -> dict:
+        entries = []
+        current = None
+        for match_id, entry in self._queue_entries.items():
+            public = {key: entry.get(key) for key in
+                      ("matchId", "name", "state", "filesDone", "filesTotal", "file", "error")}
+            entries.append(public)
+            if entry.get("state") == "running":
+                current = {key: public[key] for key in
+                           ("matchId", "name", "filesDone", "filesTotal", "file")}
+        return {
+            "running": self._queue_running,
+            "active": self._queue_active_id,
+            "progress": dict(self._queue_progress),
+            "batchId": self._batch_id,
+            "current": current,
+            "entries": entries,
+            "queued": sum(1 for entry in self._queue_entries.values() if entry.get("state") == "queued"),
+            "failed": sum(1 for entry in self._queue_entries.values() if entry.get("state") == "failed"),
+        }
+
+    def decode_queue_status(self) -> dict:
+        with self._queue_lock:
+            return self._decode_queue_status_locked()
+
+    def _start_decode_worker_locked(self, epoch: int) -> None:
+        self._queue_running = True
+        thread = threading.Thread(target=self._decode_queue_worker, args=(epoch,),
+                                  name="srl-decode-queue", daemon=True)
+        try:
+            thread.start()
+        except BaseException as exc:
+            self._queue_running = False
+            self._queue_thread = None
+            for entry in self._queue_entries.values():
+                if entry.get("state") == "queued":
+                    entry["state"] = "failed"
+                    entry["error"] = f"could not start decode worker: {exc}"
+            self._queue_order = []
+            raise ApiError(500, f"could not start the decode queue: {exc}") from exc
+        self._queue_thread = thread
+
+    def start_decode_job(self, body: dict) -> dict:
+        """Queue full-match review decodes; coalesce repeats and skip ready matches."""
+        self._require_root()
+        self._require_parser()
+        if not isinstance(body, dict):
+            raise ApiError(400, "request body must be a JSON object")
+        all_flag = body.get("all", False)
+        if type(all_flag) is not bool:
+            raise ApiError(400, "all must be a boolean")
+        wanted = body.get("matches")
+        if all_flag and wanted is not None:
+            raise ApiError(400, 'use either {"all": true} or {"matches": [...]}')
+        if not all_flag and wanted is None:
+            raise ApiError(400, 'body must be {"all": true} or {"matches": ["<match id>", ...]}')
+        if wanted is not None:
+            if (not isinstance(wanted, list) or not wanted
+                    or any(not isinstance(item, str) or not item for item in wanted)):
+                raise ApiError(400, "matches must be a non-empty array of match ids")
+        with self._lock:
+            generation = self._generation
+            with self._queue_lock:
+                epoch = self._queue_epoch
+            inventory = self._scan()
+            if all_flag:
+                targets = list(inventory)
+            else:
+                by_id = {match.id: match for match in inventory}
+                by_name: dict[str, Match] = {}
+                for match in inventory:
+                    by_name.setdefault(match.name, match)
+                unknown = [item for item in wanted if item not in by_id and item not in by_name]
+                if unknown:
+                    raise ApiError(404, f"unknown match(es): {', '.join(unknown)}")
+                targets = list(dict.fromkeys(by_id.get(item) or by_name[item] for item in wanted))
+            needed = [match for match in targets if not self._match_ready_locked(match)]
+        if all_flag:
+            keys = {match.id: self._decode_queue_order_key(match) for match in needed}
+            needed.sort(key=lambda match: keys[match.id], reverse=True)
+        else:
+            keys = {match.id: self._decode_queue_order_key(match) for match in needed}
+        with self._lock:
+            with self._queue_lock:
+                if generation != self._generation or epoch != self._queue_epoch:
+                    raise ApiError(409, "the replay folder changed while the queue was being prepared; try again")
+                added = 0
+                for match in needed:
+                    entry = self._queue_entries.get(match.id)
+                    if entry is not None and entry.get("state") in ("queued", "running"):
+                        continue
+                    self._queue_entries[match.id] = {
+                        "matchId": match.id,
+                        "name": match.name,
+                        "state": "queued",
+                        "filesDone": 0,
+                        "filesTotal": len(match.files),
+                        "file": None,
+                        "error": None,
+                        "epoch": epoch,
+                    }
+                    self._queue_sort[match.id] = keys[match.id]
+                    added += 1
+                if added:
+                    queued_ids = [match_id for match_id, entry in self._queue_entries.items()
+                                  if entry.get("state") == "queued"]
+                    queued_ids.sort(key=lambda match_id: self._queue_sort.get(
+                        match_id, (float("-inf"), "")), reverse=True)
+                    self._queue_order = queued_ids
+                    if self._queue_running:
+                        self._queue_progress["total"] += added
+                    else:
+                        self._queue_progress = {"done": 0, "total": len(queued_ids)}
+                        self._batch_id += 1
+                        self._start_decode_worker_locked(epoch)
+                return self._decode_queue_status_locked()
+
+    def wait_decode_queue(self, timeout: float | None = None) -> None:
+        with self._queue_lock:
+            thread = self._queue_thread
+        if thread is not None:
+            thread.join(timeout)
 
     # -- review -----------------------------------------------------------
 
@@ -2573,6 +3063,7 @@ class AppRuntime:
                  assets_dir: Path | None = None):
         self.library = library
         self.token = token or secrets.token_urlsafe(32)
+        self.boot_id = secrets.token_hex(16)
         self.config_path = Path(config_path) if config_path is not None else app_paths.config_path()
         self.data_dir = Path(data_dir) if data_dir is not None else app_paths.user_data_dir()
         self.assets_dir = (Path(assets_dir) if assets_dir is not None
@@ -2592,6 +3083,7 @@ class AppRuntime:
         root = self.library.root
         return {
             "version": self.version,
+            "bootId": self.boot_id,
             "frozen": app_paths.is_frozen(),
             "replayRoot": str(root) if root is not None else None,
             "replayRootSource": self.replay_root_source,
@@ -2884,6 +3376,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {
                     "ok": True,
                     "app": "siege-replay-lab",
+                    "bootId": getattr(self.server.app, "boot_id", None),
                     "version": getattr(self.server.app, "version", "dev"),
                 })
             elif segments[:1] == ["api"]:
@@ -3035,6 +3528,16 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
 
     def _api_matches(self, method: str, segments: list[str], query: str) -> None:
         self.server.library._require_root()
+        if segments == ["api", "matches", "decode-queue"]:
+            if method in ("GET", "HEAD"):
+                self._send_json(200, self.server.library.decode_queue_status())
+                return
+            if method == "POST":
+                self._require_app_token()
+                body = self._read_json()
+                self._send_json(202, self.server.library.start_decode_job(body))
+                return
+            raise ApiError(405, "method not allowed")
         if len(segments) == 2:
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
@@ -3516,6 +4019,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     server_ref["server"] = server
+    updates.relaunch_port = server.server_address[1]
     if server.server_address[1] != DEFAULT_PORT and args.port is None:
         log(f"port {DEFAULT_PORT} is in use by another program; using "
             f"{server.server_address[1]} instead")

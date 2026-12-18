@@ -56,6 +56,13 @@ STANCE_LAYOUT_SUFFIXES = (
 # Other 3806/3808 variants carry different fields and are left alone.
 STANCE_EXTENSIONS = tuple(len(marker) + 2 for marker in STANCE_LAYOUT_SUFFIXES)
 STANCE_VALUES = {0: "standing", 1: "crouched", 2: "prone"}
+# possibleProne is a separate hypothesis, only decoded on builds whose snapshot
+# stream layout was checked. Older public builds share byte lengths but are not
+# supported here.
+POSSIBLE_PRONE_BUILDS = frozenset({"10050079", "10079330"})
+POSSIBLE_PRONE_LENGTHS = frozenset({1030, 1043})
+POSSIBLE_PRONE_MIN_TICKS = 4
+POSSIBLE_PRONE_MAX_GAP_SECONDS = .2
 STANCE_UNCERTAINTY = (
     "Candidate stance from the two exact observed 3806/3808 payload layouts on build 10050079. "
     "Initial stance, coverage between transitions, prep values and rendered pose timing still need "
@@ -291,7 +298,14 @@ def clock_fit(anchors):
             groups.append([])
         groups[-1].append(a)
     prep = groups[0]
+    # A late plant raises the clock. Grouping by increases puts its first
+    # sample in group 3, so scanning only group 2 misses that reset entirely.
     action = groups[1] if len(groups) > 1 else []
+    if len(groups) > 2:
+        post = groups[2]
+        if (post[0][2] <= DEFUSE_SECONDS and post[0][1] > action[-1][1]
+                and any(t > post[0][1] and 0 <= s < post[0][2] for _, t, s in post[1:])):
+            action = action + post
 
     reset = None
     for i in range(len(action) - 1):
@@ -299,7 +313,8 @@ def clock_fit(anchors):
         t2, s2 = action[i + 1][1], action[i + 1][2]
         if t2 <= t1:
             continue
-        if s2 > s1 or (s1 > s2 and (s1 - s2) > (t2 - t1) / med + 5.0):
+        if (s1 < s2 <= DEFUSE_SECONDS or
+                (s1 > s2 and (s1 - s2) > (t2 - t1) / med + 5.0)):
             reset = i + 1
             break
 
@@ -528,7 +543,9 @@ def clock_validated(fit, transitions=None, tolerance=0.75, min_anchors=6, min_sh
     It requires distinct monotonic anchors in both prep and action phases, an
     unambiguous prep-to-full-action reset, a close phase-aware fit, and (when
     transitions are given) that every transition is bracketed by anchors of its
-    own phase. Otherwise timed stance stays unknown; raw ticks remain available.
+    own phase. Post-plant transitions may be validated by their own bracketed
+    post-plant anchors even when the prep/action fit fails. Otherwise timed
+    stance stays unknown; raw ticks remain available.
     """
     anchors = list(fit.get("anchors") or [])
     phases = list(fit.get("phase") or [])
@@ -542,44 +559,212 @@ def clock_validated(fit, transitions=None, tolerance=0.75, min_anchors=6, min_sh
 
     prep = _phase_anchors(anchors, phases, "prep")
     action = _phase_anchors(anchors, phases, "action")
-    # Both phases must be present: an action-only or prep-only round is ambiguous.
-    if len(prep) < 2 or len(action) < 2:
-        return False
+    post = _phase_anchors(anchors, phases, "postplant")
     prep_ticks = [row[1] for row in prep]
     action_ticks = [row[1] for row in action]
-    # Distinct, strictly monotonic anchors. Duplicated anchors cannot publish.
-    if not _strictly_rising(prep_ticks + action_ticks):
-        return False
-    if not _strictly_falling([row[2] for row in prep]):
-        return False
-    if not _strictly_falling([row[2] for row in action]):
-        return False
-    # Unambiguous prep -> full action reset: prep reaches zero and action starts full.
-    if prep[-1][2] > 2 or action[0][2] < ACTION_SECONDS - 2:
-        return False
-
+    post_ticks = [row[1] for row in post]
+    global_ok = len(prep) >= 2 and len(action) >= 2
+    if global_ok:
+        # Distinct, strictly monotonic anchors. Duplicated anchors cannot publish.
+        if not _strictly_rising(prep_ticks + action_ticks):
+            global_ok = False
+        if not _strictly_falling([row[2] for row in prep]):
+            global_ok = False
+        if not _strictly_falling([row[2] for row in action]):
+            global_ok = False
+        # Unambiguous prep -> full action reset: prep reaches zero and action starts full.
+        if prep[-1][2] > 2 or action[0][2] < ACTION_SECONDS - 2:
+            global_ok = False
     prep_errors = [abs(a * tick + b - (PREP_SECONDS - seconds)) for _, tick, seconds in prep]
     action_errors = [abs(a * tick + b - (ROUND_SECONDS - seconds)) for _, tick, seconds in action]
     residuals = prep_errors + action_errors
     if len(residuals) < min_anchors:
-        return False
-    close = sum(1 for value in residuals if value <= tolerance + 1e-9) / len(residuals)
-    if not (close >= min_share and statistics.median(residuals) <= max_median + 1e-9):
-        return False
+        global_ok = False
+    elif global_ok:
+        close = sum(1 for value in residuals if value <= tolerance + 1e-9) / len(residuals)
+        if not (close >= min_share and statistics.median(residuals) <= max_median + 1e-9):
+            global_ok = False
+    post_ok = []
+    plant_t = None
+    if post:
+        post_secs = [row[2] for row in post]
+        post_valid = (_strictly_rising(prep_ticks + action_ticks + post_ticks)
+                      and not any(b > a for a, b in zip(post_secs, post_secs[1:]))
+                      and all(0 <= seconds <= DEFUSE_SECONDS for seconds in post_secs))
+        if post_valid:
+            plant_tick = plant_tick_from_reset(fit)
+            if plant_tick is not None:
+                plant_t = a * plant_tick + b
+                post_errors = [abs(a * tick + b - (plant_t + DEFUSE_SECONDS - seconds))
+                               for _, tick, seconds in post]
+                post_ok = [tick for tick, error in zip(post_ticks, post_errors)
+                           if error <= tolerance + 1e-9]
 
-    if transitions:
-        prep_ok = [tick for tick, error in zip(prep_ticks, prep_errors) if error <= tolerance + 1e-9]
-        action_ok = [tick for tick, error in zip(action_ticks, action_errors) if error <= tolerance + 1e-9]
-        if len(prep_ok) < 2 or len(action_ok) < 2:
-            return False
-        for tick in transitions:
-            elapsed = a * tick + b
-            bracket = prep_ok if elapsed <= PREP_SECONDS else action_ok
-            if not (bracket[0] <= tick <= bracket[-1]):
+    if not transitions:
+        return global_ok
+    prep_ok = [tick for tick, error in zip(prep_ticks, prep_errors) if error <= tolerance + 1e-9]
+    action_ok = [tick for tick, error in zip(action_ticks, action_errors) if error <= tolerance + 1e-9]
+    for tick in transitions:
+        elapsed = a * tick + b
+        if elapsed <= PREP_SECONDS:
+            if not global_ok or len(prep_ok) < 2 or not (prep_ok[0] <= tick <= prep_ok[-1]):
+                return False
+        elif plant_t is not None and elapsed >= plant_t:
+            if len(post_ok) < 2 or not (post_ok[0] <= tick <= post_ok[-1]):
+                return False
+        else:
+            if not global_ok or len(action_ok) < 2 or not (action_ok[0] <= tick <= action_ok[-1]):
                 return False
     return True
 
 
+
+
+def _crawl_between(samples, start, end, seconds_per_tick):
+    """Require sustained slow travel, not just two nearby endpoints."""
+    duration = (end - start) * seconds_per_tick
+    if not 1 <= duration <= 12:
+        return False
+    previous = start
+    last = None
+    distance = 0.0
+    for tick, x, y, z, _ in samples:
+        if not start <= tick <= end:
+            continue
+        dt = (tick - previous) * seconds_per_tick
+        if not 0 <= dt <= .35:
+            return False
+        point = (x, y, z)
+        if last is not None:
+            step = math.dist(last, point)
+            if step > dt + .01:
+                return False
+            distance += step
+        previous, last = tick, point
+    return (end - previous) * seconds_per_tick <= .35 and .35 <= distance / duration <= .8
+
+
+def _gap_between(start, end, gaps):
+    return any(start < gap <= end for gap in gaps)
+
+
+def _stance_conflicts(entry, start_tick, end_tick):
+    """Whether verified stance evidence contradicts a possible-prone interval."""
+    rows = entry.get("raw") if isinstance(entry, dict) else entry
+    if not rows:
+        return False
+    current = None
+    for tick, value in sorted(rows, key=lambda row: int(row[0])):
+        tick = int(tick)
+        if tick < start_tick:
+            current = value
+            continue
+        if tick > end_tick:
+            break
+        if value is None or value != 2:
+            return True
+    return current is not None and current != 2
+
+
+def possible_prone_runs(stream, frames, owners, fit, plant_t=None, pawn_samples=None, *,
+                        build=None, frame_ticks=None, stance=None, death_limits=None):
+    """Bounded 3005 observations in any phase, separate from decoded stance.
+
+    Only exact 1030/1043-byte, zero-flag records on unique roster owners count.
+    A burst needs four distinct ticks no more than 0.2 s apart, a validated
+    clock bracket, no snapshot coverage gap, and no verified upright/crouched
+    or conflicting stance evidence. An untimed death withholds the player;
+    timed deaths cap the span. Crawl extension remains between sustained bursts
+    on continuous slow travel and cannot cross a coverage gap or death.
+    """
+    if str(build) not in POSSIBLE_PRONE_BUILDS:
+        return {}
+    from .scene_probe import snapshot_records
+    a, b = fit.get("a"), fit.get("b", 0.0)
+    if (not isinstance(a, (int, float)) or isinstance(a, bool)
+            or not isinstance(b, (int, float)) or isinstance(b, bool)
+            or not math.isfinite(a) or a <= 0 or not math.isfinite(b)):
+        return {}
+    frame_gaps = _frame_gap_ticks(frame_ticks) if frame_ticks else []
+    ticks_by_handle = collections.defaultdict(list)
+    for tick, handle, flags, record in snapshot_records(stream, frames):
+        if (handle not in owners or flags or len(record) not in POSSIBLE_PRONE_LENGTHS
+                or record[:6] != REC_MAGIC + b"\x30\x05"):
+            continue
+        ticks_by_handle[handle].append(tick)
+    out = {}
+    for handle, name in owners.items():
+        death_cutoff = (death_limits or {}).get(name, math.inf)
+        if death_cutoff is None:
+            continue
+        raw_ticks = sorted(set(ticks_by_handle.get(handle, ())))
+        if not raw_ticks:
+            continue
+        groups = []
+        for tick in raw_ticks:
+            if a * tick + b >= death_cutoff:
+                break
+            if (not groups or (tick - groups[-1][-1]) * a > POSSIBLE_PRONE_MAX_GAP_SECONDS
+                    or _gap_between(groups[-1][-1], tick, frame_gaps)):
+                groups.append([])
+            groups[-1].append(tick)
+        groups = [g for g in groups if len(g) >= POSSIBLE_PRONE_MIN_TICKS]
+        if not groups:
+            continue
+        stance_entry = (stance or {}).get(name)
+        spans = []
+        for i, group in enumerate(groups):
+            if not clock_validated(fit, group):
+                continue
+            if _stance_conflicts(stance_entry, group[0], group[-1]):
+                continue
+            end = group[-1]
+            if i + 1 < len(groups):
+                # Repeated prone observations can stop during movement. The
+                # next burst supports continuity, even beyond the last HUD
+                # anchor, but never extend display past the bracketed clock.
+                following = groups[i + 1][0]
+                if _crawl_between(pawn_samples.get(handle, ()) if pawn_samples else (),
+                                  end, following, a):
+                    limit = min(following, fit["anchors"][-1][1])
+                    if (limit > end and not _gap_between(end, limit, frame_gaps)
+                            and not _stance_conflicts(stance_entry, end, limit)
+                            and clock_validated(fit, [end, limit], tolerance=1.0)):
+                        end = limit
+            start_s = round(a * group[0] + b, 6)
+            end_s = round(a * end + b, 6)
+            if end_s <= start_s:
+                continue
+            if spans and start_s <= spans[-1][1] + 1e-9:
+                spans[-1][1] = max(spans[-1][1], end_s)
+            else:
+                spans.append([start_s, end_s])
+        if spans:
+            out[name] = spans
+    return out
+
+
+def possible_prone_deaths(recorded, events):
+    """Per-victim possible-prone cutoff: time, or None for an untimed death."""
+    deaths = collections.defaultdict(list)
+    for event in events:
+        if event.get("type") in ("kill", "death") and event.get("victim"):
+            deaths[event["victim"]].append(event)
+    result = {}
+    for name, found in deaths.items():
+        found.sort(key=lambda e: e.get("feedIndex", 0))
+        chosen = next((e for e in found if e["type"] == "kill" and e.get("killer")), found[0])
+        at = chosen.get("t")
+        if at is None:
+            at = next((e["t"] for e in found if e.get("t") is not None), None)
+        if at is not None:
+            observed = [row[0] for row in recorded.get(name) or () if row[0] <= at]
+            if observed:
+                last = max(observed)
+                if at - last <= DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+                    at = last
+        result[name] = at
+    return result
 
 
 def scan_records(stream, frames, *, pitch=False, stance=False):
@@ -1164,7 +1349,7 @@ def event_time(off, secs, planted, anchors, a, b, plant_t):
         tick = tick_at_offset(anchors, off)
         if tick is not None:
             return a * tick + b, tick, "packet"
-    if secs is None:
+    if secs is None or (planted and plant_t is None):
         return None, None, "unknown"
     t = plant_t + DEFUSE_SECONDS - secs if planted and plant_t is not None else ROUND_SECONDS - secs
     return t, (t - b) / a, "feed_clock"
@@ -1306,6 +1491,16 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
 
     players = round_json["players"]
     name_by_id = {p["id"]: p["username"] for p in players}
+    # The recorder's roster id in r6-dissect's players[] can differ from the
+    # profile id written in its descriptor records; recordingPlayerID carries
+    # the descriptor id. Add it only as an alias for the matching profile.
+    recording_id = round_json.get("recordingPlayerID")
+    recording_profile = round_json.get("recordingProfileID")
+    if recording_id is not None and recording_profile:
+        for player in players:
+            if player.get("profileID") == recording_profile:
+                name_by_id.setdefault(recording_id, player["username"])
+                break
     player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
     h2n = map_handles(handles, id_votes, name_by_id)
     n2h = {v: k for k, v in h2n.items()}
@@ -1675,7 +1870,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             "players": rotation,
         }
     if __package__:
-        from . import gadget_evidence, player_health, weapon_ammo
+        from . import gadget_evidence, plant_evidence, player_health, weapon_ammo
 
         # Observed object points linked to a roster slot, kept apart from the
         # moving ``gadgets`` above. Empty or unsupported builds add no key.
@@ -1686,6 +1881,23 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             # put the final observation outside playback.
             if candidates[-1]["time"] > result["durationSeconds"]:
                 result["durationSeconds"] = round(to_sec(frames[-1][1]), 6)
+        if planted and plant_timestamp_source == "clock_reset" and fit["reset"] is not None and plant_t is not None:
+            defuser = plant_evidence.planted_defuser(stream, frames, round_json, fit, plant_t, handles)
+            if defuser:
+                result["plantedDefuser"] = defuser
+        if build is not None and str(build) in POSSIBLE_PRONE_BUILDS:
+            owners = unique_owner_map(handles, id_votes, name_by_id)
+            try:
+                runs = possible_prone_runs(
+                    stream, frames, owners, fit, plant_t=plant_t, pawn_samples=pawn_samples,
+                    build=build, frame_ticks=frame_ticks, stance=raw_stance,
+                    death_limits=possible_prone_deaths(recorded, kill_events),
+                )
+            except (ValueError, struct.error):
+                # A malformed snapshot invalidates this optional observation only.
+                runs = {}
+            if runs:
+                result["possibleProne"] = runs
         health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec)
         if health:
             result["health"] = health

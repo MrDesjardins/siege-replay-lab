@@ -41,7 +41,8 @@ export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFlo
   const uncertain: Map3DWall[] = [];
   const objectives = floor.image === `/blueprints/nighthaven-${floor.sheet}.jpg` ? objectiveSpans[key] : undefined;
   const fitted = map.registration.status === 'fitted';
-  if (!project || (!objectives && !(fitted && (doorways[key] || disputedWalls[key])))) {
+  const cooking = fitted && key === 'kafe/1F' && floor.sheet === 1 && floor.image === '/blueprints/kafe-1.jpg';
+  if (!project || (!cooking && !objectives && !(fitted && (doorways[key] || disputedWalls[key])))) {
     return { ...shown, rails, sills, passages, doorFrames, uncertain };
   }
   const near = ([x,y]: Vec2, p: Vec2) => {
@@ -89,6 +90,18 @@ export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFlo
     }
     return [w];
   });
+  if (cooking) {
+    // Kitchen Cooking: retain the printed soft panels even where the trace
+    // cleanup discarded isolated dashes. Leave the observed crossings open.
+    const spans: [Vec2, Vec2, Map3DWall['kind']][] = [
+      [[960,486],[975,486],'solid'], [[975,486],[1002,486],'breakable'], [[1002,486],[1018,486],'solid'],
+      [[1018,486],[1018,502],'solid'], [[1018,503],[1018,528],'breakable'], [[1018,528],[1018,535],'solid'],
+      [[960,521],[960,548],'solid'], [[960,548],[969,548],'solid'], [[979,548],[989,548],'solid'],
+    ];
+    for (const [a,b,kind] of spans) {
+      if (!walls.some(w => matches(w,a,b))) walls.push({ ...segment(a,b,.36), kind });
+    }
+  }
   return { ...shown, walls, windows, rails, sills, passages, doorFrames, uncertain };
 }
 

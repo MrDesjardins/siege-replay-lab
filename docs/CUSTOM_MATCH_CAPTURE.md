@@ -69,6 +69,8 @@ The Azami and Tachanka damage rounds were received and checked. Their player-rep
 
 ## 4. Entity and world-state controls (wanted 2026-12-14)
 
+For the defuser floor check, keep the planted case and a nearby fixed landmark in frame after completion. If possible, walk away while keeping the case visible. This checks the [estimated floor point](research/ENTITY_WORLD_STATE.md#planted-defuser-position) separately from the planter's pose.
+
 One player-reported [Villa claymore death](research/ENTITY_WORLD_STATE.md#a-still-deployable-one-labelled-claymore-death) is available. The paired controls are still missing. Use a standard-clock recording, keep the HUD clock in the video, and note the video time and map landmark of every action.
 
 For the [operator cross-check](research/GADGET_DISCOVERY.md), capture the final loadout after repicks. Keep the same operator and spot in the comparison round. Separate actions by at least 10 s. Label equip, cancel, release or placement, impact, activation, pickup or destruction, and visible effect end separately. Include a no-use round and a different secondary on the same operator. Prioritize Hibana claymore vs stun, Ace SELMA vs stun, Kapkan triggered vs intact, Wamai interception vs idle, and Goyo canister vs ignition. For smoke and flash, keep a second POV where possible and note whether a visible effect occurred.
@@ -77,6 +79,7 @@ For the [operator cross-check](research/GADGET_DISCOVERY.md), capture the final 
 - **Death-time object:** one elimination with the body and anything it drops in view, one death without a killer (a fall), and one down followed by a revive. Say what appears on screen.
 - **Static gadget and ownership:** two defenders each place a different named gadget at a named spot, at least 10 s apart, and one is destroyed later. Keep a matching round where nothing is placed.
 - **Drones:** two attackers drive their own drones at different noted times while a defender does nothing. Then park both, have the defender shoot one and leave the other, and have its owner pick that one up later. Note each time. This tests the [drone-ending candidate](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found).
+- **Default cameras:** Record a defender opening a named stock camera, switching to a second named camera, and exiting observation mode, with the HUD clock and viewer name visible. Then have the attacker destroy the first camera while the second stays intact. Save the `.rec` and footage from both sides if available, and note the camera names and HUD times. This provides independent labels for viewing, switching, destruction, and an intact control.
 - **Deployed shape:** a Kiba barrier (or similar) thrown at a named spot and left until it ends. The earlier Chalet source round is no longer in the local library; if a copy exists, keeping the original file also works.
 - **Smoke:** one named smoke deployed at a named spot and noted HUD time, held in view until it clears, plus a matching round with none.
 

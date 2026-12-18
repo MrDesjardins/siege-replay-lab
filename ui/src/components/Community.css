@@ -1,0 +1,38 @@
+.clan-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.clan-trigger img { border-radius: 50%; }
+@supports not selector(:popover-open) {
+  .clan-trigger, #clan-info { display: none; }
+}
+.clan-trigger small { display: block; color: #b3baff; }
+.clan-trigger:hover img, .clan-trigger:focus-visible img { outline: 2px solid #adb6ff; }
+#clan-info {
+  inset: 64px 12px auto auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: min(320px, 100vw - 24px);
+  padding: 18px;
+  background: #161d2b;
+  border: 1px solid #46506a;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px #0007;
+  color: #f4f6ff;
+  line-height: 1.5;
+  font-size: 14px;
+}
+#clan-info p { margin: 8px 0 14px; }
+#clan-info a { color: #b3baff; }
+@media (max-width: 1000px) { .clan-trigger span { display: none; } }

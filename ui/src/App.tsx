@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchNative, fetchUpdateStatus,
-  importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp,
+  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchDecodeQueue, fetchNative, fetchUpdateStatus,
+  importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp, startDecodeQueue,
 } from './api';
 import type {
   AppStatus,
@@ -9,6 +9,7 @@ import type {
   CoachingDeath,
   CoachingResponse,
   DecodeEvent,
+  DecodeQueueStatus,
   DecodeResponse,
   EncounterResponse,
   Insight,
@@ -44,9 +45,8 @@ import { resolveSetupCue, setupCueReminder, usePracticeCues, type PracticeCue } 
 import { AppHeader, type AppMode } from './components/AppHeader';
 import { AssetNotice } from './components/AssetNotice';
 import { UpdateNotice } from './components/UpdateNotice';
-import { checkMessage, isInstalling, shouldPollUpdate, updateRetryAction } from './lib/update';
+import { checkMessage, discoveryRetryDelay, isInstalling, shouldPollUpdate, updateRetryAction } from './lib/update';
 
-const MAX_UPDATE_POLL_FAILURES = 10;
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
@@ -82,12 +82,14 @@ import {
   saveRailCollapsed, siteFloorChip, toggleRailCollapsed, type FloorChoice, type RoundTab,
 } from './lib/reviewModel';
 import {
-  eventPosition, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
-  nativeLifeState, plantReading, roundDuration, sampleAt,
+  eventPosition, fallbackFloor, isTrustedEliminationTime, nativeEventForFeed, nativeEventHealth, nativeEventLocation, nativeEventLocationLabel,
+  nativeLifeState, plantedDefuserLocation, plantReading, roundDuration, sampleAt, sampleAtHeld,
 } from './lib/nativeTracks';
+import { buildNativeRosterRows } from './lib/nativeRoster';
 import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCursor';
 import { stanceAt, timedStance } from './lib/stance';
 import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewDecode } from './lib/roundReadiness';
+import { enqueueReflected, isUncertainEnqueueError, nextInventoryRefreshDelay, nextQueuePollDelay, queueIsActive, shouldRefreshInventory } from './lib/decodeQueue';
 import { PracticeNotebook } from './components/PracticeNotebook';
 import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
@@ -98,7 +100,7 @@ import { ChevronRightIcon } from './components/Icons';
 import { getMap3D } from './aim/data';
 import type { Map3D } from './aim/types';
 import { matchMap } from './lib/matchMap';
-import { replayFloorBands } from './lib/replayFloorPlan';
+import { registeredReplayBands, replayFloorBands } from './lib/replayFloorPlan';
 
 const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
@@ -157,7 +159,8 @@ function clamp(value: number, min: number, max: number): number {
 
 export default function App() {
   const hash = useHash();
-  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isLiveHash(hash) ? 'Live' : hash === '#decode' || (!hash || hash === '#') ? 'Decode' : 'Review';
+  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isLiveHash(hash) ? 'Live' : 'Review';
+  const decodeRoute = hash === '#decode';
   const [matches, setMatches] = useState<MatchSummary[] | null>(null);
   const [matchesLoading, setMatchesLoading] = useState(true);
   const [matchesError, setMatchesError] = useState<string | null>(null);
@@ -178,6 +181,13 @@ export default function App() {
   const [decode, setDecode] = useState<DecodeResponse | null>(null);
   const [decoding, setDecoding] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [queueStatus, setQueueStatus] = useState<DecodeQueueStatus | null>(null);
+  const queueStatusRef = useRef<DecodeQueueStatus | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueOffline, setQueueOffline] = useState<string | null>(null);
+  const [queueStarting, setQueueStarting] = useState(false);
+  const inventoryRefreshTimer = useRef<number | null>(null);
+  const inventoryRefreshToken = useRef(0);
 
   const [player, setPlayer] = useState<string | null>(null);
   const [review, setReview] = useState<ReviewResponse | null>(null);
@@ -238,6 +248,7 @@ export default function App() {
   const resumeMoments = useRef(new WeakMap<DecodedRound, ReviewMoment>());
   const [recapSeed, setRecapSeed] = useState<{ round: DecodeResponse['rounds'][number]; eventIndex: number } | null>(null);
   const [recapSeek, setRecapSeek] = useState<{ round: DecodeResponse['rounds'][number]; t: number; revision: number } | null>(null);
+  const [plantReveal, setPlantReveal] = useState<{ round: NativeRound } | null>(null);
 
   const [nativeHighlight, setNativeHighlight] = useState<string[]>([]);
   const [selectedFinding, setSelectedFinding] = useState<string | null>(null);
@@ -247,6 +258,7 @@ export default function App() {
 
   const decodeSeq = useRef(0);
   const inventorySeq = useRef(0);
+  const matchesLoadSeq = useRef(0);
   const openedReviewLink = useRef<string | null>(null);
   const [reviewHistory] = useState(() => createReviewHistory(window));
   useEffect(() => {
@@ -268,62 +280,198 @@ export default function App() {
   const blueprintReference = useRef<HTMLDetailsElement>(null);
   const pendingNativeJump = useRef<{ round: number; players: string[]; floor: string | null; event?: NativeEvent | null } | null>(null);
 
-  const loadMatches = useCallback(async () => {
+  const loadMatches = useCallback(async (options?: { silent?: boolean; onError?: () => void }) => {
+    const silent = options?.silent === true;
     const sequence = ++inventorySeq.current;
-    setMatchesLoading(true);
-    setMatchesError(null);
+    const loadSequence = silent ? null : ++matchesLoadSeq.current;
+    if (!silent) {
+      setMatchesLoading(true);
+      setMatchesError(null);
+    }
     try {
       const data = await listMatches();
-      if (sequence !== inventorySeq.current) return null;
+      // A silent refresh owns the newer UI state, but the picker can still
+      // use its successful response for the requested readiness check.
+      if (sequence !== inventorySeq.current) return loadSequence === matchesLoadSeq.current ? data.matches : null;
       setMatches(data.matches);
+      setMatchesError(null);
       setSelectedMatchId((previous) => {
         if (previous && data.matches.some((match) => match.id === previous)) return previous;
         return groupMatches(data.matches)[0]?.[1][0]?.id ?? null;
       });
       return data.matches;
     } catch (error) {
-      if (sequence === inventorySeq.current) setMatchesError(errorMessage(error));
+      if (sequence === inventorySeq.current) {
+        if (!silent) setMatchesError(errorMessage(error));
+        options?.onError?.();
+      }
       return null;
     } finally {
-      if (sequence === inventorySeq.current) setMatchesLoading(false);
+      if (loadSequence !== null && loadSequence === matchesLoadSeq.current) setMatchesLoading(false);
     }
   }, []);
 
+  const refreshInventorySilently = useCallback(() => {
+    const token = ++inventoryRefreshToken.current;
+    if (inventoryRefreshTimer.current !== null) {
+      window.clearTimeout(inventoryRefreshTimer.current);
+      inventoryRefreshTimer.current = null;
+    }
+    let failures = 0;
+    const attempt = () => {
+      let failed = false;
+      void loadMatches({ silent: true, onError: () => { failed = true; } }).then((result) => {
+        if (token !== inventoryRefreshToken.current) return;
+        // A newer inventory request owns the result; only a real failure retries.
+        if (result !== null || !failed) return;
+        failures += 1;
+        inventoryRefreshTimer.current = window.setTimeout(() => {
+          inventoryRefreshTimer.current = null;
+          if (token === inventoryRefreshToken.current) attempt();
+        }, nextInventoryRefreshDelay(failures));
+      });
+    };
+    attempt();
+  }, [loadMatches]);
+
+  useEffect(() => () => {
+    inventoryRefreshToken.current += 1;
+    if (inventoryRefreshTimer.current !== null) {
+      window.clearTimeout(inventoryRefreshTimer.current);
+      inventoryRefreshTimer.current = null;
+    }
+  }, []);
+
+  const applyQueueStatus = useCallback((next: DecodeQueueStatus) => {
+    const previous = queueStatusRef.current;
+    queueStatusRef.current = next;
+    setQueueStatus(next);
+    setQueueOffline(null);
+    if (shouldRefreshInventory(previous, next)) refreshInventorySilently();
+  }, [refreshInventorySilently]);
+
+  const queueActive = queueIsActive(queueStatus);
   useEffect(() => {
     let active = true;
-    fetchAppStatus()
+    let timer: number | undefined;
+    let failures = 0;
+    const tick = async () => {
+      try {
+        const next = await fetchDecodeQueue();
+        if (!active) return;
+        failures = 0;
+        applyQueueStatus(next);
+        const delay = nextQueuePollDelay(queueIsActive(next), 0);
+        if (delay !== null) timer = window.setTimeout(() => void tick(), delay);
+      } catch {
+        if (!active) return;
+        failures += 1;
+        setQueueOffline('Connection lost. Retrying decode status…');
+        const delay = nextQueuePollDelay(queueActive || failures > 0, failures);
+        if (delay !== null) timer = window.setTimeout(() => void tick(), delay);
+      }
+    };
+    void tick();
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [queueActive, applyQueueStatus]);
+
+  const reconcileQueueStart = useCallback(async (
+    request: { all: true } | { matches: string[] },
+    error: unknown,
+  ) => {
+    if (isUncertainEnqueueError(error)) {
+      try {
+        // The POST may already have started work. Read server truth instead of
+        // replaying the mutation, which could duplicate a request.
+        const next = await fetchDecodeQueue();
+        const reflected = enqueueReflected(queueStatusRef.current, next, request);
+        applyQueueStatus(next);
+        if (reflected) {
+          setQueueError(null);
+          return;
+        }
+      } catch {
+        // Keep the original enqueue error when the status probe also fails.
+      }
+    }
+    setQueueError(errorMessage(error));
+  }, [applyQueueStatus]);
+
+  const handleDecodeAllMaps = useCallback(async () => {
+    setQueueStarting(true);
+    setQueueError(null);
+    const request = { all: true } as const;
+    try {
+      applyQueueStatus(await startDecodeQueue(request));
+    } catch (error) {
+      await reconcileQueueStart(request, error);
+    } finally {
+      setQueueStarting(false);
+    }
+  }, [applyQueueStatus, reconcileQueueStart]);
+
+  const handleQueueMatch = useCallback(async (matchId: string) => {
+    setQueueStarting(true);
+    setQueueError(null);
+    const request = { matches: [matchId] };
+    try {
+      applyQueueStatus(await startDecodeQueue(request));
+    } catch (error) {
+      await reconcileQueueStart(request, error);
+    } finally {
+      setQueueStarting(false);
+    }
+  }, [applyQueueStatus, reconcileQueueStart]);
+
+  useEffect(() => {
+    let active = true;
+    let timer: number;
+    const connect = () => fetchAppStatus()
       .then((status) => {
         if (!active) return;
         setAppStatus(status);
         setAppStatusError(null);
       })
       .catch((error) => {
-        if (active) setAppStatusError(errorMessage(error));
+        if (!active) return;
+        setAppStatusError(errorMessage(error));
+        timer = window.setTimeout(connect, 5000);
       });
-    return () => { active = false; };
+    void connect();
+    return () => { active = false; window.clearTimeout(timer); };
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetchUpdateStatus()
-      .then((status) => { if (active) setUpdateStatus(status); })
-      .catch(() => { /* an older service without the update route just hides the notice */ });
-    return () => { active = false; };
-  }, []);
+    if (updateStatus || stopped) return;
+    let failures = 0;
+    let timer: number;
+    const discover = () => fetchUpdateStatus()
+      .then((status) => { if (active) setUpdateStatus(current => current ?? status); })
+      .catch((error) => {
+        const delay = discoveryRetryDelay(error, failures++);
+        if (active && delay !== null) timer = window.setTimeout(discover, delay);
+      });
+    void discover();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [updateStatus, stopped]);
 
   useEffect(() => {
     if (!updateStatus) return;
     if (!isInstalling(updateStatus.state) && !shouldPollUpdate(updateStatus)) return;
-    if (updatePollFailures >= MAX_UPDATE_POLL_FAILURES) return;
     // Poll quickly during download/verify, and also while the startup check is
     // still idle/checking so a completed check can reveal the banner. A failed
-    // poll schedules another attempt (bounded) instead of stopping for good.
+    // poll backs off while the service restarts.
     let active = true;
-    const delay = isInstalling(updateStatus.state) ? 1000 : 2000;
+    const delay = Math.min(15000, (isInstalling(updateStatus.state) ? 1000 : 2000) * (1 + updatePollFailures));
     const timer = window.setTimeout(() => {
       fetchUpdateStatus()
         .then((next) => {
           if (!active) return;
+          if (isInstalling(updateStatus.state) && next.currentVersion !== updateStatus.currentVersion) {
+            window.location.reload();
+            return;
+          }
           setUpdatePollFailures(0);
           setUpdateStatus(next);
         })
@@ -395,8 +543,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (appMode !== 'Review' && appMode !== 'Decode') return;
-    if (appMode === 'Review' && openedReviewLink.current === hash) return;
+    if (appMode !== 'Review') return;
+    if (openedReviewLink.current === hash) return;
     if (!appStatus && !appStatusError) return;
     if (appStatus && !appStatus.replayRootOk) return;
     let active = true;
@@ -539,13 +687,15 @@ export default function App() {
         { revisionFile: target?.revisionFile, currentOnly });
       if (sequence !== decodeSeq.current || requestHash !== window.location.hash) return;
       const decodedFiles = data.files ?? files;
-      // The service has exactly one latest snapshot per match, even if other
-      // scopes still have parser cache entries.
+      const readyFiles = data.readyFiles ?? decodedFiles;
+      // Keep the service's verified full-snapshot readiness separate from the
+      // narrow active scope this decode response covers, so a narrow open does
+      // not make the gallery card look pending.
       setMatches(previous => previous?.map(match => match.id === selectedMatch.id ? {
         ...match,
-        decodedFiles,
-        changedFiles: [],
-        reviewRounds: decodedFiles.length,
+        decodedFiles: readyFiles,
+        changedFiles: data.changedFiles ?? [],
+        reviewRounds: readyFiles.length,
         // The same title the server lists after its next scan.
         mapName: knownMapName(data.map) ?? (data.map?.trim() || match.mapName),
       } : match) ?? previous);
@@ -890,9 +1040,9 @@ export default function App() {
     () => heatRound && heatmapSubject ? buildHeatmapLayer(heatRound, heatmapSubject, heatmapSettings) : null,
     [heatRound, heatmapSubject, heatmapSettings],
   );
-  const showGallery = appMode === 'Review' && (!decode || hash === '#review'
+  const showGallery = appMode === 'Review' && !decodeRoute && (!decode || hash === '#review'
     || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
-  const nativeVisible = appMode === 'Review' && !showGallery && Boolean(nativeRound)
+  const nativeVisible = appMode === 'Review' && !decodeRoute && !showGallery && Boolean(nativeRound)
     && (reviewMode === 'Coaching' || reviewMode === 'Replay');
   // The decoded round object identifies a particular file in one verified
   // decode. Round numbers alone recur across files, revisions and matches.
@@ -1219,6 +1369,30 @@ export default function App() {
     [floorMap, floorMapSlug, native?.bounds.floors]);
   const floorBandNames = useMemo(() => floorBands.map(band => band.name), [floorBands]);
   const headerFloorChoices: FloorChoice[] = useMemo(() => floorChoiceModel(floorBandNames), [floorBandNames]);
+  // The rail roster shows the same live map facts the 2D stage draws, with the
+  // same floor bands and follow rules as NativeReplay.
+  const rosterFloors = useMemo(() => {
+    const registered = registeredReplayBands(floorMap?.slug === floorMapSlug ? floorMap?.map : null);
+    return registered.length
+      ? [...registered, { name: 'Outside bands', zMin: -Infinity, zMax: Infinity }]
+      : native?.bounds.floors ?? [];
+  }, [floorMap, floorMapSlug, native?.bounds.floors]);
+  const rosterEffectiveFloor = useMemo(() => {
+    if (!nativeRound) return null;
+    const names = rosterFloors.map(band => band.name);
+    if (floor && names.includes(floor)) return floor;
+    if (locatedEvent && nativeTime >= locatedEvent.t && nativeTime - locatedEvent.t <= 0.8) {
+      const eventFloor = nativeEventLocation(nativeRound, locatedEvent, rosterFloors)?.floor;
+      if (eventFloor && names.includes(eventFloor)) return eventFloor;
+    }
+    const focusName = nativeFocus ?? player;
+    const point = focusName ? sampleAtHeld(nativeRound.tracks?.[focusName], nativeTime, rosterFloors) : null;
+    if (point?.floor) return point.floor;
+    return fallbackFloor(names, nativeRound.site);
+  }, [nativeRound, rosterFloors, floor, locatedEvent, nativeTime, nativeFocus, player]);
+  const rosterLiveRows = useMemo(() => nativeRound
+    ? buildNativeRosterRows({ round: nativeRound, time: nativeTime, floors: rosterFloors, effectiveFloor: rosterEffectiveFloor })
+    : [], [nativeRound, nativeTime, rosterFloors, rosterEffectiveFloor]);
 
   useEffect(() => {
     if (decode?.rounds.length) setRoundIndex(previous => clamp(previous, 0, decode.rounds.length - 1));
@@ -1226,7 +1400,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (nativeEvent: KeyboardEvent) => {
-      if (appMode !== 'Review' || showGallery) return;
+      if (appMode !== 'Review' || showGallery || decodeRoute) return;
       if (nativeEvent.defaultPrevented || nativeEvent.altKey || nativeEvent.ctrlKey || nativeEvent.metaKey) {
         return;
       }
@@ -1398,6 +1572,12 @@ export default function App() {
     markManualSeek();
     if (nativeRound && decodeRound) {
       setNativeTime(plantT);
+      const location = reviewMode === 'Replay' ? plantedDefuserLocation(nativeRound, floorBands) : null;
+      if (location) {
+        setPlantReveal({ round: nativeRound });
+        setFloor(location.floor);
+        replaceReviewHref(reviewScopeHref({ floor: location.floor, t: plantT }));
+      }
       // A mounted Team Recap reads the shared cursor only at mount, so name the
       // seek and let it apply once per revision.
       setRecapSeek(previous => ({
@@ -1822,6 +2002,7 @@ export default function App() {
     ? `${native.match.finalScore.us}–${native.match.finalScore.them}` : null);
 
   const teamRound = review?.teamReview?.rounds.find(entry => entry.number === roundNumber) ?? null;
+  const roundLab = decodeRound?.roundLab;
   const rosterEntries: RosterEntry[] = [];
   const rosterSeen = new Set<string>();
   const addRoster = (name: string, detail: { operator?: string | null; side?: string | null; team?: string | null; absent?: boolean }) => {
@@ -1846,7 +2027,22 @@ export default function App() {
   }
   for (const entry of roster) addRoster(entry.name, { operator: entry.operator, side: entry.side });
   for (const name of decode?.players ?? []) addRoster(name, { absent: !roster.some(entry => entry.name === name) });
+  for (const entry of roundLab?.players ?? []) addRoster(entry.name, { operator: entry.operator });
   rosterEntries.sort((a, b) => (a.team === b.team ? (a.absent === b.absent ? a.name.localeCompare(b.name) : a.absent ? 1 : -1) : a.team.localeCompare(b.team)));
+  if (roundLab) {
+    const statsByName = new Map(roundLab.players.map(entry => [entry.name, entry]));
+    for (const entry of rosterEntries) {
+      const stats = statsByName.get(entry.name);
+      if (stats) { entry.kills = stats.kills; entry.deaths = stats.deaths; }
+      const index = roundLab.teams.findIndex(team => team.players.includes(entry.name));
+      if (index >= 0) {
+        const team = roundLab.teams[index];
+        entry.teamIndex = index;
+        entry.team = team.side ? sideLabel(team.side) : `Team ${index + 1}`;
+        entry.result = team.won ?? null;
+      }
+    }
+  }
 
   const headerPlayerOptions = rosterEntries.map(entry => ({
     name: entry.name,
@@ -1911,7 +2107,7 @@ export default function App() {
       }
       onAllFiles={(selected) => setSelectedFiles(new Set(selected ? (selectedMatch?.files ?? []) : []))}
       onDecode={() => void handleDecode()}
-      onIndexed={() => void loadMatches()}
+      onIndexed={() => void loadMatches({ silent: true })}
     />
   );
 
@@ -1933,6 +2129,7 @@ export default function App() {
   };
   const updateNotice = (
     <UpdateNotice
+      bootId={appStatus?.bootId}
       status={updateStatus}
       onInstall={() => void handleInstallUpdate()}
       onRetry={handleUpdateRetry}
@@ -2034,21 +2231,24 @@ export default function App() {
       {updateNotice}
       <AssetNotice initial={appStatus?.assets ?? null} />
 
-      <div className={`layout layout--workspace${decode && appMode === 'Review' ? '' : ' layout--library'}`}>
+      <div className={`layout layout--workspace${decode && appMode === 'Review' && !decodeRoute ? '' : ' layout--library'}`}>
         <main className="main" id="main">
           {showGallery ? (
-            <MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding} error={decodeError ?? matchesError} />
-          ) : !decode || appMode === 'Decode' ? (
+            <MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding}
+              error={decodeError ?? matchesError} queue={queueStatus} queueError={queueError} queueOffline={queueOffline}
+              queueStarting={queueStarting} onDecodeAll={() => void handleDecodeAllMaps()}
+              onDecodeMatch={(matchId) => void handleQueueMatch(matchId)} />
+          ) : decodeRoute || !decode ? (
             <div className="welcome welcome--library">
               <div className="welcome__brand">
-                <p className="eyebrow">Replay library</p>
-                <h1>{appMode === 'Decode' ? 'Decode Maps' : 'Open a saved match'}</h1>
-                <p className="welcome__lede">Choose a match and its saved rounds. Open review-ready files or decode the selected files.</p>
+                <p className="eyebrow">Match Review · Advanced picker</p>
+                <h1>Advanced picker</h1>
+                <p className="welcome__lede">Choose a match and specific rounds, or build the separate Aim index. <a href="#review">Back to Match Review</a>.</p>
               </div>
 
               {matchPicker}
 
-              {appMode === 'Decode' && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
+              {decodeRoute && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
                 ? <DecodeDiagnostics decode={decode} /> : null}
 
               {decoding ? (
@@ -2128,7 +2328,14 @@ export default function App() {
                           loading={reviewLoading || nativeLoading}
                           decodedRounds={decode?.rounds.length ?? 0}
                           totalRounds={selectedMatch?.files.length ?? 0}
-                          onDecodeAll={handleDecodeAll} />
+                          onDecodeAll={handleDecodeAll}
+                          live={nativeVisible ? rosterLiveRows : null}
+                          focusPlayer={nativeVisible ? nativeFocus ?? player : null}
+                          onFocus={handleFocusOnMap}
+                          onFloor={handleFloorChange}
+                          onJump={(name, targetFloor) => { handleFocusOnMap(name); if (targetFloor) handleFloorChange(targetFloor); }}
+                          highlight={nativeHighlight}
+                          mapFloorLabel={rosterEffectiveFloor ?? 'Floor unavailable'} />
                       </RailSection>
 
                       {reviewMode === 'Replay' && <>
@@ -2331,6 +2538,8 @@ export default function App() {
                                 ? `: ${reminderResolution.reason}` : ''}</small>}
                             <button type="button" className="link-btn" onClick={() => setDismissedCue(reminder.id)}>Dismiss</button>
                           </aside>}
+                          <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
+                            fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
                           <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
                             <NativeReplay
                               round={nativeRound}
@@ -2353,6 +2562,7 @@ export default function App() {
                               highlight={nativeHighlight}
                               locatedEvent={locatedEvent}
                               manualSeek={manualSeek}
+                              plantReveal={plantReveal?.round === nativeRound ? plantReveal : null}
                               onManualSeek={markManualSeek}
                               setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
@@ -2376,8 +2586,6 @@ export default function App() {
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
                           </div>
-                          <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
-                            fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
                           {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
                             selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
                             story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}

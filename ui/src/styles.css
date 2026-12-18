@@ -213,7 +213,7 @@ svg text {
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 40; /* Keep the gear menu above the sticky review tabs (30). */
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3566,6 +3566,17 @@ kbd {
 .event-facts dd .link-btn { margin-left: 8px; }
 .review-match-card__body .review-match-card__people { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-gallery__filters { margin-bottom: 0; max-width: 1280px; }
+.review-gallery__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.review-gallery__actions .btn { display: inline-flex; align-items: center; gap: .4rem; }
+.review-gallery__queue-progress { margin: 0; flex: 1 1 10rem; min-width: min(12rem, 100%); }
+.review-gallery__queue-note { color: var(--muted); font-size: var(--text-md); }
+.review-match-card--pending { width: 100%; padding: 0; font: inherit; text-align: left; cursor: pointer; aspect-ratio: auto; min-height: 15rem; }
+.review-match-card--pending:disabled { cursor: default; }
+.review-match-card--queued, .review-match-card--running { border-color: var(--accent-line); }
+.review-match-card--failed { border-color: var(--danger); }
+.review-match-card .library-progress { display: block; width: 100%; min-width: 0; margin: .15rem 0; }
+.review-match-card__body .review-match-card__queue-detail { color: var(--muted); font-size: var(--text-md); overflow-wrap: anywhere; }
+.review-match-card__error { color: var(--danger); font-size: var(--text-md); overflow-wrap: anywhere; }
 .review-gallery__people { grid-column: span 2; }
 .review-gallery__filters .library-filters__note a { color: var(--cyan); }
 .review-gallery__head { flex-wrap: wrap; }

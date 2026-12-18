@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   RECONNECT_GIVE_UP_MS,
   checkMessage,
+  discoveryRetryDelay,
   isInstalling,
   reconnectDecision,
+  serviceRestarted,
   shouldPollUpdate,
   updateHeadline,
   updatePhase,
@@ -12,6 +14,20 @@ import {
   updateProgressPercent,
   updateRetryAction,
 } from '../src/lib/update.ts';
+
+test('startup discovery backs off on outages and stops on unsupported services', () => {
+  assert.equal(discoveryRetryDelay({ status: 0 }, 0), 2000);
+  assert.equal(discoveryRetryDelay({ status: 503 }, 100), 30000);
+  assert.equal(discoveryRetryDelay({ status: 404 }, 0), null);
+});
+
+test('a fresh process reconnects other tabs even without an observed outage', () => {
+  const same = { version: '1', bootId: 'a' };
+  assert.equal(serviceRestarted('a', '1', null), false);
+  assert.equal(serviceRestarted('a', '1', same), false);
+  assert.equal(serviceRestarted('b', null, same), true);
+  assert.equal(serviceRestarted('a', '1', { version: '2' }), true);
+});
 
 const status = (patch = {}) => ({
   currentVersion: '0.2.0',

@@ -41,6 +41,22 @@ export interface FurniturePart {
   z1: number;
 }
 
+export interface PropSurface {
+  opacity: number;
+  transparent: boolean;
+  depthWrite: boolean;
+  edgeOpacity: number;
+}
+
+/** Active-floor props are opaque and write depth; other floors stay quiet and see-through. */
+export function propSurface(state: 'active' | 'below' | 'ghost' | 'hidden', seeThrough = false): PropSurface {
+  if (state === 'active' && !seeThrough) return { opacity: 1, transparent: false, depthWrite: true, edgeOpacity: .9 };
+  if (state === 'active') return { opacity: .2, transparent: true, depthWrite: false, edgeOpacity: .25 };
+  if (state === 'below') return { opacity: .42, transparent: true, depthWrite: false, edgeOpacity: .5 };
+  if (state === 'ghost') return { opacity: .18, transparent: true, depthWrite: false, edgeOpacity: .3 };
+  return { opacity: 0, transparent: true, depthWrite: false, edgeOpacity: 0 };
+}
+
 export function outlineCenter(outline: Vec2[]): Vec2 {
   if (!outline.length) return [0, 0];
   let sx = 0, sy = 0;
@@ -66,6 +82,27 @@ function inset(outline: Vec2[], amount: number, fraction: number, center: Vec2):
     }
     return [px, py];
   });
+}
+
+function polygonArea(points: Vec2[]): number {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x, y] = points[i], [u, v] = points[(i + 1) % points.length];
+    area += x * v - u * y;
+  }
+  return area / 2;
+}
+
+// A frame under a tabletop reads as an apron; a solid slab reads as a thick top.
+function apronParts(outline: Vec2[], center: Vec2, z0: number, z1: number): FurniturePart[] {
+  const inner = inset(outline, .05, .2, center);
+  if (outline.length !== 4) return [{ kind: 'trim', outline: inner, z0, z1 }];
+  const bars: FurniturePart[] = [];
+  for (let i = 0; i < 4; i++) {
+    const bar: Vec2[] = [outline[i], outline[(i + 1) % 4], inner[(i + 1) % 4], inner[i]];
+    if (Math.abs(polygonArea(bar)) > 1e-6) bars.push({ kind: 'trim', outline: bar, z0, z1 });
+  }
+  return bars.length ? bars : [{ kind: 'trim', outline: inner, z0, z1 }];
 }
 
 function legAnchors(outline: Vec2[], center: Vec2): Vec2[] {
@@ -137,11 +174,12 @@ export function furnitureParts(profile: FurnitureProfile, outline: Vec2[], heigh
   const bodyTop = Math.max(0.02, heightM - topThickness);
   const parts: FurniturePart[] = [];
   if (profile === 'table') {
-    const apron = Math.min(bodyTop * .25, .08);
+    const apron = Math.min(bodyTop * .25, .09);
+    const legTop = Math.max(0.02, bodyTop - apron);
     for (const leg of legAnchors(outline, center)) {
-      parts.push({ kind: 'leg', center: leg, size: [0.07, 0.07], z0: 0, z1: bodyTop - apron });
+      parts.push({ kind: 'leg', center: leg, size: [0.075, 0.075], z0: 0, z1: bodyTop });
     }
-    parts.push({ kind: 'trim', outline: inset(outline, .04, .035, center), z0: bodyTop - apron, z1: bodyTop });
+    parts.push(...apronParts(outline, center, legTop, bodyTop));
     parts.push({ kind: 'top', outline, z0: bodyTop, z1: heightM });
   } else if (profile === 'counter' || profile === 'cabinet') {
     const base = Math.min(.11, bodyTop * .25);

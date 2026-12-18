@@ -50,6 +50,8 @@ export interface TheaterProps {
   clock: PlaybackClock;
   preset: CameraPreset;
   presetNonce: number;
+  activityFocus?: { point: [number, number, number]; nonce: number } | null;
+  onActivityFocused?: () => void;
   floorMode: FloorMode;
   isolateFloor: boolean;
   showOthers: boolean;
@@ -283,7 +285,7 @@ interface CameraBridge {
   pivot: { point: [number, number, number]; nonce: number } | null;
 }
 
-function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry,
+function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry, activityFocus, onActivityFocused,
   controlsRef, cameraRef, refit, pivot }: TheaterProps & MapDisplay & CameraBridge) {
   const invalidate = useThree((s) => s.invalidate);
   const canvas = useThree((s) => s.gl.domElement);
@@ -357,7 +359,7 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
         </>
       ) : null}
       <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt}
-        controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} geometry={geometry} />
+        activityFocus={activityFocus} onActivityFocused={onActivityFocused} controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} geometry={geometry} />
     </>
   );
 }
@@ -835,6 +837,8 @@ function CameraRig({
   preset,
   nonce,
   focus,
+  activityFocus,
+  onActivityFocused,
   eventAt,
   controlsRef,
   cameraRef,
@@ -848,6 +852,8 @@ function CameraRig({
   preset: CameraPreset;
   nonce: number;
   focus: { name: string; nonce: number } | null;
+  activityFocus?: { point: [number, number, number]; nonce: number } | null;
+  onActivityFocused?: () => void;
   eventAt: TheaterProps['eventAt'];
   controlsRef: RefObject<CameraControls>;
   cameraRef: MutableRefObject<THREE.PerspectiveCamera | null>;
@@ -867,6 +873,7 @@ function CameraRig({
   const onPresetRef = useRef(onPreset);
   onPresetRef.current = onPreset;
   const followPreset = preset === 'pov' || preset === 'enemy' || preset === 'chase';
+  const handledFocus = useRef<number | null>(null);
   const followPresetRef = useRef(followPreset);
   followPresetRef.current = followPreset;
   const handoffDrag = useRef(false);
@@ -925,9 +932,18 @@ function CameraRig({
     const q = eventPoints[1] ?? poseOf(enemy, clock.t) ?? poseOf(enemy, anchorT) ?? p;
     if (!p || !q) return;
     if (pts.length === 0) pts.push(p, q);
-    const xs = pts.map((v) => v.x);
-    const ys = pts.map((v) => v.y);
-    const zs = pts.map((v) => v.z);
+    const jump = activityFocus && activityFocus.nonce !== handledFocus.current ? activityFocus : null;
+    if (jump) {
+      handledFocus.current = jump.nonce;
+      onActivityFocused?.();
+    } else if (handledFocus.current !== null && !activityFocus) {
+      // Consuming the request clears parent state; keep the camera on the observation.
+      handledFocus.current = null;
+      return;
+    }
+    const xs = jump ? [jump.point[0]] : pts.map((v) => v.x);
+    const ys = jump ? [jump.point[1]] : pts.map((v) => v.y);
+    const zs = jump ? [jump.point[2]] : pts.map((v) => v.z);
     const mid = new THREE.Vector3(
       (Math.min(...xs) + Math.max(...xs)) / 2,
       (Math.min(...ys) + Math.max(...ys)) / 2,
@@ -935,14 +951,14 @@ function CameraRig({
     );
     // Fit in metres using both the vertical and horizontal field of view. Z extent
     // matters for cross-floor events even when the pawns share almost the same XY.
-    const halfExtent = Math.hypot((Math.max(...xs) - Math.min(...xs)) / 2,
+    const halfExtent = jump ? 3.5 : Math.hypot((Math.max(...xs) - Math.min(...xs)) / 2,
       (Math.max(...ys) - Math.min(...ys)) / 2, (Math.max(...zs) - Math.min(...zs)) / 2 + 1);
     const halfFov = Math.atan(Math.tan(Math.PI / 8) * Math.max(0.1, Math.min(1, aspect)));
     const distance = (halfExtent + 2.2) / Math.sin(halfFov);
-    const animate = (nonce > 0 || refit > 0) && !reducedMotion.matches;
+    const animate = Boolean(jump) || ((nonce > 0 || refit > 0) && !reducedMotion.matches);
     c.smoothTime = 0.24;
-    if (preset === 'orbit') {
-      const away = new THREE.Vector2(p.x - q.x, p.y - q.y);
+    if (preset === 'orbit' || jump) {
+      const away = jump ? new THREE.Vector2(-1, -1) : new THREE.Vector2(p.x - q.x, p.y - q.y);
       if (away.lengthSq() < 0.01) away.set(-1, -1);
       away.normalize().rotateAround(new THREE.Vector2(), 1.24);
       const r = Math.max(10, distance) * 0.67;
@@ -951,7 +967,7 @@ function CameraRig({
       const h = Math.max(14, distance);
       void c.setLookAt(mid.x, mid.y - h * 0.055, mid.z + h, mid.x, mid.y, mid.z, animate);
     }
-  }, [preset, nonce, refit, eventAt, scrubEvent, aspect]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [preset, nonce, refit, eventAt, scrubEvent, aspect, activityFocus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Double-click on map geometry recentres the camera on the clicked point.
   useEffect(() => {

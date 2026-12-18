@@ -12,6 +12,10 @@ research extractor, then emits one round record per replay file:
   from the embedded player id).
 * ``gadgetCandidates``: optional roster-linked points with estimated times and
   tentative labels. These carry no device lifetime or effect.
+* ``plantedDefuser``: optional estimated objective-handle position from the
+  snapshot stream, shown only with a clock reset and no planter identity.
+* ``possibleProne``: optional separate hypothesis from bounded 3005 records on
+  checked builds and unique owners, across phases and without requiring a plant.
 * ``events``: kill / plant / other feedback with round-local time, HUD clock,
   phase and interpolated positions.
 * ``validation``: the per-round acceptance numbers from the format spec.
@@ -47,7 +51,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/24"  # 24: roster-linked gadget candidates; 23: standing still and steady facing at full rate, last known value held at 5 Hz
+EXTRACTOR = "native_tracks/31"  # 31: reject unresolved post-plant feed times
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -79,6 +83,8 @@ LIMITATIONS = [
     "standing/crouched/prone. Raw snapshot ticks are always kept; elapsed times are exposed only when "
     "the round clock passes a conservative phase-aware check. Initial stance and gaps between "
     "transitions stay unknown, and the field supplies no eye height or rendered-pose timing.",
+    "Possible prone is a separate, unverified hypothesis from bounded 3005 records on checked builds; "
+    "it never overrides verified stance and stops at death, conflicting stance evidence and coverage gaps.",
     "Weapon ammunition is a recorded magazine-style counter on builds 10050079 and 10079330. One observed decrement "
     "is one shot; an upward jump is a reload or pickup. Weapon identity is not decoded and weapon "
     "ownership is inferred from prefix refs, so per-kill ammo lines can be missing or wrong for a "

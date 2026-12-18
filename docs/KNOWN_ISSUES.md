@@ -1,6 +1,39 @@
 # Known issues and evidence limits
 
+## 2026-12-18 — Local server disappearing between sessions
+
+This checkout now runs the launcher via the on-demand Windows task `SiegeReplayLab-Local-8765`. After sign-in use `Start-ScheduledTask -TaskName SiegeReplayLab-Local-8765` if needed. Starting over an existing listener does not take ownership. Stopping the task alone may leave the child running; check the listener and launcher log before restarting. A deliberate child exit triggered a retry after one second and the Kafe API returned the updated extractor version.
+
+Earlier direct starts logged serving on 8765 without a stop or exception, and later requests failed. The cause is unknown. [Local recovery](../run_local.py) restarted a deliberately terminated server child after one second. Closing the launcher, logging off or terminating the whole process tree still requires relaunch. Check `out/local-launcher.log` and `out/local-server.log` if it happens again. No installed launcher or update recovery test was performed.
+
+## Replay Share 2D reel and merged roster are not browser-checked (2026-12-17)
+
+- **Expected:** the primary **Share 2D reel** toolbar sits above the map on desktop and phone, records, cancels and hands off as before; the single rail roster selects globally, focuses the map separately, shows K/D and expands map details without crowding the phone drawer.
+- **Observed:** automated UI tests cover the row model, source structure and build; no browser run, real recording or phone drawer check was performed in this pass.
+- **Impact:** a layout overlap or a recording failure from the moved button would not yet be visible. The roster's effective floor is computed in `App.tsx` with the same registered bands and follow rules as `NativeReplay`; a map geometry load in progress could briefly show the previous fallback floor in the roster header.
+- **Next check:** open saved rounds at desktop and phone widths, expand details on the drawer, map-focus another player without changing the reviewed player, and record/cancel one enemy reel from the new toolbar. See [Match Review](MATCH_REVIEW.md) and [Enemy 2D reel](ROUND_RECAP.md#enemy-2d-reel-2026-12-16).
+
+## Circus Maximus invite (2026-12-17)
+
+The Discord invite API returned 404 for server ID `1224166062581612574`.
+The header opens the server for members; newcomers need a valid permanent
+invite. Verify the invite resolves to that server and test joining with a
+nonmember before changing the label to Join.
+
 For new entries, include the expected and observed behavior, scope or reproduction, impact and next check. When resolved, record the verification in the relevant topic page and close the active entry.
+
+## Background decode queue is in memory (2026-12-17)
+
+- **Expected:** **Decode all maps** keeps its queue and progress across a service restart, and shows progress inside one slow replay file.
+- **Observed:** Queue entries and verified full-match snapshots live only in service memory; a restart drops queued, running and failed entries. Progress is per completed file because the parser reports no intra-file percentage. A foreground open of a file already being parsed waits for that shared parser run. Automated tests cover ordering, skip-ready, coalescing, failure isolation, changed stamps, foreground precedence, shared parsing, full readiness surviving an exact-round open and LRU eviction, same-folder-name root switches rejecting old foreground/queue work, the decode-queue POST token guard (GET stays open), silent-refresh retry and uncertain-enqueue status reconciliation; no browser or real saved-library queue run was performed in this pass.
+- **Impact:** After a restart, clicking **Decode all maps** starts the remaining work again. There is no cancel action or persisted queue history. Verified full-match snapshots are retained per match until a root switch or service restart, not bounded by the general decode LRU.
+- **Next check:** Run the gallery against a real library in a browser, time a full decode, and decide whether the queue needs persistence or cancellation. See [Match Review](MATCH_REVIEW.md#unified-library-and-background-decode-queue-2026-12-17).
+
+## Default camera state is unknown
+
+- **Expected:** Match Review shows when a stock camera is destroyed or disabled, and whether someone is watching through it.
+- **Observed:** On the reported Consulate R2 (build `10079330`), the [stock camera markers](research/REPLAY_SCENES.md#consulate-default-cameras) are location references only. No camera identity, availability transition or viewer is decoded.
+- **Next check:** Run the [labelled camera control](CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14) before assigning a replay record to one of these states.
 
 ## Small screens put replay controls below the fold (2026-12-17)
 
@@ -21,8 +54,9 @@ The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` o
 
 - **Expected:** matches recorded from 2026-12-15 on show everything older matches do.
 - **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accept only build `10050079`.
+- **Observed (2026-12-17):** Kafe R6 (`eca59340d997dd74`) put the plant at 200.298 s. The reporting player's post-plant prone appears only as type `3005` records at `206.159-207.848`, `217.770-218.081` and `228.684-229.365 s`; the exact stance extension has no accepted value after the plant and misses that prone. See [the R6 check](research/STANCE.md#build-10079330-and-kafe-r6-2026-12-17).
 - **Impact:** stance reads unknown, and these match cards lack format, overtime and duplicate labels.
-- **Next check:** rerun the build check once more rounds with prone players are saved, and check the header and tick clock layouts separately.
+- **Next check:** collect more labeled prone/standing rounds on `10079330` or synchronized footage; check the header and tick clock layouts separately.
 
 ## Published hatches include furniture
 
@@ -65,7 +99,7 @@ The [saved-file check](research/GADGET_DISCOVERY.md#playback-and-map-checks) exp
 ## Library metadata is header evidence only (2026-12-14)
 
 - **Expected:** A match list can show format, start time, perspectives and possible duplicate copies without reading whole files, and without treating header capacity as attendance.
-- **Observed:** [`read_metadata`](research/TICK_CLOCK.md#read_metadata) checks the signature, build, field count, table-length bound and first table row, but not later rows; `durationS` is null. Folder time is compared with the earliest header time with a 120 s tolerance, so a renamed or copied folder that keeps its original time is not flagged. Both are zone-free wall times, so a match created within about a minute of a daylight-saving change would be flagged although nothing is wrong. Possible duplicates and perspective counts show on Match Review cards only, not in the Decode Maps list. Content is hashed only when the same match, round and perspective repeats; a changed-byte group is labelled changed, not resolved. A list hashes at most 256 MiB of new copies, so in a heavily duplicated library some groups read as neither identical nor changed until later lists. The native match endpoint still returns the raw match ID and recording profile ID, and Live Review's round key contains the raw match ID (read in code, both predate library metadata). Header and hash caches are bounded at 4,096 entries each. On 112 saved files every header was `ok`, every inferred offset was UTC−8, and no duplicate group existed, so changed bytes and DST are covered only by synthetic tests.
+- **Observed:** [`read_metadata`](research/TICK_CLOCK.md#read_metadata) checks the signature, build, field count, table-length bound and first table row, but not later rows; `durationS` is null. Folder time is compared with the earliest header time with a 120 s tolerance, so a renamed or copied folder that keeps its original time is not flagged. Both are zone-free wall times, so a match created within about a minute of a daylight-saving change would be flagged although nothing is wrong. Possible duplicates and perspective counts show on Match Review cards only, not in the advanced picker list. Content is hashed only when the same match, round and perspective repeats; a changed-byte group is labelled changed, not resolved. A list hashes at most 256 MiB of new copies, so in a heavily duplicated library some groups read as neither identical nor changed until later lists. The native match endpoint still returns the raw match ID and recording profile ID, and Live Review's round key contains the raw match ID (read in code, both predate library metadata). Header and hash caches are bounded at 4,096 entries each. On 112 saved files every header was `ok`, every inferred offset was UTC−8, and no duplicate group existed, so changed bytes and DST are covered only by synthetic tests.
 - **Impact:** The card says only that a copy is possible; it never says which file is authoritative, and "perspectives" counts distinct recording keys, not players or team size. A corrupt tail can pass the metadata read. Keep capacity `maxPlayersPerTeam` out of roster and alive counts.
 - **Next check:** Compare a changed-byte group and a folder-time conflict with a supplied copy, and revisit the cache bound if a library grows beyond 4,096 files. Use `read_header` when row order or duration matters.
 
@@ -296,8 +330,8 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 
 - **Expected:** Show who carried and planted the defuser, and the planting duration.
 - **Observed:** Build `10050079` decodes `DefuserPlantComplete` (20/20) but never `DefuserPlantStart` (0). The older parser's planter was always a defender because it [defaulted to the first roster entry](research/PARSER_RELIABILITY.md#what-was-wrong); the patched parser leaves the name empty. No carrier field exists in the native payload. Match Review therefore shows **Defuser carrier: not decoded**, draws no carrier icon, and does not position anyone at the reported plant position. The timeline's planting band is an explicit `7 s` game-rule assumption, not observed evidence.
-- **Impact:** Carrier-specific coaching and a verified planting start remain unavailable; only the plant completion time is evidence.
-- **Next check:** Capture a round in [Custom match capture](CUSTOM_MATCH_CAPTURE.md) that records the defuser before the plant and, if possible, a decoded plant-start event, and measure the actual planting duration on labeled footage. A [post-hoc position marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker) precedes 10 of 18 feed plants by about 7 s but also occurs without a plant; capture completed and canceled plants before using it.
+- **Impact:** Carrier-specific coaching and a verified planting start remain unavailable. The separate [estimated floor marker](research/ENTITY_WORLD_STATE.md#planted-defuser-position) is shown only after completion.
+- **Next check:** Capture completed and canceled plants in [Custom match capture](CUSTOM_MATCH_CAPTURE.md), including who is carrying, when the prompt appears, and where the case stays. Measure the actual planting duration on labelled footage.
 
 ## Objective attribution and elapsed-time accuracy need controls
 

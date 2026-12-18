@@ -78,7 +78,7 @@ export function RecapStage({ effects, showActivity, model, map, floors, frame, c
   floors: NativeFloor[];
   frame: RefObject<StageFrame>;
   changes: Opening[];
-  markWall?: (wall: Map3DWall, point: Vec2) => void;
+  markWall?: (wall: Map3DWall, point: Vec2, floor: string) => void;
   showInterior: boolean;
   /** Decoded round site used to gate printed Nighthaven objective glyphs. */
   site?: string | null;
@@ -144,11 +144,16 @@ function styleFloor(floor: THREE.Object3D, fade: number, active: boolean, keepWa
       // MapModel creates contextual floors here; restore the room's solid walls
       // and floor slab around the action, leaving utility markings translucent.
       const roomSurface = mesh.userData.recapRoomSurface === true;
+      const prop = mesh.userData.recapProp === true;
+      const propEdge = mesh.userData.recapPropEdge === true;
       const slabGhost = seeThroughSlab && roomSurface && mesh.userData.recapWall !== true;
-      const solid = !slabGhost && roomSurface && (active || (keepWalls && mesh.userData.recapWall === true)) && fade >= 0.999;
+      const propGhost = seeThroughSlab && (prop || propEdge);
+      const solid = !slabGhost && !propGhost && (roomSurface || prop)
+        && (active || (keepWalls && mesh.userData.recapWall === true)) && fade >= 0.999;
       const minimum = keepWalls && mesh.userData.recapWall === true ? 0.65 : 0;
-      material.opacity = (slabGhost ? 0.28 : solid ? 1 : Math.max(minimum, base.opacity)) * fade;
-      const transparent = !solid && (slabGhost || fade < 1 || base.transparent);
+      const baseOpacity = (roomSurface || prop) && active ? 1 : propEdge && active ? Math.max(base.opacity, .9) : base.opacity;
+      material.opacity = (slabGhost ? 0.28 : propGhost ? Math.min(base.opacity, 0.25) : solid ? 1 : Math.max(minimum, baseOpacity)) * fade;
+      const transparent = !solid && (slabGhost || propGhost || fade < 1 || base.transparent);
       if (material.transparent !== transparent) { material.transparent = transparent; material.needsUpdate = true; }
       material.depthWrite = solid || (!transparent && base.depthWrite);
     }
@@ -159,6 +164,8 @@ type FloorMaterial = Pick<THREE.Material, 'opacity' | 'transparent' | 'depthWrit
 
 function Scene({ effects, showActivity, model, map, floors, frame, changes, markWall, showInterior, rappel, site, onReady, onFailure, onPivot }: Parameters<typeof RecapStage>[0]) {
   const signals = useMemo(() => replayActivity(model), [model]);
+  const caseRef = useRef<THREE.Group>(null);
+  useLayoutEffect(() => { caseRef.current?.traverse(o => o.layers.set(OVERLAY_LAYER)); }, [model]);
   const timeline = useMemo(() => ({ frame, changes }), [frame, changes]);
   const geometry = useRef<THREE.Group>(null);
   const rim = useRef<THREE.DirectionalLight>(null);
@@ -661,6 +668,10 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       const band = floors.find(f => f.name === selectedFloor);
       geometry.current.children.forEach(grid => { grid.visible = !selectedFloor || Boolean(band && Math.abs(grid.position.z - (band.zMin - 0.025)) < 1e-6); });
     }
+    if (caseRef.current && model.plantPoint) {
+      caseRef.current.visible = !cinematic && !exportFrame && time !== null && model.plantTime !== null
+        && time >= model.plantTime && (!selectedFloor || recapFloor(model.plantPoint, floors) === selectedFloor);
+    }
     if (rim.current) rim.current.visible = Boolean(cinematic);
     // The reel pass is brighter than the interactive stage so bodies and map
     // read at 720p without washing out team colour. Interactive views keep the
@@ -695,7 +706,9 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       const hero = subject?.name === pose.player.name;
       const chapterPlayer = cinematic && (pose.player.name === cinematic.featured || pose.player.name === cinematic.opponent);
       const heading = pose.heading;
-      const stance = pose.stance?.stance ?? null;
+      const possibleProne = !cinematic && !pose.ghost && !pose.result && time !== null && !pose.stance
+        && pose.player.possibleProne?.some(([start,end]) => time >= start && time <= end);
+      const stance = pose.stance?.stance ?? (possibleProne ? 'prone' : null);
       const orientation = bodyHeading(heading, pose.stance, time ?? Number.NaN, pose.player.track, 4, MAX_GAP_SECONDS);
       const ghost = pose.ghost;
       const groupZ = cinematic ? 0.025 : padding;
@@ -749,7 +762,8 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       token.rappelRope.visible = rappelling;
       token.setNote(rappelling ? 'Rappelling (inferred)' : cinematic ? null : ghost
         ? `${pose.life === 'downed' ? 'Downed (inferred) · ' : pose.life === 'revived' ? 'Revived (inferred) · ' : ''}last seen ${(pose.lastSeenAge ?? 0).toFixed(1)} s ago`
-        : pose.life === 'downed' ? 'Downed (inferred)' : pose.life === 'revived' ? 'Revived (inferred)' : null);
+        : pose.life === 'downed' ? 'Downed (inferred)' : pose.life === 'revived' ? 'Revived (inferred)'
+        : possibleProne ? 'Possible prone' : stance === 'prone' ? 'Prone (inferred)' : null);
       if (token.note.visible) {
         const base = pose.result === 'victim' ? 1.02 : STANCE_ANCHOR_HEIGHT[displayStance ?? 'standing'] + 0.32;
         token.note.position.set(0, 0, cinematic ? base + 1.1 : 2.3);
@@ -825,6 +839,11 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
         return { time: moment?.cinematic || fixedViewport.current ? null : moment?.time ?? null,
           selectedFloor: typeof mode === 'object' && mode ? mode.floor : null };
       }} />}
+    {model.plantPoint && <group ref={caseRef} name="Estimated planted defuser" position={model.plantPoint}>
+      <mesh position={[0,0,.12]}><boxGeometry args={[.58,.4,.22]} /><meshStandardMaterial color="#ffbf42" /></mesh>
+      <mesh position={[0,0,.24]}><boxGeometry args={[.38,.23,.025]} /><meshStandardMaterial color="#182331" /></mesh>
+      <mesh position={[0,0,.04]}><ringGeometry args={[.55,.66,40]} /><meshBasicMaterial color="#ffc648" side={THREE.DoubleSide} /></mesh>
+    </group>}
     <primitive object={bearing} />
     <color ref={background} attach="background" args={['#0a1322']} />
     <ambientLight ref={reelAmbient} intensity={0} />
@@ -841,7 +860,7 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       const wall = hit.object.userData.panels?.[hit.instanceId];
       if (wall) {
         event.stopPropagation();
-        markWall(wall, [hit.point.x, hit.point.y]);
+        markWall(wall, [hit.point.x, hit.point.y], hit.object.userData.floorName);
       }
     } : undefined} onDoubleClick={onPivot && !markWall ? (event: ThreeEvent<MouseEvent>) => {
       const hit = visibleRecapHit(event.intersections, geometry.current);

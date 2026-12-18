@@ -2,6 +2,8 @@
 
 ## Start here
 
+- [Decode speed plan and Rust decision criteria](DECODE_SPEED.md)
+
 - [Replay activity, smoke marks, room labels and map checks](research/REPLAY_SCENES.md)
 - [Gadget discovery plan, operator controls and results](research/GADGET_DISCOVERY.md) — how possible uses are located and which effects remain unknown
 - [Supported game builds](research/GAME_BUILDS.md) - what is read on each build, and how to check a new one after a game update

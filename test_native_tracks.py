@@ -221,6 +221,26 @@ class StanceRecordTests(unittest.TestCase):
         ])))
         planted = fit(prep + action + [(0, 36000, 45)], ["prep"] * 4 + ["action"] * 4 + ["postplant"])
         self.assertFalse(clock_validated(planted, [35500]))
+        # Post-plant transitions use post-plant anchors bracketed locally.
+        post = {
+            "a": 0.004, "b": 0.0, "tps": 250.0,
+            "anchors": prep + action + [(0, 36000, 44), (0, 38000, 36)],
+            "phase": ["prep"] * 4 + ["action"] * 4 + ["postplant"] * 2,
+            "reset": 4,
+        }
+        self.assertTrue(clock_validated(post, [37000]))
+        self.assertFalse(clock_validated(post, [35500]))
+        self.assertFalse(clock_validated(post, [39000]))
+        # A local post-plant bracket still publishes when prep/action fit fails.
+        bad_action = [(0, 11500, 179), (0, 30000, 90), (0, 32500, 80), (0, 35000, 70)]
+        local = {
+            "a": 0.004, "b": 0.0, "tps": 250.0,
+            "anchors": prep + bad_action + [(0, 36000, 44), (0, 38000, 36)],
+            "phase": ["prep"] * 4 + ["action"] * 4 + ["postplant"] * 2,
+            "reset": 4,
+        }
+        self.assertFalse(clock_validated(local, [20000]))
+        self.assertTrue(clock_validated(local, [37000]))
         # A plausible rate that does not fit the anchors cannot publish.
         self.assertFalse(clock_validated(fit(prep + action, ["prep"] * len(prep) + ["action"] * len(action), a=0.008)))
         # A sparse or prep-only clock with a missing action group cannot publish.
@@ -270,6 +290,33 @@ class StanceRoundWiringTests(unittest.TestCase):
         out = self.build(timed=False)
         self.assertEqual(out["stance"]["A"]["raw"], [[30, 1]])
         self.assertIsNone(out["stance"]["A"]["timed"])
+
+    def test_recorder_descriptor_id_maps_stance_owner(self):
+        marker = StanceRecordTests.LAYOUTS[0]
+        parts, frames, offset = [], [], 0
+        for tick in range(51):
+            body = b"\x00" * 192 + struct.pack("<Q", 42)
+            frame, size = self.frame(tick, REC_MAGIC + bytes.fromhex("b803") + body)
+            parts.append(frame)
+            frames.append((offset, tick, size))
+            offset += len(frame)
+        frame, size = self.frame(30, REC_MAGIC + bytes.fromhex("3806") + b"\x00" * 1084
+                                  + marker + struct.pack("<H", 1))
+        parts.append(frame)
+        frames.append((offset, 30, size))
+        stream = b"".join(parts)
+        prep = [(0, 0, 45), (0, 2500, 35), (0, 5000, 25), (0, 11250, 0)]
+        action = [(0, 11500, 179), (0, 30000, 105), (0, 32500, 95), (0, 35000, 85)]
+        clock = {"a": 0.004, "b": 0.0, "tps": 250.0, "anchors": prep + action,
+                 "phase": ["prep"] * len(prep) + ["action"] * len(action), "reset": None}
+        raw = {"players": [{"id": 99, "username": "A", "teamIndex": 0, "profileID": "p1"}],
+               "teams": [{}, {}], "codeVersion": 10050079, "matchFeedback": [],
+               "recordingPlayerID": 42, "recordingProfileID": "p1"}
+        with (mock.patch.object(native_extract, "load_stream", return_value=stream),
+              mock.patch.object(native_extract, "find_frames", return_value=frames),
+              mock.patch.object(native_extract, "clock_fit", return_value=clock)):
+            out = process_round(None, raw, 1, [], full=True)
+        self.assertEqual(out["stance"]["A"]["raw"], [[30, 1]])
 
     def test_custom_keeps_an_unnamed_handle_with_only_stance(self):
         from research.native import pose_probe

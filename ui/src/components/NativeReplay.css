@@ -852,10 +852,23 @@
 }
 
 /* Enemy 2D reel (EnemyReel.tsx) and the shared Discord handoff (ClipHandoff.tsx). */
-.enemy-reel { margin: var(--space-2, 8px) 0; }
-.enemy-reel__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.enemy-reel__note { color: var(--muted); font-size: var(--text-xs, 12px); }
+.enemy-reel {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.enemy-reel__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.enemy-reel__share { display: inline-flex; align-items: center; gap: 6px; }
+.enemy-reel__share svg { width: 15px; height: 15px; flex: none; }
+.enemy-reel__note { color: var(--muted); font-size: var(--text-xs, 12px); min-width: 0; }
 .enemy-reel__note[role=alert] { color: var(--warning, #f5a524); }
+.enemy-reel__recording { color: var(--text); font-size: var(--text-xs, 12px); font-weight: 600; }
+@media (max-width: 640px) {
+  .enemy-reel__bar { align-items: flex-start; }
+  .enemy-reel__note { flex-basis: 100%; }
+}
 /* Offscreen but laid out: the recorder canvas must keep its real size. */
 .enemy-reel__stage { position: fixed; left: -20000px; top: 0; width: 1280px; pointer-events: none; }
 .clip-handoff { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--text-xs, 12px); }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, annotationKey, candidateLabel, candidateView, CANDIDATE_SECONDS, FLASH_SECONDS, filterCandidates, gadgetLabel, effectAt, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
@@ -200,6 +200,21 @@ test('marked smoke is scoped to the file revision and visible only during its in
   }
 });
 
+test('Kafe Cooking retains its partitions without sealing Bakery, Prep or Service routes', () => {
+  const map = saved('kafe'), floor = map.floors[0];
+  const plan = reviewedPlan(map, floor, floor);
+  const [o,r,,b] = floor.imageCorners;
+  const wallAt = (u,v) => plan.walls.find(w => {
+    const [x,y] = o.map((c,i) => c+(r[i]-c)*u/1600+(b[i]-c)*v/900);
+    return [x,y].every((p,i) => p >= Math.min(w.a[i],w.b[i])-.18 && p <= Math.max(w.a[i],w.b[i])+.18);
+  })?.kind;
+  assert.equal(wallAt(990,486),'breakable');
+  assert.equal(wallAt(1018,516),'breakable');
+  assert.equal(wallAt(960,530),'solid');
+  for (const p of [[960,512],[974,548],[1018,541],[1027,498]]) assert.equal(wallAt(...p),undefined);
+  assert.deepEqual(reviewedPlan(map,floor,plan).walls,plan.walls);
+});
+
 test('reviewed Coastline and Outback doorways have no parallel solid backing spans', () => {
   // Coastline's backing stroke is removed for display, Outback's by the published openings;
   // either way nothing solid may cross the doorway.
@@ -294,4 +309,56 @@ test('an unchecked game build says what is missing', () => {
   assert.match(unsupportedNotice({build:'10099999',unsupportedFields:['ammo','health','pitch','stance']}),
     /game build 10099999\. The app can't read shots and ammo, HP, up\/down aim and stance/);
   assert.match(unsupportedNotice({build:'2',unsupportedFields:['stance']}),/can't read stance from/);
+});
+
+test('a fresh 3D cue is larger and brighter for two seconds, then placement history stays quieter', () => {
+  const start = candidateCue(0);
+  const late = candidateCue(CANDIDATE_SECONDS - .01);
+  const history = candidateCue(CANDIDATE_SECONDS);
+  assert.deepEqual([start.held, start.iconPixels], [false, CUE_PIXELS]);
+  assert.ok(start.emphasis > late.emphasis && late.emphasis > 1);
+  assert.ok(start.ringOpacity > late.ringOpacity && late.ringOpacity > history.ringOpacity);
+  assert.ok(start.ringScale < late.ringScale);
+  assert.deepEqual([history.held, history.iconPixels, history.emphasis], [true, HISTORY_PIXELS, 1]);
+  assert.equal(candidateCue(Infinity).held, true);
+});
+
+test('the 3D activity index carries floor, time and encounter-window state for every candidate', () => {
+  const early = { ...candidate, time: 1, z: 1 };
+  const later = { ...candidate, time: 5, z: 5 };
+  const window = { t0: 2, t1: 4 };
+  const rows = activityIndex([early, later], floors, window);
+  assert.deepEqual(rows.map(row => [row.index, row.time, row.floor, row.inWindow]), [[0, 1, '1F', false], [1, 5, '2F', false]]);
+  assert.equal(candidateInWindow({ time: 2 }, window), true);
+  assert.equal(candidateInWindow({ time: 4 }, window), true);
+  assert.equal(candidateInWindow({ time: 4.01 }, window), false);
+  assert.equal(candidateInWindow({ time: 100 }, null), true);
+  const inside = activityJump({ time: 3, z: 5 }, floors, window);
+  assert.deepEqual(inside, { ok: true, time: 3, floor: '2F' });
+  const outside = activityJump(early, floors, window);
+  assert.equal(outside.ok, false);
+  assert.equal(outside.floor, '1F');
+  assert.match(outside.reason, /outside this encounter's 2\.0.*4\.0 s playback window/);
+  assert.equal(activityJump({ time: 1, z: 9 }, floors, null).floor, null);
+});
+
+test('fresh 3D cue placement offsets overlaps with a leader and refuses a full slot set', () => {
+  const first = placeCue(100, 100, 30, []);
+  assert.deepEqual(first, { x: 100, y: 100, dx: 0, dy: 0 });
+  const second = placeCue(100, 100, 30, [{ x: 100, y: 100, radius: 30 }]);
+  assert.ok(second && Math.hypot(second.x - 100, second.y - 100) >= 60);
+  assert.ok(second.dx !== 0 || second.dy !== 0);
+  const occupied = [{ x: 100, y: 100, radius: 30 }];
+  let next = second;
+  while (next) {
+    occupied.push({ x: next.x, y: next.y, radius: 30 });
+    next = placeCue(100, 100, 30, occupied);
+  }
+  assert.equal(next, null);
+  assert.ok(occupied.length >= 5, 'several nearby slots are available before giving up');
+  const bounds = { x0: 0, y0: 0, x1: 390, y1: 844 };
+  const edge = placeCue(385, 100, 30, [{ x: 385, y: 100, radius: 30 }], bounds);
+  assert.ok(edge && edge.x + 30 < 390 && edge.dx < 0, 'a displaced cue stays inside the viewport');
+  assert.equal(placeCue(431, 100, 30, [], { x0: 0, y0: 0, x1: 390, y1: 844 }), null,
+    'a fully offscreen cue cannot reserve a visible slot');
 });

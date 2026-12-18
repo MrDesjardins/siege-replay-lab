@@ -350,6 +350,13 @@ class InstallTest(UpdateServiceBase):
         self.assertEqual(status["state"], "launching")
         self.assertIsNone(status["error"])
 
+    def test_install_preserves_fallback_port_for_browser(self):
+        service, launched, _, _ = self._ready()
+        service.relaunch_port = 8771
+        service.start_install()
+        service.wait(5)
+        self.assertEqual(launched[0][1:], [*updater.INSTALLER_ARGS, '/SRLPORT=8771'])
+
     def test_install_is_idempotent_while_it_is_running(self):
         feed_path, _, _, _ = _write_release(self.temp / "release")
         launched = []

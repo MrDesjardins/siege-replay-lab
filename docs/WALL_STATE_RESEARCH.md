@@ -1,5 +1,11 @@
 # Siege wall-state extraction
 
+## Rotation visibility check (2026-12-18)
+
+The shared renderer now binds separately generated wall spans by floor, ordered endpoints, material and thickness. This fixes the two regenerated Cooking soft panels on Kafe 1F. Cyan outlines show estimated openings on both faces; pink outlines show manual marks. Paired cap ticks and floor bars show the passage from above without removing the remaining lintel. Violet prep activity alone does not cut a panel. Short roof panels may have no lintel left after a manual cut.
+
+The [regression](../ui/scripts/test-rotation-coverage.mjs) tested a synthetic rotation in 525 breakable panels at least 1.2 m wide across 15 fitted maps, with raycasts through both sides, above the cut and after rewind at standard wall height. The paired saved-cache audit below (20 matches, 98 rounds, build 10050079) produced 66 rotation estimates, one widening, 28 hatch estimates and 13 prep cues at full rate. Passage counts differed at 5 Hz in 9 rounds. The solid-wall control yielded 20 crossings and 1,875 near-slab samples fell inside prop outlines. Treat those as alignment and inference leads, not a false-positive rate. No independent footage comparison.
+
 Aim and Team Recap start with a registered static floor plan. Team Recap and matched 3D encounters automatically estimate passages from saved tracks. Team Recap also accepts reviewer marks. Scheme-drawn furniture and fixed windows are visual references. The native decoder does not yet identify the final wall geometry, live reinforcement, or the time of a player-made opening. The in-game replay's ability to render a destroyed wall is a useful lead: it may replay a damage/action stream or load a stored state, and these approaches do not imply the same data layout.
 
 ## Passage estimates and reviewer marks

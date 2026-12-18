@@ -12,6 +12,7 @@ import {
   nativeEventLocation,
   measuredTrack,
   plantReading,
+  plantedDefuserLocation,
   poseRendered,
   projectBounds,
   sampleAt,
@@ -30,6 +31,20 @@ import { aimHref, parseAimHash } from '../src/aim/route.ts';
 import { fightRange, verticalDeg } from '../src/aim/format.ts';
 import { samplePose } from '../src/aim/theater/sample.ts';
 import { healthAt } from '../src/lib/health.ts';
+
+test('the defuser floor requires a reset-linked observation, never the feed actor pose', () => {
+  const floors = [{ name: '1F', zMin: 1.1, zMax: 4.9 }, { name: '2F', zMin: 4.9, zMax: 11.1 },
+    { name: 'Outside bands', zMin: -Infinity, zMax: Infinity }];
+  const event = { type: 'plant', t: 157.86, timestampSource: 'clock_reset', killerPos: [0, 1, 3] };
+  const point = { x: -17.162, y: 5.956, z: 7.8, observedAt: 151.038, source: 'plant_snapshot' };
+  assert.equal(plantedDefuserLocation({ events: [event] }, floors), null);
+  assert.deepEqual(plantedDefuserLocation({ events: [event], plantedDefuser: point }, floors),
+    { x: point.x, y: point.y, floor: '2F', t: 157.86 });
+  assert.equal(plantedDefuserLocation({ events: [{ ...event, timestampSource: 'feed_clock' }], plantedDefuser: point }, floors), null);
+  for (const invalid of [{ x: NaN }, { z: 99 }, { observedAt: event.t }]) {
+    assert.equal(plantedDefuserLocation({ events: [event], plantedDefuser: { ...point, ...invalid } }, floors), null);
+  }
+});
 
 test('health keeps unknown periods and requires a recorded zero around an elimination', () => {
   const health = { scale: 125, samples: [[1, 97, 175000, true], [3, 55, 173000, false], [6, 0, 170000, false]] };

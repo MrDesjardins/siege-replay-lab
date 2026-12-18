@@ -10,6 +10,18 @@ export type UpdatePhase = 'hidden' | 'available' | 'installing' | 'error';
 
 export const RECONNECT_GIVE_UP_MS = 120_000;
 
+export function discoveryRetryDelay(error: unknown, failures: number): number | null {
+  if (error && typeof error === 'object' && 'status' in error && error.status === 404) return null;
+  return Math.min(30_000, 2000 * 2 ** Math.min(failures, 4));
+}
+
+export function serviceRestarted(bootId: string | undefined, installingVersion: string | null | undefined,
+  health: { bootId?: string; version: string } | null): boolean {
+  if (!health) return false;
+  if (bootId && health.bootId) return bootId !== health.bootId;
+  return Boolean(installingVersion && health.version !== installingVersion);
+}
+
 export function isInstalling(state: UpdateState | undefined): boolean {
   return state === 'downloading' || state === 'verifying' || state === 'launching';
 }

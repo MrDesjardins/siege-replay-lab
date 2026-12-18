@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { buildNativeRosterRows } from '../src/lib/nativeRoster.ts';
 import {
   FOLLOW_FLOOR,
   PLANT_SECONDS,
@@ -221,4 +223,78 @@ test('a focus trap yields to another open modal outside its root', () => {
   assert.equal(ownsModalKey({ targetInsideRoot: true, targetOnBody: false, otherModalOpen: true }), true);
   assert.equal(ownsModalKey({ targetInsideRoot: false, targetOnBody: true, otherModalOpen: true }), true);
   assert.equal(ownsModalKey({ targetInsideRoot: false, targetOnBody: false, otherModalOpen: false }), true);
+});
+
+const readSource = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+test('Replay puts a primary Share 2D reel toolbar above the map and keeps cancel and handoff', () => {
+  const tsx = readSource('../src/components/EnemyReel.tsx');
+  const app = readSource('../src/App.tsx');
+  assert.match(tsx, /btn btn--primary enemy-reel__share/);
+  assert.match(tsx, /<ShareIcon \/>\s*Share 2D reel/);
+  assert.match(tsx, /disabled=\{!plan\.ok \|\| handoff\.busy\}/);
+  assert.match(tsx, /Cancel recording/);
+  assert.match(tsx, /handoff\.panel/);
+  assert.match(tsx, /Enemy \$\{plan\.followed\.name\}/);
+  assert.match(tsx, /about \$\{Math\.round\(plan\.videoSeconds\)\} s|~\$\{Math\.round\(plan\.videoSeconds\)\} s/);
+  const replay = app.slice(app.indexOf("reviewMode === 'Replay' && ("), app.indexOf("reviewMode === '3D & Aim' && ("));
+  assert.ok(replay.indexOf('<EnemyReel') >= 0 && replay.indexOf('<EnemyReel') < replay.indexOf('id="replay-native-map"'),
+    'Share 2D reel sits above the replay map');
+});
+
+test('Replay keeps one left roster and removes the repeated map and round lists', () => {
+  const rail = readSource('../src/components/ReviewRail.tsx');
+  const native = readSource('../src/components/NativeReplay.tsx');
+  const lab = readSource('../src/components/RoundLab.tsx');
+  const app = readSource('../src/App.tsx');
+  assert.match(rail, /Map details for \$\{entry\.name\}/);
+  assert.match(rail, /aria-pressed=\{focused\}/);
+  assert.match(rail, /review-roster__map/);
+  assert.match(rail, /entry\.kills/);
+  assert.match(rail, /review-roster__floors/);
+  assert.match(rail, /review-roster__jump/);
+  assert.doesNotMatch(native, /native-players/);
+  assert.doesNotMatch(native, /native-player/);
+  assert.doesNotMatch(lab, /Round roster/);
+  assert.doesNotMatch(lab, /round-lab__teams/);
+  assert.match(app, /live=\{nativeVisible \? rosterLiveRows : null\}/);
+  assert.match(app, /focusPlayer=\{nativeVisible \? nativeFocus \?\? player : null\}/);
+  assert.match(app, /onFocus=\{handleFocusOnMap\}/);
+});
+
+test('live roster rows keep map-only floor, unknown state and nearest teammate details', () => {
+  const floors = [{ name: '1F', zMin: -1, zMax: 4 }, { name: '2F', zMin: 4, zMax: 9 }];
+  const round = {
+    number: 1, players: [
+      { name: 'Alice', team: 0, side: 'Attack', operator: 'Ash' },
+      { name: 'Bob', team: 0, side: 'Attack', operator: 'Thermite' },
+      { name: 'Eve', team: 1, side: 'Defense', operator: 'Mute' },
+    ],
+    tracks: {
+      Alice: [[0, 0, 0, 6, 90], [2, 2, 0, 6, 90]],
+      Bob: [[0, 3, 4, 6, 0]],
+      Eve: [[0, 10, 10, 1, null]],
+    },
+    events: [{ type: 'kill', t: 1.5, killer: 'Eve', victim: 'Bob' }],
+    validation: {},
+  };
+  const rows = buildNativeRosterRows({ round, time: 0, floors, effectiveFloor: '2F' });
+  const alice = rows.find(row => row.name === 'Alice');
+  const bob = rows.find(row => row.name === 'Bob');
+  const eve = rows.find(row => row.name === 'Eve');
+  assert.equal(alice.floor, '2F');
+  assert.equal(alice.offFloor, false);
+  assert.equal(alice.rendered, true);
+  assert.equal(alice.mate.name, 'Bob');
+  assert.equal(alice.mate.sameFloor, true);
+  assert.equal(alice.stateLabel, 'Live');
+  assert.match(alice.label, /yaw at pose/);
+  assert.equal(eve.floor, '1F');
+  assert.equal(eve.offFloor, true);
+  assert.equal(eve.headingKnown, false);
+  assert.match(eve.label, /yaw unavailable/);
+  assert.match(eve.label, /HP unavailable/);
+  assert.match(eve.label, /Stance unknown/);
+  assert.equal(bob.alive, true);
+  assert.equal(rows.length, 3);
 });

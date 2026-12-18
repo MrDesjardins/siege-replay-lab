@@ -21,6 +21,26 @@ export interface WallChange {
 }
 
 export interface WallPanel { wall: Map3DWall; bottom: number; top: number }
+
+// A reviewed sheet can regenerate the same span separately for playback and
+// rendering. Keep direction (along is measured from a) and floor identity.
+function samePanel(v: Map3DWall, w: Map3DWall) {
+  return v === w || (v.kind === w.kind && v.thickness === w.thickness &&
+    v.a[0] === w.a[0] && v.a[1] === w.a[1] && v.b[0] === w.b[0] && v.b[1] === w.b[1]);
+}
+
+export function bindWallChanges(changes: Opening[], floor: string, walls: Map3DWall[]): WallChange[] {
+  const rebound = new Map<WallChange, WallChange>();
+  for (const change of changes) {
+    if (change.kind === 'hatch' || change.floor !== floor) continue;
+    const w = change.wall;
+    const wall = walls.find(v => samePanel(v,w));
+    if (wall) rebound.set(change, { ...change, wall });
+  }
+  const result = [...rebound.values()];
+  for (const item of result) if (item.widens) item.widens = rebound.get(item.widens) ?? item.widens;
+  return result;
+}
 type Hatch = Map3DFloor['hatches'][number];
 export interface HatchChange {
   kind: 'hatch'; source: 'drop'; floor: string; time: number; hatch: Hatch; outline: Vec2[];
@@ -104,10 +124,11 @@ export function prepActivity(map: Map3D | null, round: RecapRound): WallChange[]
   for (const floor of map.floors) {
     const band = floor.zBand;
     if (!band || floor.name === 'Roof') continue;
-    const soft = new Set(softWalls(map, floor));
-    if (!soft.size) continue;
     const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
     const shown = { ...floor, ...reviewedPlan(map, floor, suppressFloor(floor, masks)) };
+    const balcony = coastlineBalcony(map, floor);
+    const soft = new Set(shown.walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w)));
+    if (!soft.size) continue;
     for (const entity of round.ammo.weapons) {
       const player = round.players.find(p => p.name && p.name === entity.owner && p.side === 'Defense');
       if (!player || !entity.ownerBasis) continue;
@@ -166,7 +187,9 @@ export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: Wa
   for (const floor of map.floors) {
     const band = floor.zBand;
     if (!band || floor.name === 'Roof') continue;
-    for (const wall of softWalls(map, floor)) {
+    const walls = softWalls(map, floor);
+    const floorCues = cues.filter(c => c.floor === floor.name);
+    for (const wall of walls) {
       const { length, ux, uy } = axis(wall);
       if (!(length >= 1.5)) continue;
       const [x, y] = wall.a;
@@ -208,7 +231,7 @@ export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: Wa
                 // face. Only accept a marginal exit with independent prep
                 // support well inside the estimated 60 cm half-width.
                 const at = along;
-                const prep = cues.find(c => c.wall === wall && c.time <= began && Math.abs(c.along - at) <= .4);
+                const prep = floorCues.find(c => samePanel(c.wall,wall) && c.time <= began && Math.abs(c.along - at) <= .4);
                 if (inside || prep) crossings.push({ name, along, time: t, prep });
               }
             }
@@ -384,7 +407,7 @@ export function visibleChanges<T extends Opening>(changes: T[], time: number | n
   if (time === null) return [];
   const active = changes.filter(change => change.time >= 0 && change.time <= time);
   return active.filter(c => !active.some(later => (later.kind === 'breach' && later.widens === c) ||
-    (c.kind === 'activity' && later.kind !== 'hatch' && later.kind !== 'activity' && later.wall === c.wall &&
+    (c.kind === 'activity' && later.kind !== 'hatch' && later.kind !== 'activity' && later.floor === c.floor && samePanel(later.wall, c.wall) &&
       Math.abs(later.along - c.along) <= openingExtent(later).radius)));
 }
 

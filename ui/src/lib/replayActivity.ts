@@ -7,6 +7,9 @@ import { gadgetIcon } from './gadgetIcons.ts';
 export const FLASH_SECONDS = .4;
 /** Duration of the bright, labelled observation before placement icons dim. */
 export const CANDIDATE_SECONDS = 2;
+/** Screen-size of a fresh 3D observation cue and of its quieter history icon. */
+export const CUE_PIXELS = 44;
+export const HISTORY_PIXELS = 28;
 /** Length of the facing line in metres. It shows a direction, not where a bullet went. */
 export const FACING_METRES = 6;
 export const SHOT_COLORS = { core: '#fffbe0', flash: '#ffd23d', edge: '#ff7a1a' };
@@ -64,6 +67,76 @@ export const gadgetLabel = (owner: string) => owner + ' · drone?';
 /** The linked operator stays visible beside the uncertain gadget hypothesis. */
 export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label'>) =>
   candidate.operator + ' · ' + candidate.label;
+
+/** Timed emphasis for a fresh observation; placement history stays smaller and quieter. */
+export function candidateCue(age: number) {
+  const clamped = Number.isFinite(age) ? Math.max(0, age) : CANDIDATE_SECONDS;
+  const fresh = clamped < CANDIDATE_SECONDS;
+  const remaining = fresh ? 1 - clamped / CANDIDATE_SECONDS : 0;
+  return {
+    held: !fresh,
+    emphasis: fresh ? 1 + .25 * remaining : 1,
+    ringScale: fresh ? 1 + .35 * (1 - remaining) : 1,
+    ringOpacity: fresh ? .45 + .45 * remaining : .18,
+    iconPixels: fresh ? CUE_PIXELS : HISTORY_PIXELS,
+  };
+}
+
+/** True when a round observation falls inside an encounter playback window. */
+export function candidateInWindow(candidate: Pick<NativeGadgetCandidate, 'time'>,
+  window: { t0: number; t1: number } | null | undefined) {
+  return !window || (Number.isFinite(candidate.time) &&
+    candidate.time >= window.t0 - 1e-9 && candidate.time <= window.t1 + 1e-9);
+}
+
+export interface ActivityIndexRow {
+  candidate: NativeGadgetCandidate;
+  index: number;
+  floor: string | null;
+  time: number;
+  inWindow: boolean;
+}
+
+/** Candidate rows for the 3D Activity index, with floor and encounter-window state. */
+export function activityIndex(candidates: NativeGadgetCandidate[], floors: NativeFloor[],
+  window?: { t0: number; t1: number } | null): ActivityIndexRow[] {
+  return candidates.map((candidate, index) => ({
+    candidate, index, floor: floorForZ(candidate.z, floors), time: candidate.time,
+    inWindow: candidateInWindow(candidate, window),
+  }));
+}
+
+/** Stable nearby slots so two fresh 3D cues never draw on top of each other. */
+const CUE_SLOTS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
+export function placeCue(x: number, y: number, radius: number,
+  occupied: { x: number; y: number; radius: number }[],
+  bounds?: { x0: number; y0: number; x1: number; y1: number }) {
+  if (bounds && (x + radius <= bounds.x0 || x - radius >= bounds.x1
+    || y + radius <= bounds.y0 || y - radius >= bounds.y1)) return null;
+  for (const [sx, sy] of CUE_SLOTS) {
+    const dx = sx * radius * 2.15, dy = sy * radius * 2.15;
+    const px = x + dx, py = y + dy;
+    if (bounds && (px + radius <= bounds.x0 || px - radius >= bounds.x1
+      || py + radius <= bounds.y0 || py - radius >= bounds.y1)) continue;
+    if (occupied.every(o => Math.hypot(o.x - px, o.y - py) >= o.radius + radius)) {
+      return { x: px, y: py, dx, dy };
+    }
+  }
+  return null;
+}
+
+/** Resolve a 3D index jump without clamping a round observation into another encounter's window. */
+export function activityJump(candidate: Pick<NativeGadgetCandidate, 'time' | 'z'>, floors: NativeFloor[],
+  window?: { t0: number; t1: number } | null) {
+  const floor = floorForZ(candidate.z, floors);
+  if (!candidateInWindow(candidate, window)) {
+    return {
+      ok: false as const, time: candidate.time, floor,
+      reason: `Observation at ${candidate.time.toFixed(1)} s is outside this encounter's ${window!.t0.toFixed(1)}–${window!.t1.toFixed(1)} s playback window. Use Replay to seek the full round.`,
+    };
+  }
+  return { ok: true as const, time: candidate.time, floor };
+}
 
 export function filterCandidates(candidates: NativeGadgetCandidate[], floors: NativeFloor[], query: string) {
   const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}|-/gu, '').toLowerCase();

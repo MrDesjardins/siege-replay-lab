@@ -2,8 +2,10 @@ import type { ReactNode } from 'react';
 import type { MatchSummary } from '../types';
 import { LogoMark, SettingsIcon } from './Icons';
 import { LIVE_HREF } from '../live/poller';
+import clanIcon from '../circus-maximus.webp';
+import './Community.css';
 
-const WORKSPACES = { Decode: 'Decode Maps', Review: 'Match Review', Aim: 'Aim', Live: 'Live Review' } as const;
+const WORKSPACES = { Review: 'Match Review', Aim: 'Aim', Live: 'Live Review' } as const;
 export type AppMode = keyof typeof WORKSPACES;
 
 export interface AppHeaderProps {
@@ -40,10 +42,10 @@ export function AppHeader({
       </a>
 
       <nav className="mode-switch" aria-label="Workspace">
-        {(['Decode', 'Review', 'Aim', 'Live'] as const).map((item) => (
+        {(['Review', 'Aim', 'Live'] as const).map((item) => (
           <a
             key={item}
-            href={item === 'Decode' ? '#decode' : item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : LIVE_HREF}
+            href={item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : LIVE_HREF}
             className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
             aria-current={mode === item ? 'page' : undefined}
           >
@@ -54,6 +56,15 @@ export function AppHeader({
 
       <div className="topbar__right">
         {children}
+        <button type="button" className="clan-trigger" {...{ popovertarget: 'clan-info' }} aria-label="Circus Maximus · Siege Discord">
+          <img src={clanIcon} width="32" height="32" alt="" />
+          <span>Circus Maximus<small>Siege Discord</small></span>
+        </button>
+        <aside id="clan-info" {...{ popover: 'auto' }} aria-label="Circus Maximus">
+          <strong>Circus Maximus</strong>
+          <p>We take Siege seriously, but having fun comes first. We’re a mature crew who share callouts, laugh off a bad round and queue up together again.</p>
+          <a href="https://discord.com/channels/1224166062581612574" target="_blank" rel="noopener noreferrer">Open Discord ↗ (members)</a>
+        </aside>
         {menu ? (
           <details className="app-menu">
             <summary className="icon-btn app-menu__trigger" aria-label="Application menu" title="Application menu">

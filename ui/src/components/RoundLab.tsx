@@ -11,9 +11,8 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
   spatial?: SpatialRoundData | null; time?: number | null;
   story?: CoachingStoryItem[] | null; onJumpFinding?: (finding: CoachingFinding) => void;
 }) {
-  const [subject, setSubject] = useState('');
   const [all, setAll] = useState(false);
-  const player = data.players.find(p => p.name === (subject || selected));
+  const player = data.players.find(p => p.name === selected);
   const highlights = new Set<number>();
   for (const tag of ['Last opponent eliminated', 'Disable recorded', 'Plant recorded', 'First pick', 'Numbers evened']) {
     if (highlights.size === 3) break;
@@ -24,7 +23,7 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
   const sides = data.teams.map((team, i) => team.side ?? `Team ${i + 1}`);
   const score = (values: number[]) => values.map((value, i) => `${sides[i]} ${value}`).join(' · ');
   const spawns = attackSpawnGroups(data);
-  const focus = (name: string) => { setSubject(name); onFocus(name); };
+  const focus = onFocus;
   return <section className="panel round-lab" aria-label="Full round analysis">
     <p className="eyebrow">Round story</p><h2>Turning points</h2>
     {highlights.size > 0 && <p>{data.moments.filter(m => highlights.has(m.index)).map(m => `${m.tags[0]}${m.clock ? ` at ${m.clock}` : ''}`).join(' · ')}</p>}
@@ -85,18 +84,6 @@ export function RoundLab({ data, selected, onJump, onFocus, spatial, time, story
     </svg>
     <p className="round-lab__legend">{data.teams.map((team, i) => <span key={i} className={i ? 'round-lab__legend--secondary' : 'round-lab__legend--primary'}>
       {team.side ?? `Team ${i + 1}`}</span>)}<span>Vertical: players remaining · horizontal: recorded event order</span></p>
-    </details>
-    <details className="round-lab__support"><summary>Round roster · choose a player</summary>
-    <div className="round-lab__teams">{data.teams.map((team, i) => <section key={i}>
-      <h3>{team.side ?? `Team ${i + 1}`} · {team.won === null ? 'Result unknown' : team.won ? 'Won' : 'Lost'}</h3>
-      {team.players.map(name => {
-        const entry = data.players.find(p => p.name === name);
-        return <button type="button" key={name} aria-pressed={name === player?.name} onClick={() => focus(name)}>
-          <span className="operator-lockup"><OperatorIcon operator={entry?.operator} size={25} />{name}</span>
-          <span>{entry?.operator} · {entry?.kills ?? 0}K / {entry?.deaths ?? 0}D</span>
-        </button>;
-      })}
-    </section>)}</div>
     </details>
     {player && <div className="round-lab__feedback"><h3 className="operator-lockup"><OperatorIcon operator={player.operator} />Player feedback · {player.name}</h3>
       {!player.insights.length && <p>No personal elimination evidence. Use POV footage to review their contribution.</p>}

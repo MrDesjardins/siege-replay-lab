@@ -117,6 +117,29 @@ export interface MatchesResponse {
   matches: MatchSummary[];
 }
 
+export type DecodeQueueState = 'queued' | 'running' | 'failed';
+
+export interface DecodeQueueEntry {
+  matchId: string;
+  name: string;
+  state: DecodeQueueState;
+  filesDone: number;
+  filesTotal: number;
+  file: string | null;
+  error: string | null;
+}
+
+export interface DecodeQueueStatus {
+  batchId?: number;
+  running: boolean;
+  active: string | null;
+  progress: { done: number; total: number };
+  current: { matchId: string; name: string; filesDone: number; filesTotal: number; file: string | null } | null;
+  entries: DecodeQueueEntry[];
+  queued: number;
+  failed: number;
+}
+
 export type AssetState = 'missing' | 'partial' | 'downloading' | 'ready' | 'error';
 
 export interface AssetStatus {
@@ -168,6 +191,7 @@ export interface UpdateSummary {
 }
 
 export interface AppStatus {
+  bootId?: string;
   version: string;
   frozen: boolean;
   replayRoot: string | null;
@@ -416,6 +440,9 @@ export interface Coverage {
 
 export interface DecodeResponse {
   files?: string[];
+  /** Files current in the best verified snapshot, including a full snapshot. */
+  readyFiles?: string[];
+  changedFiles?: string[];
   /** Canonical filename the service verified against a requested revision. */
   revisionFile?: string;
   id: string;
@@ -977,6 +1004,7 @@ export interface NativeRound {
   site?: string | null;
   winner?: number | null;
   sides?: Record<string, string | null>;
+  possibleProne?: Record<string, [number, number][]>;
   players: NativePlayer[];
   tracks: Record<string, NativeSample[]>;
   stance?: Record<string, NativeStanceTrack>;
@@ -985,6 +1013,8 @@ export interface NativeRound {
   gadgets?: NativeGadget[];
   /** Roster-linked object observations, separate from the moving `gadgets`. */
   gadgetCandidates?: NativeGadgetCandidate[];
+  /** Candidate floor position from an objective snapshot, not a decoded carrier or plant start. */
+  plantedDefuser?: { x: number; y: number; z: number; observedAt: number; source: 'plant_snapshot' };
   shotPositions?: NativeShotPosition[];
   /** Game build of the recording, and the fields nobody has checked on it. */
   build?: string | null;

@@ -262,6 +262,7 @@ class UpdateService:
         self._force_check = _env_flag(self.environ, "SRL_UPDATE_FORCE_CHECK")
         self._dry_run = _env_flag(self.environ, "SRL_UPDATE_DRY_RUN")
         self._launcher = launcher
+        self.relaunch_port: int | None = None
         self._shutdown = shutdown
         self._shutdown_delay = max(0.0, float(shutdown_delay))
         self._opener = opener
@@ -726,7 +727,10 @@ class UpdateService:
                     "The verified installer changed on disk before launch. "
                     "The file was deleted."
                 )
-            self._launch([str(final), *INSTALLER_ARGS])
+            command = [str(final), *INSTALLER_ARGS]
+            if self.relaunch_port is not None:
+                command.append(f"/SRLPORT={self.relaunch_port}")
+            self._launch(command)
             self._schedule_shutdown()
         except UpdateError as exc:
             self._fail(part, str(exc))

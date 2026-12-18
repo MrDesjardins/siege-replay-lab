@@ -170,6 +170,10 @@ games installed.
   with 409 unless a cached release is newer than the running version.
 - `POST /api/app/shutdown` returns 200 and then stops `serve_forever` so the
   process exits 0.
+- `GET /api/matches/decode-queue` reports the background Match Review decode
+  queue and stays open for status polling. `POST /api/matches/decode-queue`
+  with `{"all": true}` or `{"matches": ["<id>", ...]}` starts or retries work
+  and requires the session token below.
 
 Every request (API, JSON, HTML shell, static file and asset route) must use a
 loopback `Host`: `127.0.0.1`, `localhost` or `[::1]`, on any port. That covers
@@ -179,7 +183,8 @@ connection is closed before routing. The served `index.html` gets
 `<meta name="srl-token" content="...">` injected at response time (the file on
 disk is unchanged).
 
-Every `POST /api/app/*` mutation, and the on-request
+Every `POST /api/app/*` mutation, `POST /api/matches/decode-queue`, and the
+on-request
 [`POST /api/matches/{id}/diagnostics`](DECODE_DIAGNOSTICS.md#endpoint),
 additionally requires a per-process token
 generated with `secrets.token_urlsafe`, the exact `127.0.0.1:<port>` or
@@ -190,7 +195,10 @@ HTML responses carry `X-Frame-Options: DENY` and
 (`Access-Control-Allow-Origin`) is emitted only for `/api` responses, never for
 the HTML shell or static files. `/api/health` identifies the app with
 `{"app": "siege-replay-lab"}` for the single-instance check. Other routes keep
-their previous behaviour. `--no-diagnostics` turns the diagnostics route and
+their previous behaviour; in particular the decode-queue GET stays open for
+status polling through the Vite proxy, while the Vite dev server serves no
+injected token, so its guarded POSTs get 403 like the other app mutations.
+`--no-diagnostics` turns the diagnostics route and
 its panel off.
 
 ## Packaging and the installer
@@ -349,8 +357,12 @@ plus publisher pinning.
 ```
 
 The Inno script must treat `/SRLRELAUNCH=1` as a request to relaunch the app
-after a silent install. The other flags are standard Inno Setup silent-install
-switches.
+after a silent install. The running server appends `/SRLPORT=<bound port>`.
+Setup passes a valid port through as `--port` so the browser stays on the same
+origin. Older clients that omit it get normal port selection. If another app
+takes that port during installation, reopen from Start for normal selection.
+`/api/health` and `/api/app/status` expose the same public `bootId`, generated
+independently of the token. A new ID triggers reload even on a fast restart.
 
 **Environment overrides (offline tests and development):**
 

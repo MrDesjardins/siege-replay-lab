@@ -6,9 +6,19 @@ import { labelWidth, roomLabels, siteBombs } from '../src/lib/roomLabels.ts';
 import { fallbackFloor } from '../src/lib/nativeTracks.ts';
 import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
 import { drawsVector, planSvg, vectorPlan } from '../src/lib/vectorPlan.ts';
+import { defaultCameras } from '../src/lib/defaultCameras.ts';
 
 const load = slug => JSON.parse(readFileSync(new URL(`../../research/map3d/${slug}.json`, import.meta.url), 'utf8'));
 const UNLABELLED = ['closequarter', 'hereford'];
+
+test('Consulate camera references are floor-specific and never assigned to another map', () => {
+  const map = load('consulate');
+  assert.deepEqual(map.floors.map(floor => defaultCameras(map, floor).length), [2, 6, 3, 0]);
+  const upstairs = defaultCameras(map, map.floors.find(floor => floor.name === '2F'));
+  assert.ok(upstairs.some(([x, y]) => Math.hypot(x + 10.7, y - 12.2) < .2));
+  const villa = load('villa');
+  assert.ok(villa.floors.every(floor => defaultCameras(villa, floor).length === 0));
+});
 
 test('every map but the two the source lacks has room names on real floors, inside the sheet', () => {
   for (const { slug } of BLUEPRINT_MAPS) {

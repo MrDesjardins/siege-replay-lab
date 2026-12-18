@@ -72,7 +72,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 ; Interactive install: optional "Launch Siege Replay Lab" post-install checkbox.
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not SrlRelaunchRequested
 ; Silent update: the app passed /SRLRELAUNCH=1, so relaunch it after a silent install.
-Filename: "{app}\{#AppExeName}"; Flags: nowait runasoriginaluser; Check: SrlRelaunchRequested
+Filename: "{app}\{#AppExeName}"; Parameters: "{code:SrlPortArgs}"; Flags: nowait runasoriginaluser; Check: SrlRelaunchRequested
 
 [Code]
 const
@@ -83,6 +83,16 @@ const
 function SrlRelaunchRequested: Boolean;
 begin
   Result := ExpandConstant('{param:SRLRELAUNCH|0}') = '1';
+end;
+
+function SrlPortArgs(Param: String): String;
+var
+  Port: Integer;
+begin
+  Result := '';
+  Port := StrToIntDef(ExpandConstant('{param:SRLPORT|0}'), 0);
+  if (Port > 0) and (Port <= 65535) then
+    Result := '--port ' + IntToStr(Port);
 end;
 
 function SrlWaitForMutexRelease: Boolean;

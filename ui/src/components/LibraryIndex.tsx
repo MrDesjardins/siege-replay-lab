@@ -49,8 +49,8 @@ export function LibraryIndex({ matches, rounds, onIndexed }: {
   const total = status?.progress?.total;
   return <section className="library-index" aria-label="Library-wide analysis">
     <div>
-      <strong>Analysis across all days</strong>
-      <p>{matches} saved matches · {rounds} round files. Build the Aim index locally; unchanged matches are skipped.</p>
+      <strong>Aim index across all days</strong>
+      <p>{matches} saved matches · {rounds} round files. Build the Aim index locally; unchanged matches are skipped. Aim indexing is separate from Match Review decoding.</p>
       <p role="status">{importing ? `Indexing${done != null && total != null ? ` ${done} of ${total} matches` : ' matches'}…` : status ? `${status.matchesStored} matches indexed${status.pending?.length ? ` · ${status.pending.length} new or changed` : ''}` : ''}</p>
       {importing && <>
         <div className={`library-progress${total ? '' : ' library-progress--pending'}`} role="progressbar" aria-label="Library indexing"
@@ -64,7 +64,7 @@ export function LibraryIndex({ matches, rounds, onIndexed }: {
       {error && <p role="alert">{error}</p>}
     </div>
     <div className="library-index__actions">
-      <button className="btn btn--ghost" type="button" disabled={!matches || starting || importing} onClick={() => void start()}>
+      <button className="btn btn--primary" type="button" disabled={!matches || starting || importing} onClick={() => void start()}>
         {starting ? 'Starting…' : importing ? 'Indexing library…' : 'Index all saved matches'}
       </button>
       <a className="btn btn--ghost" href="#aim">Open Aim analysis</a>

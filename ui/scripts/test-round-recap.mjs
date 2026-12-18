@@ -63,6 +63,18 @@ test('round reconciliation includes both teams and missing identities without do
   assert.equal(model.events.at(-1).kind, 'DefuserDisableComplete');
 });
 
+test('a likely planter needs one living attacker continuously at the objective, independent of feed actor', () => {
+  const samples = Array.from({length:36}, (_,i) => [193+i/5,1,2,0,null,'still']);
+  const round = {...native([packet('plant', 1, 200, 'B', null, {timestampSource:'clock_reset'})]),
+    durationSeconds:225, plantedDefuser:{x:1,y:2,z:0,observedAt:193,source:'plant_snapshot'},
+    players:['A','B','C'].map(name=>({name,side:name==='B'?'Defense':'Attack'})), tracks:{A:samples,B:samples}};
+  const build = tracks => buildRecapRound(decoded(), {...round,tracks}).likelyPlanter;
+  assert.equal(build(round.tracks),'A');
+  assert.equal(build({...round.tracks,C:samples}),undefined);
+  assert.equal(build({A:samples.slice(0,-4)}),undefined);
+  assert.equal(build({A:samples.map(row=>[...row.slice(0,5),'held'])}),undefined);
+});
+
 test('unindexed plant links to decoded feed; a reset without verified plant time cannot anchor post-plant kills', () => {
   const feed = [entry('DefuserPlantComplete', 7, 'A', null, 83, '1:23'), entry('Kill', 8, 'B', 'A', 43, '0:43')];
   const model = buildRecapRound(decoded(feed), native([packet('plant', undefined, 142, 'A', null, { label: 'DefuserPlantComplete' })]));

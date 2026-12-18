@@ -1,6 +1,36 @@
 # Decision log
 
+## 2026-12-18 — Keep local server recovery session-scoped
+
+The source checkout's [launcher](../run_local.py) owns one child and restarts after unexpected exits on the same loopback port. Stop on clean exit, Ctrl+C or repeated short failures. This avoids fighting an intentional shutdown or silently occupying a new port. Revisit logon startup if requested; the launcher is not a Windows service.
+
+## 2026-12-17 - Put Share 2D reel above the map and keep one rail roster on Replay
+
+- **Choice.** **Share 2D reel** is the primary, share-icon action in a compact toolbar above the 2D map, with a short enemy/duration line, in-place cancel, a visible disabled reason and the existing Discord handoff. Replay keeps one left-rail roster: the name button remains the global player selection, the crosshair button is map-only focus, and round K/D, team result, floor switches, jump chips and expandable live map facts live in that same list. The player list below the map and the Round story round roster are removed; spawn groups, feedback and findings stay.
+- **Rationale.** The player could not find the enemy reel when it sat below the map, and three player lists repeated the same names with different controls. Keeping map-only focus separate from global selection preserves map inspection without changing the reviewed player, while disclosure keeps live details available without cluttering the compact roster.
+- **Would change if.** Saved-round use shows the map-focus button is confused with global selection (then rename or combine them), the details disclosure is too hidden to find, or the toolbar crowds the map on narrow screens. See [Match Review](MATCH_REVIEW.md) and [Enemy 2D reel](ROUND_RECAP.md#enemy-2d-reel-2026-12-16).
+
+## 2026-12-17 — Keep the update origin and measure decode stages
+
+Pass the bound port through silent setup so a tab on a fallback port can
+reconnect. Compare a public random boot ID independent of the mutation token;
+a temporary outage alone should not reset playback. Revisit if port conflicts
+occur during handoff. Follow the [speed plan](DECODE_SPEED.md) before adding
+a second compiled toolchain; feed parsing already runs in Go.
+
 Record consequential choices with a date, rationale, and what would change the decision. Update the topic page when a decision changes behavior; keep the old record for context.
+
+## 2026-12-17 - Decode saved matches in a background queue without holding the library lock
+
+- **Choice.** Match Review is the single replay library; **Decode Maps** remains as the **Advanced picker** (`#decode` legacy links still open it). **Decode all maps** queues every match not fully review ready, regardless of filters, newest first; pending cards queue one full match and show per-file progress or retry. The service parses outside `ReplayLibrary._lock`, shares parsed rounds by file stamp, re-stamps files before publish, coalesces duplicate requests, skips ready matches, isolates failures, and keeps a background full-match snapshot separate from an active foreground review scope. Aim indexing stays separate and its picker action is primary-colored.
+- **Rationale.** A long parse held `_lock` and blocked review, native and foreground requests; the old gallery made users find and decode each match or file subset by hand. Foreground precedence keeps an open review scope stable while a background snapshot still makes the card ready and seeds the cache, and shared parsing avoids a second parser run when that card is opened.
+- **Would change if.** Real libraries show one match at a time is too slow (then add bounded workers with the same per-file dedup and memory limits), or the queue must survive a service restart (then persist entries and snapshots). Keep foreground scope precedence; removing it breaks an open review when the queue publishes.
+
+## 2026-12-17 - Bind decode work to a root generation and keep full readiness separate
+
+- **Choice.** `ReplayLibrary.set_root` bumps a generation and queue epoch while holding both the library and queue locks. Every foreground decode, raw parse, queue progress update and queue publication carries its original generation or epoch and is rejected after a switch, so two roots with the same folder name and match id cannot leak old work or parsed data into the new root. Verified full-match snapshots are stored separately from the active review scope and survive a narrow exact-round open and general-cache LRU eviction; decode responses expose `readyFiles`/`changedFiles` so the UI does not overwrite full readiness with the narrow scope. `POST /api/matches/decode-queue` uses the existing app mutation token while `GET` stays open. The UI retries a failed silent terminal inventory refresh with backoff and reconciles an uncertain enqueue response with a status GET instead of replaying the POST.
+- **Rationale.** Root folders are identified by relative folder name, so a root switch can reuse the same match id while files on disk belong to another library. Opening one round after **Decode all maps** must not make a ready gallery card pending or force a later full reparse. Queue mutations need the same Host/Origin/token boundary as other app mutations, while status polling must keep working through the Vite proxy. A lost POST response may already have started work; a status GET is idempotent and avoids duplicate mutations.
+- **Would change if.** Match ids start including the absolute root path (then root generation isolation is still useful for in-flight work but cross-root cache reuse could be considered), or the queue gains a durable operation id that makes an idempotent retried POST safe. Revisit the full-snapshot memory bound if a large library keeps many full snapshots resident.
 
 ## 2026-12-17 - Desktop first; phone layout is best effort
 
@@ -307,6 +337,8 @@ Kafe's initial soft-wall registration metrics below are historical; the current 
 ## 2026-12-12 — Plant completion is observed; its elapsed placement is estimated, and the planting band and carrier are inferred or unknown
 
 **Decision.** A `DefuserPlantComplete` event observed in the feed is shown as **Plant · m:ss elapsed (est.)** and can be sought. The elapsed placement is derived from the round clock reset, or estimated from the feed clock when no reset is usable (`timestampSource` on the native plant event); the chip labels it elapsed and estimated, and its tooltip names the basis, so the time is never called decoded. The timeline also draws a `[T−7 s, T]` **Planting…** band from `PLANT_SECONDS = 7`, a named game-rule assumption that is never stored as observed evidence. No per-player carrier icon is drawn. The round info says **Defuser carrier: not decoded**; only a `DefuserPlantStart` whose actor is on Attack may render **reported carrier (unverified)**, and none exists in current replays. The defender `DefuserPlantComplete` actor is never used as the carrier. Nothing is positioned at `plant.killerPos`.
+
+**2026-12-17 follow-up.** A separate [objective snapshot candidate](research/ENTITY_WORLD_STATE.md#planted-defuser-position) can mark the estimated floor location from completion to round end. Missing or ambiguous candidates leave the location unknown. Controlled footage could promote or revise the candidate; it does not change the carrier or plant-start decisions.
 
 **Why.** The feed reports the completion but carries no trustworthy elapsed stamp (r6dissect's plant time is unreliable on this build), so only the reset or feed-countdown placement is available. The decoded planter is always a defender (20/20 in the 110-round build `10050079` audit), and no carrier field or plant-start event is decoded, so using the reported planter would fabricate the carrier. A derived planting band communicates the inferred action without claiming an observed start.
 

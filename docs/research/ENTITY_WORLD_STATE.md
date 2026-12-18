@@ -95,6 +95,16 @@ After the first run the `c003` family stood out in the plant-start window, so th
 
 Nothing establishes planter, carrier, canceled attempts or duration. Do not show a planting start from this.
 
+## Planted defuser position
+
+On the reported Consulate R2 (Dec 16, build `10079330`), the native clock fit puts the `0:45` reset at **157.86 s elapsed**. A single-position `c003` record on a non-pawn handle appears at **151.038 s**, at approximately **(-17.162, 5.956, 7.800)** on 2F, beside the reporting attacker's recorded pose. That same handle has earlier `e01f`/`e001` writes and a separate transition 0.93 s after the reset. The old feed actor is a different player, already dead. His pose is not a usable position for the defuser.
+
+A read-only screen of the latest 75 local round files found 24 native resets. Four additional Dec 14–15 rounds had the same 47-byte `c003` layout, earlier handle writes, and a separate transition 0.94–1.01 s after reset; their position observations preceded the reset by 6.49–6.85 s. Six of 51 rounds without a reset had the weaker signature (single-position `c003` plus `e01f`/`e001` on the handle), so that signature alone cannot mark a completed plant. This is incomplete coverage, and selecting the signature after seeing these matches does not independently validate it. The UI identifies the point as an estimated location and shows it only **after completion**. The earlier observation's timestamp does not establish a planting prompt, the carrier, or a canceled plant. Synchronized footage is still needed.
+
+A separate handle-first check of 71 Dec 14–16 files on builds `10050079` and `10079330` found exactly one non-pawn handle with a 34-byte `e001` record in each round. Of 20 feed plants, 15 had a usable reset. In those 15, the handle's last position before reset was 4.27–6.85 s earlier (`c003` length 47 in 11 rounds; `8003` length 38 in four), and the same handle wrote a `8014`/`a014`/`e014` record 0.90–1.05 s after reset. One Border round had an earlier position as well, 12.1 s before reset; using the first position would place its marker incorrectly. This cohort overlaps the 75-file screen.
+
+[`native_tracks/25`](../../native_tracks.py) exports `plantedDefuser: {x, y, z, observedAt, source: "plant_snapshot"}` in both native track rates when the checked build, feed completion, clock reset, latest position and activation agree on one continuous handle. The decoder requires the latest valid point 3.5–8 s before reset and activation 0.5–1.5 s after it. The reported round returned the same point in both rates. The initial implementation qualified all 15 feed-plus-reset cases and emitted no point in the other 56 saved rounds; subsequent review added tests for rejecting conflicting later positions and handle reuse. There is no carrier or removal field.
+
 ## Labelled controls
 
 Player labels from saved Lair captures; no footage.

@@ -72,3 +72,41 @@ Verification: `npm.cmd --prefix ui test` passed 215 tests (new grounded-origin, 
 During a prone run, the shared 3D body uses its last recorded heading in that run when the playhead has no fresh heading. A recent heading can seed the pose at the start of the run. This orientation affects only the drawn body. Heading indicators, aim, and camera evidence keep their own rules. Position gaps still hide the body, and a stance boundary stops a held pose.
 
 On build `10050079`, the saved round ending `20-48-11-25504-R07` has a candidate prone interval for StonedLadd from 61.236 to 92.598 seconds. Sampling that interval at 30 fps yielded 851 positioned frames. The old visual rule switched between upright and prone 283 times. The updated rule kept all 851 positioned frames prone. This was a saved-track and render-state check, with no rendered clip or independent footage.
+
+## Build 10079330 and Kafe R6, 2026-12-17
+
+**2026-12-18 correction (`native_tracks/28`).** The recorder reported a hold longer than five seconds. The second burst ends at 218.081 s, followed by 276 movement records before another burst at 228.684 s. During travel the `3005` signal is sparse. Extend a possible prone estimate between sustained bursts only for 1–12 s of continuous slow travel (mean 0.35–0.8 m/s, no gap over 350 ms or step above 1 m/s plus 1 cm quantization allowance). Cap at the final HUD anchor; the extended interval allows one second of clock residual. R6 now shows 217.770–228.058 s; the earlier burst stays short. Verified on the saved round and local API. Slow movement could still be another stance. These thresholds are based on one report; check against independently timed crawling and slow crouch controls.
+
+**Interactive Team Recap only:** `possibleProne` is a separate hypothesis, not the stance extension. On this build after a feed-confirmed clock reset, require a unique pawn owner and at least four distinct `3005` ticks (1030 or 1043 bytes, flags zero) no more than 0.2 s apart within validated clock brackets. Show the pose only from first to last observation with recorded facing. Jump buttons pause at the midpoint. Saved R6 and the local API returned 207.499–207.848 and 217.770–218.081 s. The singleton and unbracketed final run stay unknown. Independent footage and negative controls are still needed.
+
+Investigated saved `Match-2026-12-17_20-45-12-56024-R06.rec` (build `10079330`, match `eca59340d997dd74`) after `noSleep_rb6` reported prone after the plant. With the late-plant clock reset, plant completion is at tick `36855.4` = **200.298 s** elapsed (the clock went from `25` to `44`; 16 post-plant anchors). The round's prep/action clock fit does not pass the global residual gate, but the post-plant anchors are locally consistent.
+
+- **NoSleep stance extension.** The exact two-layout matcher finds only unknown boundaries for `noSleep_rb6`: tick `13349` (`70.143 s`, `3808`) and tick `26037` (`140.397 s`, `3806`, suffix `00400800 30fe44a6 240bc339 0100`; its four bytes after the tag are nonzero, so it is not the verified zero-marker layout). There is no accepted stance value after `200.298 s`. The post-plant `3806`/`3808` records for this player at `201.420`, `201.458`, `201.575`, `204.974`, `205.013`, `205.046`, `208.933`, `212.366`, `212.405` and `229.398 s` do not carry the exact suffix.
+- **Prone candidate record type.** Pawn record type `3005` (the prone candidate from the 2026-12-10 controls) appears after the plant for `noSleep_rb6` at ticks `37914` (`206.159 s`), `38156-38219` (`207.499-207.848 s`), `40011-40067` (`217.770-218.081 s`) and `41982-42105` (`228.684-229.365 s`). This agrees with the reported prone, but these are not decoded stance extension values; the extension has no `2` transition after the plant.
+- **Recorder identity.** On this round `r6-dissect`'s `players[].id` for the recording player is `6366317606386794496`, while its descriptor records end in `13168101319999356206` (the raw `recordingPlayerID`). `unique_owner_map` therefore dropped `noSleep_rb6` even with the build gate open. `process_round` now adds `recordingPlayerID` as an alias for the matching `recordingProfileID` roster entry; a synthetic test covers it. This maps the handle without inventing a stance value.
+- **Decision.** Build `10079330` stays out of `builds.VALIDATED["stance"]`. The prior build check found 6 prone extension values across 35 rounds (2 followed by `3005` within 2 s, control 3/82), and this R6 check shows the extension missing the reported post-plant prone. Enabling it would show unknown or misleading stance for the reported case.
+- **Clock gate and cache.** `clock_validated` now accepts post-plant transitions bracketed locally by valid post-plant anchors even when the prep/action fit fails; the R6 fit accepts tick `38415` (`208.933 s`) as a bracketed post-plant tick. `EXTRACTOR` is `native_tracks/27`, covering the late-plant reset, this stance clock change and the recorder id alias. No synchronized footage was checked.
+
+## Possible-prone generalization, 2026-12-18
+
+`possibleProne` is now read on builds `10050079` and `10079330` across preparation, action and post-plant phases, including rounds with no plant. It remains a separate hypothesis from the verified stance extension and never changes or overrides `stance`. Only the existing exact `3005` layout is accepted: zero flags, type `3005`, and record length `1030` or `1043` bytes. Other lengths, non-roster or ambiguous owners, non-four-tick bursts, ticks more than `0.2 s` apart, and ticks without a validated clock bracket stay unknown.
+
+The generalization also withholds guesses across conflicting or missing evidence:
+
+- Snapshot coverage gaps split bursts; crawl extension between sustained bursts cannot cross a coverage gap, verified upright/crouched stance, or an explicit stance boundary. The existing 1–12 s continuous slow-travel thresholds and final-anchor cap are unchanged.
+- On build `10050079`, verified stance has priority: a candidate overlapping standing/crouched or an explicit unknown boundary is dropped; a verified prone interval may still carry the separate possible flag.
+- Only records strictly before the death anchor can qualify a burst or corroborate travel. An untimed death withholds that player's possible spans.
+- `possibleProne` is still omitted on unchecked builds. Public replay builds such as `9879602`, `9883691` and `9901603` contain the same `1030`/`1043` byte layouts (166,752 matching records across 168 indexed rounds), but they are not enabled because their layout/build relationship has not been verified. In the repeatable corpus check, all 795 decoded public rounds across the other builds returned no possible spans.
+
+**Corpus coverage.** [`research/native/prone_coverage.py`](../../research/native/prone_coverage.py) runs the extractor with saved replay metadata and reports spans by build, map, phase, plant presence and overlapping players. On the 30 local match folders (160 rounds, 12 maps, builds `10050079` and `10079330`; 0 failed):
+
+| Build | Rounds | With spans | Spans | Prep / action / post-plant | Non-plant rounds with spans | Overlap rounds (max players) |
+|---|---:|---:|---:|---|---:|---:|
+| `10050079` | 76 | 5 | 30 | 3 / 27 / 0 | 3 of 60 | 2 (2) |
+| `10079330` | 84 | 8 | 21 | 0 / 11 / 10 | 3 of 63 | 1 (3) |
+
+Spans appeared on Outback, Kafe, Oregon, Border, Chalet and Nighthaven. The Kafe R6 regression still returns `207.499–207.848` and `217.770–228.058 s`; the singleton and unbracketed final burst remain unknown.
+
+**False-positive warning.** The strict gates still produce some suspicious cases. On non-plant Chalet R5 (`Match-2026-12-15_21-26-48-15556-R05`), three players have overlapping valid bursts at `197.24–198.51 s`; two `10050079` rounds have two-player overlaps. These are kept as possible only, not verified prone, and need independent footage or negative controls before promotion. Slow travel is still not proof of crawling.
+
+Checked with focused synthetic tests for phases/non-plant, build/layout/flag/owner gates, clock brackets and coverage gaps, death clipping/withholding, verified-stance conflicts, crawl-extension boundaries and process-round wiring, plus the saved Kafe R6 regression. No UI, browser, footage or live-game check was run.

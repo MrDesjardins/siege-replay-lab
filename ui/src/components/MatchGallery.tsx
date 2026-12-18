@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { loadResumePoint, resumeTarget, type ResumePoint } from '../live/returnToReview';
-import type { MatchSummary } from '../types';
+import type { DecodeQueueStatus, MatchSummary } from '../types';
 import { groupMatches, matchHeaderFacts } from '../lib/matchLibrary';
 import { matchMap } from '../lib/matchMap';
 import { blueprintMap } from '../lib/blueprintMaps';
 import { EMPTY_LIBRARY_FILTERS, filterMatches, libraryFacets, matchedPeople, peopleTerms, type LibraryFilters } from '../lib/matchFilters';
+import { queueCardView, queueEntry, queueSummary } from '../lib/decodeQueue';
 
 function MatchBanner({ match }: { match: MatchSummary }) {
   const [failed, setFailed] = useState(false);
@@ -32,9 +33,15 @@ function loadFilters(): GalleryFilters {
   } catch { return EMPTY; }
 }
 
-export function MatchGallery({ matches, loading, pending, error, lastReview }: {
+export function MatchGallery({ matches, loading, pending, error, lastReview, queue = null, queueError = null, queueOffline = null, queueStarting = false, onDecodeAll, onDecodeMatch }: {
   lastReview: ResumePoint | null;
   matches: MatchSummary[] | null; loading: boolean; pending: boolean; error: string | null;
+  queue?: DecodeQueueStatus | null;
+  queueError?: string | null;
+  queueOffline?: string | null;
+  queueStarting?: boolean;
+  onDecodeAll?: () => void;
+  onDecodeMatch?: (matchId: string) => void;
 }) {
   const [saved] = useState<ResumePoint | null>(() => loadResumePoint(lastReview));
   const [filters, setFilters] = useState<GalleryFilters>(loadFilters);
@@ -53,6 +60,8 @@ export function MatchGallery({ matches, loading, pending, error, lastReview }: {
   const unknownCount = needsRoster ? noRoster : needsMap ? noMap : 0;
   const days = groupMatches(visible);
   const resume = !pending && !loading && !error ? resumeTarget(visible, saved) : null;
+  const queueState = queueSummary(queue, all);
+  const progress = queueState.total > 0 ? Math.min(100, queueState.done / queueState.total * 100) : 0;
   // The last name typed (after a comma) drives the suggestions.
   const typing = filters.people.split(',').at(-1)?.trim().toLocaleLowerCase() ?? '';
   const prefix = filters.people.includes(',') ? `${filters.people.slice(0, filters.people.lastIndexOf(',') + 1).trimEnd()} ` : '';
@@ -64,6 +73,23 @@ export function MatchGallery({ matches, loading, pending, error, lastReview }: {
       {matches && <span className="count-chip" role="status">{active ? `${visible.length} of ${matches.length} matches` : `${matches.length} saved matches`}</span>}
     </header>
     {resume && <div><a className="btn btn--primary" href={resume.href}>{resume.label}</a></div>}
+    {all.length > 0 && <div className="review-gallery__actions">
+      <button type="button" className="btn btn--primary" onClick={onDecodeAll}
+        disabled={queueStarting || queueState.active || queueState.needed === 0}
+        title="Decode every saved match that still needs review decoding, regardless of the filters, newest first">
+        {queueState.active && <span className="spinner" aria-hidden="true" />}
+        {queueStarting ? 'Starting…' : queueState.label}
+      </button>
+      {queueState.active && <div className={`library-progress review-gallery__queue-progress${queueState.total ? '' : ' library-progress--pending'}`} role="progressbar"
+        aria-label="Decoding all needed maps" aria-valuemin={0} aria-valuemax={queueState.total || undefined}
+        aria-valuenow={queueState.total ? queueState.done : undefined}>
+        <span style={queueState.total ? { width: `${progress}%` } : undefined} />
+      </div>}
+      <span className="review-gallery__queue-note" role="status">{queueState.note}</span>
+      <a className="btn btn--ghost" href="#decode" title="Choose specific replay files and index Aim (legacy Decode Maps)">Advanced picker</a>
+    </div>}
+    {queueError && <p className="review-gallery__status" role="alert">{queueError}</p>}
+    {queueOffline && <p className="review-gallery__status" role="status">{queueOffline}</p>}
     {all.length > 0 && <div className="library-filters review-gallery__filters" role="search" aria-label="Find a saved match">
       <label className="review-gallery__people">Played with
         <input type="search" list="review-gallery-players" value={filters.people} autoComplete="off"
@@ -105,7 +131,7 @@ export function MatchGallery({ matches, loading, pending, error, lastReview }: {
       </p>
     </div>}
     {pending && <div className="review-gallery__status" role="status">Opening match… <div className="library-progress library-progress--pending" aria-hidden="true"><span /></div></div>}
-    {error && <p className="review-gallery__status" role="alert">{error} <a href="#decode">Open Decode Maps</a></p>}
+    {error && <p className="review-gallery__status" role="alert">{error} <a href="#decode">Open advanced picker</a></p>}
     {loading && !matches && <p role="status">Loading saved matches…</p>}
     {!loading && !error && !all.length && <p>No saved matches yet. <a href="#decode">Check your replay library</a>.</p>}
     {all.length > 0 && !visible.length && <p className="review-gallery__status">No saved match fits these filters. <button type="button" className="link-btn" onClick={() => setFilters(EMPTY)}>Clear filters</button></p>}
@@ -116,18 +142,44 @@ export function MatchGallery({ matches, loading, pending, error, lastReview }: {
         const time = stamp && Number.isFinite(stamp.valueOf()) ? stamp.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'Time unknown';
         const people = matchedPeople(match, filters.people) ?? [];
         const facts = matchHeaderFacts(match);
-        return <li key={match.id}><a className="review-match-card" href={`#review?${new URLSearchParams({ match: match.id })}`}
-          title={[match.name, match.players?.length ? `Players: ${match.players.join(', ')}` : 'Player list not decoded yet', ...facts].join('\n')}>
+        const view = queueCardView(match, queueEntry(queue, match.id));
+        const decoded = match.decodedFiles?.length ?? 0;
+        const body = <>
           <MatchBanner key={match.mapName ?? ''} match={match} />
           <span className="review-match-card__body">
             <strong>{match.mapName ?? 'Map unknown'}</strong>
             <span>{time} · {match.files.length} {match.files.length === 1 ? 'round' : 'rounds'}</span>
             {facts.length > 0 && <span className="review-match-card__facts" title={facts.join(' · ')}>{facts.join(' · ')}</span>}
             {people.length > 0 && <span className="review-match-card__people">With {people.join(', ')}</span>}
-            <span>{match.decodedFiles?.length ?? 0} of {match.files.length} decoded{match.changedFiles?.length ? ' · ' + match.changedFiles.length + ' changed' : ''}</span>
-            <span className="review-match-card__cta">Review match</span>
+            <span>{decoded} of {match.files.length} decoded{match.changedFiles?.length ? ' · ' + match.changedFiles.length + ' changed' : ''}</span>
+            {view.kind === 'running' && <>
+              <span className="review-match-card__queue-detail">{view.detail}</span>
+              {view.progress && <span className={`library-progress review-match-card__bar${view.progress.indeterminate ? ' library-progress--pending' : ''}`}
+                role="progressbar" aria-label={`Decoding ${match.mapName ?? match.name}`}
+                aria-valuemin={0} aria-valuemax={view.progress.total}
+                aria-valuenow={view.progress.indeterminate ? undefined : view.progress.done}>
+                <span style={view.progress.indeterminate ? undefined : { width: `${view.progress.done / view.progress.total * 100}%` }} />
+              </span>}
+            </>}
+            {(view.kind === 'queued' || view.kind === 'decode') && view.detail && <span className="review-match-card__queue-detail">{view.detail}</span>}
+            {view.kind === 'failed' && <span className="review-match-card__error" role="status">{view.error}</span>}
+            <span className="review-match-card__cta">{view.label}</span>
           </span>
-        </a></li>;
+        </>;
+        if (view.kind === 'ready') {
+          return <li key={match.id}><a className="review-match-card" href={`#review?${new URLSearchParams({ match: match.id })}`}
+            title={[match.name, match.players?.length ? `Players: ${match.players.join(', ')}` : 'Player list not decoded yet', ...facts].join('\n')}>
+            {body}
+          </a></li>;
+        }
+        return <li key={match.id}><button type="button"
+          className={`review-match-card review-match-card--pending review-match-card--${view.kind}`}
+          onClick={() => { if (view.canClick) onDecodeMatch?.(match.id); }}
+          disabled={queueStarting || !view.canClick}
+          aria-busy={view.kind === 'queued' || view.kind === 'running'}
+          title={[match.name, view.detail, view.error].filter(Boolean).join('\n')}>
+          {body}
+        </button></li>;
       })}</ul>
     </section>)}
   </section>;

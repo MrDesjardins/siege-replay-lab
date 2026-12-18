@@ -132,6 +132,8 @@ class NoRootStartupTest(AppRuntimeBase):
         status, _, payload = self._json(port, "GET", "/api/health")
         self.assertEqual(status, 200)
         self.assertEqual(payload["app"], "siege-replay-lab")
+        self.assertTrue(payload["bootId"])
+        self.assertEqual(payload["bootId"], self._json(port, "GET", "/api/app/status")[2]["bootId"])
         self.assertTrue(server._identifies_replay_lab(port))
 
 
@@ -271,6 +273,61 @@ class TokenGuardTest(AppRuntimeBase):
         self.assertEqual(status, 204)
         allowed = {key.lower(): value for key, value in headers.items()}
         self.assertIn("X-SRL-Token", allowed["access-control-allow-headers"])
+
+
+class DecodeQueueTokenTest(AppRuntimeBase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.temp / "root"
+        self._write_match(self.root)
+        _, _, self.port, self.app = self._start(root=self.root)
+        status, _, matches = self._json(self.port, "GET", "/api/matches")
+        self.assertEqual(status, 200)
+        self.match_id = matches["matches"][0]["id"]
+        self.body = {"matches": [self.match_id]}
+
+    def test_get_status_is_open_including_from_vite_dev_proxy(self):
+        for host in (f"127.0.0.1:{self.port}", "localhost:5173"):
+            status, _, payload = self._json(
+                self.port, "GET", "/api/matches/decode-queue", headers={"Host": host},
+            )
+            self.assertEqual(status, 200, host)
+            self.assertEqual(payload["entries"], [])
+            self.assertFalse(payload["running"])
+
+    def test_missing_and_wrong_token_are_rejected_without_starting_work(self):
+        status, _, error = self._json(
+            self.port, "POST", "/api/matches/decode-queue", self.body,
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "token_required")
+        status, _, error = self._json(
+            self.port, "POST", "/api/matches/decode-queue", self.body,
+            {"X-SRL-Token": "wrong"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "token_required")
+        status, _, payload = self._json(self.port, "GET", "/api/matches/decode-queue")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["entries"], [])
+        self.assertFalse(payload["running"])
+
+    def test_valid_token_starts_the_queue(self):
+        status, _, payload = self._json(
+            self.port, "POST", "/api/matches/decode-queue", self.body,
+            {"X-SRL-Token": "test-token"},
+        )
+        self.assertEqual(status, 202, payload)
+        self.assertEqual([entry["matchId"] for entry in payload["entries"]], [self.match_id])
+        self.app.library.wait_decode_queue(10)
+
+    def test_vite_dev_host_cannot_post_a_mutation(self):
+        status, _, error = self._json(
+            self.port, "POST", "/api/matches/decode-queue", self.body,
+            {"X-SRL-Token": "test-token", "Host": "localhost:5173"},
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(error["code"], "host_rejected")
 
 
 class SingleInstanceBindTest(AppRuntimeBase):

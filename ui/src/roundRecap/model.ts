@@ -10,6 +10,7 @@ type Result = 'kill' | 'death';
 
 export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[]; health?: HealthTrack;
   /** Candidate timed transitions, clipped to the round. */
+  possibleProne?: [number, number][];
   stance?: StanceTransition[] }
 export interface RecapEvent {
   id: string;
@@ -40,6 +41,8 @@ export interface RecapRound {
   effectKey?: string;
   duration: number;
   plantTime: number | null;
+  plantPoint?: Position;
+  likelyPlanter?: string;
   players: RecapPlayer[];
   events: RecapEvent[];
   eliminations: RecapEvent[];
@@ -78,6 +81,7 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
     const health = native?.health?.[name];
     const stance = timedStance(native?.stance?.[name]);
     players.set(name, { name, team: data?.team ?? previous?.team ?? null,
+      possibleProne: native?.possibleProne?.[name],
       side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]),
       ...(health ? { health } : {}), ...(stance.length ? { stance: [...stance] } : {}) });
   };
@@ -189,7 +193,31 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
       order: Math.min(...list.map(e => e.order)) });
   }
   events.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity) || a.order - b.order);
-  return { duration, plantTime, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths,
+  const location = native?.plantedDefuser;
+  let plantPoint: Position | undefined;
+  let likelyPlanter: string | undefined;
+  if (plant?.timestampSource === 'clock_reset' && plantTime !== null && location?.source === 'plant_snapshot'
+    && location.observedAt >= 0 && location.observedAt < plantTime) {
+    const { x, y, z, observedAt } = location;
+    plantPoint = validPosition([x,y,z]) ?? undefined;
+    // Feedback can name a dead defender. Require one living attacker with a
+    // continuous track at the objective through the final seconds instead.
+    const matches = [...players.values()].filter(p => {
+      if (p.side !== 'Attack' || (deaths.get(p.name) ?? Infinity) <= plantTime) return false;
+      const start = Math.max(observedAt, plantTime - 6);
+      if (plantTime - start < 3) return false;
+      let previous = start;
+      for (const [t,px,py,pz,,state] of p.track) {
+        if (t < start) continue;
+        if (t > plantTime) break;
+        if (state === 'held' || t - previous > .35 || Math.hypot(px-x,py-y,pz-z) > .25) return false;
+        previous = t;
+      }
+      return plantTime - previous <= .35;
+    });
+    if (plantPoint && matches.length === 1) likelyPlanter = matches[0].name;
+  }
+  return { duration, plantTime, plantPoint, likelyPlanter, players: [...players.values()], events, eliminations: events.filter(e => e.result !== null), deaths,
     ...(native?.gadgets ? { gadgets: native.gadgets } : {}),
     ...(native?.gadgetCandidates?.length ? { gadgetCandidates: native.gadgetCandidates } : {}),
     ...(native?.shotPositions ? { shotPositions: native.shotPositions } : {}),

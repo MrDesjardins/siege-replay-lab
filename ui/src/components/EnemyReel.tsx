@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { NativePayload, NativeRound } from '../types';
 import { NativeReplay } from './NativeReplay';
 import { clipStem, useClipHandoff } from './ClipHandoff';
+import { ShareIcon } from './Icons';
 import { captureRecap } from '../roundRecap/clip';
 import { ENEMY_REEL_SPEED, enemyReelTime, planEnemyReel } from '../lib/enemyReel';
 import { clockLabel, plantTime, teamColor } from '../lib/nativeTracks';
@@ -38,6 +39,7 @@ export function EnemyReel({ round, payload, fileRevision, matchId, build, mapLab
   const [error, setError] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const recording = useRef<AbortController | null>(null);
+  const contextId = useId();
   const handoff = useClipHandoff(`${mapName} · Round ${round.number} · enemy 2D`, 'btn btn--ghost');
 
   const record = async () => {
@@ -117,21 +119,37 @@ export function EnemyReel({ round, payload, fileRevision, matchId, build, mapLab
   };
 
   const busy = recTime !== null;
-  const label = plan.ok ? `Enemy 2D reel · ${plan.followed.name} · ${plan.speed}×` : 'Enemy 2D reel';
-  return <section className="enemy-reel" aria-label="Enemy 2D reel">
+  const disabledReason = !plan.ok ? plan.reason
+    : handoff.busy ? 'Saving the video for Discord…' : null;
+  const context = plan.ok
+    ? `Enemy ${plan.followed.name}${plan.followed.operator ? ` (${plan.followed.operator})` : ''} · ~${Math.round(plan.videoSeconds)} s at ${plan.speed}×`
+    : plan.reason;
+  const buttonTitle = plan.ok
+    ? `Records the whole round on the 2D map at ${plan.speed}× (about ${Math.round(plan.videoSeconds)} s), following ${plan.followed.name}, the enemy who stays alive longest. The floor follows them. Saves the video to Videos\\Siege Replay Lab and copies it for Discord.`
+    : plan.reason;
+  const errorIsAlert = Boolean(error && error !== 'Recording cancelled.');
+  return <section className="enemy-reel" aria-label="Share 2D reel">
     <div className="enemy-reel__bar">
-      {busy ? <button type="button" className="btn btn--ghost" onClick={() => recording.current?.abort()}>Cancel recording</button>
-        : <button type="button" className="btn btn--ghost" disabled={!plan.ok || handoff.busy} onClick={() => void record()}
-          title={plan.ok
-            ? `Records the whole round on the 2D map at ${plan.speed}× (about ${Math.round(plan.videoSeconds)} s), following ${plan.followed.name}, the enemy who stays alive longest. The floor follows them.`
-            : plan.reason}>{label}</button>}
-      <span className="enemy-reel__note" role={error && error !== 'Recording cancelled.' ? 'alert' : 'status'}>
-        {busy ? `Recording · ${Math.round(progress * 100)}% · Keep this tab visible`
-          : error ?? (plan.ok
-            ? `${plan.yourSide ? `You ${plan.yourSide === 'Attack' ? 'attack' : 'defend'}` : 'Your team'}; the reel follows enemy ${plan.side?.toLowerCase() ?? 'player'} ${plan.followed.name} · about ${Math.round(plan.videoSeconds)} s`
-            : plan.reason)}
-      </span>
-      {!busy && handoff.panel}
+      {busy ? <>
+        <span className="enemy-reel__recording" role="status">
+          Recording · {Math.round(progress * 100)}% · Keep this tab visible
+        </span>
+        <button type="button" className="btn btn--ghost" onClick={() => recording.current?.abort()}>Cancel recording</button>
+      </> : <>
+        <button type="button" className="btn btn--primary enemy-reel__share"
+          disabled={!plan.ok || handoff.busy}
+          aria-describedby={contextId}
+          title={handoff.busy ? disabledReason ?? buttonTitle : buttonTitle}
+          onClick={() => void record()}>
+          <ShareIcon />
+          Share 2D reel
+        </button>
+        <span id={contextId} className="enemy-reel__note" role={errorIsAlert ? 'alert' : 'status'}>
+          {disabledReason ?? error ?? context}
+        </span>
+        {!handoff.busy && handoff.panel}
+      </>}
+      {busy && error && <span className="enemy-reel__note" role={errorIsAlert ? 'alert' : 'status'}>{error}</span>}
     </div>
     {busy && <div ref={host} className="enemy-reel__stage" aria-hidden="true">
       <NativeReplay

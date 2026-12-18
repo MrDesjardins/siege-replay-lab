@@ -1,8 +1,9 @@
 ﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
 import { GadgetIcon } from '../components/GadgetIcon';
+import { ActivityIndex3D } from '../components/ActivityIndex3D';
 import { ICON_SIZE } from '../lib/gadgetIcons';
-import { activityAt, activityHint, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
+import { activityAt, activityHint, activityJump, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
 import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { aimBlueprintSite } from '../lib/blueprintGlyphs';
 import { useBlueprintGlyphImage } from '../lib/useBlueprintGlyphImage';
@@ -13,6 +14,7 @@ import { useLightScheme, usePlanArt, type PlanArt } from '../lib/usePlanArt';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from './theater/reviewedPlan';
 import { automaticOpenings } from '../roundRecap/destruction';
 import type { RecapRound } from '../roundRecap/model';
+import type { NativeGadgetCandidate } from '../types';
 import { createPortal } from 'react-dom';
 import { ErrorBanner } from '../components/Feedback';
 import { RailSection } from '../components/ReviewRail';
@@ -366,10 +368,34 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const stageMap = mapUsable ? map : null;
   const interior = useMemo(() => interiorCoverage(stageMap), [stageMap]);
   const [showActivity, setShowActivity] = useState(true);
-  const activity = useMemo(() => replay && showActivity ? {
-    signals: replayActivity(replay),
+  const stageFloors = useMemo(() => registeredReplayBands(stageMap), [stageMap]);
+  const activityWindow = useMemo(() => ({ t0, t1 }), [t0, t1]);
+  const activitySignals = useMemo(() => replay ? replayActivity(replay) : null, [replay]);
+  const activity = useMemo(() => replay && showActivity && activitySignals ? {
+    signals: activitySignals,
     effects: replay.effectKey ? readEffects(replay.effectKey, stageMap, replay.duration) : [],
-  } : undefined, [replay, showActivity, stageMap]);
+  } : undefined, [replay, showActivity, stageMap, activitySignals]);
+  const [activityNotice, setActivityNotice] = useState<string | null>(null);
+  const [activityFocus, setActivityFocus] = useState<{ point: [number, number, number]; nonce: number } | null>(null);
+  const jumpToActivity = useCallback((candidate: NativeGadgetCandidate, _band: string | null) => {
+    const target = activityJump(candidate, stageFloors, activityWindow);
+    if (!target.ok) { setActivityNotice(target.reason); return; }
+    setActivityNotice(null);
+    clock.setPlaying(false);
+    clock.seek(target.time);
+    if (stageView === '3d') {
+      setPreset('orbit');
+      setPresetNonce((n) => n + 1);
+      setActivityFocus((previous) => ({ point: [candidate.x, candidate.y, candidate.z], nonce: (previous?.nonce ?? 0) + 1 }));
+    }
+    if (target.floor) {
+      const index = stageMap?.floors.findIndex(floor => floor.name === target.floor) ?? -1;
+      if (index >= 0) {
+        setFloorMode(index);
+        onFloor?.(target.floor);
+      }
+    }
+  }, [clock, stageFloors, activityWindow, stageMap, onFloor, stageView]);
   const [showEstimates, setShowEstimates] = useState(true);
   const openings = useMemo(() => replay ? automaticOpenings(stageMap, replay).filter(c => c.time <= t1) : [],
     [stageMap, replay, t1]);
@@ -621,6 +647,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               clock={clock}
               preset={preset}
               presetNonce={presetNonce}
+              activityFocus={activityFocus}
+              onActivityFocused={() => setActivityFocus(null)}
               floorMode={floorMode}
               isolateFloor={isolateFloor}
               showOthers={showOthers}
@@ -905,8 +933,16 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </div>
   );
 
+  const activityIndexPanel = replay ? <ActivityIndex3D activity={activitySignals} floors={stageFloors}
+    window={activityWindow} enabled={showActivity} onEnabled={setShowActivity} notice={activityNotice} onJump={jumpToActivity} /> : null;
+  const activitySummary = `Activity index${activitySignals ? ` · ${activitySignals.candidates.length}` : ''}`;
   const railPanels = (
-    <RailSection title="Stage & cameras" defaultOpen>{stageControls}</RailSection>
+    <>
+      <RailSection title="Stage & cameras" defaultOpen>{stageControls}</RailSection>
+      {replay && <RailSection title="Activity" kicker={`${activitySignals?.candidates.length ?? 0} observations`} defaultOpen={false}>
+        {activityIndexPanel}
+      </RailSection>}
+    </>
   );
   const sharedCursorNote = embedded && sharedTime !== null && transfer?.kind === 'outside' ? (
     <p className="aim-shared-cursor-note" role="status">
@@ -953,6 +989,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     {inlineStageControls && <details className="aim-disclosure aim-stage-disclosure">
       <summary>Stage &amp; cameras</summary>
       <div className="aim-disclosure__body">{stageControls}</div>
+    </details>}
+    {inlineStageControls && replay && <details className="aim-disclosure aim-activity-disclosure">
+      <summary>{activitySummary}</summary>
+      <div className="aim-disclosure__body">{activityIndexPanel}</div>
     </details>}
     {stageView === '3d' && <details className="aim-disclosure aim-legend-disclosure">
       <summary>Legend &amp; event overlay</summary>
@@ -1068,6 +1108,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               eventAt={eventAt} stacked={stageView === '3d'} />}
           </> : <>
             {inlineStageControls && stageControls}
+            {inlineStageControls && replay && <details className="aim-disclosure aim-activity-disclosure">
+              <summary>{activitySummary}</summary>
+              <div className="aim-disclosure__body">{activityIndexPanel}</div>
+            </details>}
             {!focusView && dockContext}
             {sharedCursorNote}
             {stageBlock}

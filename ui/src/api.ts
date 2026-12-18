@@ -4,6 +4,7 @@ import type {
   BlueprintCalibration,
   CoachingResponse,
   DecodeDiagnostics,
+  DecodeQueueStatus,
   DecodeResponse,
   EncounterResponse,
   LiveReviewResponse,
@@ -41,7 +42,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, attempt = 0): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -52,15 +53,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    text = await response.text();
   } catch {
+    // A connection can close mid-body. Never replay a write or an aborted poll.
+    if ((init?.method ?? 'GET') === 'GET' && !init?.signal?.aborted && attempt < 2) {
+      await new Promise(resolve => setTimeout(resolve, attempt ? 900 : 250));
+      if (!init?.signal?.aborted) return request<T>(path, init, attempt + 1);
+    }
     throw new ApiError(
       'The local Replay Lab service is unreachable. Start it on 127.0.0.1:8765, then retry.',
     );
   }
 
-  const text = await response.text();
   let body: unknown = null;
   if (text) {
     try {
@@ -92,13 +99,14 @@ export function fetchAppStatus(): Promise<AppStatus> {
   return request<AppStatus>('/api/app/status');
 }
 
-/** True while the local service answers its health route (used after updates). */
-export async function fetchHealth(): Promise<boolean> {
+export async function fetchHealthIdentity(): Promise<{ version: string; bootId?: string } | null> {
   try {
-    const response = await fetch(`${API_BASE}/api/health`, { cache: 'no-store' });
-    return response.ok;
+    const response = await fetch(`${API_BASE}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.ok === true && data.app === 'siege-replay-lab' && typeof data.version === 'string' ? data : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -138,6 +146,19 @@ export function shutdownApp(): Promise<{ ok: boolean; stopping?: boolean }> {
 
 export function listMatches(): Promise<MatchesResponse> {
   return request<MatchesResponse>('/api/matches');
+}
+
+export function fetchDecodeQueue(): Promise<DecodeQueueStatus> {
+  return request<DecodeQueueStatus>('/api/matches/decode-queue');
+}
+
+export function startDecodeQueue(
+  body: { all: true } | { matches: string[] },
+): Promise<DecodeQueueStatus> {
+  return request<DecodeQueueStatus>('/api/matches/decode-queue', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }
 
 export async function fetchLiveReview(): Promise<LiveReviewResponse> {

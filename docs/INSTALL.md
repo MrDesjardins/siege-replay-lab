@@ -54,6 +54,18 @@ minutes, reopen **Siege Replay Lab** from the Start menu.
 You can check immediately with **Check for updates** rather than waiting for
 the automatic check (it runs at most once every six hours).
 
+If the update fails, choose **Retry** or **Get installer** for the latest
+release. Run the new installer under the same Windows account. There is no
+need to uninstall first. The page checks for a new service version even if
+the entire restart happens between checks. Interrupted reads retry twice;
+actions such as installing an update are never automatically resubmitted.
+If the service is temporarily unavailable at startup, the page keeps checking
+for update status with up to 30 seconds between attempts.
+
+The Circus Maximus badge opens a short introduction to the Siege group.
+The Discord link opens the server for existing members. The icon is bundled
+locally, so displaying the header does not contact Discord.
+
 ## 5. Quit
 
 Use **Quit** in the header and confirm. Closing the browser tab alone does not
@@ -99,7 +111,7 @@ index. Delete that folder yourself if you want a clean slate.
   usually under `Program Files (x86)\Ubisoft\Ubisoft Game Launcher\games`;
   for Steam it is under `steamapps\common\<game>\MatchReplay`.
 - **Matches show as undecoded.** The app needs its bundled parser and readable
-  saved rounds. Finish a match, then decode the rounds from **Decode Maps**.
+  saved rounds. Finish a match, then use **Decode all maps** in **Match Review** (or choose specific files in the **Advanced picker**).
 - **The map looks empty.** Download the optional map artwork, then reopen the
   match.
 

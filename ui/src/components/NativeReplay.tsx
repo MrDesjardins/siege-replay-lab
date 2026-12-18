@@ -8,12 +8,10 @@ import { SetupCard } from './SetupCard';
 import { SetupReview } from './SetupReview';
 import { drawActivity } from './drawActivity';
 import { ReplayActivityMenu } from './ReplayActivityMenu';
-import { HealthBar } from './HealthBar';
-import { healthAt, healthText } from '../lib/health';
-import { stanceAt, stanceText, timedStance, type Stance, type StanceReading } from '../lib/stance';
-import { StanceGlyph } from './StanceGlyph';
+import { healthAt } from '../lib/health';
+import { stanceAt, timedStance, type Stance, type StanceReading } from '../lib/stance';
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 } from 'react';
 import type {
   BlueprintCalibration, CoachingFinding, NativeEvent, NativeGadgetCandidate, NativePayload, NativePlayer, NativeRound,
@@ -32,6 +30,7 @@ import {
   nativeEventLocationLabel,
   nativeLifeState,
   plantTime,
+  plantedDefuserLocation,
   poseRendered,
   projectBounds,
   roundDuration,
@@ -48,6 +47,7 @@ import { fetchCalibration, saveCalibration } from '../api';
 import { getMap3D } from '../aim/data';
 import { RoomLabelCredit } from './RoomLabelCredit';
 import { roomLabels } from '../lib/roomLabels';
+import { defaultCameras, DEFAULT_CAMERA_CREDIT } from '../lib/defaultCameras';
 import { drawPlan, drawRoomLabels, drawsVector, planPalette, vectorPlan } from '../lib/vectorPlan';
 import { useLightScheme, usePlanArt } from '../lib/usePlanArt';
 import type { Map3D } from '../aim/types';
@@ -270,6 +270,7 @@ export interface NativeReplayProps {
   locatedEvent?: NativeEvent | null;
   /** Increments on a manual seek so an open comparison leaves its framing. */
   manualSeek?: number;
+  plantReveal?: { round: NativeRound } | null;
   onManualSeek?: () => void;
   setupCue?: {
     key: string;
@@ -334,7 +335,7 @@ function worldFromPixelValid(calibration: BlueprintCalibration): boolean {
 export function NativeReplay({
   round, payload, fileRevision, matchId, build, mapLabel, time, onTime, playing, onPlaying,
   speed, onSpeed, floor, onFloor, onEventBack, focus, onFocus, highlight, finding = null, locatedEvent = null,
-  manualSeek = 0, onManualSeek, setupCue = null, setupReview, setupView = null, onSetupActiveChange,
+  manualSeek = 0, plantReveal, onManualSeek, setupCue = null, setupReview, setupView = null, onSetupActiveChange,
   chrome = true, display, transport,
   heatmap = null, heatmapRegistration = null, heatmapOn = false, onHeatmapToggle, heatmapControls, fixedSize, followTeam,
 }: NativeReplayProps) {
@@ -351,7 +352,7 @@ export function NativeReplay({
   const [sheetPick, setSheet] = useState<number | null>(null);
   const [calibration, setCalibration] = useState<BlueprintCalibration | null>(null);
   const [calibrationError, setCalibrationError] = useState<string | null>(null);
-  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [loadedSheet, setImage] = useState<{ src: string; image: HTMLImageElement } | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
   const [mapResult, setMapResult] = useState<{ slug: string; map: Map3D | null } | null>(null);
   const [mapSheet, setMapSheet] = useState<{ src: string; image: HTMLImageElement | null } | null>(null);
@@ -419,6 +420,9 @@ export function NativeReplay({
   const floorChoices = useMemo(() => registeredBands.length ? floors.map(band => band.name) : availableFloors(payload), [floors, payload, registeredBands]);
   const deaths = useMemo(() => deathTimes(round), [round]);
   const plantT = useMemo(() => plantTime(round), [round]);
+  const defuser = useMemo(() => display === 'Native' && !fixedSize ? plantedDefuserLocation(round, floors) : null,
+    [round, floors, display, fixedSize]);
+  const liveDefuser = defuser && time >= defuser.t && time <= duration ? defuser : null;
   const cleanedTracks = useMemo(() => {
     const out: Record<string, ReturnType<typeof sampleTrack>> = {};
     for (const [name, track] of Object.entries(round.tracks ?? {})) out[name] = sampleTrack(track);
@@ -516,14 +520,16 @@ export function NativeReplay({
   const canMark = activityEnabled && registeredShown && geometry?.registration.status === 'fitted' && !playing;
   useEffect(() => { setTool(null); }, [effectKey, effectiveFloor, canMark]);
   const sheet = sheetPick ?? plan?.sheet ?? 1;
+  const activeCalibration = calibration && calibration.map === slug && calibration.sheet === sheet ? calibration : null;
   /**
    * Every sheet of a registered map shares one image frame, so the chosen sheet can reuse the
    * map's own registered corners. Unregistered maps carry placeholder corners and get none.
    */
   const registeredSheet = geometrySlug === slug ? registeredSheetFloor(geometry, sheet) : null;
   const sheetAsset = !slug ? null
-    : calibration ? `/blueprints/${slug}-${calibration.sheet}.jpg`
+    : activeCalibration ? `/blueprints/${slug}-${activeCalibration.sheet}.jpg`
     : registeredSheet ? registeredSheet.image ?? `/blueprints/${slug}-${sheet}.jpg` : null;
+  const image = loadedSheet && loadedSheet.src === sheetAsset ? loadedSheet.image : null;
   const approximate = geometry?.registration.status === 'approximate';
 
   useEffect(() => {
@@ -545,9 +551,13 @@ export function NativeReplay({
 
   const sheetFloorName = blueprint?.sheets.find((entry) => entry.sheet === sheet)?.floor;
   const sheetLabel = `sheet ${sheet}${sheetFloorName ? ` (${sheetFloorName})` : ''}`;
-  const manualShown = planMode === 'sheet' && Boolean(image && calibration && worldFromPixelValid(calibration));
-  const registeredSheetShown = planMode === 'sheet' && !calibration && Boolean(image && registeredSheet);
+  const manualShown = planMode === 'sheet' && Boolean(image && activeCalibration && worldFromPixelValid(activeCalibration));
+  const registeredSheetShown = planMode === 'sheet' && !activeCalibration && Boolean(image && registeredSheet);
   const shownSheetFloor = manualShown ? sheetFloorName : registeredSheetShown ? registeredSheet?.name : null;
+  const camerasNoteId = useId();
+  const cameras = useMemo(() => display === 'Native' && !fixedSize && !offSheet
+    ? defaultCameras(geometry, registeredShown ? plan : registeredSheetShown ? registeredSheet : null) : [],
+  [display, fixedSize, offSheet, geometry, registeredShown, plan, registeredSheetShown, registeredSheet]);
   const heatBlock = !heatmap || !heatmap.available ? null
     : geometrySlug && geometry === undefined ? 'Checking map floor alignment…'
     : heatmapRegistration !== (registeredBands.length ? geometrySlug : null) ? 'Heatmap floor bands do not match the replay map.'
@@ -566,7 +576,7 @@ export function NativeReplay({
       : registeredSheetShown ? `Ubisoft ${sheetLabel} · ${approximate ? 'approximately aligned' : 'registered'} map alignment`
       : sheetAsset && imageFailed ? `Track grid · ${sheetLabel} image unavailable`
       : sheetAsset ? `Track grid · loading ${sheetLabel}…`
-      : `Track grid · this map has no registered alignment and ${sheetLabel} has no saved manual calibration; calibrate it below the player list`)
+      : `Track grid · this map has no registered alignment and ${sheetLabel} has no saved manual calibration; calibrate it below the map`)
     : planProjected ? `${geometry?.registration.status === 'approximate' ? 'Approximately aligned' : 'Registered'} ${vector ? 'vector' : 'Ubisoft'} plan · ${plan?.name}`
     : geometrySlug && geometry === undefined ? 'Track grid · checking for a registered plan…'
     : planAsset && mapSheet?.src !== planAsset ? 'Track grid · loading the floor plan…'
@@ -580,16 +590,21 @@ export function NativeReplay({
   const eventFloor = eventPoint?.floor ?? null;
   const visibleEventPoint = locatedEvent && eventPoint && eventFloor && eventFloor === effectiveFloor
     && time >= locatedEvent.t && time - locatedEvent.t <= EVENT_OVERLAY_SECONDS ? eventPoint : null;
+  const visibleDefuser = liveDefuser && liveDefuser.floor === effectiveFloor
+    && (!shownSheetFloor || shownSheetFloor === effectiveFloor) ? liveDefuser : null;
 
   const bounds = useMemo(() => {
     const fitted = fitMode === 'all' ? payload.bounds : floorBounds(payload, round, effectiveFloor, floors);
-    // A packet can have a location outside the tracked footprint of this floor.
-    if (!eventPoint || eventPoint.floor !== effectiveFloor) return fitted;
+    // Reference points and packets can fall outside the tracked footprint of this floor.
+    const points = [...cameras];
+    if (eventPoint && eventPoint.floor === effectiveFloor) points.push([eventPoint.x, eventPoint.y]);
+    if (defuser && defuser.floor === effectiveFloor) points.push([defuser.x, defuser.y]);
+    if (!points.length) return fitted;
     return {
-      x: [Math.min(fitted.x[0], eventPoint.x), Math.max(fitted.x[1], eventPoint.x)] as [number, number],
-      y: [Math.min(fitted.y[0], eventPoint.y), Math.max(fitted.y[1], eventPoint.y)] as [number, number],
+      x: [Math.min(fitted.x[0], ...points.map(p => p[0])), Math.max(fitted.x[1], ...points.map(p => p[0]))] as [number, number],
+      y: [Math.min(fitted.y[0], ...points.map(p => p[1])), Math.max(fitted.y[1], ...points.map(p => p[1]))] as [number, number],
     };
-  }, [fitMode, payload, round, effectiveFloor, eventPoint, floors]);
+  }, [fitMode, payload, round, effectiveFloor, eventPoint, defuser, floors, cameras]);
 
   // The reel recorder keeps the top band free for its title.
   const reserveTop = fixedSize?.top ?? 0;
@@ -610,6 +625,19 @@ export function NativeReplay({
       py: (y: number) => cy + (baseProjection.py(y) - cy) * k + view.dy + reserveTop,
     };
   }, [baseProjection, size.w, size.h, view, reserveTop, locked]);
+
+  const revealPlant = useCallback(() => {
+    setView({ k: 1, dx: 0, dy: 0 });
+    setFitMode('floor');
+    setSheet(null);
+    setPlanMode('registered');
+  }, []);
+  useLayoutEffect(() => {
+    if (plantReveal) revealPlant();
+  }, [plantReveal, revealPlant]);
+  const defuserInFrame = visibleDefuser && projection.px(visibleDefuser.x) >= 12
+    && projection.px(visibleDefuser.x) <= size.w - 12 && projection.py(visibleDefuser.y) >= 12
+    && projection.py(visibleDefuser.y) <= size.h - 12;
 
   useLayoutEffect(() => {
     setHeatHover(null);
@@ -711,23 +739,23 @@ export function NativeReplay({
     setImageFailed(false);
     if (planMode !== 'sheet' || !sheetAsset) return;
     const next = new Image();
-    next.onload = () => { setImage(next); setImageFailed(false); };
+    next.onload = () => { setImage({ src: sheetAsset, image: next }); setImageFailed(false); };
     next.onerror = () => { setImage(null); setImageFailed(true); };
     next.src = sheetAsset;
     return () => { next.onload = null; next.onerror = null; };
   }, [planMode, sheetAsset]);
 
   const worldFromPixel = useCallback((u: number, v: number): [number, number] | null => {
-    if (!calibration) return null;
-    const [[u0, v0], [u1, v1]] = calibration.pixels;
-    const [[wx0, wy0], [wx1, wy1]] = calibration.world;
+    if (!activeCalibration) return null;
+    const [[u0, v0], [u1, v1]] = activeCalibration.pixels;
+    const [[wx0, wy0], [wx1, wy1]] = activeCalibration.world;
     const du = u1 - u0;
     const dv = v1 - v0;
     if (Math.abs(du) < 1e-6 || Math.abs(dv) < 1e-6) return null;
     const sx = (wx1 - wx0) / du;
     const sy = (wy1 - wy0) / dv;
     return [wx0 + (u - u0) * sx, wy0 + (v - v0) * sy];
-  }, [calibration]);
+  }, [activeCalibration]);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -784,7 +812,7 @@ export function NativeReplay({
         }
         ctx.restore();
       }
-    } else if (planMode === 'sheet' && image && !calibration && registeredSheet) {
+    } else if (registeredSheetShown && image && registeredSheet) {
       const transform = sheetTransform(registeredSheet.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
         ctx.save();
@@ -793,7 +821,7 @@ export function NativeReplay({
         ctx.drawImage(image, 0, 0, 1, 1);
         ctx.restore();
       }
-    } else if (planMode === 'sheet' && image && calibration && worldFromPixel) {
+    } else if (manualShown && image) {
       const corners = [
         worldFromPixel(0, 0), worldFromPixel(1, 0),
         worldFromPixel(1, 1), worldFromPixel(0, 1),
@@ -819,10 +847,44 @@ export function NativeReplay({
 
     // The vector plan prints its own names; the official sheet image has none.
     const pictured = planMode === 'registered' && !vector && planImage && planProjected ? plan
-      : planMode === 'sheet' && image && !calibration ? registeredSheet : null;
+      : registeredSheetShown ? registeredSheet : null;
     if (!offSheet && geometry && pictured) {
       drawRoomLabels(ctx, roomLabels(geometry, pictured), planPalette(light), projection.scale, projection.px(0), projection.py(0), planOpacity);
     }
+
+    // Occupancy heat sits on the plan and under every trail and marker.
+    if (heatCells.length) {
+      const maxDwellS = heatFloor?.maxDwellS ?? 0;
+      for (const item of heatCells) {
+        const rect = heatCellRect(item, projection);
+        ctx.fillStyle = heatColor(heatValue(item.dwellS, maxDwellS));
+        ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      }
+    }
+
+    ctx.save();
+    ctx.fillStyle = '#293443';
+    ctx.strokeStyle = '#e1e8ef';
+    ctx.lineWidth = 1.5;
+    ctx.font = 'bold 9px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const [x, y] of cameras) {
+      const sx = projection.px(x), sy = projection.py(y);
+      ctx.beginPath();
+      ctx.roundRect(sx - 9, sy - 7, 17, 14, 3);
+      ctx.moveTo(sx + 8, sy - 3);
+      ctx.lineTo(sx + 12, sy - 5);
+      ctx.lineTo(sx + 12, sy + 5);
+      ctx.lineTo(sx + 8, sy + 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.save();
+      ctx.fillStyle = '#fff';
+      ctx.fillText('?', sx, sy);
+      ctx.restore();
+    }
+    ctx.restore();
 
     if (!registeredShown) {
       ctx.strokeStyle = grid;
@@ -832,17 +894,6 @@ export function NativeReplay({
       }
       for (let y = PAD; y <= height - PAD; y += 46) {
         ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(width - PAD, y); ctx.stroke();
-      }
-    }
-
-    // Occupancy heat sits on the plan and under every trail and marker, so the
-    // playhead state stays readable on top of the whole-phase summary.
-    if (heatCells.length) {
-      const maxDwellS = heatFloor?.maxDwellS ?? 0;
-      for (const item of heatCells) {
-        const rect = heatCellRect(item, projection);
-        ctx.fillStyle = heatColor(heatValue(item.dwellS, maxDwellS));
-        ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
       }
     }
 
@@ -1082,6 +1133,31 @@ export function NativeReplay({
       drawEventMarker(ctx, projection.px(visibleEventPoint.x), projection.py(visibleEventPoint.y),
         cssVar(canvas, '--accent', '#f5a524'));
     }
+    if (visibleDefuser) {
+      const x = projection.px(visibleDefuser.x), y = projection.py(visibleDefuser.y);
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffd166';
+      ctx.fillStyle = '#35280d';
+      ctx.beginPath();
+      ctx.roundRect(x - 11, y - 7, 22, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeRect(x - 4, y - 10, 8, 3);
+      ctx.font = 'bold 10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff1bf';
+      ctx.fillText('≈', x, y);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = '600 12px ui-sans-serif, system-ui, sans-serif';
+      const label = 'Defuser ≈';
+      const labelWidth = ctx.measureText(label).width + 10;
+      drawLabel(ctx, label, Math.max(0, Math.min(width - labelWidth, x - labelWidth / 2)), y + (y + 28 <= height ? 10 : -30),
+        labelWidth, 18, true, '#fff1bf', '#35280d');
+      ctx.restore();
+    }
 
     if (hovered && hoverCluster.length > 1) {
       const point = pointFor(hovered);
@@ -1142,11 +1218,13 @@ export function NativeReplay({
       setup: locked && [projection.px(locked.candidate.x), projection.py(locked.candidate.y)],
       scale: projection.scale,
       plan: registeredShown ? plan?.name : null,
+      defaultCameras: cameras.map(([x, y]) => [projection.px(x), projection.py(y)]),
+      plantedDefuser: visibleDefuser ? [projection.px(visibleDefuser.x), projection.py(visibleDefuser.y)] : null,
       heatCells: heatCells.length,
       time,
       size: { w: width, h: height },
     };
-  }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, calibration, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, geometry, heatCells, heatFloor, vector, light, offSheet, locked]);
+  }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, manualShown, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, visibleDefuser, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, registeredSheetShown, geometry, heatCells, heatFloor, vector, light, offSheet, locked, cameras]);
 
   // A layout effect, so a flushSync'd time step (the enemy reel recorder) has
   // drawn before the frame is captured.
@@ -1394,8 +1472,9 @@ export function NativeReplay({
             height={Math.round(size.h)}
             tabIndex={0}
             role="img"
+            aria-describedby={[cameras.length ? camerasNoteId : '', visibleDefuser ? `${camerasNoteId}-defuser` : ''].filter(Boolean).join(' ') || undefined}
             style={{ cursor: tool ? "crosshair" : undefined }}
-            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''}${visibleHeatmap?.available ? ` Heatmap of where ${visibleHeatmap.label} spent time (${visibleHeatmap.phaseLabel.toLowerCase()}) is shaded under the players${heatFloor ? `: about ${Math.round(heatFloor.dwellS)} s on this floor` : ', with no time on this floor'}.` : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the player list for keyboard access.`}
+            aria-label={`Top-down ${display ?? 'native replay'} for round ${round.number}, ${floorLabel}, at ${clockLabel(time, plantT)}.${display ? ` ${planStatus}.` : ''}${visibleEventPoint ? ' Event location marked.' : ''}${visibleHeatmap?.available ? ` Heatmap of where ${visibleHeatmap.label} spent time (${visibleHeatmap.phaseLabel.toLowerCase()}) is shaded under the players${heatFloor ? `: about ${Math.round(heatFloor.dwellS)} s on this floor` : ', with no time on this floor'}.` : ''} Small glyphs beside supported players mark candidate stance; the roster names it. Use the rail roster for keyboard access.`}
             onMouseMove={(event) => handleCanvasMove(event.clientX, event.clientY)}
             onMouseLeave={() => { setHovered(null); setHoverCluster([]); setHeatHover(null); }}
             onClick={(event) => { if (!dragged.current) handleCanvasClick(event.clientX, event.clientY); }}
@@ -1570,8 +1649,19 @@ export function NativeReplay({
         </SetupReview>}
         {transport}
         {plantT !== null && time >= plantT && (
-          <div className="native-plant-banner" role="status">
-            Defuser planted (decoded) · {clockLabel(plantT, plantT)}
+          <div className="native-plant-banner">
+            <span id={`${camerasNoteId}-defuser`} role="status">
+              Defuser planted · {clockLabel(plantT, plantT)}
+              {display === 'Native' && !fixedSize && (defuser
+                ? ` · Estimated location on ${defuser.floor}` : ' · Location unknown')}
+            </span>
+            {liveDefuser && !defuserInFrame && (
+              <> <button className="map-btn" type="button" onClick={() => {
+                onManualSeek?.();
+                revealPlant();
+                onFloor(liveDefuser.floor);
+              }}>Show {liveDefuser.floor}</button></>
+            )}
           </div>
         )}
         {display && floorBar}
@@ -1583,6 +1673,10 @@ export function NativeReplay({
         ].filter(Boolean).join(' ')}>{planStatus}. {planMode !== 'off' && <RoomLabelCredit map={geometry?.map} />}
         </p> : <p className="native-note native-map-source" title={!registeredShown && registeredBands.length === 0
           ? 'Floor names come from decoded elevation bands, not rooms. Unlabelled prep cells are hidden here; use Replay → Native to inspect them.' : undefined}>{planStatus}. {planMode !== 'off' && <RoomLabelCredit map={geometry?.map} />}
+        </p>}
+        {!!cameras.length && <p id={camerasNoteId} className="native-note native-map-source">
+          {cameras.length} default camera locations on this plan, marked ?. Up/down and who was watching: unknown in this replay.
+          {' '}<a href={DEFAULT_CAMERA_CREDIT} target="_blank" rel="noreferrer">Locations: r6calls</a>
         </p>}
         {registeredShown && edges.some(edge => edge.style === 'uncertain') &&
           <p className="native-note native-map-source">{uncertainWallLegend}</p>}
@@ -1653,77 +1747,6 @@ export function NativeReplay({
         Life state and HP come from decoded feeds; untimed eliminations stay feed reports.
       </p>
 
-      <div className="native-players" aria-label="Players on the map">
-        <div className="native-players__head">
-          <strong>Players</strong>
-          <span className="native-players__floors">
-            {[...new Set(playerRows.filter((row) => row.offFloor && row.floor).map((row) => row.floor!))].map((name) => (
-              <button key={name} type="button" className="native-floor-switch" onClick={() => onFloor(name)}>
-                Show {name} ({playerRows.filter((row) => row.floor === name).length})
-              </button>
-            ))}
-          </span>
-          <span>{floorLabel} · {playerRows.filter((row) => row.rendered).length} poses drawn</span>
-        </div>
-        <div className="native-jump-targets" role="group" aria-label="Jump to a named player and floor">
-          {[...new Set([...highlight, ...(focus ? [focus] : [])])].map((name) => {
-            const row = playerRows.find((entry) => entry.player.name === name);
-            if (!row) return null;
-            return (
-              <button
-                key={name}
-                type="button"
-                onClick={() => {
-                  onFocus(name);
-                  if (row.floor) onFloor(row.floor);
-                }}
-                aria-label={`Show ${name} on ${row.floor ?? 'their floor'}`}
-              >
-                {name} · {row.floor ?? 'floor unknown'}
-              </button>
-            );
-          })}
-        </div>
-        <ul className="native-players__list">
-          {playerRows.map((row) => (
-            <li key={row.player.name}>
-              <button
-                type="button"
-                className={`native-player${row.player.name === focus ? ' is-focus' : ''}${row.offFloor ? ' is-offfloor' : ''}${row.life.state === 'eliminated' ? ' is-dead' : row.life.state === 'reported' ? ' is-reported' : ''}`}
-                onClick={() => onFocus(row.player.name)}
-                aria-pressed={row.player.name === focus}
-                aria-label={`${row.player.name}, ${row.player.operator ?? 'unknown operator'}, ${row.player.side ?? 'side unknown'}, ${row.floor ?? 'floor unknown'}${row.floorHeld ? ', held floor' : ''}, ${row.poseLabel}, ${row.headingKnown ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'yaw at pose' : `yaw ${row.headingAgeS.toFixed(1)} seconds old`) : 'yaw unavailable'}, ${stanceText(row.stance)}, ${row.stateLabel}, ${healthText(row.health)}${row.offFloor ? ', other floor' : ''}, ${row.speed === null ? 'speed unavailable' : `speed ${row.speed.toFixed(1)} metres per second`}, ${row.mate ? `nearest teammate ${row.mate.name} ${row.mate.distance.toFixed(1)} metres away${row.mate.sameFloor ? '' : ` on ${row.mate.floor ?? 'another floor'}`}` : 'no living teammate'}`}
-              >
-                <span className="native-player__index">{row.index}</span>
-                <i className={`native-player__shape native-player__shape--${row.player.side === 'Attack' ? 'attack' : row.player.side === 'Defense' ? 'defense' : 'unknown'}`} style={{ color: teamColor(row.player.team) }} />
-                <span className="native-player__name">{row.player.name}</span>
-                <span className="native-player__op">{row.player.operator ?? '-'}</span>
-                <span className="native-player__floor" title={row.floorHeld ? 'Last observed floor inside a track gap' : undefined}>{row.floor ?? '-'}{row.floorHeld ? ' ·last' : ''}</span>
-                <span className={`native-player__state${row.stateClass}`}
-                  title={row.life.state === 'reported' ? 'The feed reports an elimination, but it is untimed or its packet time is extrapolated; no replay time is asserted.'
-                    : row.life.state === 'downed' ? '0 HP with no trusted elimination: inferred downed from the replay health track; the replay does not decode down events.'
-                      : row.life.revivedAt != null ? `HP returned above 0 after a 0 HP reading at ${row.life.revivedAt.toFixed(1)} s: inferred revived; no reviver is decoded.` : undefined}>
-                  {row.stateLabel}
-                </span>
-                <span className="native-player__speed">{row.speed === null ? 'Speed —' : `${row.speed.toFixed(1)} m/s`}</span>
-                <span className="native-player__mate">
-                  <StanceGlyph reading={row.stance} />{' · '}
-                  <HealthBar health={row.health} />{' · '}
-                  <span
-                    className={`native-player__pose${row.poseLabel === 'No pose' ? ' is-missing' : row.poseLabel.startsWith('Held') ? ' is-held' : ''}`}
-                    title={row.headingKnown
-                      ? (row.headingAgeS === null || row.headingAgeS <= 0.05 ? 'Yaw at this pose' : `Nearest yaw is ${row.headingAgeS.toFixed(1)} s old`)
-                      : 'No yaw within 1.5 s of this moment'}
-                  >{row.poseLabel}</span>
-                  {' · '}
-                  {row.mate ? `Near ${row.mate.name} ${row.mate.distance.toFixed(1)} m${row.mate.sameFloor ? '' : ` (${row.mate.floor})`}` : 'No living teammate'}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-
       {(chrome || planMode === 'sheet') && <details className="native-blueprint" open={!chrome || undefined}>
         <summary>Blueprint overlay (manual, optional)</summary>
         {chrome && <label className="native-toggle">
@@ -1744,9 +1767,9 @@ export function NativeReplay({
               </select>
             </label>
             {!slug && <p className="native-note">No blueprint slug could be inferred for this map.</p>}
-            {calibration ? (
+            {activeCalibration ? (
               <p className="native-note">
-                Calibrated {calibration.map} sheet {calibration.sheet}. The overlay is a manual
+                Calibrated {activeCalibration.map} sheet {activeCalibration.sheet}. The overlay is a manual
                 scale/offset fit, not an automatic alignment.
               </p>
             ) : slug ? (
