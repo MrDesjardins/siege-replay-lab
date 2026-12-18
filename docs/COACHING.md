@@ -24,6 +24,8 @@ literal reading of the decoded tracks, not a model of intent. Where the replay
 cannot observe something (line of sight, utility, comms), the metric is omitted
 or qualified rather than inferred.
 
+Across matches, see [Death patterns](DEATH_PATTERNS.md) (Coaching → Patterns).
+
 ## Source contract
 
 `native_tracks.build_payload` emits `native/1`:

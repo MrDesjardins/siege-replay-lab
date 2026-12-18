@@ -1087,6 +1087,34 @@ class CustomInspectApiTest(ServerTestBase):
             self.assertEqual(self._json("GET", route + new)[0], 200)
 
 
+class DeathPatternsApiTest(ServerTestBase):
+    def test_get_requires_a_player_and_reports_unanalysed_matches(self):
+        status, _, body = self._json("GET", "/api/coaching/death-patterns")
+        self.assertEqual(status, 400)
+        status, _, body = self._json("GET", "/api/coaching/death-patterns?player=Nobody")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["matches"]["total"], 2)
+        self.assertEqual(body["matches"]["pending"], 2)
+        self.assertEqual(body["patterns"], [])
+        self.assertEqual(body["thresholds"]["minDeaths"], 3)
+        self.assertEqual(body["thresholds"]["minMatches"], 2)
+
+    def test_methods_are_checked(self):
+        self.assertEqual(self._request("POST", "/api/coaching/death-patterns?player=x", {})[0], 405)
+        self.assertEqual(self._request("GET", "/api/coaching/death-patterns/analyse")[0], 405)
+        self.assertEqual(self._request("GET", "/api/coaching/unknown")[0], 404)
+
+    def test_the_walk_reports_failed_matches_without_stopping(self):
+        status, _, job = self._json("POST", "/api/coaching/death-patterns/analyse", {})
+        self.assertEqual(status, 202)
+        self.srv.library.death_patterns.wait(30)
+        status, _, body = self._json("GET", "/api/coaching/death-patterns?player=Nobody")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["job"]["state"], "done")
+        self.assertEqual(body["job"]["done"], body["job"]["total"])
+        self.assertEqual(body["matches"]["pending"] + body["matches"]["analysed"], 2)
+
+
 class ParserWindowTest(unittest.TestCase):
     def test_parser_runs_without_a_console_window(self):
         import subprocess

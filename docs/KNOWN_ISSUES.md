@@ -385,3 +385,10 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
+
+## Death patterns: broad floor groups, unregistered maps and unreadable files
+
+- **Expected:** Recurring deaths point to specific rooms and placements.
+- **Observed:** On 30 saved matches (one account, build 10050079) only floor/side groups recurred (14); no placement or printed-name group reached 3 deaths in 2 matches. Deaths on maps without a registered floor fit are counted but not grouped. 2 single-file matches and 1 round of another do not parse (r6-dissect exit 2) and are listed as left out.
+- **Impact:** Patterns are coarse and depend on a map fit and a readable file. They are never a cause. Room names are RainbowReplays label centres, not outlines.
+- **Next check:** Re-run after more matches or the gadget-extraction change; register room outlines for the most-played maps; investigate the three unparseable files with [REPLAY_INTAKE](research/REPLAY_INTAKE.md).

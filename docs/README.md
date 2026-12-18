@@ -19,7 +19,7 @@
 
 ## Use and verify the app
 
-- [Match Review walkthrough](MATCH_REVIEW.md), [coaching formulas](COACHING.md), and [review scorecard](SCORECARD.md)
+- [Match Review walkthrough](MATCH_REVIEW.md), [coaching formulas](COACHING.md), [death patterns across matches](DEATH_PATTERNS.md), and [review scorecard](SCORECARD.md)
 - [Aim reconstruction and test walkthrough](AIM_REVIEW.md), [Aim API](AIM_API.md), and [Lair encounter example](LAIR_ENCOUNTER_REVIEW.md)
 - [Decode diagnostics](DECODE_DIAGNOSTICS.md) — optional scoreboard, clock and parser evidence for one decoded round
 - [Live Review](LIVE_REVIEW.md) and [3D Team Recap and clips](ROUND_RECAP.md)
