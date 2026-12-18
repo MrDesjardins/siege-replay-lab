@@ -171,10 +171,10 @@ function MapView({ slug }: { slug: string }) {
               onSelect={() => setSelected(s.key === selected ? null : s.key)} />)}
           </svg>
         </div>}
-      {floor !== UNPLACED && <div className="setups-legend">
+      {floor !== null && floor !== UNPLACED && <div className="setups-legend">
         <label>Show spots seen in at least <select value={minRounds} onChange={e => setMinRounds(Number(e.target.value))}>
           {[1, 2, 3, 5, 8].map(n => <option key={n} value={n}>{n} round file{n === 1 ? '' : 's'}</option>)}</select></label>
-        <label><input type="checkbox" checked={dots} onChange={e => setDots(e.target.checked)} /> Every observation</label>
+        <label><input type="checkbox" checked={dots} onChange={e => setDots(e.target.checked)} /> Every plotted observation</label>
         <span>Circle size = round files with something in the same 2 m cell. Icon = most common tentative label there.</span>
       </div>}
     </section>
@@ -183,7 +183,7 @@ function MapView({ slug }: { slug: string }) {
       <fieldset className="setups-filters">
         <legend>Filter</legend>
         <div role="group" aria-label="Tentative kind" className="setups-chips">
-          {labelCounts(without({ labels: new Set() })).map(([label, n]) =>
+          {labelCounts(without({ labels: new Set() }), filters.labels).map(([label, n]) =>
             <button type="button" key={label} aria-pressed={filters.labels.has(label)} onClick={() => toggleLabel(label)}>
               <GadgetGlyph label={label} /> {label} <small>{n}</small></button>)}
         </div>

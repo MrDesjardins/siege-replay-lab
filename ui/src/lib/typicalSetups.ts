@@ -166,8 +166,8 @@ export function spots(points: readonly SetupPoint[], cell = 2): Spot[] {
   return out.sort((a, b) => b.rounds - a.rounds || b.count - a.count || a.key.localeCompare(b.key));
 }
 
-export function labelCounts(points: readonly SetupPoint[]): [string, number][] {
-  const counts: Record<string, number> = {};
+export function labelCounts(points: readonly SetupPoint[], selected: ReadonlySet<string> = new Set()): [string, number][] {
+  const counts = Object.fromEntries([...selected].map(label => [label, 0]));
   for (const p of points) counts[p.label] = (counts[p.label] ?? 0) + 1;
   return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }

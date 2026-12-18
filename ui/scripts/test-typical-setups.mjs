@@ -74,6 +74,10 @@ test('sample text names the denominator, singular and plural', () => {
   assert.deepEqual(labelCounts(points)[0], ['Claymore?', 3]);
 });
 
+test('selected kinds stay removable on floors without a match', () => {
+  assert.deepEqual(labelCounts([], new Set(['Claymore?'])), [['Claymore?', 0]]);
+});
+
 test('side and site groups keep unknowns and rank by observations', () => {
   const extra = [...points, p(4, 'Frag?', 1, 1, { side: null, site: null })];
   assert.deepEqual(sideCounts(extra), [['attack', 4], ['defense', 1], ['unknown', 1]]);

@@ -49,15 +49,13 @@ from research.native import extract, gadget_evidence as ge, scene_probe  # noqa:
 SCHEMA = "typical-setups/2"
 CACHE_NAME = "typical-setups"
 CACHE_FILE = "typical-setups-2.json"
-AGGREGATE_VERSION = 2
+AGGREGATE_VERSION = 3
 SIDE_JOIN_VERSION = 2
 PHASE_RULE_VERSION = 1
 FILTER_FIELDS = ("label", "operator", "side", "site", "phase", "t", "x", "y", "z", "basis")
 MANIFEST_SCHEMA = "public-round-manifest/1"
 MANIFEST_PATH = app_paths.resource_dir() / "research" / "public_rounds.json"
 CATALOG_PATH = app_paths.resource_dir() / "research" / "public_replays.json"
-# Folder of a public source whose files crash the parser (docs/research/PUBLIC_REPLAYS.md).
-REJECTED_FOLDERS = frozenset({"Match-2026-06-21_16-36-16-29796"})
 UNKNOWN_MAP = "unknown"
 CELL_METRES = 2.0
 SHEET = (1600, 900)
@@ -143,7 +141,8 @@ def verify_corpus(root: os.PathLike[str] | str, manifest: dict) -> list[Path]:
         raise ValueError("no public replay folder at the requested root")
     if not isinstance(manifest, dict) or not manifest.get("rounds"):
         raise ValueError("trusted public round manifest is missing")
-    allowed = manifest["rounds"] | manifest.get("rejected", frozenset())
+    rejected = manifest.get("rejected", frozenset())
+    allowed = manifest["rounds"] | rejected
     files = sorted(path for path in root.rglob("*.rec") if path.is_file())
     if not files:
         raise ValueError("no round files in the public replay folder")
@@ -155,7 +154,7 @@ def verify_corpus(root: os.PathLike[str] | str, manifest: dict) -> list[Path]:
             raise ValueError(f"round file {path.name} could not be read for verification") from exc
         if digest not in allowed:
             raise ValueError(f"round file {path.name} is not in the trusted public round manifest; refusing to label it public")
-        if path.parent.name not in REJECTED_FOLDERS:
+        if digest not in rejected:
             paths.append(path)
     if not paths:
         raise ValueError("no round files in the public replay folder")
@@ -375,6 +374,8 @@ def _valid_point(p):
 
 
 def _valid_cache(data):
+    if any(key in data and not isinstance(data[key], str) for key in ("builtAt", "source")):
+        return False
     if not isinstance(data.get("totals"), dict) or not isinstance(data.get("failures"), dict):
         return False
     if not all(_count(data["totals"].get(key)) for key in ("attempted", "rounds", "failed", "duplicate", "points")):

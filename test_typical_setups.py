@@ -148,6 +148,11 @@ class AggregateTests(unittest.TestCase):
             copy = root / "relocated" / "nested" / "renamed.rec"
             copy.write_bytes(rec.read_bytes())
             self.assertEqual(ts.verify_corpus(root / "relocated", info), [copy])
+            rejected = copy.with_name("renamed-rejected.rec")
+            rejected.write_bytes(b"verified but unparseable public fixture")
+            info_with_rejection = dict(info, rejected={hashlib.sha256(rejected.read_bytes()).hexdigest()})
+            self.assertEqual(ts.verify_corpus(root / "relocated", info_with_rejection), [copy])
+            rejected.unlink()
             bad = root / "local" / "Match-private" / "private.rec"
             bad.parent.mkdir(parents=True)
             bad.write_bytes(b"private local recording")
@@ -269,6 +274,10 @@ class SetupsApiTests(ServerTestBase):
         status, _, one = self._json("GET", "/api/setups/villa")
         self.assertEqual((status, one["status"], one["code"]), (200, "unavailable", "malformed"))
         self.assertEqual(self._json("GET", "/api/setups/not-a-map")[0], 404)
+        for field, value in (("builtAt", 123), ("source", {})):
+            path.write_text(json.dumps(dict(data, **{field: value})))
+            for endpoint in ("/api/setups", "/api/setups/villa"):
+                self.assertEqual(self._json("GET", endpoint)[2]["code"], "malformed")
         path.write_text(json.dumps(dict(data, schema="typical-setups/1")))
         self.assertEqual(self._json("GET", "/api/setups")[2]["code"], "wrong_schema")
         unverified = dict(data)
