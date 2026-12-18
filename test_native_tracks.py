@@ -470,10 +470,29 @@ class HelpersTest(unittest.TestCase):
             {**drop, "timeBasis": "clock_anchor"},
         ]}]}
         self.assertEqual(native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(139.1, 0.5), (139.5, 2.0)]}),
-                         [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9, "heading": 28.6}])
+                         [{"owner": "p", "time": 139.156909, "x": 7, "y": 8, "z": 9, "heading": 28.6, "pitch": None}])
         # A facing older than 0.25 s is not the facing at the shot.
         stale = native_extract.shot_positions({"p": track}, ammo, {1: 9.769, 2: track[2][0]}.get, {"p": [(138.8, 0.5)]})
         self.assertIsNone(stale[0]["heading"])
+
+    def test_shot_pitch_is_the_observed_view_pitch_near_the_shot_and_never_filled_in(self):
+        track = [(139.0, 1, 2, 3), (139.2, 1, 2, 3), (139.4, 1, 2, 3)]
+        drop = {"tick": 1, "fromT": 138.0, "t": 139.2, "rounds": 1,
+                "timeBasis": "group_tick", "fromTimeBasis": "group_tick"}
+        ammo = {"weapons": [{"owner": "p", "ownerBasis": "inferred", "shots": [drop]}]}
+        shoot = lambda pitches: native_extract.shot_positions(
+            {"p": track}, ammo, {1: 139.2}.get, {"p": [(139.1, 0.5)]}, pitches)
+        # Positive is looking up; the value passes through to the nearest tenth.
+        self.assertEqual(shoot({"p": [(139.1, 25.94)]})[0]["pitch"], 25.9)
+        self.assertEqual(shoot({"p": [(139.1, -12.34)]})[0]["pitch"], -12.3)
+        # A reading slightly after the shot may stand in; an old or distant one may not.
+        self.assertEqual(shoot({"p": [(139.28, 4.0)]})[0]["pitch"], 4.0)
+        self.assertIsNone(shoot({"p": [(138.5, 4.0)]})[0]["pitch"])
+        self.assertIsNone(shoot({"p": [(139.9, 4.0)]})[0]["pitch"])
+        # No pitch series (unchecked build, 5 Hz without a scan, other owner) stays unknown.
+        self.assertIsNone(shoot({})[0]["pitch"])
+        self.assertIsNone(shoot({"q": [(139.1, 4.0)]})[0]["pitch"])
+        self.assertIsNone(native_extract.shot_positions({"p": track}, ammo, {1: 139.2}.get, {"p": [(139.1, 0.5)]})[0]["pitch"])
 
     def test_fill_still_closes_only_silences_at_one_spot(self):
         fill = native_extract.fill_still
@@ -653,6 +672,26 @@ class BuildPayloadTest(unittest.TestCase):
         self.assertTrue(all(cell["floor"] != "Outside" for cell in payload["footprint"]))
         self.assertEqual(payload["validation"]["status"], "validated")
         self.assertFalse(payload["cached"])
+
+    def test_shot_pitch_coverage_follows_the_shot_rows_not_the_sample_columns(self):
+        # `coverage.pitch` is about the full-rate per-sample column; `shotPitch`
+        # says a shot row carries a pitch reading, which also holds at 5 Hz.
+        self.assertFalse(self.payload()["coverage"]["shotPitch"])
+
+        def with_shots(pitch):
+            def decode(rec_path, round_json, number, caveats):
+                record = fake_round(rec_path, round_json, number, caveats)
+                record["shotPositions"] = [{"owner": "Alice", "time": 46.5, "x": 1, "y": 2, "z": 0,
+                                            "heading": 10.0, "pitch": pitch}]
+                return record
+            return decode
+        for pitch, expected in ((12.5, True), (None, False)):
+            with tempfile.TemporaryDirectory() as cache:
+                payload = native_tracks.build_payload(
+                    self.root, self.rounds_json, cache_dir=cache, match_id="fake",
+                    match_name="Match-Fake", decode_rounds=with_shots(pitch))
+            self.assertEqual(payload["coverage"]["shotPitch"], expected)
+            self.assertFalse(payload["coverage"]["pitch"], "5 Hz tracks carry no pitch column")
 
     def test_second_call_uses_the_hash_keyed_cache(self):
         first = self.payload()

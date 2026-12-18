@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { Map3D } from '../aim/types';
 import { floorForZ } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
-import { activityAt, burst, candidateCue, candidateLabel, effectAt, FACING_METRES, gadgetLabel, placeCue, SHOT_COLORS, shotFade, type Effect, type replayActivity } from '../lib/replayActivity';
+import { activityAt, burst, candidateCue, candidateLabel, effectAt, gadgetLabel, MUZZLE_HEIGHT, MUZZLE_REACH, placeCue, SHOT_COLORS, shotDirection, shotFade, shotLength, type Effect, type replayActivity } from '../lib/replayActivity';
 import { OVERLAY_LAYER } from './layers';
 import { drawGadgetIcon, gadgetIcon, HELD_OPACITY } from '../lib/gadgetIcons';
 
@@ -31,11 +31,16 @@ const LABEL_PIXELS = 26;
 const LABEL_WIDTH = 512, LABEL_HEIGHT = 64;
 const LABEL_FULL_WIDTH_PX = LABEL_WIDTH * LABEL_PIXELS / LABEL_HEIGHT;
 const LABEL_GAP = 6;
+/** Label on a shot cue whose line has no recorded pitch. */
+const HEADING_ONLY_TEXT = 'heading only';
+/** The label's canvas starts at its left edge, so anchor it there. */
+const NOTE_ANCHOR = new THREE.Vector2(0, .5);
 // Rows a label may move to when names would cover each other, nearest first.
 const LABEL_ROWS = [0, 1, -1, 2, -2, 3, -3, 4, -4];
 const LABEL_COLORS = {
   gadget: { text: '#8dffe2', border: '#2f9c87' },
   candidate: { text: '#fff1c9', border: '#ffc24a' },
+  headingOnly: { text: '#ffe9a8', border: '#a9812c' },
 };
 
 function labelTexture(text: string, palette = LABEL_COLORS.gadget) {
@@ -63,8 +68,6 @@ function labelTexture(text: string, palette = LABEL_COLORS.gadget) {
   texture.userData.pixels = width * LABEL_PIXELS / LABEL_HEIGHT;
   return texture;
 }
-
-const MUZZLE_HEIGHT = 1.4, MUZZLE_REACH = .75;
 
 /** A soft glow behind the same burst the 2D plan draws. */
 function flashTexture() {
@@ -112,12 +115,15 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
 }) {
   const activity = useRef<THREE.Group>(null);
   const labels = useMemo(() => signals.tracks.map(({ owner }) => labelTexture(gadgetLabel(owner), LABEL_COLORS.gadget)), [signals]);
+  /** Says on the cue itself that the line is level because no up/down aim was recorded for this shot. */
+  const headingOnlyLabel = useMemo(() => labelTexture(HEADING_ONLY_TEXT, LABEL_COLORS.headingOnly), []);
   const candidateLabels = useMemo(() => signals.candidates.map(candidate => labelTexture(candidateLabel(candidate), LABEL_COLORS.candidate)), [signals]);
   const icons = useMemo(() => new Map([...new Set(signals.candidates.map(c => c.label))].map(label =>
     [label, { fresh: iconTexture(label, false), held: gadgetIcon(label).placement ? iconTexture(label, true) : null }]
   )), [signals]);
   useEffect(() => () => icons.forEach(({ fresh, held }) => { fresh.dispose(); held?.dispose(); }), [icons]);
   useEffect(() => () => [...labels, ...candidateLabels].forEach(texture => texture.dispose()), [labels, candidateLabels]);
+  useEffect(() => () => headingOnlyLabel.dispose(), [headingOnlyLabel]);
   const screen = useMemo(() => new THREE.Vector3(), []);
   const flash = useMemo(flashTexture, []);
   const facing = useMemo(facingGeometry, []);
@@ -150,15 +156,18 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
         const { shots, gadgets, candidates } = activityAt(signals, time, floors, selectedFloor);
 
         shots.forEach((shot, i) => {
-          const {x,y,z,heading} = shot;
+          const {x,y,z,heading,pitch} = shot;
           if (visibleFloors && !visibleFloors.includes(floorForZ(z, floors) ?? '')) return;
           const cue = group.children[i];
           const burstSprite = cue.children[0] as THREE.Sprite;
           const line = cue.children[1] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-          const reach = heading === null ? 0 : MUZZLE_REACH;
+          // The line follows the recorded heading and pitch; without a pitch it stays level (heading-only).
+          const dir = shotDirection(heading, pitch);
+          const reach = dir ? MUZZLE_REACH : 0;
           cue.visible = true;
-          cue.position.set(x+Math.cos(heading ?? 0)*reach, y+Math.sin(heading ?? 0)*reach, z+MUZZLE_HEIGHT);
-          cue.rotation.z = heading ?? 0;
+          cue.position.set(x+(dir?.[0] ?? 0)*reach, y+(dir?.[1] ?? 0)*reach, z+MUZZLE_HEIGHT+(dir?.[2] ?? 0)*reach);
+          // ZYX: yaw about +Z, then tilt about the local Y axis (negative turns +X up).
+          cue.rotation.set(0, -(pitch ?? 0), heading ?? 0, 'ZYX');
           const view = camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom) / camera.zoom
             : 2 * camera.position.distanceTo(cue.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
           const fade = shotFade(shot, time);
@@ -167,8 +176,17 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
           burstSprite.material.opacity = fade;
           line.visible = heading !== null;
           const width = Math.min(.8, Math.max(.03, view * 3.5 / size.height));
-          line.scale.set(Math.max(FACING_METRES, view * .2), width, width);
+          const { metres, headingOnly } = shotLength(shot);
+          line.scale.set(headingOnly ? Math.max(metres, view * .2) : metres, width, width);
           line.material.opacity = fade;
+          const note = cue.children[2] as THREE.Sprite;
+          note.visible = heading !== null && headingOnly;
+          if (note.visible) {
+            const noteHeight = view * LABEL_PIXELS / size.height;
+            note.scale.set(noteHeight * LABEL_WIDTH / LABEL_HEIGHT, noteHeight, 1);
+            note.position.set(Math.max(metres, view * .2), 0, 0);
+            note.material.opacity = fade;
+          }
         });
         const named: { x: number; y: number; right: number }[] = [];
         const placeLabel = (position: THREE.Vector3, label: THREE.Sprite, texture: THREE.Texture, iconRadiusPx: number) => {
@@ -284,6 +302,9 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
         <mesh geometry={facing} raycast={ignore} renderOrder={10}>
           <meshBasicMaterial vertexColors transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
         </mesh>
+        <sprite center={NOTE_ANCHOR} raycast={ignore} renderOrder={12} visible={false}>
+          <spriteMaterial map={headingOnlyLabel} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+        </sprite>
       </group>)}
       {signals.tracks.map((_,i) => <mesh key={'device-'+i} renderOrder={18}>
         <octahedronGeometry />

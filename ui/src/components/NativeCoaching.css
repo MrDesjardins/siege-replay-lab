@@ -485,28 +485,6 @@
   }
 }
 
-.native-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  min-width: 0;
-}
-
-.native-workspace > * {
-  min-width: 0;
-}
-
-.native-workspace > .native-coaching {
-  width: 100%;
-}
-
-.native-coach-status {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-
 
 /* Selected finding detail + ranked list (review 1 layout) ----------------- */
 

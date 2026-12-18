@@ -97,8 +97,9 @@ test('floor, coach and player round-trip through the review link', () => {
   assert.equal(link.player, 'Alice');
   assert.equal(link.floor, '2F');
   assert.equal(link.coach, 'heatmap');
-  assert.equal(parseReviewLink(reviewHref({ matchId: 'm1', round: 3, coach: 'findings' })).coach, null,
-    'the default Findings tab is not written to the URL');
+  assert.equal(parseReviewLink(reviewHref({ matchId: 'm1', round: 3 })).coach, null, 'a plain link names no Coaching tab');
+  assert.equal(parseReviewLink(reviewHref({ matchId: 'm1', round: 3, coach: 'findings' })).coach, 'findings',
+    'naming Findings explicitly is how a link opens the Coaching section');
   assert.equal(parseReviewLink('#review?match=m1&coach=bogus').coach, null);
   assert.equal(parseReviewLink('#review?match=m1&floor=%3Cscript%3E').floor, null);
   const follow = reviewHref({ matchId: 'm1', floor: 'follow' });
@@ -183,7 +184,11 @@ test('the Live Review toolbar builds links and explains every disabled target', 
   assert.equal(byKey.replay.disabled, false);
   assert.equal(parseReviewLink(byKey.replay.href).file, 'R05.rec');
   assert.equal(parseReviewLink(byKey.recap.href).workspace, 'recap');
-  assert.equal(parseReviewLink(byKey.coaching.href).workspace, 'coaching');
+  assert.equal(parseReviewLink(byKey.coaching.href).workspace, null, 'Coaching opens Replay, which now holds its panels');
+  assert.equal(parseReviewLink(byKey.coaching.href).coach, 'findings', 'Coaching names the Coaching section so it differs from the plain Replay link');
+  assert.notEqual(byKey.coaching.href, byKey.replay.href);
+  assert.equal(new URLSearchParams(byKey.coaching.href.slice(8)).get('workspace'), null);
+  assert.equal(new URLSearchParams(byKey.heatmap.href.slice(8)).get('workspace'), null);
   assert.equal(parseReviewLink(byKey.heatmap.href).coach, 'heatmap');
   assert.equal(parseReviewLink(byKey.heatmap.href).floor, null);
   assert.equal(byKey.aim.disabled, true);

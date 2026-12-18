@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import {
-  checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchDecodeQueue, fetchNative, fetchUpdateStatus,
+  ApiError, checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchDecodeQueue, fetchNative, fetchUpdateStatus,
   importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp, startDecodeQueue,
 } from './api';
 import type {
@@ -131,21 +131,21 @@ const REVIEW_WORKSPACES = [
   ['3D & Aim', '3D & Aim', 'Replay an indexed encounter and inspect recorded heading and pitch.'],
   ['Team Recap', '3D Team Recap', 'Watch both teams’ eliminations, seek the full round, or download a highlight reel.'],
   ['Custom Inspect', 'Custom 3D', 'Inspect a saved Custom round by raw tick and annotate wall or hatch landmarks.'],
-  ['Coaching', 'Coaching', 'Review this player’s positioning, decisions and practice priorities.'],
   ['Team', 'Team analysis', 'Compare first picks, trades and results against the opponents.'],
   ['Notes & evidence', 'Practice notes', 'Revisit saved moments and turn findings into practice.'],
 ] as const;
 type ReviewMode = typeof REVIEW_WORKSPACES[number][0];
 
-// parseReviewLink normalizes legacy slugs; the entry stays only to keep these
-// maps total over the link types.
+// parseReviewLink normalizes the legacy `coaching` and `deterministic` slugs to
+// `replay` (the Coaching workspace now lives in Replay's side rail); the
+// entries stay only to keep these maps total over the link types.
 const WORKSPACE_BY_SLUG: Record<ReviewWorkspace, ReviewMode> = {
-  replay: 'Replay', deterministic: 'Coaching', recap: 'Team Recap', custom: 'Custom Inspect',
-  coaching: 'Coaching', team: 'Team', notes: 'Notes & evidence', aim: '3D & Aim',
+  replay: 'Replay', deterministic: 'Replay', recap: 'Team Recap', custom: 'Custom Inspect',
+  coaching: 'Replay', team: 'Team', notes: 'Notes & evidence', aim: '3D & Aim',
 };
 const SLUG_BY_WORKSPACE: Record<ReviewMode, ReviewWorkspace> = {
   Replay: 'replay', '3D & Aim': 'aim', 'Team Recap': 'recap',
-  'Custom Inspect': 'custom', Coaching: 'coaching', Team: 'team', 'Notes & evidence': 'notes',
+  'Custom Inspect': 'custom', Team: 'team', 'Notes & evidence': 'notes',
 };
 
 function errorMessage(error: unknown): string {
@@ -210,7 +210,9 @@ export default function App() {
   const [native, setNative] = useState<NativePayload | null>(null);
   const [nativeLoading, setNativeLoading] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
-  const [coachingResult, setCoachingResult] = useState<{ decode: DecodeResponse; native: NativePayload; player: string; data?: CoachingResponse; error?: string } | null>(null);
+  /** HTTP status of the native failure; 422 is the intentional unsupported-clock case. */
+  const [nativeErrorStatus, setNativeErrorStatus] = useState<number | null>(null);
+  const [coachingResult, setCoachingResult] = useState<{ decode: DecodeResponse; native: NativePayload; player: string; data?: CoachingResponse; error?: string; stale?: boolean } | null>(null);
   const [coachingRetry, setCoachingRetry] = useState(0);
   // The last coaching result loaded for any player. Its per-round positions do
   // not depend on the player, so the heatmap keeps drawing from it while
@@ -260,6 +262,8 @@ export default function App() {
   const inventorySeq = useRef(0);
   const matchesLoadSeq = useRef(0);
   const openedReviewLink = useRef<string | null>(null);
+  /** Set when an externally opened link names a Coaching tab; consumed once, when the section is first shown. */
+  const coachArrival = useRef(false);
   const [reviewHistory] = useState(() => createReviewHistory(window));
   useEffect(() => {
     const onPopState = () => {
@@ -586,6 +590,7 @@ export default function App() {
     setNative(null);
     setNativeLoading(false);
     setNativeError(null);
+    setNativeErrorStatus(null);
     setCoachingResult(null);
     setCursor(null);
     setNativePlaying(false);
@@ -620,7 +625,7 @@ export default function App() {
     setReview(null);
     setOverride(null);
     try {
-      const data = await reviewMatch(decoded.id, name);
+      const data = await reviewMatch(decoded.id, name, decoded.files);
       if (sequence !== reviewSeq.current) return;
       if (!matchesDecodeSnapshot(decoded, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
       setReview(data);
@@ -638,8 +643,9 @@ export default function App() {
     setNative(null);
     setNativeLoading(true);
     setNativeError(null);
+    setNativeErrorStatus(null);
     try {
-      const data = await fetchNative(decoded.id);
+      const data = await fetchNative(decoded.id, undefined, decoded.files);
       if (sequence !== nativeSeq.current) return;
       if (!matchesDecodeSnapshot(decoded, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
       setNative(data);
@@ -647,11 +653,24 @@ export default function App() {
     } catch (error) {
       if (sequence !== nativeSeq.current) return;
       setNativeError(errorMessage(error));
+      setNativeErrorStatus(error instanceof ApiError ? error.status : null);
     } finally {
       if (sequence === nativeSeq.current) setNativeLoading(false);
     }
   }, []);
 
+  // A 409 means the service no longer holds a decode for exactly these files, so
+  // asking for the same scope again would fail the same way: decode them again.
+  const redecodeScope = () => {
+    if (!decode) return;
+    const link = parseReviewLink(window.location.hash);
+    void (link?.matchId === decode.id ? handleDecode(link) : handleDecode());
+  };
+  const retryRoundData = () => {
+    if (!decode) return;
+    if (nativeErrorStatus === 409) redecodeScope();
+    else void loadNative(decode);
+  };
   const currentCoaching = coachingResult && coachingResult.decode === decode && coachingResult.player === player && coachingResult.native === native
     ? coachingResult : null;
   const coaching = currentCoaching?.data;
@@ -660,14 +679,14 @@ export default function App() {
     let active = true;
     const key = { decode, native, player };
     setCoachingResult(null);
-    fetchCoaching(decode.id, player)
+    fetchCoaching(decode.id, player, undefined, decode.files)
       .then((data) => {
         if (!active) return;
         if (!matchesDecodeSnapshot(decode, data.fileRevisions)) throw new Error('The service is no longer reviewing this exact decode. Reopen the selected replay files.');
         setCoachingResult({ ...key, data });
         setHeatCoaching({ decode, native, data });
       })
-      .catch((error) => { if (active) setCoachingResult({ ...key, error: errorMessage(error) }); });
+      .catch((error) => { if (active) setCoachingResult({ ...key, error: errorMessage(error), stale: error instanceof ApiError && error.status === 409 }); });
     return () => { active = false; };
   }, [decode, native, selectedMatch?.id, player, coachingRetry]);
 
@@ -953,6 +972,7 @@ export default function App() {
       return;
     }
     if (selectedMatchId !== link.matchId) { setSelectedMatchId(link.matchId); return; }
+    coachArrival.current = link.coach !== null;
     if (link.coach === 'heatmap') setHeatmapSettings(previous => previous.on ? previous : { ...previous, on: true });
     if (isReviewContextLink(link) && decode && selectedMatch && verifiedReviewDecode(decode, selectedMatch, decode.files ?? [])) {
       applyReviewRouteRef.current(link, decode, roundIndex, hash);
@@ -1001,6 +1021,18 @@ export default function App() {
     const matches = native?.rounds.filter((entry) => entry.number === indexedRound);
     return matches?.length === 1 ? matches[0] : null;
   }, [native, indexedRound]);
+  // A native payload that lacks a round the decode has is stale (for example it
+  // was built from a narrower scope), so ask for it once more before offering
+  // the manual button in Team Recap.
+  const recoveredNative = useRef('');
+  useEffect(() => {
+    if (reviewMode !== 'Team Recap' || !decode || !decodeRound || indexedRound === null) return;
+    if (nativeLoading || nativeError || nativeRound || !native) return;
+    const key = `${decode.id}:${indexedRound}`;
+    if (recoveredNative.current === key) return;
+    recoveredNative.current = key;
+    void loadNative(decode);
+  }, [decode, decodeRound, indexedRound, loadNative, native, nativeError, nativeLoading, nativeRound, reviewMode]);
   // A build that lacks only the stance candidate is noted in Activity instead.
   const buildNotice = nativeRound?.unsupportedFields?.some(field => field !== 'stance') ? unsupportedNotice(nativeRound) : null;
   const coachingRound = coaching?.rounds.find((entry) => entry.number === currentRoundNumber);
@@ -1030,7 +1062,20 @@ export default function App() {
   }, [coaching?.player, coachingRound, cueRoundRevision, decode?.files, decode?.id, decode?.map, decode?.name, decodeRound?.site, player, reviewRound?.site, roundIndex, selectedMatch?.id, selectedMatch?.name]);
   const nativeDuration = nativeRound ? roundDuration(nativeRound) : 0;
   const activeLink = parseReviewLink(hash);
-  // The heatmap is drawn on the Coaching map for the highlighted player, the
+  // A link opened from outside the page (the Live toolbar's "Coaching" and "Heat
+  // map") that names a Coaching tab opens the rail's Coaching section and brings
+  // it into view once. In-app navigation never sets `coachArrival`, so later
+  // scrubbing, tab clicks or a collapsed rail are left alone.
+  useEffect(() => {
+    if (!coachArrival.current || reviewMode !== 'Replay' || !decode) return;
+    if (railCollapsed) { setRailCollapsed(false); return; }
+    const section = document.getElementById('rail-coaching');
+    if (!(section instanceof HTMLDetailsElement)) return;
+    coachArrival.current = false;
+    section.open = true;
+    section.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [decode, railCollapsed, reviewMode]);
+  // The heatmap is a layer on the Replay map for the highlighted player, the
   // same subject the Heatmap tab describes.
   const heatmapSubject = nativeFocus ?? player ?? coaching?.player ?? null;
   const heatCoachingData = coaching
@@ -1043,7 +1088,7 @@ export default function App() {
   const showGallery = appMode === 'Review' && !decodeRoute && (!decode || hash === '#review'
     || (activeLink !== null && (activeLink.matchId !== decode.id || openedReviewLink.current !== hash)));
   const nativeVisible = appMode === 'Review' && !decodeRoute && !showGallery && Boolean(nativeRound)
-    && (reviewMode === 'Coaching' || reviewMode === 'Replay');
+    && reviewMode === 'Replay';
   // The decoded round object identifies a particular file in one verified
   // decode. Round numbers alone recur across files, revisions and matches.
   const requestedTime = cursorForRound(routeSeek, decodeRound);
@@ -1487,7 +1532,7 @@ export default function App() {
 
   const handleWorkspace = (mode: ReviewMode) => {
     if (mode === reviewMode) return;
-    if ((mode === 'Replay' || mode === 'Coaching') && setupReturn && setupReturn.round === decodeRound) {
+    if (mode === 'Replay' && setupReturn && setupReturn.round === decodeRound) {
       const back = setupReturn;
       setSetupReturn(null);
       setSetupViewSeed({
@@ -1535,7 +1580,7 @@ export default function App() {
         player,
         ...(files ? { files } : tab.file ? { file: tab.file } : {}),
         workspace: SLUG_BY_WORKSPACE[reviewMode],
-        coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
+        coach: reviewMode === 'Replay' ? activeLink?.coach ?? null : null,
         floor: null, // handleDecode resets the floor to Follow
       });
       openedReviewLink.current = href;
@@ -1557,7 +1602,7 @@ export default function App() {
       const href = reviewHref({
         matchId: selectedMatch.id, round: roundNumber, player, files: selectedMatch.files,
         workspace: SLUG_BY_WORKSPACE[reviewMode],
-        coach: reviewMode === 'Coaching' ? activeLink?.coach ?? null : null,
+        coach: reviewMode === 'Replay' ? activeLink?.coach ?? null : null,
         floor: null, // handleDecode resets the floor to Follow
       });
       openedReviewLink.current = href;
@@ -1811,10 +1856,9 @@ export default function App() {
     return exact.length === 1 ? exact[0] : candidates.length === 1 ? candidates[0] : null;
   };
 
-  // The map sits at the top of the stacked Coaching workspace at every width,
-  // so jumps land on it, below the sticky header.
+  // Jumps from the Coaching panel land on the Replay map, below the sticky header.
   const focusNativeWorkspace = () => {
-    const destination = document.getElementById('native-workspace');
+    const destination = document.getElementById('replay-native-map');
     if (!destination) return;
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const headerBottom = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0;
@@ -1846,7 +1890,7 @@ export default function App() {
     const floor = victimFloor ?? (eventFloor === 'Outside' ? null : eventFloor)
       ?? floorForJump(targetIndex, t, event?.victim ? [event.victim] : players.slice(0, 1));
     // No timestamp means no honest seek: keep the target round's cursor, if any.
-    navigateReview({ workspace: 'Coaching', roundIndex: targetIndex, player: nextPlayer,
+    navigateReview({ workspace: 'Replay', roundIndex: targetIndex, player: nextPlayer,
       floor, ...(t !== null ? { t } : {}) });
     setSelectedFinding(item.category === 'positioning' ? null : item.id);
     placeNativeJump(targetIndex, targetRound, players, floor);
@@ -2349,26 +2393,36 @@ export default function App() {
                           {plantT === null ? <p className="rail-note">Plant completion time is not decoded for this round.</p> : null}
                         </RailSection>
 
-                        {coachingRound?.story?.length ? (
-                          <RailSection title="Round story" kicker="Coaching" defaultOpen={false}>
-                            <ol className="rail-list">{coachingRound.story.map((item, index) => (
-                              <li key={`${item.kind}:${item.category}:${item.t}:${index}`}>
-                                <button type="button" onClick={() => {
-                                  const targetNumber = item.jump?.round ?? roundNumber;
-                                  const targetIndex = roundIndexFor(targetNumber);
-                                  if (targetIndex < 0) return;
-                                  navigateReview({ workspace: 'Replay', roundIndex: targetIndex, t: item.t });
-                                }}>
-                                  <span>{item.title}</span>
-                                  <span className="rail-list__meta">
-                                    <span>{item.clock ?? 'no verified clock'}</span>
-                                    <span>{item.category.replace(/_/g, ' ')}</span>
-                                  </span>
-                                </button>
-                              </li>
-                            ))}</ol>
-                          </RailSection>
-                        ) : null}
+                        <RailSection id="rail-coaching" title="Coaching" kicker={coaching?.player ?? player ?? 'No player'} defaultOpen>
+                          {nativeLoading ? <p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>
+                            : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
+                              : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
+                                <button type="button" className="btn btn--ghost btn--compact" onClick={() => currentCoaching.stale ? redecodeScope() : setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
+                                : coaching && coachingRound && native ? <NativeCoaching
+                                  payload={native}
+                                  coaching={coaching}
+                                  round={coachingRound}
+                                  player={coaching.player}
+                                  time={nativeTime}
+                                  onSelectRound={handleSelectCoachingRound}
+                                  onJump={handleCoachingJump}
+                                  onSeekTime={handleCoachingSeek}
+                                  focusPlayer={nativeFocus ?? player}
+                                  onFocusPlayer={handleFocusOnMap}
+                                  selectedFinding={selectedFinding}
+                                  onSelectFinding={(finding) => handleCoachingJump(finding)}
+                                  cueStore={cueStore}
+                                  cueContext={cueContext}
+                                  floor={floor}
+                                  initialTab={activeLink?.coach ?? 'findings'}
+                                  onTabChange={handleCoachTab}
+                                  heatmap={heatmapSettings}
+                                  onHeatmap={handleHeatmapSettings}
+                                  heatmapLayer={heatmapLayer}
+                                /> : player && native && !currentCoaching
+                                  ? <p className="rail-note" role="status" data-testid="coaching-loading"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>
+                                  : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
+                        </RailSection>
 
                         <RailSection title="Player feedback" kicker={player ?? 'No player'} defaultOpen={false}>
                           {insights.length ? <ol className="rail-list">{insights.map(item => (
@@ -2379,16 +2433,6 @@ export default function App() {
                               </button>
                             </li>
                           ))}</ol> : <p className="rail-note">{reviewLoading ? 'Loading feedback…' : 'No personal feedback was reported for this round.'}</p>}
-                        </RailSection>
-
-                        <RailSection title="What to review" kicker="Next" defaultOpen={false}>
-                          {selectedFindingItem ? <p className="rail-note">{selectedFindingItem.title} — {selectedFindingItem.whyItMatters}</p>
-                            : coachingRound?.findings?.length ? <ol className="rail-list">{coachingRound.findings.slice(0, 4).map(item => (
-                              <li key={item.id}><button type="button" onClick={() => handleCoachingJump(item)}>
-                                <span>{item.title}</span>
-                                <span className="rail-list__meta"><span>{item.severity}</span><span>{item.clock ?? 'clock unknown'}</span></span>
-                              </button></li>
-                            ))}</ol> : <p className="rail-note">{coaching ? 'No coaching findings for this round.' : 'Coaching findings load with native tracks.'}</p>}
                         </RailSection>
 
                         <details className="rail-section" ref={blueprintReference}>
@@ -2463,37 +2507,6 @@ export default function App() {
                           />
                         </RailSection>
                       </>}
-
-                      {reviewMode === 'Coaching' && (
-                        <RailSection title="Coaching" kicker={coaching?.player ?? player ?? 'No player'} defaultOpen>
-                          {nativeLoading ? <p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>
-                            : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
-                              : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
-                                <button type="button" className="btn btn--ghost btn--compact" onClick={() => setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
-                                : coaching && coachingRound ? <NativeCoaching
-                                  payload={native!}
-                                  coaching={coaching}
-                                  round={coachingRound}
-                                  player={coaching.player}
-                                  time={nativeTime}
-                                  onSelectRound={handleSelectCoachingRound}
-                                  onJump={handleCoachingJump}
-                                  onSeekTime={handleCoachingSeek}
-                                  focusPlayer={nativeFocus ?? player}
-                                  onFocusPlayer={handleFocusOnMap}
-                                  selectedFinding={selectedFinding}
-                                  onSelectFinding={(finding) => handleCoachingJump(finding)}
-                                  cueStore={cueStore}
-                                  cueContext={cueContext}
-                                  floor={floor}
-                                  initialTab={activeLink?.coach ?? 'findings'}
-                                  onTabChange={handleCoachTab}
-                                  heatmap={heatmapSettings}
-                                  onHeatmap={handleHeatmapSettings}
-                                  heatmapLayer={heatmapLayer}
-                                /> : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
-                        </RailSection>
-                      )}
 
                       {reviewMode === 'Team Recap' && coachingRound?.story?.length ? (
                         <RailSection title="Round story" kicker="Coaching" defaultOpen>
@@ -2582,6 +2595,11 @@ export default function App() {
                               finding={selectedFindingItem}
                               chrome={false}
                               display="Native"
+                              heatmap={heatmapSettings.on ? heatmapLayer : null}
+                              heatmapRegistration={heatCoachingData?.heatmapRegistration ?? null}
+                              heatmapOn={heatmapSettings.on}
+                              onHeatmapToggle={heatRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
+                              heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             />
@@ -2610,7 +2628,7 @@ export default function App() {
                         <div className="inline-status replay-viewport__empty">
                           {nativeLoading ? <span role="status"><span className="spinner" aria-hidden="true" />Loading native tracks…</span>
                             : nativeError ? <><span role="alert">Native tracks are unavailable: {nativeError}</span>
-                              <button type="button" className="btn btn--ghost" onClick={() => decode && void loadNative(decode)}>Retry native decode</button></>
+                              <button type="button" className="btn btn--ghost" onClick={retryRoundData}>Retry native decode</button></>
                               : <span role="status">No native tracks are available for round {roundNumber}.</span>}
                           <button type="button" className="btn btn--ghost" onClick={browseFloorPlans}>Browse floor plans</button>
                         </div>
@@ -2650,6 +2668,25 @@ export default function App() {
 
                   {reviewMode === 'Team Recap' && (decodeRound ? nativeLoading ? (
                     <div className="inline-status" role="status">Loading round tracks for Team Recap…</div>
+                  ) : !nativeRound && nativeError && nativeErrorStatus !== 422 ? (
+                    <div className="inline-status" role="alert" data-testid="recap-round-error">
+                      <strong>Round {decodeRound.number ?? roundIndex + 1} data could not be loaded.</strong>{' '}
+                      {nativeError} The recap needs this round's decoded tracks to know how long it lasted and how it ended, so no timeline is drawn from a guessed length.
+                      <button type="button" className="btn btn--ghost" onClick={retryRoundData}>Retry loading round data</button>
+                    </div>
+                  ) : !nativeRound && !nativeError && indexedRound === null ? (
+                    <div className="inline-status" role="status" data-testid="recap-round-ambiguous">
+                      <strong>Round {roundIndex + 1} has no unique round number in this decode.</strong>{' '}
+                      Two or more selected files report the same round (or none), so Team Recap cannot tell which decoded tracks belong to it. Open the round's file on its own to review it.
+                    </div>
+                  ) : !nativeRound && !nativeError ? (
+                    <div className="inline-status" role="status" data-testid="recap-round-not-loaded">
+                      <strong>Round {decodeRound.number ?? roundIndex + 1} data is not {native ? 'in the loaded decode' : 'loaded'}.</strong>{' '}
+                      The recap needs this round's decoded tracks to know how long it lasted and how it ended, so no timeline is drawn from a guessed length.
+                      {native
+                        ? <button type="button" className="btn btn--ghost" onClick={redecodeScope}>Decode these files again</button>
+                        : <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode)}>Load round data</button>}
+                    </div>
                   ) : (
                     <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
                       <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
@@ -2663,67 +2700,9 @@ export default function App() {
                         story={coachingRound?.story}
                         floor={floor} onFloor={handleFloorChange}
                         seekRequest={recapSeek?.round === decodeRound ? recapSeek : null}
-                        loading={nativeLoading} error={nativeError} onRetry={() => void loadNative(decode)} />
+                        loading={nativeLoading} error={nativeError} onRetry={retryRoundData} />
                     </Suspense>
                   ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
-
-                  {reviewMode === 'Coaching' && (
-                    <div className="native-workspace" id="native-workspace" role="region" aria-label="Replay map and finding" tabIndex={-1}>
-                      {nativeLoading ? <div className="inline-status" role="status"><span className="spinner" aria-hidden="true" />Decoding native tracks and coaching evidence on the local service.</div>
-                        : nativeError ? <ErrorBanner title="Native decode failed" message={nativeError}
-                          action={<button type="button" className="btn btn--ghost" onClick={() => { if (decode && selectedMatch?.id === decode.id) void loadNative(decode); }}>Retry native decode</button>} />
-                          : native && nativeRound ? (
-                            <NativeReplay
-                              round={nativeRound}
-                              payload={native}
-                              fileRevision={decodeRound?.fileRevision}
-                              matchId={selectedMatch?.id ?? null}
-                              build={decode?.build}
-                              mapLabel={decode?.map}
-                              time={nativeTime}
-                              onTime={handleManualTime}
-                              playing={nativePlaying}
-                              onPlaying={setNativePlaying}
-                              speed={nativeSpeed}
-                              onSpeed={setNativeSpeed}
-                              floor={floor}
-                              onFloor={handleFloorChange}
-                              onEventBack={handleBackToEvent}
-                              focus={nativeFocus ?? player}
-                              onFocus={handleFocusOnMap}
-                              highlight={nativeHighlight}
-                              locatedEvent={locatedEvent}
-                              manualSeek={manualSeek}
-                              onManualSeek={markManualSeek}
-                              setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
-                                nativeRound?.number === setupCueSeed.round &&
-                                decodeRound?.fileRevision === setupCueSeed.revision
-                                ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
-                                    eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
-                                    onApplied: () => setSetupCueSeed(previous =>
-                                      previous?.key === setupCueSeed.key ? null : previous) }
-                                : null}
-                              setupReview={setupReview}
-                              setupView={setupViewSeed && setupViewSeed.round === decodeRound ? {
-                                key: setupViewSeed.key, view: setupViewSeed.view, fit: setupViewSeed.fit,
-                                onApplied: () => setSetupViewSeed(previous =>
-                                  previous?.key === setupViewSeed.key ? null : previous),
-                              } : null}
-                              onSetupActiveChange={handleSetupActiveChange}
-                              finding={selectedFindingItem}
-                              chrome={false}
-                              display="Native"
-                              heatmap={heatmapSettings.on ? heatmapLayer : null}
-                              heatmapRegistration={heatCoachingData?.heatmapRegistration ?? null}
-                              heatmapOn={heatmapSettings.on}
-                              onHeatmapToggle={heatRound ? (on) => handleHeatmapSettings({ ...heatmapSettings, on }) : undefined}
-                              heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
-                              transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
-                                onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                            />
-                          ) : <p className="native-coach-status">No native tracks are available for this round.</p>}
-                    </div>
-                  )}
 
                   {reviewMode === 'Team' && (
                     <>
@@ -2741,7 +2720,7 @@ export default function App() {
                             : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
                       )}
                       {coaching && <NativeTeamComparison coaching={coaching}
-                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Coaching'); requestAnimationFrame(() => focusNativeWorkspace()); }} />}
+                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Replay'); requestAnimationFrame(() => focusNativeWorkspace()); }} />}
                       {review?.stats && <details className="team-briefing-archive">
                         <summary>Player match statistics and pivotal moments</summary>
                         <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />

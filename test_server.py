@@ -803,6 +803,119 @@ class NativeApiTest(ServerTestBase):
             )
             self.assertEqual(status, 404)
 
+    def _fake_native_for(self, *args, **kwargs):
+        pairs = kwargs.get("round_pairs") or []
+        payload = self._fake_native()
+        payload["rounds"] = [{"number": int(raw.get("roundNumber") or 0) + 1} for _, raw in pairs]
+        return payload
+
+    def test_narrowed_decode_does_not_hide_rounds_already_decoded(self):
+        match_id = self._decode()
+        with mock.patch.object(server.native_tracks, "build_payload",
+                               side_effect=self._fake_native_for) as build:
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native?round=1")
+            self.assertEqual(status, 200)
+            self.assertEqual([item["number"] for item in payload["rounds"]], [1, 2])
+
+            # A later decode of only round 2 narrows the active scope.
+            status, _, _ = self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R02.rec"]})
+            self.assertEqual(status, 200)
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native?round=1")
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["activeRound"], 1)
+            self.assertEqual(payload["active"]["number"], 1)
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native?round=2")
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["active"]["number"], 2)
+            status, _, _ = self._json("GET", f"/api/matches/{match_id}/native?round=9")
+            self.assertEqual(status, 404)
+            self.assertGreaterEqual(build.call_count, 1)
+
+    def test_narrowed_decode_only_serves_decoded_rounds_without_a_full_decode(self):
+        match_id = self._decode(files=["R02.rec"])
+        with mock.patch.object(server.native_tracks, "build_payload",
+                               side_effect=self._fake_native_for):
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native?round=2")
+            self.assertEqual(status, 200)
+            self.assertEqual([item["number"] for item in payload["rounds"]], [2])
+            status, _, _ = self._json("GET", f"/api/matches/{match_id}/native?round=1")
+            self.assertEqual(status, 404)
+
+    def _scoped_revisions(self, match_id, route, files):
+        query = "&".join(f"file={name}" for name in files)
+        status, _, payload = self._json("GET", f"/api/matches/{match_id}/{route}{'?' if '?' not in route else '&'}{query}")
+        self.assertEqual(status, 200, payload)
+        return payload
+
+    def test_native_and_coaching_serve_the_exact_decode_scope_the_client_holds(self):
+        match_id = self._decode()  # full decode first: R01 + R02
+        fake_coaching = {"schema": "siege-coaching/1", "rounds": [{"number": 1}, {"number": 2}],
+                         "recorderFocus": {"doWell": [], "fix": []}}
+        with mock.patch.object(server.native_tracks, "build_payload", side_effect=self._fake_native_for), \
+                mock.patch.object(server, "build_coaching", return_value=fake_coaching):
+            full = self._scoped_revisions(match_id, "native", ["R01.rec", "R02.rec"])
+            self.assertEqual(sorted(full["fileRevisions"]), ["R01.rec", "R02.rec"])
+            self.assertEqual([item["number"] for item in full["rounds"]], [1, 2])
+
+            # full -> narrow: the active decode is now R02 only.
+            status, _, _ = self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R02.rec"]})
+            self.assertEqual(status, 200)
+            # A client still holding the full decode keeps getting both rounds
+            # (base behavior served only the narrowed _last here).
+            for route in ("native", "coaching?player=Alice"):
+                payload = self._scoped_revisions(match_id, route, ["R01.rec", "R02.rec"])
+                self.assertEqual(sorted(payload["fileRevisions"]), ["R01.rec", "R02.rec"], route)
+            # The client that opened R02 gets exactly R02. The current diff's
+            # "most files wins" rule answered with both files here.
+            for route in ("native", "coaching?player=Alice"):
+                payload = self._scoped_revisions(match_id, route, ["R02.rec"])
+                self.assertEqual(sorted(payload["fileRevisions"]), ["R02.rec"], route)
+            # Review evidence follows the same scope.
+            for files, expected in ((["R01.rec", "R02.rec"], ["R01.rec", "R02.rec"]), (["R02.rec"], ["R02.rec"])):
+                payload = self._scoped_revisions(match_id, "review?player=Alice", files)
+                self.assertEqual(sorted(payload["fileRevisions"]), expected)
+            # Without a scope the active decode answers.
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native")
+            self.assertEqual(sorted(payload["fileRevisions"]), ["R02.rec"])
+
+            # narrow -> full again, then the narrow client is still served.
+            self.assertEqual(self._json("POST", f"/api/matches/{match_id}/decode", {})[0], 200)
+            payload = self._scoped_revisions(match_id, "native", ["R02.rec"])
+            self.assertEqual(sorted(payload["fileRevisions"]), ["R02.rec"])
+            payload = self._scoped_revisions(match_id, "coaching?player=Alice", ["R01.rec", "R02.rec"])
+            self.assertEqual(sorted(payload["fileRevisions"]), ["R01.rec", "R02.rec"])
+            # round + scope together stay inside the scope
+            status, _, _ = self._json("GET", f"/api/matches/{match_id}/native?file=R02.rec&round=1")
+            self.assertEqual(status, 404)
+
+            # A scope nothing holds is a 409, never a different decode.
+            status, _, payload = self._json("GET", f"/api/matches/{match_id}/native?file=R01.rec")
+            self.assertEqual(status, 409)
+            self.assertIn("reopen", payload["error"])
+
+    def test_alternating_native_scopes_reuse_their_built_payloads(self):
+        match_id = self._decode()
+        self.assertEqual(self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R02.rec"]})[0], 200)
+        with mock.patch.object(server.native_tracks, "build_payload",
+                               side_effect=self._fake_native_for) as build:
+            for files in (["R01.rec", "R02.rec"], ["R02.rec"]) * 3:
+                self._scoped_revisions(match_id, "native", files)
+            self.assertEqual(build.call_count, 2)
+            self._scoped_revisions(match_id, "native", ["R02.rec"])
+            self.assertEqual(build.call_count, 2)
+
+    def test_alternating_scopes_reuse_built_coaching_rounds(self):
+        match_id = self._decode()
+        self.assertEqual(self._json("POST", f"/api/matches/{match_id}/decode", {"files": ["R02.rec"]})[0], 200)
+        fake = {"schema": "siege-coaching/1", "rounds": [{"number": 1}, {"number": 2}],
+                "recorderFocus": {"doWell": [], "fix": []}}
+        with mock.patch.object(server.native_tracks, "build_payload", side_effect=self._fake_native_for), \
+                mock.patch.object(server, "build_coaching", return_value=fake), \
+                mock.patch.object(server, "build_coaching_rounds", return_value=()) as built:
+            for files in (["R01.rec", "R02.rec"], ["R02.rec"]) * 3:
+                self._scoped_revisions(match_id, "coaching?player=Alice", files)
+            self.assertEqual(built.call_count, 2)
+
     def test_unsupported_custom_clock_leaves_feed_review_available(self):
         match_id = self._decode()
         with mock.patch.object(

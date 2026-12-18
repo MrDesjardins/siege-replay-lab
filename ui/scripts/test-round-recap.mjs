@@ -16,7 +16,7 @@ import {
 } from '../src/roundRecap/reelPlan.ts';
 import { recapHeading } from '../src/lib/nativeTracks.ts';
 import { inferRappelAt, mapRappelContext, RAPPEL_LABEL } from '../src/roundRecap/rappel.ts';
-import { recapFloor } from '../src/roundRecap/model.ts';
+import { recapFloor, roundEnding } from '../src/roundRecap/model.ts';
 import { avcConfigFromSample, recapFormatLabel, withInBandAvcConfig } from '../src/roundRecap/clip.ts';
 
 const player = (name, teamIndex) => ({ name, teamIndex });
@@ -765,3 +765,63 @@ test('a victim marker never turns toward a yaw recorded after the elimination', 
   const poses = recapPoses(model, 120, model.events[0]);
   assert.deepEqual(poses.map(p => [p.result, p.heading]), [['killer', 90], ['victim', 200]]);
 });
+
+test('round ending names the elimination that wiped a side, and says so when it is unknown', () => {
+  const sided = (name, teamIndex, side) => ({ name, teamIndex, side });
+  const round = (events, nativeEvents, winner = 1) => buildRecapRound(
+    { number: 5, players: [sided('A', 0, 'Attack'), sided('B', 0, 'Attack'), sided('D', 1, 'Defense'), sided('E', 1, 'Defense')], events },
+    { number: 5, players: [], durationSeconds: 145.29, winner, tracks: {}, events: nativeEvents });
+  const wiped = round([entry('Kill', 1, 'A', 'D'), entry('Kill', 2, 'B', 'E')], [
+    packet('kill', 1, 100, 'A', 'D'), packet('kill', 2, 141.68, 'B', 'E')]);
+  const ending = roundEnding(wiped, 1);
+  assert.equal(ending.basis, 'wipe');
+  assert.equal(ending.time, 141.68);
+  assert.match(ending.label, /^Round over — defenders eliminated at 2:22 elapsed$/);
+
+  // The last elimination is a feed time with no packet bracket: the round still reads as over, without a made-up time.
+  const loose = roundEnding(round([entry('Kill', 1, 'A', 'D'), entry('Kill', 2, 'B', 'E')], [
+    packet('kill', 1, 100, 'A', 'D'), packet('kill', 2, 141.68, 'B', 'E', { packetBracketed: false })]), 1);
+  assert.equal(loose.basis, 'wipe-untimed');
+  assert.equal(loose.time, 145.29);
+  assert.match(loose.label, /^Round over — defenders eliminated; the last elimination has no verified time\. Replay data ends at 2:25 elapsed$/);
+
+  const partial = round([entry('Kill', 1, 'A', 'D')], [packet('kill', 1, 100, 'A', 'D')]);
+  const unknown = roundEnding(partial, null);
+  assert.equal(unknown.basis, 'unknown');
+  assert.equal(unknown.time, 145.29);
+  assert.match(unknown.label, /end reason and winner are not decoded/);
+  assert.match(roundEnding(partial, 0).label, /end reason is not decoded/);
+
+  // An attacker wipe after the plant does not end the round.
+  const planted = round([entry('Kill', 1, 'D', 'A'), entry('Kill', 2, 'E', 'B')],
+    [packet('kill', 1, 120, 'D', 'A'), packet('kill', 2, 130, 'E', 'B'), { type: 'plant', t: 110, timestampSource: 'clock_reset' }]);
+  assert.equal(roundEnding(planted, 1).basis, 'unknown');
+
+  // A plant whose time is not usable still rules out an attacker-wipe ending.
+  const untimedPlant = round([entry('Kill', 1, 'D', 'A'), entry('DefuserPlantComplete', 2, null, null, 30, '0:30'), entry('Kill', 3, 'E', 'B')],
+    [packet('kill', 1, 120, 'D', 'A'), packet('kill', 3, 180, 'E', 'B')]);
+  assert.equal(untimedPlant.plantTime, null);
+  const afterUntimed = roundEnding(untimedPlant, 1);
+  assert.equal(afterUntimed.basis, 'unknown');
+  assert.doesNotMatch(afterUntimed.label, /attackers eliminated/);
+
+  // A defuse time comes from the feed clock, so it is an estimate and says so.
+  const defused = round([entry('Kill', 1, 'D', 'A'), entry('DefuserPlantComplete', 2, null, null, 90, '1:30'), entry('DefuserDisableComplete', 3, null, null, 12, '0:12')],
+  [{ type: 'plant', t: 110, timestampSource: 'clock_reset' }]);
+  const defuse = roundEnding(defused, 1);
+  assert.equal(defuse.basis, 'defuse');
+  assert.equal(defuse.estimated, true);
+  assert.match(defuse.label, /^Round over — defuser disabled at about \d:\d\d elapsed \(estimated from the feed clock\)$/);
+
+  // A player without a decoded side could be the one still alive: no wipe is claimed.
+  const nullSide = buildRecapRound(
+    { number: 5, players: [sided('A', 0, 'Attack'), sided('B', 0, 'Attack'), sided('D', 1, 'Defense'), { name: 'E', teamIndex: 1, side: null }],
+      events: [entry('Kill', 1, 'A', 'D'), entry('Kill', 2, 'B', 'E')] },
+    { number: 5, players: [], durationSeconds: 145.29, winner: 1, tracks: {},
+      events: [packet('kill', 1, 100, 'A', 'D'), packet('kill', 2, 141.68, 'B', 'E')] });
+  const hidden = roundEnding(nullSide, 1);
+  assert.equal(hidden.basis, 'unknown');
+  assert.doesNotMatch(hidden.label, /eliminated/);
+  assert.match(hidden.label, /end reason is not established: at least one player's side is unknown/);
+});
+

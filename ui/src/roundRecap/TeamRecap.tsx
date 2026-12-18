@@ -16,7 +16,7 @@ import { captureRecap, recapFormatLabel } from './clip';
 import { clipStem, useClipHandoff } from '../components/ClipHandoff';
 import { coachChapters, withAimCaption } from './coachReel';
 import { CameraNavPad, type CameraNavActions } from '../components/CameraNavPad';
-import { buildRecapRound, externalSeekPending, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
+import { buildRecapRound, externalSeekPending, roundEnding, recapChapters, recapHealth, recapHighlightFrame, recapHighlightPlan, recapInitialSelection, recapLife, recapPoses, recapTeamScore, type HighlightPlan, type Position, type RecapEvent, type RecapRound, type Team } from './model';
 import { HealthBar } from '../components/HealthBar';
 import { StanceGlyph } from '../components/StanceGlyph';
 import { healthFill, healthText } from '../lib/health';
@@ -674,7 +674,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   </section>;
 
   const sourceStatus = (loading || error) && <div className="recap-source" role={error ? 'alert' : 'status'}>
-    {loading ? 'Loading native tracks…' : 'Native tracks could not be loaded. Decoded events are still available.'}
+    {loading ? 'Loading native tracks…' : `Native tracks are not available for this round (${error}). Feed-only recap: decoded events are shown on a nominal round length, so their timeline positions are estimated.`}
     {error && <button type="button" className="recap-button" onClick={onRetry} disabled={exporting}>Retry native decode</button>}
   </div>;
 
@@ -730,13 +730,17 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     {!compact && navPad}
   </div>;
 
+  const ending = useMemo(() => round ? roundEnding(model, round.winner) : null, [model, round]);
   const scrubber = <div className="recap-scrubber">
     <label className="sr-only" htmlFor="recap-time">Seek round elapsed time</label>
     <input id="recap-time" type="range" min={0} max={model.duration} step={0.01} value={moment.time ?? 0} disabled={exporting}
       aria-valuetext={moment.time === null ? 'Current event has no verified time' : `${fmtSeconds(moment.time)} elapsed`} onChange={e => seek(Number(e.currentTarget.value))} />
-    <div className="recap-ticks" aria-hidden="true">{model.eliminations.map(e => e.time === null ? null : <i key={e.id}
-      style={{ left: `${(e.time / model.duration) * 100}%`, background: recapColor(e.actorTeam ?? e.targetTeam) }} />)}</div>
-    <div className="recap-scrubber__ends"><span>0:00</span><span>{fmtSeconds(model.duration)} elapsed</span></div>
+    <div className={`recap-ticks${round ? '' : ' recap-ticks--estimated'}`} data-testid="recap-ticks" aria-hidden="true">{model.eliminations.map(e => e.time === null ? null : <i key={e.id}
+      style={{ left: `${(e.time / model.duration) * 100}%`, background: recapColor(e.actorTeam ?? e.targetTeam) }} />)}
+      {ending && <b className={`recap-ticks__end recap-ticks__end--${ending.basis}${ending.estimated ? ' recap-ticks__end--estimated' : ''}`} data-testid="round-end-marker"
+        style={{ left: `${Math.min(100, (ending.time / model.duration) * 100)}%` }} />}</div>
+    <div className="recap-scrubber__ends"><span>0:00</span><span>{round ? `${fmtSeconds(model.duration)} elapsed` : 'length unknown'}</span></div>
+    <p className="recap-scrubber__end" role="note" data-testid="round-end-note">{ending ? ending.label : 'Feed-only recap: round length and ending are unknown, and tick positions are estimated from the feed clock over a nominal length, not measured.'}</p>
   </div>;
 
   const playButton = <button type="button" className="recap-button recap-button--primary recap-play"

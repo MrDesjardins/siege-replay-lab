@@ -64,13 +64,14 @@ export function ReviewRail({ collapsed, onToggle, label = 'Match review details'
   </>;
 }
 
-export function RailSection({ title, kicker, defaultOpen = true, children }: {
+export function RailSection({ id, title, kicker, defaultOpen = true, children }: {
+  id?: string;
   title: string;
   kicker?: string;
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  return <details className="rail-section" open={defaultOpen}>
+  return <details id={id} className="rail-section" open={defaultOpen}>
     <summary>
       <span>
         {kicker ? <span className="rail-section__kicker">{kicker}</span> : null}

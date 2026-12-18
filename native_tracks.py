@@ -51,7 +51,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/31"  # 31: reject unresolved post-plant feed times
+EXTRACTOR = "native_tracks/32"  # 32: shot pitch; 31: reject unresolved post-plant feed times
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS
@@ -625,6 +625,11 @@ def build_payload(
             "pitch": full and any(sample[7] is not None for rnd in decoded
                                   for track in rnd.get("tracks", {}).values()
                                   for sample in track if len(sample) > 7),
+            # `pitch` describes the per-sample pitch column, which only the full
+            # rate carries. `shotPitch` says at least one shot row has a pitch
+            # reading; it holds at 5 Hz too (the pitch scan feeds shotPositions).
+            "shotPitch": any(shot.get("pitch") is not None for rnd in decoded
+                             for shot in rnd.get("shotPositions") or []),
             "health": any(rnd.get("health") for rnd in decoded),
             "ammo": any(rnd.get("ammo") for rnd in decoded),
             "stance": any(rnd.get("stance") for rnd in decoded),

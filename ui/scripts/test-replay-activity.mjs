@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
@@ -361,4 +361,67 @@ test('fresh 3D cue placement offsets overlaps with a leader and refuses a full s
   assert.ok(edge && edge.x + 30 < 390 && edge.dx < 0, 'a displaced cue stays inside the viewport');
   assert.equal(placeCue(431, 100, 30, [], { x0: 0, y0: 0, x1: 390, y1: 844 }), null,
     'a fully offscreen cue cannot reserve a visible slot');
+});
+
+// Saved Kafe R1 (eca59340d997dd74, noSleep_rb6 → pummxl at 120.524 s): the
+// shooter fired from the ground floor at a rappelling enemy on 3F.
+const kafeShot = { owner: 'a', time: 119.854, x: -1.326, y: -18.264, z: 0, heading: 177.8, pitch: 25.9 };
+const victimFoot = [-21.14, -17.36, 10.73];
+const angleBetween = (u, v) => Math.acos(Math.max(-1, Math.min(1,
+  (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v))))) * 180 / Math.PI;
+const kafeRound = (shotExtra = {}, killExtra = {}) => ({
+  ...replayActivity({
+    players: [{ name: 'a' }, { name: 'v' }], duration: 200, deaths: new Map(),
+    shotPositions: [{ ...kafeShot, ...shotExtra }],
+    eliminations: [{ result: 'kill', actor: 'a', target: 'v', time: 120.524, targetPosition: victimFoot, ...killExtra }],
+  }),
+});
+
+test('shot pitch passes through in radians, positive looking up, and a missing pitch stays unknown', () => {
+  const shot = activityAt(kafeRound(), 119.9, [], null).shots[0];
+  assert.ok(Math.abs(shot.pitch - 25.9 * Math.PI / 180) < 1e-9);
+  assert.equal(activityAt(kafeRound({ pitch: null }), 119.9, [], null).shots[0].pitch, null);
+  assert.equal(activityAt(kafeRound({ pitch: undefined }), 119.9, [], null).shots[0].pitch, null);
+  assert.equal(activityAt(kafeRound({ pitch: Number.NaN }), 119.9, [], null).shots[0].pitch, null);
+});
+
+test('the 3D shot ray points at the victim within 3 degrees on the saved Kafe case', () => {
+  const shot = activityAt(kafeRound(), 119.9, [], null).shots[0];
+  assert.ok(shot.target, 'the kill of the same owner within a second is matched');
+  const dir = shotDirection(shot.heading, shot.pitch);
+  const muzzle = [shot.x, shot.y, shot.z + MUZZLE_HEIGHT];
+  const toVictim = shot.target.map((v, i) => v - muzzle[i]);
+  assert.ok(angleBetween(dir, toVictim) < 3, `ray is ${angleBetween(dir, toVictim)}° off the shooter→victim vector`);
+  // The old level line passed several metres under a victim 20 m away.
+  assert.ok(angleBetween(shotDirection(shot.heading, null), toVictim) > 20);
+  // The line runs to the victim, not a default length.
+  const { metres, headingOnly } = shotLength(shot);
+  assert.equal(headingOnly, false);
+  assert.ok(Math.abs(metres + MUZZLE_REACH - Math.hypot(...toVictim)) < 1e-9);
+  const along = dir.map(v => v * (metres + MUZZLE_REACH));
+  assert.ok(Math.hypot(...along.map((v, i) => v - toVictim[i])) < 1.5, 'the line ends within 1.5 m of centre mass');
+});
+
+test('a shot without pitch stays level and heading-only; an unmatched pitched shot gets the long default', () => {
+  const level = activityAt(kafeRound({ pitch: null }), 119.9, [], null).shots[0];
+  assert.deepEqual(shotDirection(level.heading, level.pitch)[2], 0);
+  assert.deepEqual(shotLength(level), { metres: FACING_METRES, headingOnly: true });
+  assert.equal(shotDirection(null, level.pitch), null);
+  // A kill by someone else, too long afterwards, or off to the side is not this shot's target.
+  for (const kill of [{ actor: 'b' }, { time: 125 }, { time: null }, { targetPosition: [10, 10, 0] }, { targetPosition: null }]) {
+    const shot = activityAt(kafeRound({}, kill), 119.9, [], null).shots[0];
+    assert.equal(shot.target, null, JSON.stringify(kill));
+    assert.deepEqual(shotLength(shot), { metres: DEFAULT_SHOT_METRES, headingOnly: false });
+  }
+  // A kill just before the shot (packet jitter) still matches; one well before does not.
+  assert.ok(activityAt(kafeRound({}, { time: 119.7 }), 119.9, [], null).shots[0].target);
+  assert.equal(activityAt(kafeRound({}, { time: 119.4 }), 119.9, [], null).shots[0].target, null);
+  assert.deepEqual(shotTarget({ ...kafeShot, heading: null }, [{ actor: 'a', time: 120, targetPosition: victimFoot }]), null);
+});
+
+test('a level kill and a pitch-down shot give consistent directions', () => {
+  const up = shotDirection(0, Math.PI / 6), down = shotDirection(0, -Math.PI / 6);
+  assert.ok(up[2] > 0 && down[2] < 0);
+  assert.ok(Math.abs(Math.hypot(...up) - 1) < 1e-9);
+  assert.ok(Math.abs(up[0] - Math.cos(Math.PI / 6)) < 1e-9);
 });

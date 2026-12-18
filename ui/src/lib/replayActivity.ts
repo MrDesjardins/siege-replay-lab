@@ -10,12 +10,67 @@ export const CANDIDATE_SECONDS = 2;
 /** Screen-size of a fresh 3D observation cue and of its quieter history icon. */
 export const CUE_PIXELS = 44;
 export const HISTORY_PIXELS = 28;
-/** Length of the facing line in metres. It shows a direction, not where a bullet went. */
+/** Length of the heading-only facing line in metres. It shows a direction, not where a bullet went. */
 export const FACING_METRES = 6;
+/** Length of a pitched shot line with no matched victim; it fades out and ends at no impact point. */
+export const DEFAULT_SHOT_METRES = 25;
+/** Where the 3D shot cue starts above the recorded foot position, and how far ahead of the player. */
+export const MUZZLE_HEIGHT = 1.4;
+export const MUZZLE_REACH = .75;
+/** Height above a victim's recorded foot position the line is drawn to (approximate centre mass). */
+export const TARGET_HEIGHT = 1;
+/** A kill matches a shot from the same owner at most this long after it, or this long before it (feed packets can trail). */
+export const SHOT_KILL_AFTER_SECONDS = 1;
+export const SHOT_KILL_BEFORE_SECONDS = .25;
+/** A victim only counts as the shot's target when the recorded heading points within this angle of them. */
+export const SHOT_TARGET_TOLERANCE_DEGREES = 15;
 export const SHOT_COLORS = { core: '#fffbe0', flash: '#ffd23d', edge: '#ff7a1a' };
 type Signal = { owner: string; time: number; x: number; y: number; z: number };
-/** `heading` is in radians. */
-export type ShotSignal = Signal & { heading: number | null };
+/**
+ * `heading` and `pitch` are in radians; pitch is positive looking up. `target`
+ * is the matched victim's approximate centre mass, or null when no kill is
+ * matched. A null pitch means heading-only: the line stays level.
+ */
+export type ShotSignal = Signal & { heading: number | null; pitch: number | null; target: [number, number, number] | null };
+
+/** Unit direction of a shot line, or null without a recorded heading. A null pitch keeps it level. */
+export function shotDirection(heading: number | null, pitch: number | null): [number, number, number] | null {
+  if (heading === null || !Number.isFinite(heading)) return null;
+  const tilt = pitch !== null && Number.isFinite(pitch) ? pitch : 0;
+  return [Math.cos(tilt) * Math.cos(heading), Math.cos(tilt) * Math.sin(heading), Math.sin(tilt)];
+}
+
+/** Line length in metres: to the matched victim only when the replay recorded pitch, else a short level line. */
+export function shotLength(shot: Pick<ShotSignal, 'x' | 'y' | 'z' | 'heading' | 'pitch' | 'target'>): { metres: number; headingOnly: boolean } {
+  if (shot.pitch === null || shot.heading === null) return { metres: FACING_METRES, headingOnly: true };
+  if (!shot.target) return { metres: DEFAULT_SHOT_METRES, headingOnly: false };
+  const [tx, ty, tz] = shot.target;
+  const distance = Math.hypot(tx - shot.x, ty - shot.y, tz - (shot.z + MUZZLE_HEIGHT));
+  return { metres: Math.max(1, distance - MUZZLE_REACH), headingOnly: false };
+}
+
+type KillLike = { actor: string | null; time: number | null; targetPosition: [number, number, number] | null };
+/**
+ * The victim of the kill this shot belongs to: same owner, a timed kill with a
+ * recorded victim position close in time, and the recorded heading pointing at
+ * them. Anything else stays unmatched; nothing is guessed.
+ */
+export function shotTarget(shot: { owner: string; time: number; x: number; y: number; heading?: number | null }, kills: readonly KillLike[] | undefined): [number, number, number] | null {
+  const heading = shot.heading;
+  if (!kills || typeof heading !== 'number' || !Number.isFinite(heading)) return null;
+  let best: { gap: number; point: [number, number, number] } | null = null;
+  for (const kill of kills) {
+    if (kill.actor !== shot.owner || kill.time === null || !kill.targetPosition) continue;
+    const gap = kill.time - shot.time;
+    if (gap > SHOT_KILL_AFTER_SECONDS || gap < -SHOT_KILL_BEFORE_SECONDS) continue;
+    const [tx, ty, tz] = kill.targetPosition;
+    const bearing = Math.atan2(ty - shot.y, tx - shot.x) * 180 / Math.PI;
+    const off = Math.abs(((heading - bearing + 540) % 360) - 180);
+    if (off > SHOT_TARGET_TOLERANCE_DEGREES) continue;
+    if (!best || Math.abs(gap) < best.gap) best = { gap: Math.abs(gap), point: [tx, ty, tz + TARGET_HEIGHT] };
+  }
+  return best?.point ?? null;
+}
 
 /** Bright at the shot, gone at `FLASH_SECONDS`. */
 export const shotFade = (shot: Signal, time: number) => Math.max(0, 1 - ((time - shot.time) / FLASH_SECONDS) ** 2);
@@ -39,16 +94,17 @@ export type GadgetSignal = Signal & { held: boolean; track: number };
 /** `index` points back into `replayActivity().candidates`, so a fixed pool can draw it. */
 export type GadgetCandidateSignal = NativeGadgetCandidate & { index: number; held: boolean };
 export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
-export const activityHint = 'Muzzle flashes show likely shots. The short line shows facing direction. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, throws disappear and placements stay dim with a dashed rim. A dim icon marks a past observation. Whether the device is still there is unknown. Purple effects are your marks.';
+export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, throws disappear and placements stay dim with a dashed rim. A dim icon marks a past observation. Whether the device is still there is unknown. Purple effects are your marks.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
 // a wide interval, a stale pose or no inferred owner cannot anchor a flash.
-export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 'deaths' | 'gadgets' | 'gadgetCandidates' | 'shotPositions'>) {
+export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 'deaths' | 'gadgets' | 'gadgetCandidates' | 'shotPositions'> & Partial<Pick<RecapRound, 'eliminations'>>) {
   const names = new Set(round.players.map(p => p.name));
   const flashes = (round.shotPositions ?? []).filter(({owner, time, x, y, z}) =>
     names.has(owner) && [time,x,y,z].every(Number.isFinite) && time >= 0 &&
     time <= Math.min(round.duration, round.deaths.get(owner) ?? Infinity));
   flashes.sort((a,b) => a.time - b.time);
+  const kills = (round.eliminations ?? []).filter(e => e.result === 'kill');
   const tracks = (round.gadgets ?? []).flatMap(g => {
     const track = sampleTrack(g.observedTrack);
     return track.length ? [{ owner: g.owner, track }] : [];
@@ -59,7 +115,7 @@ export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 
     typeof c.operator === 'string' && c.operator.trim() && typeof c.label === 'string' && c.label.endsWith('?') &&
     [c.time, c.x, c.y, c.z].every(Number.isFinite) && c.time >= 0 && c.time <= round.duration);
   candidates.sort((a,b) => a.time - b.time);
-  return { flashes, tracks, candidates, capacity: names.size, duration: round.duration };
+  return { flashes, kills, tracks, candidates, capacity: names.size, duration: round.duration };
 }
 
 /** Owner and type are both inferred, so the label keeps its question mark. */
@@ -186,7 +242,9 @@ export function activityAt(data: ReturnType<typeof replayActivity>, time: number
     for (const flash of data.flashes) {
       if (flash.time > time) break;
       if (time - flash.time < FLASH_SECONDS && visible(flash.z)) shots.set(flash.owner, { ...flash,
-        heading: Number.isFinite(flash.heading) ? flash.heading! * Math.PI / 180 : null });
+        heading: Number.isFinite(flash.heading) ? flash.heading! * Math.PI / 180 : null,
+        pitch: Number.isFinite(flash.pitch) ? flash.pitch! * Math.PI / 180 : null,
+        target: shotTarget(flash, data.kills) });
     }
     // Rebuild history from the cursor. A held point does not imply survival,
     // and a thrower's position must never become a persistent landing point.

@@ -987,8 +987,11 @@ export interface NativeGadgetCandidate {
   label: string;
 }
 
-/** `heading` is the recorded facing at the shot in degrees, or null. It is not a bullet path. */
-export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number; heading?: number | null }
+/**
+ * `heading` is the recorded facing at the shot in degrees, or null. `pitch` is the recorded view pitch in degrees,
+ * positive looking up, or null/absent when the build is unchecked or no reading was near the shot. Neither is a bullet path.
+ */
+export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number; heading?: number | null; pitch?: number | null }
 
 export interface NativeRoundValidation {
   pawnsMapped?: number | null;

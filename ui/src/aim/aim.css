@@ -3619,14 +3619,11 @@
 .aim-fighter-floor > .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; justify-self: start; }
 .aim-fighter-floor > .btn[aria-hidden="true"] { visibility: hidden; }
 .aim-availability__item { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; height: 4.1em; line-height: 1.35; overflow: hidden; }
-@media (min-height: 700px) and (min-width: 700px) {
-  /* Focus view pins the dock under its own 64 px bar and starts ~30 px lower. */
-  .aim-theater--focus .aim-theater-dock .aim-stage,
-  .aim-theater-embedded.aim-theater--focus .aim-theater-dock .aim-stage { height: max(260px, calc(100vh - 64px - 270px)); }
-}
-
-/* Focus view: the whole dock (controls, stage, transport, review steps) fits
-   inside the viewport; only the stage absorbs the remaining height. */
+/* Focus view: the stage keeps a definite, generous height (a percentage child such as the
+   3D canvas cannot resolve against `height: auto`), and everything else in the dock
+   scrolls beneath it. The Activity index sits at the top of the analysis column
+   (see EngagementView), which scrolls on its own, and its list scrolls inside its
+   own box, so opening or reading it never moves the map. */
 .aim-theater--focus .aim-theater-layout,
 .aim-theater-embedded.aim-theater--focus .aim-theater-layout { align-items: stretch; }
 .aim-theater--focus .aim-theater-dock,
@@ -3636,13 +3633,22 @@
   flex-direction: column;
   gap: 8px;
   max-height: calc(100dvh - 64px - 16px);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
+.aim-theater--focus .aim-theater-dock > *,
+.aim-theater-embedded.aim-theater--focus .aim-theater-dock > * { flex: none; }
 .aim-theater--focus .aim-theater-dock .aim-stage,
 .aim-theater-embedded.aim-theater--focus .aim-theater-dock .aim-stage {
-  height: auto;
-  flex: 1 1 auto;
-  min-height: 220px;
+  height: max(320px, 55dvh);
+  min-height: 320px;
+  flex: none;
+}
+.aim-theater--focus .aim-activity-disclosure .aim-disclosure__body {
+  max-height: max(200px, 38dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .aim-theater--focus .aim-workspace { max-height: calc(100dvh - 64px - 16px); overflow-y: auto; }
 .aim-theater--focus .aim-focus-bar { position: sticky; top: 0; z-index: 7; }

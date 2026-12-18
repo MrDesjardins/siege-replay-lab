@@ -196,10 +196,10 @@ export function fetchDiagnostics(id: string, file: string, revision: string): Pr
   });
 }
 
-export function reviewMatch(id: string, player: string): Promise<ReviewResponse> {
-  return request<ReviewResponse>(
-    `/api/matches/${encodeURIComponent(id)}/review?player=${encodeURIComponent(player)}`,
-  );
+export function reviewMatch(id: string, player: string, files?: readonly string[] | null): Promise<ReviewResponse> {
+  const query = new URLSearchParams({ player });
+  for (const file of files ?? []) query.append('file', file);
+  return request<ReviewResponse>(`/api/matches/${encodeURIComponent(id)}/review?${query.toString()}`);
 }
 
 export function importEncounter(id: string, manifest: unknown): Promise<EncounterResponse> {
@@ -209,19 +209,33 @@ export function importEncounter(id: string, manifest: unknown): Promise<Encounte
   });
 }
 
-export function fetchNative(id: string, round?: number): Promise<NativePayload> {
-  const suffix = round === undefined ? '' : `?round=${encodeURIComponent(round)}`;
-  return request<NativePayload>(`/api/matches/${encodeURIComponent(id)}/native${suffix}`);
+/**
+ * `files` is the exact replay-file scope of the decode this browser holds. The
+ * service answers from the verified snapshot with exactly that scope, so a later
+ * narrowed (or wider) decode of the same match cannot change what is served.
+ */
+function scopeParams(query: URLSearchParams, files?: readonly string[] | null) {
+  for (const file of files ?? []) query.append('file', file);
+}
+
+export function fetchNative(id: string, round?: number, files?: readonly string[] | null): Promise<NativePayload> {
+  const query = new URLSearchParams();
+  if (round !== undefined) query.set('round', String(round));
+  scopeParams(query, files);
+  const text = query.toString();
+  return request<NativePayload>(`/api/matches/${encodeURIComponent(id)}/native${text ? `?${text}` : ''}`);
 }
 
 export function fetchCoaching(
   id: string,
   player?: string | null,
   round?: number,
+  files?: readonly string[] | null,
 ): Promise<CoachingResponse> {
   const query = new URLSearchParams();
   if (player) query.set('player', player);
   if (round !== undefined) query.set('round', String(round));
+  scopeParams(query, files);
   const text = query.toString();
   const suffix = text ? `?${text}` : '';
   return request<CoachingResponse>(

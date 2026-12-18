@@ -47,6 +47,7 @@ Use an attacker with a drone; do these during the **action phase**, away from th
 4. **Optional with a friend:** One of you walks while the other stands still, then swap. If the match allows spectating a teammate after death, record one switch and note both usernames and the switch time. Skip either check if your lobby can't do it.
 
 5. **Optional: recorded heading placement and camera comparison.** Stand still facing a stationary bot or teammate about 10 m away with the crosshair visible. Hold the crosshair on its head, chest and feet for three seconds each, then on a point about a metre to its left and right. Repeat while crouched, then while leaning. Say each aim aloud or note the video times. This compares recorded heading and pitch with the footage and checks the estimated head position during stance changes.
+6. **Optional: shot pitch below the shooter (wanted 2026-12-18).** [Shot pitch](research/REPLAY_SCENES.md#shot-pitch-and-the-3d-shot-cue-2026-12-18) was only checked against targets above the shooter. Stand at the top of a stair or hatch and fire several shots at a stationary bot or teammate clearly below you (at least 3 m lower), then fire at one clearly above you, with the crosshair on the target and video running. Note the video times and the floors. This confirms the sign for downward aim and compares the 3D cue's tilt with footage.
 
 **What we'll check:** Track identity, stationary points and floor transition; view pitch versus stance/eye-height assumptions; and whether drone/spectator motion stays separate from the operator's track.
 

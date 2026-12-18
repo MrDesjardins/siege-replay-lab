@@ -1,5 +1,17 @@
 # Decision log
 
+## 2026-12-18 — Serve native evidence for the decode scope the browser holds
+
+- **Choice.** `GET /api/matches/<id>/native`, `/coaching` and `/review` take repeated `file=` names. The browser sends the replay files of its decode; the service answers from the fresh snapshot (active, verified full, or a cached earlier decode) whose file set is exactly that, or returns 409 so the client reopens the files. Without `file=` the active (last) decode answers as before, and `?round=` alone may still fall back to the verified full decode for scripts. Built native payloads are cached per match and per snapshot fingerprint (up to four per match).
+- **Rationale.** Choosing a snapshot server-side by "most files" or by round (the first fix) still disagreed with the decode the browser had opened: after a full decode and a Live link to one round, `fileRevisions` covered the wrong files and the UI's exact-decode check refused Replay, Coaching and Team Recap. Only the client knows which decode it is reviewing. One payload per match also rebuilt (and SHA-256-hashed every `.rec`) on each alternation of scopes.
+- **Would change if.** The service gains a decode identifier the client can echo instead of a file list, or several browsers reviewing different scopes of one match make four cached scopes too few.
+
+## 2026-12-18 — Fold the Coaching workspace into Replay
+
+- **Choice.** There is no Coaching workspace. Replay carries the heatmap as a map layer and a **Coaching** section in its side rail (Findings with the finding detail and its **Save cue** action, Rounds, Spacing, Heatmap, Picks, KOST, positions, limits). The Replay rail's separate **Round story** and **What to review** lists are removed because the Findings tab ranks the same moments. `workspace=coaching` and `workspace=deterministic` open Replay; new links never emit them; `coach=heatmap` turns the layer on, other `coach=` values open the matching tab, and Replay links keep `coach`. The Live toolbar and the Coaching jump target Replay. `/api/matches/<id>/coaching` is unchanged.
+- **Rationale.** The Coaching tab repeated the Replay map and transport with a second copy of the same round, cursor and player, and the findings and cues were one tab away from the map they describe. One surface keeps the playhead, floor and heatmap in one place and removes duplicate lists.
+- **Would change if.** Saved-round use shows the rail section is too cramped for the Spacing or Rounds charts at 1366 px or on a phone, or reviewers keep looking for a Coaching tab. Then give the panel a full-width mode inside Replay rather than a separate workspace. See [Match Review](MATCH_REVIEW.md) and [Coaching](COACHING.md#review-surfaces).
+
 ## 2026-12-18 — Keep local server recovery session-scoped
 
 The source checkout's [launcher](../run_local.py) owns one child and restarts after unexpected exits on the same loopback port. Stop on clean exit, Ctrl+C or repeated short failures. This avoids fighting an intentional shutdown or silently occupying a new port. Revisit logon startup if requested; the launcher is not a Windows service.

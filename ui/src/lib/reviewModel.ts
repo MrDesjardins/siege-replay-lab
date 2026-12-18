@@ -335,8 +335,8 @@ export function liveToolbarLinks(input: LiveToolbarInput, hrefFor: typeof review
     link('replay', '2D replay', {}, sourceReason),
     link('recap', '3D Recap', { workspace: 'recap' }, sourceReason),
     link('aim', '3D & Aim', { workspace: 'aim' }, sourceReason ?? playerReason ?? aimReason),
-    link('coaching', 'Coaching', { workspace: 'coaching' }, sourceReason ?? playerReason),
-    link('heatmap', 'Heat map', { workspace: 'coaching', coach: 'heatmap' }, sourceReason ?? playerReason),
+    link('coaching', 'Coaching', { workspace: 'replay', coach: 'findings' }, sourceReason ?? playerReason),
+    link('heatmap', 'Heat map', { workspace: 'replay', coach: 'heatmap' }, sourceReason ?? playerReason),
     {
       key: 'deaths', label: 'Deaths', href: null, scrollTo: sourceReason ? null : '#live-deaths',
       disabled: sourceReason !== null, reason: sourceReason,

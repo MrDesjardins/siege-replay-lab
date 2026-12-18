@@ -24,7 +24,7 @@ When the displayed source is current and the live response reports `aim.state: i
 
 ## Per-round toolbar
 
-Below the hero, **Open this round** gives one click to **2D replay · 3D Recap · 3D & Aim · Coaching · Heat map · Deaths**. Each link carries the exact match, round, player, file and revision (or the current source's disabled reason); **3D & Aim** also says **Aim is not indexed for this round yet** when the index is not current, and **Heat map** deep-links `workspace=coaching&coach=heatmap`. **Deaths** scrolls to the deaths card without changing the route. The heat-map link lands on the Coaching workspace with the Heatmap tab selected; the toolbar is read-only and starts no import.
+Below the hero, **Open this round** gives one click to **2D replay · 3D Recap · 3D & Aim · Coaching · Heat map · Deaths**. Each link carries the exact match, round, player, file and revision (or the current source's disabled reason); **3D & Aim** also says **Aim is not indexed for this round yet** when the index is not current, and **Coaching** opens Replay with `coach=findings`, which opens the rail's Coaching section and scrolls it into view (without it the link would equal **2D replay**), and **Heat map** deep-links `coach=heatmap` on Replay (no `workspace=` parameter; there is no Coaching workspace since 2026-12-18, and a saved `workspace=coaching` link still opens Replay). **Deaths** scrolls to the deaths card without changing the route. The heat-map link lands on Replay with the heatmap layer on and the Heatmap tab selected; the toolbar is read-only and starts no import.
 
 ## Automatic 3D index
 

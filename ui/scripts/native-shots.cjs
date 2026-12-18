@@ -84,7 +84,12 @@ async function jumpToFinding(page) {
         await selectRound(page, 2);
         await shot(page, `replay-r2-${device}-${scheme}`);
 
-        await page.getByRole('button', { name: 'Coaching', exact: true }).click();
+        // Coaching is a rail section of Replay now, not a workspace tab.
+        await page.locator('#rail-coaching').waitFor({ timeout: 30_000 });
+        await page.evaluate(() => {
+          const section = document.getElementById('rail-coaching');
+          if (section) { section.open = true; section.scrollIntoView({ block: 'start' }); }
+        });
         await page.waitForTimeout(800);
         await shot(page, `coaching-${device}-${scheme}`);
 

@@ -174,16 +174,22 @@ async function ensureRail(page) {
       'scrub keeps the floor in the header and URL', state.hash);
 
     // 3. Switch workspace. Before the fix navigateReview returned early.
-    await clickWorkspace(page, 'Coaching');
+    await clickWorkspace(page, 'Team analysis');
     await waitForHash(page,
-      () => new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).get('workspace') === 'coaching',
+      () => new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).get('workspace') === 'team',
       'workspace switch writes the URL');
     state = await headerState(page);
-    check(state.workspace === 'Coaching', 'workspace switch took effect', state.workspace);
+    check(state.workspace === 'Team analysis', 'workspace switch took effect', state.workspace);
     check(state.floor === '2F' && hashParams(state.hash).get('floor') === '2F',
       'workspace switch keeps the floor', state.hash);
+    check(!(await page.locator('.review-workspace-tab', { hasText: 'Coaching' }).count()), 'there is no Coaching workspace tab');
+    await clickWorkspace(page, 'Replay');
+    await waitForHash(page,
+      () => !new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).has('workspace'),
+      'returning to Replay drops the workspace parameter');
+    await ensureRail(page);
 
-    // 4. Switch the coaching tab. This used the same stale replaceState path.
+    // 4. Switch the Coaching panel tab in Replay's rail. This used the same stale replaceState path.
     await page.click('#coach-tab-spacing');
     await waitForHash(page,
       () => new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)).get('coach') === 'spacing',
@@ -261,8 +267,8 @@ async function ensureRail(page) {
       `${beforeParams.get('round')} -> ${afterParams.get('round')}`);
     check(afterParams.get('player') === beforeParams.get('player'), 'reload keeps the player',
       `${beforeParams.get('player')} -> ${afterParams.get('player')}`);
-    check(afterParams.get('workspace') === 'coaching', 'reload keeps the workspace', afterParams.get('workspace'));
-    check(state.workspace === 'Coaching', 'reloaded workspace tab is selected', state.workspace);
+    check(afterParams.get('workspace') === beforeParams.get('workspace'), 'reload keeps the workspace', String(afterParams.get('workspace')));
+    check(state.workspace === 'Replay', 'reloaded workspace tab is selected', state.workspace);
     check(state.round === beforeReload.round, 'reloaded round tab is selected', state.round);
     check(state.player === beforeReload.player, 'reloaded player is selected', state.player);
 
@@ -353,9 +359,9 @@ async function ensureRail(page) {
       await assertFloorSync(page, 'Review as switch', null);
     });
 
-    // 11. Map roster player click (Coaching heatmap lineup) follows that player.
+    // 11. Map roster player click (Coaching panel heatmap lineup) follows that player.
     await action('map roster player click keeps the URL in step', async () => {
-      await clickWorkspace(page, 'Coaching');
+      await clickWorkspace(page, 'Replay');
       await ensureRail(page);
       await ensureFloor(page, '2F');
       await page.click('#coach-tab-heatmap');
@@ -397,7 +403,7 @@ async function ensureRail(page) {
 
     // 13. A coaching jump writes the finding's floor in the same navigation.
     await action('coaching jump keeps the URL in step', async () => {
-      await clickWorkspace(page, 'Coaching');
+      await clickWorkspace(page, 'Replay');
       await ensureRail(page);
       await ensureFloor(page, '2F');
       const findingsTab = page.locator('#coach-tab-findings');
@@ -508,6 +514,27 @@ async function ensureRail(page) {
       const after = await page.evaluate(() =>
         document.querySelector('#recap-time')?.getAttribute('aria-valuetext') ?? '');
       check(after !== before, 'plant chip moved the mounted recap cursor', `${before} -> ${after}`);
+    });
+
+    // 17. Legacy Coaching links open Replay with the requested panel tab; coach=heatmap turns the layer on.
+    await action('legacy coaching links open Replay', async () => {
+      const current = hashParams((await headerState(page)).hash);
+      for (const [tab, label] of [['heatmap', 'Heatmap'], ['rounds', 'Rounds']]) {
+        const legacy = new URLSearchParams({ match: current.get('match'), round: current.get('round') ?? '1', workspace: 'coaching', coach: tab });
+        if (current.get('player')) legacy.set('player', current.get('player'));
+        await page.evaluate((hash) => { window.location.hash = hash; }, `#review?${legacy}`);
+        await waitForReview(page).catch(() => {});
+        await page.waitForSelector('.coach-tabs', { timeout: 60000 });
+        const state = await headerState(page);
+        check(state.workspace === 'Replay', `workspace=coaching&coach=${tab} opens Replay`, state.workspace);
+        check(state.coachTab === label, `coach=${tab} opens the ${label} panel tab`, state.coachTab);
+        check(hashParams(state.hash).get('coach') === tab, `coach=${tab} is kept in the Replay link`, state.hash);
+        if (tab === 'heatmap') {
+          await page.waitForSelector('.native-heat-legend', { timeout: 30000 }).catch(() => {});
+          const layer = await page.evaluate(() => Boolean(document.querySelector('#replay-native-map .native-heat-legend')));
+          check(layer, 'coach=heatmap turns the heatmap layer on over the Replay map');
+        }
+      }
     });
 
     check(errors.length === 0, 'no page errors', errors.slice(0, 3).join(' | '));

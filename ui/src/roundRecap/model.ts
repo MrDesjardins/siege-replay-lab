@@ -227,6 +227,65 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
         : native.prepPoses } : {}) };
 }
 
+export interface RoundEnding {
+  /** Elapsed seconds of the ending, or the replay's last frame when no verified time exists. */
+  time: number;
+  /** `wipe-untimed`: every player of a side has a feed elimination but the last one has no verified time. */
+  basis: 'wipe' | 'wipe-untimed' | 'defuse' | 'unknown';
+  /**
+   * True when `time` comes from the feed's countdown clock rather than a packet
+   * bracket (defuse). It is a derived estimate, not a measured elapsed time.
+   */
+  estimated?: boolean;
+  label: string;
+}
+
+const SIDE_NAME: Record<string, string> = { Attack: 'attackers', Defense: 'defenders' };
+
+/**
+ * How the round ended, from decoded kills and defuse events only. A side counts
+ * as eliminated when every roster player on it has a feed elimination; an
+ * attacker wipe after a plant does not end the round. When the last elimination
+ * has no verified time the marker stays at the replay's last frame and says so.
+ * A defuse time is derived from the feed's countdown clock and is labelled as
+ * an estimate. If any player's side is unknown no wipe is claimed (the missing
+ * player could be the one still alive). Anything else says the reason is not
+ * decoded.
+ */
+export function roundEnding(model: RecapRound, winner?: number | null): RoundEnding {
+  const defuse = model.events.find(e => /^defuserdisablecomplete$/i.test(e.kind) && e.time !== null);
+  if (defuse?.time != null) {
+    return { time: defuse.time, basis: 'defuse', estimated: true,
+      label: `Round over — defuser disabled at about ${fmtSeconds(defuse.time)} elapsed (estimated from the feed clock)` };
+  }
+  if (model.players.some(p => p.side !== 'Attack' && p.side !== 'Defense')) {
+    return { time: model.duration, basis: 'unknown',
+      label: `Replay data ends at ${fmtSeconds(model.duration)} elapsed — the end reason is not established: at least one player's side is unknown` };
+  }
+  const eliminated = new Set(model.eliminations.flatMap(e => e.target ? [e.target] : []));
+  const wipes = (['Defense', 'Attack'] as const).flatMap(side => {
+    const roster = model.players.filter(p => p.side === side);
+    if (!roster.length || !roster.every(p => eliminated.has(p.name))) return [];
+    const times = roster.map(p => model.deaths.get(p.name));
+    const timed = times.every(t => t !== undefined);
+    const time = timed ? Math.max(...(times as number[])) : null;
+    // A plant with no usable time still means an attacker wipe may not end the round.
+    const planted = model.plantTime !== null || model.events.some(e => isPlant(e.kind));
+    if (side === 'Attack' && planted && (model.plantTime === null || time === null || time > model.plantTime)) return [];
+    return [{ side, time }];
+  }).sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+  if (wipes.length) {
+    const { side, time } = wipes[0];
+    return time !== null
+      ? { time, basis: 'wipe', label: `Round over — ${SIDE_NAME[side]} eliminated at ${fmtSeconds(time)} elapsed` }
+      : { time: model.duration, basis: 'wipe-untimed',
+        label: `Round over — ${SIDE_NAME[side]} eliminated; the last elimination has no verified time. Replay data ends at ${fmtSeconds(model.duration)} elapsed` };
+  }
+  const known = winner === 0 || winner === 1;
+  return { time: model.duration, basis: 'unknown',
+    label: `Replay data ends at ${fmtSeconds(model.duration)} elapsed — ${known ? 'the end reason is not decoded' : 'the end reason and winner are not decoded'}` };
+}
+
 export function recapHealth(model: RecapRound, name: string, at: number | null) {
   return healthAt(model.players.find(player => player.name === name)?.health, at, model.deaths.get(name));
 }

@@ -170,7 +170,7 @@ From each track (5 Hz, cleaned to strictly increasing finite samples):
   floor change closes a run.
 - **Heatmap** — 2 m cells per floor. `dwellS` is the sum of the sample-to-sample
   intervals, an estimate from 5 Hz sampling. The cells are a layer on the
-  Coaching replay map, painted below the trails and player markers, so they use
+  Replay map, painted below the trails and player markers, so they use
   that canvas's world→screen projection and its pan, zoom and Fit. The playhead
   markers stay at the current pose; the heat covers the chosen phase of the
   whole round. A decode with no per-phase cells says so rather than drawing an
@@ -360,13 +360,17 @@ round, `t`, clock and players, so the UI can seek and highlight.
 
 ## Review surfaces
 
-- **Coaching** is the single full-width workspace for this pass. It stacks the
-  native replay map and the coaching panel, so findings, Spacing, Heatmap and
-  Picks use the full analysis width while sharing the native playhead, round and
-  player with the map. The review route accepts both `workspace=coaching` and the
-  legacy `workspace=deterministic`; new links emit `workspace=coaching`, and the
-  old slug stays accepted so saved and Live links still resolve.
-- The heatmap is a layer on the Coaching replay map, not a second chart. The
+- **Coaching is a panel in Replay, not a workspace (2026-12-18).** The Replay rail has
+  a **Coaching** section (open by default) with Findings (the finding detail and
+  the finding's **Save cue** action; Team Recap's setup review (`SetupCue.tsx`)
+  saves setup-pair cues separately), Rounds, Spacing, Heatmap, Picks, KOST, positions and
+  limits, sharing the native playhead, round and player with the map. The Replay
+  rail no longer repeats a separate Round story or What to review list: the
+  Findings tab is that shortlist. `workspace=coaching` and the legacy
+  `workspace=deterministic` still resolve (to Replay); `coach=heatmap` switches the
+  map layer on, other `coach=` values open the matching tab, and Replay links keep
+  `coach`. `/api/matches/<id>/coaching` is unchanged.
+- The heatmap is a layer on the Replay map, not a second chart. The
   map's **Heatmap** button and the on-map legend turn it on, choose **Player**
   or **Team** and **Prep**, **Action**, **Post-plant** or **Whole round**, and
   list floors with tracked time. The cells use the replay canvas's own
@@ -382,9 +386,19 @@ round, `t`, clock and players, so the UI can seek and highlight.
 
 ## API
 
-- `GET /api/matches/<id>/native?round=N` — full native payload (all rounds stay
-  present for the all-round footprint) plus `activeRound`/`active`.
-- `GET /api/matches/<id>/coaching?player=NAME&round=N` — all round reports,
+- `GET /api/matches/<id>/native?round=N&file=R01.rec&file=R02.rec` — full native
+  payload (all rounds stay present for the all-round footprint) plus
+  `activeRound`/`active`. The repeated `file=` names the replay-file scope of the
+  decode the browser holds; the service answers from the fresh decode with
+  exactly that file set (the active one, the verified full one or a cached
+  earlier one) or returns 409 so the client reopens it, and `fileRevisions`
+  lists exactly those files. Without `file=` the active (last) decode answers;
+  a `round=` alone may also use the verified full decode when the active one
+  lacks that round.
+- `GET /api/matches/<id>/review?file=...` — the same `file=` scope for the
+  Team analysis review payload.
+- `GET /api/matches/<id>/coaching?player=NAME&round=N&file=...` — same `file=`
+  scope; all round reports,
   player/team aggregates, the recorder focus lists, named response rules, and
   the per-round `feed`, `occupancy`, `routes`, `spacingChanges` and `story`
   fields. The full feed stays present.

@@ -1042,12 +1042,40 @@ def signed_deg(rad, digits):
     return 180.0 if value == -180 else value
 
 
-def shot_positions(tracks, ammo, time_for_tick, yaws):
+def pitch_at(series, t, max_age=0.25, future_age=0.1, times=None):
+    """Observed view pitch (degrees, positive up) at ``t`` from ``[(t, value)]``, or None.
+
+    Same window rule as ``heading_at``: the last reading at or before ``t``
+    inside ``max_age``, else a reading at most ``future_age`` after it.
+    ``times`` is the precomputed ``[row[0] for row in series]``; callers that
+    look up many shots for one owner pass it so the list is built once.
+    """
+    if not series:
+        return None
+    if times is None:
+        times = [row[0] for row in series]
+    k = bisect.bisect_right(times, t) - 1
+    if k >= 0 and t - series[k][0] <= max_age:
+        return series[k][1]
+    if k + 1 < len(series) and series[k + 1][0] - t <= future_age:
+        return series[k + 1][1]
+    return None
+
+
+def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
     """Sparse activity anchors from accepted pawn poses, with no endpoint hold.
 
     ``heading`` is the direction the player was recorded facing at the shot, in
-    track degrees, or null. It is never a bullet path.
+    track degrees, or null. ``pitch`` is the observed view pitch in degrees,
+    positive looking up, or null when the build is unchecked or no reading is
+    near the shot. The upward sign was checked against kills with the victim
+    above the shooter; no kill with the victim clearly below existed in the saved
+    matches, so the downward sign is unverified (docs/research/REPLAY_SCENES.md,
+    ``research/native/shot_pitch_check.py``). Neither value is a bullet path.
+    ``pitches`` maps owner to a time-sorted ``[(seconds, degrees)]``.
     """
+    pitches = pitches or {}
+    pitch_times = {owner: [row[0] for row in series] for owner, series in pitches.items()}
     out = []
     times = {}
     for weapon in ammo["weapons"]:
@@ -1074,7 +1102,8 @@ def shot_positions(tracks, ammo, time_for_tick, yaws):
                 x, y, z = (round(v, 3) for v in pos)
                 facing = heading_at(yaws.get(owner), t, max_age=.25, future_age=.1)
                 out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
-                            "heading": signed_deg(facing, 1) if facing is not None else None})
+                            "heading": signed_deg(facing, 1) if facing is not None else None,
+                            "pitch": (round(tilt, 1) if (tilt := pitch_at(pitches.get(owner), t, times=pitch_times.get(owner))) is not None else None)})
     return out
 
 
@@ -1483,10 +1512,11 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     # Require a checked build from the paired metadata; all other builds leave
     # pitch and stance null, even if their payload happens to contain the tags.
     build = round_json.get("codeVersion")
-    pitch_supported = full and builds.supports("pitch", build)
+    pitch_checked = builds.supports("pitch", build)
+    pitch_supported = full and pitch_checked
     stance_scope = stance_supported(build)
     pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
-        stream, frames, pitch=pitch_supported, stance=stance_scope)
+        stream, frames, pitch=pitch_checked, stance=stance_scope)
     handles = pawn_handles(type_counts)
 
     players = round_json["players"]
@@ -1917,7 +1947,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                  for event in kill_events],
                 ammo["weapons"])
             result["ammo"] = ammo
-            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, facings)
+            shot_pitches = {name: sorted((to_sec(t), v) for t, v in pawn_pitches.get(handle, {}).items())
+                            for name, handle in n2h.items()} if pitch_checked else {}
+            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, facings, shot_pitches)
             if not full:
                 poses = prep_poses(recorded, yaws, ammo)
                 if poses:

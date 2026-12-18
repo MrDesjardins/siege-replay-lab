@@ -24,7 +24,7 @@ const OUT = path.resolve(arg('out', 'out/phaseC/before'));
 const PAGES = [
   ['replay', '#review?match=9dd756bb7b9bef72&round=6&player=aliciadakilla'],
   ['recap', '#review?match=9dd756bb7b9bef72&round=6&player=aliciadakilla&workspace=recap'],
-  ['coaching-heatmap', '#review?match=b92015c9d0c0ab2e&round=2&player=noSleep_rb6&file=Match-2026-12-12_19-10-26-72232-R02.rec&workspace=coaching&coach=heatmap&revision=e622e4921e8ee3f85954f2d22cb3e99a8c6a484c8e90c86dc4708d0da96531b4'],
+  ['replay-heatmap', '#review?match=b92015c9d0c0ab2e&round=2&player=noSleep_rb6&file=Match-2026-12-12_19-10-26-72232-R02.rec&workspace=replay&coach=heatmap&revision=e622e4921e8ee3f85954f2d22cb3e99a8c6a484c8e90c86dc4708d0da96531b4'],
   ['team', '#review?match=9dd756bb7b9bef72&round=6&player=aliciadakilla&workspace=team'],
 ];
 

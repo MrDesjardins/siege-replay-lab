@@ -4,10 +4,11 @@ export type ReviewMapView = 'native' | 'aim';
 export type ReviewMapSlug = 'native' | 'blueprint' | 'tracks' | 'aim';
 export type ReviewCoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks';
 
-// `deterministic` is a legacy alias: it now opens the same full-width Coaching
-// workspace as `coaching`, and both stay accepted so older saved and Live links
-// keep working. Parsing and building both normalize it, so the app only ever
-// sees and emits `coaching`.
+// `coaching` and `deterministic` are legacy slugs. The Coaching workspace was
+// folded into Replay (its tabs live in Replay's side rail and the heatmap is a
+// map layer), so both stay accepted, so older saved and Live links keep working,
+// and parsing and building normalize them to `replay`. A `coach=` value on such a
+// link still picks the panel tab (`coach=heatmap` also turns the layer on).
 export const REVIEW_WORKSPACE_SLUGS: readonly ReviewWorkspace[] = [
   'replay', 'deterministic', 'recap', 'custom', 'coaching', 'team', 'notes', 'aim',
 ];
@@ -31,7 +32,7 @@ export interface ReviewLink {
   files: string[] | null;
   workspace: ReviewWorkspace | null;
   mapView: ReviewMapView | null;
-  /** Coaching tab to open on arrival (`coach=heatmap`). */
+  /** Coaching panel tab to open on arrival in Replay (`coach=heatmap` also turns the heatmap layer on). */
   coach: ReviewCoachTab | null;
   /** Selected floor band; null means Follow. `all` is the explicit all-floors view. */
   floor: string | null;
@@ -57,7 +58,7 @@ const MAX_PLAYHEAD = 86_400;
 
 /** Map a legacy workspace alias to its canonical slug. */
 export function canonicalWorkspace(workspace: ReviewWorkspace): ReviewWorkspace {
-  return workspace === 'deterministic' ? 'coaching' : workspace;
+  return workspace === 'deterministic' || workspace === 'coaching' ? 'replay' : workspace;
 }
 
 function safeFile(value: string | null): string | null {
@@ -134,10 +135,12 @@ export function reviewHref({
   const scope = [...new Set(files ?? [])];
   if (file) params.set('file', file);
   else if (scope.length > 1) scope.forEach(name => params.append('files', name));
-  if (workspace && workspace !== 'replay') params.set('workspace', canonicalWorkspace(workspace));
+  const canonical = workspace ? canonicalWorkspace(workspace) : null;
+  if (canonical && canonical !== 'replay') params.set('workspace', canonical);
   const canonicalMap = canonicalMapView(mapView);
   if (canonicalMap && canonicalMap !== 'native') params.set('map', canonicalMap);
-  if (coach && coach !== 'findings') params.set('coach', coach);
+  // `findings` is the default tab; naming it explicitly is how a link asks to open the Coaching section.
+  if (coach) params.set('coach', coach);
   const floorValue = safeFloor(floor ?? null);
   if (floorValue && floorValue.toLowerCase() !== 'follow') params.set('floor', floorValue);
   if (eventIndex !== null && eventIndex !== undefined) params.set('event', String(eventIndex));

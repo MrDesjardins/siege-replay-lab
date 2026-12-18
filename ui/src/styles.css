@@ -3307,8 +3307,7 @@ kbd {
   width: 100%;
 }
 
-.replay-desk,
-.native-workspace {
+.replay-desk {
   align-items: start;
 }
 

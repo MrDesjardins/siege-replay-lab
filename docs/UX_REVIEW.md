@@ -58,7 +58,7 @@ The user reported that Replay > Blueprint/Tracks had no value over Native, every
 - **Round tabs from files.** Six tabs render from `match.files` even when one file was linked; an undecoded tab decodes on demand and a pinned `file=` link switches to the match scope. The R6-only repro now shows R1–R6 and moves between them.
 - **Review-as** is a labelled, always-visible player switch with operator icons and team grouping; it is the single `player=` value for every workspace.
 - **Floor** shows Follow and every band, the round's `Site:` chip, and the player's current floor. `F` cycles from anywhere. The floor came from the rail into the header because it is a primary, often-changed control.
-- **Rail over scrolling.** Replay, Coaching, Team Recap and Team analysis put secondary panels in a 320 px collapsible rail (40 px strip, persisted; drawer at ≤900 px). 3D & Aim moves the encounter selector, stage controls and every below-stage panel into that rail; the stage starts 204 px from the top and its transport is visible without scrolling.
+- **Rail over scrolling.** Replay, Team Recap and Team analysis put secondary panels in a 320 px collapsible rail (40 px strip, persisted; drawer at ≤900 px). 3D & Aim moves the encounter selector, stage controls and every below-stage panel into that rail; the stage starts 204 px from the top and its transport is visible without scrolling.
 - **One 2D map.** Blueprint and Tracks are removed as views. Plan mode, sheet catalogue, source credit, calibration, annotations and imported encounters remain in rail disclosures.
 
 Measured: header 89 px; 3D & Aim stage top 204 px at 1440×900; document heights Replay 3292, Team Recap 1122, Coaching 1400, Team analysis 906, 3D & Aim 1053 (Kanal R1). Page errors: none (one transient console 404 in an early run; a repeat produced none). The requested saved match `9dd756bb7b9bef72` had a stale Aim index after the data copy, so its 3D & Aim surface showed the honest **needs an Aim index update** reason; the active stage measurement used current match `f5c36e8056ba3265`.
@@ -124,6 +124,8 @@ _Pre-merge observations: these checks predate merging the two coaching workspace
 - **Superseded 2026-12-13:** the rail SVG heatmap and `ui/src/lib/heatmapView.ts` were replaced by the on-map heatmap layer in `NativeReplay`; the wheel now zooms the whole replay map, so this entry records the old behavior only. See [the decision](DECISIONS.md#2026-12-13--draw-the-coaching-heatmap-on-the-replay-map).
 
 ## December 8 follow-up — One full-width Coaching workspace (2026-12-08)
+
+_Superseded 2026-12-18: the Coaching workspace was removed and its panel and heatmap moved into Replay (see the [decision](DECISIONS.md#2026-12-18--fold-the-coaching-workspace-into-replay)). The entry below is kept as history; `workspace=coaching` and `deterministic` links now open Replay._
 
 - **Reported:** Match Review offered both **Deterministic Coaching** (full-width stacked map) and **Player coaching** (compact map with a right-side panel), and both rendered the same `NativeReplay` and `NativeCoaching` components. The user asked for one workspace with the map in the middle and the panel in tabs below.
 - **Change:** **Deterministic Coaching** and **Player coaching** are merged into a single **Coaching** workspace that always uses the stacked full-width layout: the native map spans the workspace and the Findings, Rounds, Spacing, Heatmap and Picks tabs sit below it. Both `workspace=coaching` and the legacy `workspace=deterministic` open it; emitted links use `workspace=coaching`.

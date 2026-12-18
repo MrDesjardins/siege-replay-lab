@@ -877,8 +877,18 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     brief: fightBriefPanel,
     events: eventsPanel,
   };
+  const activityIndexPanel = replay ? <ActivityIndex3D activity={activitySignals} floors={stageFloors}
+    window={activityWindow} enabled={showActivity} onEnabled={setShowActivity} notice={activityNotice} onJump={jumpToActivity} /> : null;
+  const activitySummary = `Activity index${activitySignals ? ` · ${activitySignals.candidates.length}` : ''}`;
+  // In Focus view the index sits at the top of the analysis column, which scrolls
+  // on its own, so reading the list to its end can never scroll the stage away.
+  const activityDisclosure = inlineStageControls && replay ? <details className="aim-disclosure aim-activity-disclosure">
+    <summary>{activitySummary}</summary>
+    <div className="aim-disclosure__body">{activityIndexPanel}</div>
+  </details> : null;
   const analysisPanel = (
         <section className="aim-workspace" aria-label="Encounter analysis and evidence">
+          {focusView && !compact && activityDisclosure}
           <div className="aim-analysis-sticky">
             <div className="aim-tablist" role="tablist" aria-label="Encounter analysis" onKeyDown={onTabKeyDown}>
               {ANALYSIS_TABS.map((tab) => {
@@ -933,9 +943,6 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
           </div>
   );
 
-  const activityIndexPanel = replay ? <ActivityIndex3D activity={activitySignals} floors={stageFloors}
-    window={activityWindow} enabled={showActivity} onEnabled={setShowActivity} notice={activityNotice} onJump={jumpToActivity} /> : null;
-  const activitySummary = `Activity index${activitySignals ? ` · ${activitySignals.candidates.length}` : ''}`;
   const railPanels = (
     <>
       <RailSection title="Stage & cameras" defaultOpen>{stageControls}</RailSection>
@@ -1108,10 +1115,8 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               eventAt={eventAt} stacked={stageView === '3d'} />}
           </> : <>
             {inlineStageControls && stageControls}
-            {inlineStageControls && replay && <details className="aim-disclosure aim-activity-disclosure">
-              <summary>{activitySummary}</summary>
-              <div className="aim-disclosure__body">{activityIndexPanel}</div>
-            </details>}
+            {/* In Focus view the index lives in the analysis column instead (see activityDisclosure). */}
+            {!focusView && activityDisclosure}
             {!focusView && dockContext}
             {sharedCursorNote}
             {stageBlock}

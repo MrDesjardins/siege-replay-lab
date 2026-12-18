@@ -16,12 +16,12 @@ test('review links carry round, player, exact file, workspace, map view, event a
   const revision = 'a'.repeat(64);
   const href = reviewHref({
     matchId: 'm1', round: 4, player: 'Alice', file: 'R04.rec',
-    workspace: 'coaching', mapView: 'aim', eventIndex: 12, t: 103.5, revision,
+    workspace: 'team', mapView: 'aim', eventIndex: 12, t: 103.5, revision,
   });
   assert.ok(href.startsWith('#review?'));
   assert.deepEqual(parseReviewLink(href), {
     matchId: 'm1', round: 4, player: 'Alice', file: 'R04.rec', files: null,
-    workspace: 'coaching', mapView: 'aim', coach: null, floor: null,
+    workspace: 'team', mapView: 'aim', coach: null, floor: null,
     eventIndex: 12, t: 103.5, tick: null, encounter: null,
     encounter: null, revision, recap: false,
   });
@@ -161,24 +161,47 @@ test('a file revision is bound to that exact file and ignored without one', () =
   assert.equal(parseReviewRound(linked).eventIndex, 9);
 });
 
-test('deterministic is a legacy alias normalized to coaching on parse and build', () => {
-  // `deterministic` predates the merge of the two coaching workspaces. Saved and
-  // Live links that carry it must still open the single Coaching view, and every
-  // link built afterwards must say `coaching`.
+test('the removed Coaching workspace and its deterministic alias open Replay on parse and build', () => {
+  // Coaching moved into Replay's side rail. Saved and Live links that still say
+  // `coaching` or `deterministic` must open Replay, and every link built from
+  // them says `replay`, which is the default and so adds no workspace parameter.
   const coaching = reviewHref({ matchId: 'm1', round: 4, player: 'Alice', workspace: 'coaching' });
-  assert.equal(new URLSearchParams(coaching.slice(8)).get('workspace'), 'coaching');
-  assert.equal(parseReviewLink(coaching).workspace, 'coaching');
-
-  const saved = parseReviewLink('#review?match=m1&round=4&workspace=deterministic');
-  assert.equal(saved.workspace, 'coaching');
-  // Round-trip: re-serializing a parsed legacy link emits the canonical slug.
-  const rebuilt = reviewHref({ matchId: saved.matchId, round: saved.round, workspace: saved.workspace });
-  assert.equal(new URLSearchParams(rebuilt.slice(8)).get('workspace'), 'coaching');
-  const direct = reviewHref({ matchId: 'm1', workspace: 'deterministic' });
-  assert.equal(new URLSearchParams(direct.slice(8)).get('workspace'), 'coaching');
-  assert.equal(canonicalWorkspace('deterministic'), 'coaching');
+  assert.equal(new URLSearchParams(coaching.slice(8)).get('workspace'), null);
+  assert.equal(parseReviewLink(coaching).workspace, null);
+  for (const legacy of ['coaching', 'deterministic']) {
+    const saved = parseReviewLink(`#review?match=m1&round=4&workspace=${legacy}`);
+    assert.equal(saved.workspace, 'replay', legacy);
+    // Round-trip: re-serializing a parsed legacy link drops the retired slug.
+    const rebuilt = reviewHref({ matchId: saved.matchId, round: saved.round, workspace: saved.workspace });
+    assert.equal(new URLSearchParams(rebuilt.slice(8)).get('workspace'), null, legacy);
+    const direct = reviewHref({ matchId: 'm1', workspace: legacy });
+    assert.equal(new URLSearchParams(direct.slice(8)).get('workspace'), null, legacy);
+    assert.equal(canonicalWorkspace(legacy), 'replay');
+  }
   assert.equal(canonicalWorkspace('team'), 'team');
+  assert.equal(canonicalWorkspace('replay'), 'replay');
   assert.equal(parseReviewLink('#review?match=m1&round=4&workspace=bogus').workspace, null);
+});
+
+test('a legacy coaching link keeps its coach tab, and coach stays on Replay links', () => {
+  const heat = parseReviewLink('#review?match=m1&round=2&player=Alice&workspace=coaching&coach=heatmap&floor=2F');
+  assert.deepEqual([heat.workspace, heat.coach, heat.floor], ['replay', 'heatmap', '2F']);
+  for (const tab of ['rounds', 'spacing', 'heatmap', 'picks']) {
+    const link = parseReviewLink(`#review?match=m1&round=2&workspace=deterministic&coach=${tab}`);
+    assert.deepEqual([link.workspace, link.coach], ['replay', tab]);
+    const rebuilt = reviewHref({ matchId: 'm1', round: 2, workspace: link.workspace, coach: link.coach });
+    const params = new URLSearchParams(rebuilt.slice(8));
+    assert.deepEqual([params.get('workspace'), params.get('coach')], [null, tab]);
+    assert.equal(parseReviewLink(rebuilt).coach, tab);
+  }
+  // `findings` is the default tab but, named explicitly, is how a link opens the Coaching section; unknown tabs are ignored.
+  assert.equal(new URLSearchParams(reviewHref({ matchId: 'm1', coach: 'findings' }).slice(8)).get('coach'), 'findings');
+  assert.equal(parseReviewLink(reviewHref({ matchId: 'm1', coach: 'findings' })).coach, 'findings');
+  assert.equal(new URLSearchParams(reviewHref({ matchId: 'm1' }).slice(8)).get('coach'), null);
+  assert.equal(parseReviewLink('#review?match=m1&workspace=coaching&coach=bogus').coach, null);
+  // A plain Replay link with a coach tab opens the same panel.
+  assert.equal(parseReviewLink('#review?match=m1&round=2&coach=picks').coach, 'picks');
+  assert.equal(parseReviewLink('#review?match=m1&round=2&coach=picks').workspace, null);
 });
 
 test('the legacy round parser keeps the Live opening shape and recap flag', () => {

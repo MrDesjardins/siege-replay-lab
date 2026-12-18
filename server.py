@@ -10,10 +10,10 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/live-review          latest readable saved round
     POST /api/matches/{id}/decode   {"files": [...]?}
     POST /api/matches/{id}/diagnostics  {"file", "revision"} (session token; on request only)
-    GET  /api/matches/{id}/review?player=NAME
-    GET  /api/matches/{id}/native?round=N
+    GET  /api/matches/{id}/review?player=NAME&file=R01.rec
+    GET  /api/matches/{id}/native?file=R01.rec&file=R02.rec&round=N
     GET  /api/matches/{id}/custom-inspect?round=N
-    GET  /api/matches/{id}/coaching?player=NAME&round=N
+    GET  /api/matches/{id}/coaching?player=NAME&round=N&file=R01.rec
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
     POST /api/app/clips             raw video (session token): save, copy, reveal
@@ -121,8 +121,13 @@ NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 FALLBACK_PORT_COUNT = 10
 SOCKET_READ_TIMEOUT_SECONDS = 15
 MAX_NATIVE_CACHE_ENTRIES = 8
-# Built coaching rounds are shared by every player of a match, so one entry
-# per recently opened match is enough.
+# Native payloads are kept per match and per verified decode scope, so a client
+# alternating between a full decode and a narrowed one does not rebuild (and
+# re-hash every .rec) on each request.
+MAX_NATIVE_SCOPES_PER_MATCH = 4
+# Built coaching rounds are shared by every player of a match and are keyed by
+# the decode scope's file revisions, so a few entries cover a match opened at
+# two scopes (full and one round) as well as a couple of other recent matches.
 MAX_COACHING_CACHE_ENTRIES = 4
 MAX_HEADER_CACHE_ENTRIES = 4096
 MAX_HASH_CACHE_ENTRIES = 4096
@@ -600,12 +605,13 @@ class ReplayLibrary:
         self._generation = 0
         self._raw_cache: OrderedDict[tuple, dict] = OrderedDict()
         self._inflight: dict[tuple, _ParseJob] = {}
-        self._native: OrderedDict[str, tuple[tuple, dict]] = OrderedDict()
+        # match id -> {snapshot fingerprint -> native payload}, most recent last.
+        self._native: OrderedDict[str, OrderedDict[tuple, dict]] = OrderedDict()
         # Player-independent coaching rounds per match, keyed by the file
         # revisions and the floor bands they were built with. Own lock so a
         # cache hit never waits on a decode holding ``_lock``.
         self._coaching_lock = threading.Lock()
-        self._coaching_rounds: OrderedDict[str, tuple[tuple, tuple]] = OrderedDict()
+        self._coaching_rounds: OrderedDict[tuple[str, tuple], tuple] = OrderedDict()
         # Header metadata and duplicate content hashes, keyed by the same file
         # fingerprint the rest of the service treats as a revision. Bounded so a
         # large rotating library cannot grow them without limit. They have their
@@ -1183,13 +1189,18 @@ class ReplayLibrary:
                 # Live polling stays feed-first. Reuse spatial analysis only if an
                 # already loaded native snapshot includes this exact source file.
                 cached = None
+                displayed = self._live_source_file
                 if self._lock.acquire(blocking=False):
                     try:
-                        cached = self._native.get(latest.get("matchId"))
+                        scopes = self._native.get(latest.get("matchId")) or {}
+                        if displayed:
+                            for fingerprint, scoped in reversed(scopes.items()):
+                                if displayed.fingerprint() in fingerprint:
+                                    cached = (fingerprint, scoped)
+                                    break
                     finally:
                         self._lock.release()
-                displayed = self._live_source_file
-                if cached and displayed and displayed.fingerprint() in cached[0]:
+                if cached and displayed:
                     payload = cached[1]
                     native_round = next((r for r in payload.get("rounds", []) if r.get("number") == latest.get("number")), None)
                     if native_round:
@@ -1891,21 +1902,14 @@ class ReplayLibrary:
                 changed.append(item.name)
         return changed
 
-    def review(self, match_id: str, player: str) -> dict:
+    def review(self, match_id: str, player: str, files: Sequence[str] | None = None) -> dict:
         with self._lock:
             matches = self._scan()
             match = self._find(matches, match_id)
-            snapshot = self._last.get(match.id)
-            if snapshot is None:
-                raise ApiError(409, "no successful decode for this match; decode it first")
-
-            changed = self._stale_files(match, snapshot)
-            if changed:
-                listed = ", ".join(repr(name) for name in changed)
-                raise ApiError(
-                    409,
-                    f"replay file(s) changed since the last decode ({listed}); decode again",
-                )
+            if files is not None:
+                snapshot = self._scoped_snapshot(match, files)
+            else:
+                snapshot = self._require_snapshot(match)
 
             names = _roster_names(snapshot.raw_rounds)
             canonical = player if player in names else next(
@@ -1989,17 +1993,57 @@ class ReplayLibrary:
             )
         return snapshot
 
-    def native(self, match_id: str, round_number: int | None = None) -> dict:
+    def _scoped_snapshot(self, match: Match, files: Sequence[str]) -> _Snapshot:
+        """The fresh snapshot whose file set is exactly ``files``, or a 409."""
+        wanted = frozenset(files)
+        pool = [self._last.get(match.id), self._full.get(match.id)]
+        pool += [entry.snapshot for key, entry in reversed(self._cache.items()) if key[0] == match.id]
+        for candidate in pool:
+            if (candidate is not None and not self._stale_files(match, candidate)
+                    and frozenset(item.name for item in candidate.files) == wanted):
+                return candidate
+        raise ApiError(409, "the service no longer holds a current decode for exactly those replay files; "
+                            "reopen the selected replay files")
+
+    def _native_snapshot(self, match: Match, round_number: int | None,
+                         files: Sequence[str] | None = None) -> _Snapshot:
+        """Pick the verified snapshot a native request should be served from.
+
+        ``files`` is the exact replay-file scope of the decode the client
+        holds. When given, the answer is the fresh snapshot whose file set is
+        exactly that scope (the active decode, the verified full one, or a
+        cached earlier decode) so a later narrowed or wider decode can neither
+        hide rounds from, nor add rounds to, what the client is reviewing. If
+        no fresh snapshot has that scope the request fails with 409 and the
+        client reopens it. Without ``files`` the active decode (``_last``)
+        answers; a requested round may then also come from the verified full
+        snapshot when ``_last`` does not contain it (script callers).
+        """
+        def fresh(item: _Snapshot | None) -> bool:
+            return item is not None and not self._stale_files(match, item)
+
+        if files is not None:
+            return self._scoped_snapshot(match, files)
+        if round_number is not None:
+            candidates = [item for item in (self._last.get(match.id), self._full.get(match.id)) if fresh(item)]
+            for candidate in candidates:
+                if any(_round_number(raw) == round_number for raw in candidate.raw_rounds):
+                    return candidate
+            if candidates:
+                return candidates[0]
+        return self._require_snapshot(match)
+
+    def native(self, match_id: str, round_number: int | None = None,
+               files: Sequence[str] | None = None) -> dict:
         """Decode or load the verified native track payload for a match."""
         with self._lock:
             matches = self._scan()
             match = self._find(matches, match_id)
-            snapshot = self._require_snapshot(match)
+            snapshot = self._native_snapshot(match, round_number, files)
             fingerprint = tuple(item.fingerprint() for item in snapshot.files)
-            cached = self._native.get(match.id)
-            if cached is not None and cached[0] == fingerprint:
-                payload = cached[1]
-            else:
+            scopes = self._native.get(match.id)
+            payload = scopes.get(fingerprint) if scopes is not None else None
+            if payload is None:
                 try:
                     payload = native_tracks.build_payload(
                         match.directory,
@@ -2015,7 +2059,11 @@ class ReplayLibrary:
                     raise ApiError(422, str(exc)) from exc
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise ApiError(500, f"native decode failed: {exc}")
-                self._native[match.id] = (fingerprint, payload)
+                scopes = self._native.setdefault(match.id, OrderedDict())
+                scopes[fingerprint] = payload
+            scopes.move_to_end(fingerprint)
+            while len(scopes) > MAX_NATIVE_SCOPES_PER_MATCH:
+                scopes.popitem(last=False)
             self._native.move_to_end(match.id)
             while len(self._native) > MAX_NATIVE_CACHE_ENTRIES:
                 self._native.popitem(last=False)
@@ -2169,9 +2217,9 @@ class ReplayLibrary:
         return payload
 
     def coaching(self, match_id: str, player: str | None = None,
-                 round_number: int | None = None) -> dict:
+                 round_number: int | None = None, files: Sequence[str] | None = None) -> dict:
         """Deterministic coaching metrics for the native tracks of a match."""
-        payload = self._coaching_payload(self.native(match_id))
+        payload = self._coaching_payload(self.native(match_id, files=files))
         names = [item.get("name") for item in payload.get("players", []) if item.get("name")]
         canonical = None
         if player:
@@ -2207,15 +2255,16 @@ class ReplayLibrary:
             payload.get("coachingFloorRegistration"),
             json.dumps((payload.get("bounds") or {}).get("floors"), sort_keys=True, default=str),
         )
+        slot = (match_id, key)
         with self._coaching_lock:
-            cached = self._coaching_rounds.get(match_id)
-            if cached is not None and cached[0] == key:
-                self._coaching_rounds.move_to_end(match_id)
-                return cached[1]
+            cached = self._coaching_rounds.get(slot)
+            if cached is not None:
+                self._coaching_rounds.move_to_end(slot)
+                return cached
         rounds = build_coaching_rounds(payload)
         with self._coaching_lock:
-            self._coaching_rounds[match_id] = (key, rounds)
-            self._coaching_rounds.move_to_end(match_id)
+            self._coaching_rounds[slot] = rounds
+            self._coaching_rounds.move_to_end(slot)
             while len(self._coaching_rounds) > MAX_COACHING_CACHE_ENTRIES:
                 self._coaching_rounds.popitem(last=False)
         return rounds
@@ -3611,12 +3660,14 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             player = values[0] if values else ""
             if not player.strip():
                 raise ApiError(400, "query parameter 'player' is required")
-            self._send_json(200, self.server.library.review(match_id, player))
+            files = parse_qs(query, keep_blank_values=True).get("file")
+            self._send_json(200, self.server.library.review(match_id, player, files))
         elif action == "native":
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
             round_number = self._query_int(query, "round")
-            self._send_json(200, self.server.library.native(match_id, round_number))
+            files = parse_qs(query, keep_blank_values=True).get("file")
+            self._send_json(200, self.server.library.native(match_id, round_number, files))
         elif action == "custom-inspect":
             if method not in ("GET", "HEAD"):
                 raise ApiError(405, "method not allowed")
@@ -3631,7 +3682,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             values = parse_qs(query, keep_blank_values=True).get("player")
             player = values[0] if values and values[0].strip() else None
             round_number = self._query_int(query, "round")
-            self._send_json(200, self.server.library.coaching(match_id, player, round_number))
+            files = parse_qs(query, keep_blank_values=True).get("file")
+            self._send_json(200, self.server.library.coaching(match_id, player, round_number, files))
         elif action == "calibration":
             parsed = parse_qs(query, keep_blank_values=True)
             if method in ("GET", "HEAD"):
