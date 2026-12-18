@@ -226,7 +226,8 @@ export default function App() {
     eventT: number; candidate: { time: number; x: number; y: number; z: number } | null;
   } | null>(null);
   const [nativeSpeed, setNativeSpeed] = useState(1);
-  const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
+  const [floor, setFloorRaw] = useState<string | null>(FOLLOW_FLOOR);
+  const setFloor = setFloorRaw;
   const [pendingRound, setPendingRound] = useState<number | null>(null);
   const [railCollapsed, setRailCollapsed] = useState(() => railCollapsedFrom(
     typeof window === 'undefined' ? null : window.localStorage,
@@ -1315,6 +1316,7 @@ export default function App() {
 
   const handleWorkspace = (mode: ReviewMode) => {
     if (mode === reviewMode) return;
+    setSetupCueSeed(null);
     if ((mode === 'Replay' || mode === 'Coaching') && setupReturn && setupReturn.round === decodeRound) {
       const back = setupReturn;
       setSetupReturn(null);
@@ -1535,7 +1537,8 @@ export default function App() {
   useEffect(() => {
     if (!setupCueSeed) return;
     if (decode?.id !== setupCueSeed.matchId || !nativeRound) return;
-    if (nativeRound.number !== setupCueSeed.round || decodeRound?.fileRevision !== setupCueSeed.revision)
+    // A decode that is still loading has no round yet; only a loaded, different one cancels it.
+    if (nativeRound.number !== setupCueSeed.round || (decodeRound && decodeRound.fileRevision !== setupCueSeed.revision))
       setSetupCueSeed(null);
   }, [setupCueSeed, decode?.id, nativeRound, decodeRound?.fileRevision]);
 

@@ -460,34 +460,48 @@ export function NativeReplay({
   useEffect(() => {
     onSetupActiveChange?.(Boolean(comparison?.active));
   }, [comparison?.active, onSetupActiveChange]);
+  const appliedCue = useRef<string | null>(null);
   useEffect(() => {
     setComparison(null);
     setRestore(null);
+    // A seed that is still waiting may start again for the new source.
+    appliedCue.current = null;
   }, [matchId, round.number, fileRevision]);
   useEffect(() => {
     if (!manualSeek) return;
     setComparison(previous => exitSetupComparison(previous));
   }, [manualSeek]);
-  const appliedCue = useRef<string | null>(null);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
     if (!setupCue || !setups || !setupEvent) return;
-    if (appliedCue.current === setupCue.key) return;
-    if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) return;
-    const match = pickSetupChoice(setups.choices, setupCue.candidate);
-    if (!match) {
-      // A finding-started Rewind with no placement leaves the panel's own reason on screen.
-      if (!setupCue.candidate && !setups.choices.length) { appliedCue.current = setupCue.key; setupCue.onApplied?.(); }
-      return;
-    }
-    appliedCue.current = setupCue.key;
-    setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
-      time: match.event.t, floor: match.floor, view: { k: 1, dx: 0, dy: 0 }, fit: fitMode,
-      eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
-    seekActivity(match.candidate.time, match.floor, { onEventBack, onTime, onFloor, onPlaying });
-    canvasRef.current?.focus({ preventScroll: true });
-    setupCue.onApplied?.();
-  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex]);
+    // Start one task later: when the map mounts together with a new route, the
+    // App applies that route's floor in its own effect, after this one.
+    const timer = window.setTimeout(() => {
+      if (appliedCue.current === setupCue.key) return;
+      if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) return;
+      const match = pickSetupChoice(setups.choices, setupCue.candidate);
+      if (!match) {
+        // A finding-started Rewind with no placement leaves the panel's own reason on screen.
+        if (!setupCue.candidate && !setups.choices.length) { appliedCue.current = setupCue.key; setupCue.onApplied?.(); }
+        return;
+      }
+      appliedCue.current = setupCue.key;
+      setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
+        time: match.event.t, floor: match.floor, view: { k: 1, dx: 0, dy: 0 }, fit: fitMode,
+        eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
+      seekActivity(match.candidate.time, match.floor, { onEventBack, onTime, onFloor, onPlaying });
+      canvasRef.current?.focus({ preventScroll: true });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex, matchId, round.number, fileRevision]);
+  // The seed stays until the comparison it started has ended, so a decode reload
+  // that remounts the map starts it again instead of losing it.
+  const cueRan = useRef<string | null>(null);
+  useEffect(() => {
+    if (!setupCue) return;
+    if (comparison?.active && appliedCue.current === setupCue.key) { cueRan.current = setupCue.key; return; }
+    if (cueRan.current === setupCue.key && !comparison?.active) { cueRan.current = null; setupCue.onApplied?.(); }
+  }, [comparison, setupCue]);
   const subject = hovered ?? focus ?? payload.match.recordingPlayer;
   const current = subject && sampleAt(cleanedTracks[subject], time, floors);
   const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
