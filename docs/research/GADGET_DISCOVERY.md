@@ -31,7 +31,7 @@ For each new rule retain the build, layout, exact discriminator, eligible denomi
 
 - **Layout.** On 9598646, 9625601, 9714772, 9769907 and 9785623, the short throw field ends in `02 | id64`. On 9867974, 9879602, 9883691, 9901603, 9918362, 9950954, 10050079 and 10079330 the longer form ends in `0e | id64 | four bytes | 01`. Omitting the short form initially missed early throws. Static examples have `02` at offset 38 followed by the little-endian roster ID. Check position at offset 6 in the same record. The preceding inventory record at (0, 0, −100) carries a two-byte discriminator. Keep record types **and lengths** with it. A bare code can recur in unrelated layouts.
 - **Control.** 22,389 of 23,350 candidate fields matched a unique nonzero roster ID, compared with 24 matches one byte earlier. The shifted offset is a diagnostic only. The detector skips unknown, repeated and conflicting references and never assigns the nearest operator. The exploratory scan includes layouts outside the display rules.
-- **Repicks.** Across the 945 files, 2,206 roster entries had different normalized header role and parser operator labels. These can reflect operator swaps and naming differences. The Ace layout appeared on 184 objects with an unambiguous roster link, including 39 rounds with no parser Ace. Removing conflicting entries left 115 links, all to Ace. Keep that exclusion even when it loses true events. The absence of a second label provides no independent check.
+- **Repicks.** Across the 945 files, 2,206 roster entries had different normalized header role and parser operator labels. These can reflect operator swaps and naming differences. The Ace layout appeared on 184 objects with an unambiguous roster link, including 39 rounds with no parser Ace. Removing conflicting entries left 115 links, all to Ace. Keep that exclusion even when it loses true events. The absence of a second label provides no independent check. **Superseded 2026-12-17:** a second label exists as an independent check and favours the header role; see [header role against parser operator](#header-role-against-parser-operator-2026-12-17).
 - **Spatial control.** The 20 hypotheses below cover 7,166 objects in 896 files before clock gating. Of 5,734 with a direct pawn link and a recorded pose in the preceding 0.5 s, 5,731 were within 3 m. With at least one other recent player, the linked pawn was closer than all alternatives in 5,700 of 5,717 comparisons (distances rounded to cm). This tests the roster link. It cannot distinguish equipment types or prove effective use. Static and thrown fields can both appear near the user.
 - **Time.** Show only the roster-linked XYZ at its fitted elapsed time, between first and last anchors with both prep and action phases. A two-second highlight is a reading aid. For example, Villa R1 has Ace observations at 89.49, 92.03 and 106.27 s. The first handle already has movement at 70.44 s and another tag at 89.53 s. No single timestamp establishes the release, attachment, breach or removal. A terminal `63 73 85 fe` also occurs on unrelated handles. The app leaves drone persistence alone.
 
@@ -107,6 +107,71 @@ For the Villa window case, round 1, `native_tracks.build_payload` at both rates 
 
 **Kapkan follow-up.** Coastline trap case, round 6, build 10050079. The patched parser and `process_round` report Kapkan's death at 1:19 (144.344 s elapsed) and a posthumous kill at 0:34 (191.286 s). Five `d300` points link to Kapkan. The one observed at 60.417 s has a `63` tag at 191.021 s, 0.265 s before the kill. Its position is 2.94 m from the victim's death pose. The other four have earlier tags or none. This is a useful second timing example after Villa, with no independent cause or trigger label. The viewer keeps the observation at 60.417 s.
 
+## Kind signatures, header roles and stationary points · 2026-12-17
+
+Stream `gadgets` (B4). Build coverage: the same 13 builds, 940 files (795 league, 145 local) from a second scan, [`setup_scan.py`](../../research/native/setup_scan.py). It keeps what `gadget_probe` drops: every placeholder handle (linked or not), the header role of each slot, side and site, and the app's drone tracks. **The Villa window case (five files) was left out of the scan and of every number below**, so it stays a held-out case. Statistics come from [`gadget_kinds.py`](../../research/native/gadget_kinds.py). Everything is consistency with other fields in the same files. Nothing was checked against footage except the one Villa case.
+
+### Header role against parser operator (2026-12-17)
+
+The parser's `operator` and the header's `roleName` disagree in **2,145 of 4,697 attacker slots (46%)** and 54 of 4,700 defender slots (1%). The old rule discarded every disagreeing slot. Which label names the player's operator when they differ? Two checks that do not use the cohort lists:
+
+| Check (slots where the labels differ) | Parser operator | Header role |
+| --- | ---: | ---: |
+| Links to the Ace-only throw layout `e01f.84.1702` that equal Ace (69 links) | 0 / 69 | **69 / 69** |
+| Links to the claymore layout `c01f.46.cc00` whose operator is in the external claymore list (179 links) | 87 / 179 (49%) | **179 / 179** |
+| The same list among all 2,145 differing attacker slots (base rate) | 1,109 (52%) | 1,096 (51%) |
+
+The parser operator matches the layout no better than the base rate, so in those slots it carries no information about this layout. The header role matches every time. Where the labels agree, 5,746 of 5,746 links to one-operator layouts name that operator under both labels, so this changes nothing for them. No one-operator layout other than Ace's has a differing-label link. **Not established:** why the parser label differs (a repick, a stale pick, or a naming difference), or that the header role is right for layouts that no rule names. The parser operator is therefore replaced by the header role only when the role names a known operator and the layout rule then accepts it.
+
+**Change.** `gadget_evidence.resolved_operator` and `markers` now match rules on the header role when it differs from the parser label, and the item carries `basis: "header role"`. A role no rule knows gives no marker, as before. `native_tracks/25`. Old against new on the same 940 files (the old figures reproduce the 2026-12-16 scan less the Villa window case):
+
+| | Old rule | New rule |
+| --- | ---: | ---: |
+| Timed observations | 4,982 | 5,715 |
+| Files with at least one | 622 | 639 |
+| Old observations missing or changed in the new output | | 0 |
+| Added, all `basis: header role` | | 733 (682 league, 51 local) |
+| Added by label | | Frag 249, Flash 175, Smoke 154, Claymore 111, SELMA 44 |
+
+League-only typical-setups points rose from 3,872 to 4,554. On the Villa window case R1 gave the same 19 observations, including both Hibana claymores. Its parser label already agreed with the header role, so this case does not exercise the change and says nothing about its accuracy. R5 gains two observations.
+
+### Claymore layout `c01f.46.cc00` against an external loadout list
+
+[`gadget_loadouts.json`](../../research/native/gadget_loadouts.json) lists the operators that I believe carry a claymore. **It is recalled, not fetched or checked against the build** (provenance is in the file), so Lion, Osa, Sens and Zero in particular may be wrong. 294 roster-linked handles carry the layout, in 197 rounds (115 where the two labels agree, 179 more only through the header role).
+
+- All 294 sit on an attacker. The header role of all 294 is on the list. **No role outside the list has any link.** 2,687 of the 4,697 attacker slots have a header role outside the list, so the absence is not a lack of such picks.
+- Rounds with the layout against rounds with a listed operator on the attacking roster: 197 of 197 have one, but so do 740 of the 743 rounds without it. The roster condition therefore cannot separate anything. Only the linked operator carries information.
+- Rounds with a link, by header role over rounds the role was picked: Thatcher 35/111, Zofia 28/253, Grim 21/219, Capitão 20/204, Ace 13/330, Kali 13/70, Hibana 13/177, Striker 9/175, Twitch 8/292, Ash 7/118, Brava 6/40, Flores 3/155, Maverick 1/39, Lion 1/176, Buck 1/76, **Sens 0/79, Osa 0/16, Zero 0/8**. The zeroes suggest those three do not carry it, or never choose it. The list is not shrunk to the data.
+- This is consistent with a claymore. It does not exclude another secondary of the same operators (Thatcher and Ash also have breach options, for example), and it says nothing about the kill. The Villa case is the only labelled event. It was not used to pick the layout or the list, and the label it gets is the one the rule already gave.
+
+### Other layouts with a single operator (not enabled)
+
+Layouts without a rule were ranked by the operator who holds the linked slot (header role). The thresholds below were chosen after seeing this table, so they select; they do not test. Enabling needs, per layout, a second record layout for the other build family, an icon and a verified gadget name.
+
+| Layout | League links (one role) | Local links (same role) | Operator | Meets 30 league and 10 local, 100% one role |
+| --- | ---: | ---: | --- | --- |
+| `e01f.68.4002` | 219 | 83 | Denari | yes, gadget name not known to me |
+| `c01f.45.8300` | 348 | 55 | Gridlock | yes |
+| `e01f.65.8300` | 87 | 19 | Gridlock | yes |
+| `e01f.64.7b00` | 95 | 19 | Ying | yes |
+| `e01f.76.3202` | 69 | 13 | Ram | yes |
+| `c01f.45.7c00` | 294 | 0 | Ying | no local replication |
+| `f01f.76.e400` | 133 | 0 | Aruni | no local replication |
+| `c01f.45.7e00` | 78 | 0 | Echo | no local replication |
+| `e01f.64.2a02` | 62 | 0 | Sens | no local replication |
+| `e01f.65.3302` | 61 | 8 | Tubarao | local below 10 |
+| `c01f.46.0a02` | 49 | 8 | Clash | local below 10 |
+| `f01f.68.3802` | 22 | 10 | Skopos | league below 30 |
+| `c01f.46.d700` | 3 | 15 | Frost | league below 30 |
+
+The layouts with several operators and large counts (`ce00`, `cf00`, `7400`, `c900`) stay unlabelled. No new label is shown. The table is a candidate list for the next pass.
+
+### Stationary deployables: keep the drone rule, keep the point rule
+
+Two separate rules were conflated. The drone rule (`extract.py`) needs 10 samples of `e003`/`c001`, 1.5 m of horizontal range and a descriptor owner. The point rule (`gadget_evidence`) keeps every roster-linked position with no range requirement, so the Villa claymore already shows on the plan as **Claymore?** (59.70 s, 1F). Of 11,816 `e003`/`c001` tracks with ten samples, 588 move less than 1.5 m. Only **18 of them in 17 of 940 rounds** have a descriptor owner, and 3 of those start within 1.5 m of a pawn (carried, not set down). The other 570 have no owner. Keeping them would add about 0.02 marks per round and could not be told from a held item. **No change to extraction.** Raw positions are unchanged.
+
+Positioned placeholder handles: 22,239 linked and 20,084 with no roster link. For labelled static layouts, 0 to 7% of positions repeat to 5 cm in another round on the same map (Claymore 19 of 271 distinct points, Goyo 49 of 920, Battery 15 of 258, Jammer 34 of 696, the thrown layouts 0), so these look like player choices more than fixed scene points. Unlinked single positions are not displayed because nothing names a roster entry.
+
 ## Reproduce locally
 
 Use Python 3.12 with the project requirements for the scan. On Python 3.10.21 the probe can run separately with `zstandard==0.25.0`. The project's `0.26.0` pin requires Python 3.11 or newer. On 3.10.21 the 17 focused tests passed, chunked SHA-256 identified the same 945 inputs and Villa R1 decoded at both rates with the same 19 observations.
@@ -120,3 +185,11 @@ python -m unittest test_gadget_evidence
 ```
 
 The second command rebuilds tables from the existing scan. Each scan begins with a `gadget-audit/1` header and the expected number of unique files. The probe writes a temporary file and replaces the previous scan only after all expected rows arrive. Empty, truncated or older scans require a fresh scan without `--summarize`. Parse failures remain explicit rows and cause a nonzero exit even when all inputs were attempted. A simulated interruption preserved the prior scan. Rebuilding the summary from the final 945 rows gave the same SHA-256 as the original summary. Rescan after changing record parsing. Ignored `out/gadget-audit/rounds.jsonl` keeps recording group ordinals, operators, slots, ticks, estimates and points. `summary.json` groups by source/build/map and includes the two source totals and overall totals. In `layouts`, use `rounds − present[O]` to count files with an exact candidate layout and no operator O before ID, role or time checks. In `signatures`, the `other:` prefix separates records without the inventory placeholder and `@8` or `@13` distinguishes throw suffixes. For operator O and signature S use `picked[O]` as the opportunity count, S's `linked[O]` for files with a matching reference after the role check, and S's `rounds − present[O]` for files showing S when O was absent. Missing keys mean zero. Use `hypotheses` for distinct files across multiple accepted layouts. `conflicts` counts objects excluded by role mismatch. Always inspect failures, unsupported clocks and roster gaps before interpreting zeroes.
+
+The second scan and its statistics (2026-12-17):
+
+```powershell
+python -m research.native.setup_scan --parser ./r6d.exe --jobs 4 --league out/public-replays/MatchReplay --local "<game MatchReplay>" --out out/gadgets/scan2.jsonl
+python -m research.native.gadget_kinds out/gadgets/scan2.jsonl > out/gadgets/kinds.json
+python typical_setups.py build   # the per-map aggregate: docs/research/TYPICAL_SETUPS.md
+```

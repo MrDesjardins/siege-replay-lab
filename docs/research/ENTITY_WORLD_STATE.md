@@ -122,11 +122,48 @@ Player labels from saved Lair captures; no footage.
 - **The last position is not the end.** 31 of 61 handles still write records more than 1 s later, so most diamonds vanished because the drone stopped moving.
 - **No record marks an end.** The best candidate, `2020` = `00`, comes before the last position 27 times, within 1 s after it 29 times and later 15 times. With `2020` = `01` (31 before, 0 within 1 s, 7 later) it looks like an on/off flag, perhaps someone using the drone. `8008` alternates between two values before and after.
 
+**Revised 2026-12-17:** this probe skipped the four-byte `63 73 85 fe` tag record (it ignored records shorter than six bytes), so "no record marks an end" was wrong. See [the terminal tag](#drone-terminal-tag-about-2-s-after-the-last-position-2026-12-17).
+
 This does not establish destruction, pickup or drone type. The app therefore holds each diamond at its last recorded position until the round ends. A [labelled capture](../CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14) with one drone shot and one left parked would test `2020`.
 
 ```powershell
 python -m research.native.drone_end_probe --parser out/parser-fix/r6d.exe --every 8
 ```
+
+## Drone terminal tag about 2 s after the last position (2026-12-17)
+
+Stream `gadgets` (B5). Probe: [`drone_destroy_probe.py`](../../research/native/drone_destroy_probe.py), 945 saved files (league and local; the labelled Villa window case was read separately). It follows each moving, descriptor-owned `e003`/`c001` handle that reaches at least 10 samples and 1.5 m (the app's drone rule), and records its last position, the time of its four-byte terminal tag (`63 73 85 fe`, also seen near the labelled claymore's end, above), the records after the last position, and the nearest opposing pawn in the 2.5 s after the stop.
+
+**Which match.** The brief named a Villa match "2026-12-15 20:27". No saved folder has that date and time. `Match-2026-12-15_20-12-50` is Villa on the right date (the recording player attacked), and the Villa window case is dated 2026-12-16 20:27 (the recording player defended). Only the second has a drone whose track ends near the stated 2:14 feed clock, so the Villa window case is the one used. Feed clock 2:14 is about 91.4 s elapsed (interpolated between the 2:17 kill at 88.27 s and the 2:11 kill at 94.53 s). The first match has no defender drone near 2:14, and its attacker drones end by about 46 s or run to 114 s with no tag.
+
+**Observed (6,855 attacker drone tracks).**
+
+- The tag exists on 4,173 tracks (61%). 2,682 have none.
+- Tag time minus last position: quartiles 2.04 / 2.28 / 6.87 s, with a sharp peak at 2.0–2.5 s (2,091 of the 4,173). A fixed delay of that size after the object stops writing looks like a removal timer.
+- The tags are not scheduled by the round: median 109 s before the round ends (7 within 1 s of it), and spread across the whole round rather than at the end of prep.
+- Nearest defender pawn in the 2.5 s after the stop: tagged tracks median 4.4 m, 86% within 10 m. Untagged tracks median 8.9 m, 58% within 10 m. Tags at 2.0–2.6 s after the stop: median 3.5 m, 93% within 10 m. Tags more than 3.5 s after the stop: median 6.8 m, 74% within 10 m. A defender close to the drone when it stops goes with an early tag.
+- Recording-player shots (ammo records, decoded only on builds `10050079` and `10079330`; 72 defender-view local rounds, 228 tagged drones): a shot of the recording player 1.6–2.4 s before the tag in 65 of 228 (28.5%), against 5.7–9.2% in control windows shifted away. In the narrow 1.9–2.1 s window it is 15.8% against 2.2–4.8%. Among 94 tagged drones parked more than 3 s before the tag, 26 have such a shot. A window around the tag itself (−0.5 to +0.1 s) shows no excess (8.3% against 5–10%).
+
+**The labelled case.** Villa window case, round 1, the recording player's volley at 90.14, 90.41, 90.49 and 90.56 s (their label: a drone was shot at feed clock 2:14). Hibana's drone last writes a position at 88.589 s, a 125-byte `400e` record follows at 90.48 s, `8004` = `00` at 90.52 s, `2020` = `00` at 91.91 s and the terminal tag at **92.507 s, 2.0 s after the volley**. The other two drones in the round have tags 2.0 s after their last position. This is the only independently labelled case. The two results fit "the drone is removed about 2 s after it is shot or after it stops with a defender near", but the label does not say which of the four records, if any, is the destruction, and a drone can leave the world for other reasons (pickup, a defender's gadget, the attacker leaving).
+
+**Established:** a tag about 2 s after a drone's last position is common, is not a round-end artefact, and is more likely when a defender is nearby and when the recording player fired two seconds before it. **Not established:** that the tag means destruction, that untagged tracks are alive, that the tag time is the visible disappearance, or the drone's owner or type. **Decision:** the app still holds the diamond at its last position until the round ends. Changing that needs a labelled capture (one drone shot and one left parked in the same round); see [KNOWN_ISSUES](../KNOWN_ISSUES.md) and [the capture list](../CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14).
+
+```powershell
+python -m research.native.drone_destroy_probe --parser out/gadgets/r6d.exe --league out/public-replays/MatchReplay --local "<game MatchReplay>" --jobs 4 --out out/gadgets/drone-end2.jsonl
+python -m research.native.ownership_probe --parser out/gadgets/r6d.exe --league out/public-replays/MatchReplay --local "<game MatchReplay>" --jobs 4 --out out/gadgets/ownership.jsonl
+```
+
+## Ownership probe: roster ID against nearest pawn (2026-12-17)
+
+Stream `gadgets` (B6). Probe: [`ownership_probe.py`](../../research/native/ownership_probe.py) over 43,274 positioned placeholder handles (`c01f`/`e01f`/`f01f`) in the second scan. It compares four ownership signals per handle: the roster ID in the position record, the pawn nearest to the handle within 0.5 s and 3 m, a roster ID in a descriptor-sized record, and the handle number next to the owner's pawn handle.
+
+- 22,362 handles carry a roster ID. For 19,314 of them a pawn pose lies within 0.5 s and 3 m, and the nearest pawn is the linked slot in 19,106 (98.9%). Where the nearest pawn is the only one within range (18,891), 18,724 agree (99.1%).
+- Handle numbers carry nothing: the closest pawn handle number belongs to the owner for 2,872 of 22,316 (12.9%), about chance.
+- Descriptor records never vote on the linked handles (the records are too short).
+- 19,952 handles have no roster ID. 11,758 of them have a pawn within 3 m, but there is no signal to compare, and moving the 99% agreement over to them is not justified.
+- 960 handles link several roster IDs.
+
+The two signals agree because both are near the throw or the placement, so this is consistency, not verification. No claim of verified ownership is made or shown in the app. A labelled capture of one player placing and one player picking up would be needed to separate owner, carrier and nearest bystander.
 
 ## A still deployable: one labelled claymore death
 

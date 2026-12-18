@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import type { MatchSummary } from '../types';
 import { LogoMark, SettingsIcon } from './Icons';
 import { LIVE_HREF } from '../live/poller';
+import { SETUPS_HREF } from '../lib/typicalSetups';
 
-const WORKSPACES = { Decode: 'Decode Maps', Review: 'Match Review', Aim: 'Aim', Live: 'Live Review' } as const;
+const WORKSPACES = { Decode: 'Decode Maps', Review: 'Match Review', Aim: 'Aim', Setups: 'Typical setups', Live: 'Live Review' } as const;
 export type AppMode = keyof typeof WORKSPACES;
 
 export interface AppHeaderProps {
@@ -40,10 +41,10 @@ export function AppHeader({
       </a>
 
       <nav className="mode-switch" aria-label="Workspace">
-        {(['Decode', 'Review', 'Aim', 'Live'] as const).map((item) => (
+        {(['Decode', 'Review', 'Aim', 'Setups', 'Live'] as const).map((item) => (
           <a
             key={item}
-            href={item === 'Decode' ? '#decode' : item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : LIVE_HREF}
+            href={item === 'Decode' ? '#decode' : item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : item === 'Setups' ? SETUPS_HREF : LIVE_HREF}
             className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
             aria-current={mode === item ? 'page' : undefined}
           >

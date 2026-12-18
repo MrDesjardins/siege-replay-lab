@@ -90,6 +90,7 @@ import native_tracks  # noqa: E402  (verified native track decode)
 import aim_engine  # noqa: E402  (Tier A engagements, metrics and aim views)
 import decode_diagnostics  # noqa: E402  (optional per-round evidence, on request only)
 import map3d  # noqa: E402  (map slug registry)
+import typical_setups  # noqa: E402  (offline aggregate of public-round gadget placements)
 from aim_store import AimStore  # noqa: E402
 from coaching import build_coaching, build_coaching_rounds  # noqa: E402  (deterministic coaching core)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
@@ -2880,6 +2881,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, self.server.library.live_review())
             elif segments[:2] == ["api", "aim"]:
                 self._api_aim(method, segments, query)
+            elif segments[:2] == ["api", "setups"]:
+                self._api_setups(method, segments)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
                 self._send_json(200, {
                     "ok": True,
@@ -3140,6 +3143,28 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method not allowed")
         else:
             raise ApiError(404, "not found")
+
+    def _api_setups(self, method: str, segments: list[str]) -> None:
+        """Typical gadget setups from public league rounds (docs/research/TYPICAL_SETUPS.md).
+
+        Reads the cache file built offline by ``typical_setups.py build``. It never
+        scans replays on request, and a missing file is an explicit empty state.
+        """
+        if method not in ("GET", "HEAD"):
+            raise ApiError(405, "method not allowed")
+        data = typical_setups.load(self.server.library.cache_dir)
+        if segments == ["api", "setups"]:
+            self._send_json(200, typical_setups.index(data))
+            return
+        if len(segments) == 3:
+            view = typical_setups.map_view(data, segments[2])
+            if view is not None:
+                self._send_json(200, view)
+                return
+            if data.get("status") == "unavailable" and segments[2] in map3d.MAPS:
+                self._send_json(200, {**data, "slug": segments[2], "title": map3d.MAPS[segments[2]]["title"]})
+                return
+        raise ApiError(404, "no typical setups for that map")
 
     def _api_aim(self, method: str, segments: list[str], query: str) -> None:
         aim = getattr(self.server, "aim", None)

@@ -385,3 +385,17 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
+
+## Drone destruction is a candidate, not a decoded event
+
+- **Expected:** A drone that was shot or picked up disappears from the 2D and 3D views when it does.
+- **Observed:** A four-byte terminal tag follows the last drone position by a median 2.28 s in 4,173 of 6,855 attacker drone tracks, more often with a defender nearby and 2 s after a shot by the recording player (28.5% against 6–9% in control windows). The Villa window case (one labelled drone shot) fits. The app still holds the diamond at its last position until the round ends.
+- **Impact:** A destroyed or picked-up drone stays drawn, and the 2 s timer is not shown. The tag could also be another kind of removal.
+- **Next check:** The labelled capture in [the capture checklist](CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14), then [the probe](research/ENTITY_WORLD_STATE.md#drone-terminal-tag-about-2-s-after-the-last-position-2026-12-17).
+
+## Typical setups are a lower bound on public league play
+
+- **Expected:** A per-map "typical setup" shows what players usually place.
+- **Observed:** Only layouts with a rule appear, labels are tentative, a point is a first position, and the data is public pro-league rounds only. The header-role fallback and the claymore operator list ([recalled, not fetched](research/GADGET_DISCOVERY.md#claymore-layout-c01f46cc00-against-an-external-loadout-list)) are not footage-verified.
+- **Impact:** Counts understate use and say nothing about what is recommended. The page states this.
+- **Next check:** Add rules for the layouts listed in [the candidate table](research/GADGET_DISCOVERY.md#other-layouts-with-a-single-operator-not-enabled), verify the loadout list against the build, and confirm labels on captured footage. See [Typical setups](research/TYPICAL_SETUPS.md).
