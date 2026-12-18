@@ -32,7 +32,7 @@ const { chromium } = require('playwright-core');
       await page.waitForFunction(() => { const i = document.querySelector('.setups-canvas img'); return i && i.complete && i.naturalWidth > 0; });
       const sample = await page.locator('.setups-sample').innerText();
       assert.match(sample, /observations? in \d+ of [\d,]+ round files/);
-      assert.match(await page.locator('.setups-coverage').innerText(), /round files read.*usable clock.*at least one observation/);
+      assert.match(await page.getByLabel('Map coverage', { exact: true }).innerText(), /round files read.*usable clock.*at least one observation/);
       assert.match(await page.locator('.setups-scope').innerText(), /By side[\s\S]*By bomb site[\s\S]*files[\s\S]*observations/);
       assert.ok(await page.locator('.setups-spot').count() > 0, 'spots drawn');
       // Every spot sits inside the plan canvas.

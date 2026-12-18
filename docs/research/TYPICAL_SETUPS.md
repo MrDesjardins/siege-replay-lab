@@ -46,7 +46,7 @@ The **Scope & coverage** panel reports observation counts by side and bomb site 
 
 ## Saved-corpus check (2026-12-17)
 
-The comparison build before the final missing-label exclusion used the documented 795 public league round files across 10 maps and 11 builds: 795 attempted, 795 successful, 0 failed, 0 duplicates; 552 timed by `ge.usable_fit` with the extended Custom exclusion; 4,532 observations in 525 files. 660 observations carry `basis: "header role"` under the build/layout calibration gate; the earlier unconditional 4,554-point/682-basis build is superseded. After the basis-aware side join, all 4,532 points have a side (1,178 attack, 3,354 defense) and none are unknown.
+The final rebuild used the documented 795 public league round files across 10 maps and 11 builds: 795 attempted, 795 successful, 0 failed, 0 duplicates; 552 timed by `ge.usable_fit` with the extended Custom exclusion; 4,532 observations in 525 files. 660 observations carry `basis: "header role"` under the build/layout calibration gate; the earlier unconditional 4,554-point/682-basis build is superseded. After the basis-aware side join, all 4,532 points have a side (1,178 attack, 3,354 defense) and none are unknown.
 
 | Map | Round files | Usable clock | With observations | Observations | Attack / defense | Sites | Builds |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -69,3 +69,7 @@ The ten maps are the maps present in the public league collection; the five loca
 - Missing points are unknown use. A file with no point can have unused equipment, unrecognised layouts, a role conflict, an unsupported build or an unusable clock. Counts are lower bounds. Lifecycle tag counts in the probe report are not gated by usable clock, operator resolution or display eligibility.
 - Site strings come from the parser and may be localised or combined; the site filter matches the exact parser string on observations while option counts are round files, and the coverage panel counts observations.
 - This is pro-league play from a local public collection, not the user's matches and not a recommendation. A fresh installed app has no public replay corpus and no build button: the heat view is available only when a cache built in a source checkout (or otherwise placed at the app cache location) is present. The installer bundles the manifest and catalogue only so it can validate a cache; it does not bundle public replay files. No independent footage, live save or physical-device check was made.
+
+The final cache passed the headless Edge check in both desktop themes and
+the compact dark viewport. It preserved the earlier totals of 552 usable
+clock rounds and 4,532 observations, including 660 header-role matches.
