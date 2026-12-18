@@ -2,7 +2,7 @@
 
 17 December 2026 · Follow-up to the [previous review](review-5.md). The baseline is `1710114` on main. The search, return, marker layout, contrast and artwork changes below landed in this pass. **The numbered work packages are proposals for the next team.**
 
-**Status, 17 December 2026 (later).** Packets 1–7 are implemented and went through two Crowbot review rounds. The 2D Villa flow, the phone drawer and the seek behaviour were checked in headless Edge; see [Verification](#verification-and-reproduction). Later the same day a desktop browser pass covered the remaining paths and the Coaching entry (see [Browser checks](#browser-checks-of-the-setup-paths-2026-12-17)). Still open: the phone and touch items in [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-what-the-desktop-browser-pass-did-not-cover-2026-12-17), and packet 8, independent acceptance.
+**Status, 17 December 2026 (later).** Packets 1–7 are implemented and went through two Crowbot review rounds. The 2D Villa flow, the phone drawer and the seek behaviour were checked in headless Edge; see [Verification](#verification-and-reproduction). Later the same day a desktop browser pass covered the remaining paths and the Coaching entry (see [Browser checks](#browser-checks-of-the-setup-paths-2026-12-17)). Still open: the phone and touch items in [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-paths-not-checked-in-a-browser-2026-12-17), and packet 8, independent acceptance.
 
 ## The moment worth building around
 
@@ -148,7 +148,7 @@ Use one reversible commit per packet. If ranking is misleading, remove the recom
 
 **Contract confirmed.** A manual seek during a comparison or approach pauses playback and leaves the framing but keeps **Back to play**, which restores the event, time, floor and (after the fix) pan and zoom. An event change keeps the return point. Reduced motion: no autoplay, no transition on the panel, and **Replay approach** only on request, pausable, ending at the death. The 3D camera's instant move under reduced motion was not observed.
 
-**Not covered.** Listed under [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-what-the-desktop-browser-pass-did-not-cover-2026-12-17). The Live steps are simulated. The Focus recording step cancels immediately.
+**Not covered.** Listed under [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-paths-not-checked-in-a-browser-2026-12-17). The Live steps are simulated. The Focus recording step cancels immediately.
 
 **How to run.** Build the UI, then serve it with `python server.py --port <port> --root <library> --ui ui/dist --cache-dir <scratch> --no-browser`, where the library holds the Villa window case and optionally a second Villa match. Set `SRL_VILLA_MATCH` (and `SRL_VILLA_MATCH_2`) privately, then `node ui/scripts/check-setup-paths.cjs http://127.0.0.1:<port>`. `ONLY="<text>"` runs the steps whose name contains it. Match keys are scrubbed from failures. Without the second key the cross-match steps report SKIPPED. It needs a server, so it is not in `npm test`.
 

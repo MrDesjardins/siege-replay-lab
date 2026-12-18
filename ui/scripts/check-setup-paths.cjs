@@ -460,7 +460,7 @@ async function main() {
     });
 
     // ---- E12 deep links into the lazily loaded 3D and Aim routes --------------------------------
-    await step('E12. Direct links to Team Recap 3D and Aim load their lazy chunks', async () => {
+    await step('E12. Direct links and the lazily loaded panels load their chunks without page errors', async () => {
       const { context, page, errors } = await newPage(browser);
       try {
         const chunks = new Set();
@@ -472,6 +472,26 @@ async function main() {
         await page.locator('.aim-page, .aim-hub, main').first().waitFor();
         await page.waitForFunction(() => document.body.innerText.length > 200);
         assert.ok(chunks.has('AimHub'), 'Aim chunk not loaded: ' + [...chunks]);
+        // Panels that now load on first use: Team analysis, Plan reference, the event/Coaching rail and Decode diagnostics.
+        await page.goto(t.review('&workspace=team'));
+        await page.locator('.team-briefing, .team-briefing-archive, .native-team-comparison').first().waitFor();
+        await page.waitForFunction(() => !/^Loading/.test(document.querySelector('.team-briefing, main')?.innerText ?? 'Loading'));
+        for (let i = 0; i < 60 && !(chunks.has('TeamBriefing') && chunks.has('NativeTeamComparison') && chunks.has('MatchBriefing')); i++) await page.waitForTimeout(500);
+        assert.ok(chunks.has('TeamBriefing') && chunks.has('NativeTeamComparison'), 'Team chunks not loaded: ' + [...chunks]);
+        await page.goto(t.review('&workspace=coaching'));
+        await page.locator('.coach-detail').first().waitFor();
+        assert.ok(chunks.has('NativeCoaching'), 'Coaching chunk not loaded');
+        await page.goto(t.review(EVENT));
+        await t.ready(page);
+        await page.locator('summary', { hasText: 'Plan reference' }).click();
+        await page.locator('.rail-section__body').getByText(/Sheet \d/).first().waitFor();
+        assert.ok(chunks.has('BlueprintView'), 'Plan reference chunk not loaded');
+        const diagnostics = await page.evaluate(() => fetch('/api/app/status').then(r => r.json()).then(s => s.diagnosticsEnabled === true));
+        if (diagnostics) {
+          await page.getByRole('link', { name: 'Decode Maps' }).click();
+          await page.getByRole('heading', { name: 'Decode diagnostics' }).waitFor();
+          assert.ok(chunks.has('DecodeDiagnostics'), 'Diagnostics chunk not loaded');
+        }
         assert.equal(errors.length, 0, errors[0]);
         return 'loaded ' + [...chunks].sort().join(', ');
       } finally { await context.close(); }
