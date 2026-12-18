@@ -216,6 +216,33 @@ class RoomResolverTest(unittest.TestCase):
         self.assertIsNone(resolver.near(floor, x + 500, y))
         self.assertIsNone(resolver.near("No such floor", x, y))
 
+    def test_label_positions_agree_with_the_ui_sheet_projection(self):
+        """roomLabels.ts places a label with sheetProjector(imageCorners, 1600x900)."""
+        import map3d
+        data = json.loads(dp.ROOM_LABELS_PATH.read_text(encoding="utf-8"))["maps"]
+        checked = 0
+        for slug, entry in data.items():
+            geometry = map3d.load_map(slug)
+            if not geometry or (geometry.get("registration") or {}).get("status") != "fitted":
+                continue
+            sheets = {floor.get("sheet"): floor for floor in geometry["floors"]}
+            for source in entry["floors"]:
+                floor = sheets.get(source["sheet"])
+                corners = (floor or {}).get("imageCorners")
+                if not corners or len(corners) != 4:
+                    continue
+                tl, tr, br, bl = corners
+                matrix = map3d.floor_matrix(geometry, floor)
+                for room in source["rooms"]:
+                    u, v = room["at"][0] / 1600, room["at"][1] / 900
+                    w0, w2 = max(0, 1 - u - v), max(0, u + v - 1)
+                    w1, w3 = u - w2, v - w2
+                    ui = [w0 * tl[i] + w1 * tr[i] + w2 * br[i] + w3 * bl[i] for i in (0, 1)]
+                    ours = map3d.pixel_to_world(matrix, *room["at"])
+                    self.assertLess(math.hypot(ui[0] - ours[0], ui[1] - ours[1]), 0.1, (slug, room["name"]))
+                    checked += 1
+        self.assertGreater(checked, 100)
+
     def test_an_unregistered_or_unknown_map_has_no_rooms(self):
         self.assertEqual(dp.RoomResolver(None).points, {})
         self.assertEqual(dp.RoomResolver("not-a-map").points, {})
