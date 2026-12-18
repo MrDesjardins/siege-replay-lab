@@ -63,7 +63,7 @@ CANONICAL = {normalized(name): name
 HEADER_ROLE = "header role"
 # Bump when marker eligibility or operator resolution changes so offline
 # aggregates (typical_setups) know their cached file is stale.
-MARKER_VERSION = 3
+MARKER_VERSION = 4
 CALIBRATION_VERSION = "header-role-calibration/1"
 CALIBRATION_MIN_LINKS = 5
 
@@ -165,10 +165,9 @@ def resolved_operator(player, *, build=None, layout=None):
     Equivalent spellings are canonicalised without a basis. A differing header
     role substitutes for the parser operator only where ``header_role_allowed``
     has build/layout calibration coverage, and then carries
-    ``basis="header role"``. A missing parser operator is filled from the role
-    under the same gate. Everywhere else the conservative parser rule applies:
-    a differing role is a conflict (no marker) and a missing parser operator
-    stays missing. On an allowed layout a differing role that no rule knows
+    ``basis="header role"``. Calibration compares two available labels, so an
+    absent parser operator stays missing. Outside the gate a disagreement
+    leaves the operator unresolved. On an allowed layout a differing role that no rule knows
     yields no operator.
     """
     raw_operator = (player.get("operator") or {}).get("name")
@@ -180,9 +179,7 @@ def resolved_operator(player, *, build=None, layout=None):
     if not role:
         return (canonical_operator(operator) if operator else raw_operator), None
     if not operator:
-        if not header_role_allowed(build, layout):
-            return raw_operator, None
-        return CANONICAL.get(role_key), HEADER_ROLE
+        return raw_operator, None
     if op_key == role_key:
         return CANONICAL.get(op_key, operator), None
     if not header_role_allowed(build, layout):

@@ -11,14 +11,14 @@ into the app cache and the API only ever reads that file::
 The builder refuses any ``.rec`` that is not in the committed manifest of
 catalogue-verified public downloads (``research/public_rounds.json``), so a
 relocated public corpus works by content hash while local or personal files
-cannot be labelled public. The cache holds no replay paths, hashes, player
+cannot be labelled public. The cache holds no replay paths, individual replay hashes, player
 names or match keys.
 
 Every number is an observation count from saved public rounds, not a recipe
 and not a verified gadget kind: labels are tentative (``Claymore?``), a point
-is the first positioned record carrying a roster reference, and a missing
+is the first positioned record whose reference resolved to one roster slot, and a missing
 point means "no record read", not "nothing placed". The file holds no replay
-paths, hashes, player names or match keys.
+paths, individual replay hashes, player names or match keys.
 """
 from __future__ import annotations
 

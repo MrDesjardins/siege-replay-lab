@@ -128,14 +128,13 @@ class GadgetEvidenceTests(unittest.TestCase):
         # A low-coverage shared layout also keeps the conservative parser conflict rule.
         self.assertFalse(display(placement(), dict(PLAYER, roleName="ACE"), 9625601))
         self.assertEqual(display(placement(), PLAYER, 9625601)[0]["label"], "Claymore?")
-        # Missing parser operator is filled from the role only where calibration allows.
+        # The calibration requires two available labels.
         missing = dict(PLAYER, operator=None, roleName="CAPITAO")
-        self.assertEqual(display(placement(), missing), [dict(
-            operator="Capitao", label="Claymore?", time=.3, x=4, y=6, z=7, basis="header role")])
+        self.assertFalse(display(placement(), missing))
         self.assertFalse(display(placement(), dict(missing, roleName=None)))
         self.assertFalse(display(exclusive, dict(missing, roleName="KAPKAN")))
         self.assertEqual(ge.resolved_operator(dict(operator=None, roleName="CAPITAO"), build=10079330,
-                                              layout="c01f.46.cc00"), ("Capitao", "header role"))
+                                              layout="c01f.46.cc00"), (None, None))
         self.assertEqual(ge.resolved_operator(dict(operator=None, roleName="CAPITAO"), build=10079330,
                                               layout="c01f.46.d300"), (None, None))
         # Ordinary matches are unchanged: no extra key.

@@ -46,7 +46,7 @@ The **Scope & coverage** panel reports observation counts by side and bomb site 
 
 ## Saved-corpus check (2026-12-17)
 
-Built from the documented 795 public league round files across 10 maps and 11 builds: 795 attempted, 795 successful, 0 failed, 0 duplicates; 552 timed by `ge.usable_fit` with the extended Custom exclusion; 4,532 observations in 525 files. 660 observations carry `basis: "header role"` under the build/layout calibration gate; the earlier unconditional 4,554-point/682-basis build is superseded. After the basis-aware side join, all 4,532 points have a side (1,178 attack, 3,354 defense) and none are unknown.
+The comparison build before the final missing-label exclusion used the documented 795 public league round files across 10 maps and 11 builds: 795 attempted, 795 successful, 0 failed, 0 duplicates; 552 timed by `ge.usable_fit` with the extended Custom exclusion; 4,532 observations in 525 files. 660 observations carry `basis: "header role"` under the build/layout calibration gate; the earlier unconditional 4,554-point/682-basis build is superseded. After the basis-aware side join, all 4,532 points have a side (1,178 attack, 3,354 defense) and none are unknown.
 
 | Map | Round files | Usable clock | With observations | Observations | Attack / defense | Sites | Builds |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
@@ -61,7 +61,7 @@ Built from the documented 795 public league round files across 10 maps and 11 bu
 | Border | 69 | 48 | 43 | 247 | 65 / 182 | 4 | 9879602, 9883691, 9901603, 9918362, 9950954 |
 | Consulate | 30 | 22 | 22 | 206 | 49 / 157 | 6 | 9598646, 9785623 |
 
-The ten maps are the maps present in the public league collection; the five local-only maps are not in this heat view. The cache was rebuilt with the command above using the documented corpus and verified manifest. `python -m unittest test_typical_setups test_gadget_evidence test_gadget_probes`, the focused UI test and the production build were run after the manifest, calibration, Off plan and cache-state fixes; the full-suite counts are in [Current status](../STATUS.md). The earlier headless Edge check of the ready page at 1440?900 dark/light and 390?844 dark, a kind filter, a spot detail, a map switch and the unavailable state was made before the manifest/Off plan/cache-schema changes and was not rerun in this pass. No browser, installer, live save or footage check was made for this change.
+The ten maps are the maps present in the public league collection; the five local-only maps are not in this heat view. The cache was rebuilt with the command above using the documented corpus and verified manifest. `python -m unittest test_typical_setups test_gadget_evidence test_gadget_probes`, the focused UI test and the production build were run after the manifest, calibration, Off plan and cache-state fixes; the full-suite counts are in [Current status](../STATUS.md). The earlier headless Edge check of the ready page at 1440×900 dark/light and 390×844 dark, a kind filter, a spot detail, a map switch and the unavailable state was made before the manifest/Off plan/cache-schema changes and was not rerun in this pass. No browser, installer, live save or footage check was made for this change.
 
 ## Evidence limits
 

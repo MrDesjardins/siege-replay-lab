@@ -39,7 +39,7 @@ export default function TypicalSetups({ hash }: { hash: string }) {
         <p className="setups-lede">
           Where roster-linked gadget records first carried a position in pro-league round files saved on this
           computer. These are observations, not recommendations: a label is a guess from the record layout and
-          the operator on the roster, and a missing mark means no record was read.
+          the operator on the roster. A mark may be hidden by filters or below the round threshold.
         </p>
       </div>
     </header>
@@ -140,7 +140,7 @@ function MapView({ slug }: { slug: string }) {
   return <div className="setups-grid">
     <section className="panel setups-plan" aria-label={`${data.title} plan with observed placements`}>
       <div className="setups-sample" role="status">
-        <strong>{sampleText(visible, data.rounds)}</strong> on {floor === UNPLACED ? 'no registered floor' : floor === null ? 'no floor' : `floor ${floor}`}
+        <strong>{sampleText(visible, data.rounds)}</strong> on {floor === UNPLACED ? 'Off plan' : floor === null ? 'no floor' : `floor ${floor}`}
         {' · '}{sampleText(all, data.rounds)} on the whole map
       </div>
       {data.status === 'stale' && <p className="setups-banner" role="status">{data.reason}</p>}
@@ -203,7 +203,7 @@ function MapView({ slug }: { slug: string }) {
             floor === UNPLACED ? 'No off-plan observation matches these filters.' :
             `No spot repeats in ${minRounds} or more round files. Lower the threshold above.`}
         </p> : <ol className="setups-list">
-          {ranked.slice(0, 40).map(s => <li key={s.key}>
+          {(floor === UNPLACED ? ranked : ranked.slice(0, 40)).map(s => <li key={s.key}>
             <button type="button" aria-pressed={s.key === selected} onClick={() => setSelected(s.key === selected ? null : s.key)}>
               <GadgetGlyph label={s.label} />
               <span><strong>{s.label}</strong> · {s.floor ?? 'off plan'}
