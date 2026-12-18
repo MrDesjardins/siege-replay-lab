@@ -8,6 +8,8 @@ import {
   parsePracticeCuesPayload,
   practiceCueId,
   resolveSetupCue,
+  setupCueFindingId,
+  setupCueReference,
   setupCueReminder,
 } from '../src/lib/practiceCues.ts';
 import { findingFromStory } from '../src/lib/storyFinding.ts';
@@ -233,4 +235,19 @@ test('inventory changed or revision conflicts override a matching in-memory deco
   assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, changedFiles: [file] }] }).ok, false);
   assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, fileRevisions: { [file]: 'c'.repeat(64) } }] }).ok, false);
   assert.equal(resolveSetupCue(cue, { decode, matches: [{ ...base, files: [] }] }).ok, false);
+});
+test('setup cue identity includes label and operator; old cues stay readable', () => {
+  const base = { time: 59.703, x: 1.2, y: 0, z: 1 };
+  const clay = { ...base, label: 'Claymore?', operator: 'Hibana' };
+  const edd = { ...base, label: 'EDD?', operator: 'Kapkan' };
+  assert.notEqual(setupCueFindingId(12, 139.272, clay), setupCueFindingId(12, 139.272, edd));
+  const built = setupCue({ findingId: setupCueFindingId(12, 139.272, clay) });
+  const reference = setupCueReference(built);
+  assert.deepEqual(reference, { eventIndex: 12, eventT: 139.272, candidate: clay });
+  const old = setupCueReference(setupCue());
+  assert.deepEqual(old.candidate, base);
+  const malformed = setupCue({ findingId: JSON.stringify([12, 139.272, 59.703, 1.2, 0, 1, 'Claymore?']) });
+  assert.equal(setupCueReference(malformed), null);
+  const blank = setupCue({ findingId: JSON.stringify([12, 139.272, 59.703, 1.2, 0, 1, 'Claymore?', ' ']) });
+  assert.equal(setupCueReference(blank), null);
 });

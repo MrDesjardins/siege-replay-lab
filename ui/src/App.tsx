@@ -38,7 +38,7 @@ import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { knownMapName } from './lib/mapLabels';
 import { unsupportedNotice } from './lib/replayActivity';
 import { SetupCue } from './components/SetupCue';
-import { manualSeekInterruptsPlayback, setupTargetForEvent, type Setup } from './lib/setupReview';
+import { manualSeekInterruptsPlayback, setupCueRouteMatches, setupTargetForEvent, type Setup, type SetupCueCandidate } from './lib/setupReview';
 import { hasWebGL } from './lib/webgl';
 import { resolveSetupCue, setupCueReminder, usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
@@ -223,8 +223,8 @@ export default function App() {
     key: string; round: DecodedRound; view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
   } | null>(null);
   const [setupCueSeed, setSetupCueSeed] = useState<{
-    key: string; matchId: string; round: number; revision: string; eventIndex: number | null;
-    eventT: number; candidate: { time: number; x: number; y: number; z: number } | null;
+    key: string; workspace: 'Replay' | 'Coaching'; matchId: string; round: number; revision: string;
+    eventIndex: number | null; eventT: number; candidate: SetupCueCandidate | null;
   } | null>(null);
   const [nativeSpeed, setNativeSpeed] = useState(1);
   const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
@@ -1534,6 +1534,12 @@ export default function App() {
     setSetupReturn(null);
   }, [setupReturn, reviewMode, decodeRound, decode?.id]);
 
+  // A cue seed belongs to the route it opened. Back, another round/match or a
+  // workspace change drops it instead of letting it apply later.
+  useEffect(() => {
+    if (!setupCueSeed) return;
+    if (!setupCueRouteMatches(setupCueSeed, parseReviewLink(hash))) setSetupCueSeed(null);
+  }, [setupCueSeed, hash]);
   useEffect(() => {
     if (!setupCueSeed) return;
     if (decode?.id !== setupCueSeed.matchId || !nativeRound) return;
@@ -1709,9 +1715,9 @@ export default function App() {
     const found = coachingRewindTarget(item);
     const revision = decodeRound?.fileRevision;
     if (!found || !decode || !nativeRound || !revision) return;
-    setSetupCueSeed({ key: `finding:${item.id}:${found.eventIndex}:${revision}`, matchId: decode.id,
+    setSetupCueSeed({ key: `finding:${item.id}:${found.eventIndex}:${revision}`, workspace: 'Coaching', matchId: decode.id,
       round: nativeRound.number, revision, eventIndex: found.eventIndex, eventT: found.eventT, candidate: null });
-    navigateReview({ workspace: 'Coaching', eventIndex: found.eventIndex, t: found.eventT, floor: null, encounter: null });
+    navigateReview({ workspace: 'Coaching', eventIndex: found.eventIndex, t: found.eventT, encounter: null });
     requestAnimationFrame(() => focusNativeWorkspace());
   };
 
@@ -1734,18 +1740,21 @@ export default function App() {
       const resolved = resolveSetupCue(cue, { matches, decode });
       if (!resolved.ok) return;
       const target = resolved.target;
-      setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, matchId: target.matchId,
+      setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, workspace: 'Replay', matchId: target.matchId,
         round: target.round, revision: target.revision, eventIndex: target.eventIndex,
         eventT: target.eventT, candidate: target.candidate });
       const index = decode?.id === target.matchId ? roundIndexFor(target.round) : -1;
       if (index >= 0) {
         navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: target.eventIndex,
-          player: cue.player, t: target.candidate.time, floor: null, encounter: null });
+          player: cue.player, t: target.candidate.time, encounter: null });
       } else {
         const href = reviewHref({ matchId: target.matchId, round: target.round, player: cue.player,
           file: target.file, revision: target.revision, workspace: 'replay',
           eventIndex: target.eventIndex, t: target.candidate.time });
-        try { window.location.hash = href; } catch { window.location.href = href; }
+        try {
+          window.history.pushState(null, '', href);
+          window.dispatchEvent(new Event('hashchange'));
+        } catch { window.location.href = href; }
       }
       return;
     }
@@ -2400,7 +2409,7 @@ export default function App() {
                               locatedEvent={locatedEvent}
                               manualSeek={manualSeek}
                               onManualSeek={markManualSeek}
-                              setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
+                              setupCue={setupCueSeed?.workspace === 'Replay' && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
                                 decodeRound?.fileRevision === setupCueSeed.revision
                                 ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
@@ -2533,7 +2542,7 @@ export default function App() {
                               locatedEvent={locatedEvent}
                               manualSeek={manualSeek}
                               onManualSeek={markManualSeek}
-                              setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
+                              setupCue={setupCueSeed?.workspace === 'Coaching' && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
                                 decodeRound?.fileRevision === setupCueSeed.revision
                                 ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,

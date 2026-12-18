@@ -125,15 +125,46 @@ export function manualSeekInterruptsPlayback(approachActive: boolean, comparison
   return approachActive || comparisonActive;
 }
 
+export interface SetupCueCandidate {
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  /** Present on new cues; older cues only stored time and position. */
+  label?: string;
+  operator?: string;
+}
+
 /** A saved cue names its placement exactly; a Coaching finding that only names
  * the death starts with the nearest earlier placement instead. Never both. */
 export function pickSetupChoice(
   choices: readonly Setup[],
-  wanted: { time: number; x: number; y: number; z: number } | null,
+  wanted: SetupCueCandidate | null,
 ): Setup | null {
   if (!wanted) return choices[0] ?? null;
-  return choices.find(choice => choice.candidate.time === wanted.time && choice.candidate.x === wanted.x &&
-    choice.candidate.y === wanted.y && choice.candidate.z === wanted.z) ?? null;
+  const spatial = choices.filter(choice => choice.candidate.time === wanted.time &&
+    choice.candidate.x === wanted.x && choice.candidate.y === wanted.y && choice.candidate.z === wanted.z);
+  if (!spatial.length) return null;
+  if (typeof wanted.label === 'string' && wanted.label.length > 0 &&
+      typeof wanted.operator === 'string' && wanted.operator.length > 0) {
+    return spatial.find(choice => choice.candidate.label === wanted.label &&
+      choice.candidate.operator === wanted.operator) ?? null;
+  }
+  // An older cue named only time and position. Two co-located observations
+  // with different labels or operators cannot be told apart, so refuse it.
+  return spatial.length === 1 ? spatial[0] : null;
+}
+
+/** A setup-cue seed only applies to the route that was opened for it. */
+export function setupCueRouteMatches(
+  seed: { workspace: 'Replay' | 'Coaching'; matchId: string; round: number; eventIndex: number | null },
+  link: { matchId: string; round: number | null; workspace: string | null; eventIndex: number | null } | null,
+) {
+  if (!link || link.matchId !== seed.matchId || link.round !== seed.round) return false;
+  if (seed.workspace === 'Replay') {
+    if (link.workspace !== null && link.workspace !== 'replay') return false;
+  } else if (link.workspace !== 'coaching') return false;
+  return seed.eventIndex === null || link.eventIndex === seed.eventIndex;
 }
 
 /** A Coaching finding can start Rewind only from a timed kill or death in the feed. */

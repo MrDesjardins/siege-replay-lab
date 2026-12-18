@@ -61,17 +61,36 @@ function useLiveReview() {
   return { aim, busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
-function ReviewLink({ href, disabled, className, label, children }: {
+const disabledReportTitle = "The displayed round's source file changed or was removed.";
+
+function ReportLink({ href, disabled, className, label, children }: {
   href: string;
   disabled: boolean;
   className: string;
   label?: string;
   children: ReactNode;
 }) {
-  if (disabled) {
-    return <button type="button" className={className} disabled aria-label={label} title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={href} aria-label={label}>{children}</a>;
+  // Keep one anchor mounted when invalidated so focus stays on it; without an
+  // href it has no target to follow by click, Enter, middle-click or menu.
+  return <a className={className} href={disabled ? undefined : href} aria-label={label}
+    role={disabled ? 'link' : undefined} tabIndex={disabled ? 0 : undefined}
+    aria-disabled={disabled || undefined}
+    title={disabled ? disabledReportTitle : undefined}
+    onClick={event => { if (disabled) event.preventDefault(); }}
+    onAuxClick={event => { if (disabled) event.preventDefault(); }}
+    onKeyDown={event => { if (disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}>
+    {children}
+  </a>;
+}
+
+function ReviewLink(props: {
+  href: string;
+  disabled: boolean;
+  className: string;
+  label?: string;
+  children: ReactNode;
+}) {
+  return <ReportLink {...props} />;
 }
 
 function LiveSaveLink({ round, source, player, className, children }: {
@@ -83,13 +102,16 @@ function LiveSaveLink({ round, source, player, className, children }: {
 }) {
   const [bound, setBound] = useState<LiveReviewRound | null>(null);
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
-  // Keep the same anchor mounted while disabled: replacing it with a button
-  // drops focus without firing blur, which would leave the bound save stuck.
-  return <a className={className} href={view.href} aria-disabled={view.disabled || undefined}
-    title={view.disabled ? "The displayed round's source file changed or was removed." : undefined}
+  const bind = () => { if (!view.disabled) setBound(round); };
+  return <a className={className} href={view.href ?? undefined}
+    role={view.disabled ? 'link' : undefined} tabIndex={view.disabled ? 0 : undefined}
+    aria-disabled={view.disabled || undefined}
+    title={view.disabled ? disabledReportTitle : undefined}
     onClick={event => { if (view.disabled) event.preventDefault(); }}
-    onPointerDown={() => setBound(round)}
-    onFocus={() => setBound(round)}
+    onAuxClick={event => { if (view.disabled) event.preventDefault(); }}
+    onKeyDown={event => { if (view.disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+    onPointerDown={bind}
+    onFocus={bind}
     onPointerCancel={() => setBound(null)}
     onBlur={() => setBound(null)}>{children}</a>;
 }

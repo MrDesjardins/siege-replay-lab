@@ -44,12 +44,16 @@ test('a republished revision disables a pinned report even without a source erro
   assert.equal(liveDisplayedLinksDisabled(null, oldRound, otherFile), false);
   const active = liveSaveLinkView({ seen: republished, bound: oldRound, published: republished, source: null, player: null });
   assert.equal(active.target, oldRound);
-  assert.match(active.href, /revision=a{64}/);
+  assert.equal(active.href, null, 'an invalidated save link must not expose a usable href');
   assert.equal(active.disabled, true);
   const afterBlur = liveSaveLinkView({ seen: republished, bound: null, published: republished, source: null, player: null });
   assert.equal(afterBlur.target, republished);
   assert.match(afterBlur.href, /revision=b{64}/);
   assert.equal(afterBlur.disabled, false);
+  const sourceGone = liveSaveLinkView({ seen: oldRound, bound: null,
+    published: oldRound, source: { state: 'removed', matchId: 'a', file: 'R01.rec', detail: 'gone' }, player: null });
+  assert.equal(sourceGone.disabled, true);
+  assert.equal(sourceGone.href, null);
 });
 
 test('resume point storage failures return null instead of throwing', () => {

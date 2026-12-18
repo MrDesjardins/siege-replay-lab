@@ -1,11 +1,14 @@
 // Desktop browser checks for the "Rewind the setup" paths that unit tests cannot reach.
 // Needs a local server on a replay library that holds the saved Villa window case, the
-// production UI in ui/dist, and installed Edge. See docs/reviews/review-6.md#browser-checks-of-the-setup-paths.
+// production UI in ui/dist, and installed Edge. See docs/reviews/review-6.md#verification-and-reproduction.
 //
 //   SRL_VILLA_MATCH=<key of the Villa window case>        required
-//   SRL_VILLA_MATCH_2=<key of a second Villa match>       optional (cross-match Watch example)
-//   node ui/scripts/check-setup-paths.cjs http://127.0.0.1:18941
+//   SRL_VILLA_MATCH_2=<key of a second Villa match>       optional; required for --strict
+//   ONLY=<text>                                           run only steps whose name includes text
+//   node ui/scripts/check-setup-paths.cjs [--strict] [--only=<text>] [http://127.0.0.1:18941]
 //
+// --strict exits nonzero unless every check runs and passes: no missing second fixture,
+// no unavailable Live save or reel recording, and no ONLY filter.
 // Decode every round of both matches first (open them once, or call the decode API),
 // otherwise a cold parse can exceed the 30 s step timeout and look like a UI failure.
 // Uses a throwaway browser profile per check. Never writes screenshots, match keys or
@@ -18,27 +21,45 @@ const EVENT = '&event=3&t=139.272&floor=1F';
 const DEATH = 139.272;
 const THEN = 59.702779;
 const results = [];
+let discovered = 0;
+let selected = 0;
 const secrets = [process.env.SRL_VILLA_MATCH, process.env.SRL_VILLA_MATCH_2].filter(Boolean);
 const scrub = text => secrets.reduce((out, key) => out.split(key).join('[local match]'), String(text));
+const skip = reason => ({ skipped: reason });
 
 async function step(name, fn) {
-  if (process.env.ONLY && !name.includes(process.env.ONLY)) return;
+  discovered += 1;
+  if (only && !name.includes(only)) return;
+  selected += 1;
   const started = Date.now();
   try {
-    const note = await fn();
-    results.push({ name, ok: true, note });
-    console.log('PASS', name, note ? '- ' + note : '', `(${((Date.now() - started) / 1000).toFixed(1)} s)`);
+    const outcome = await fn();
+    const reason = outcome && typeof outcome === 'object' && typeof outcome.skipped === 'string' ? outcome.skipped : null;
+    if (reason) {
+      results.push({ name, status: 'skip', note: reason });
+      console.log('SKIP', name, '-', scrub(reason));
+    } else {
+      const note = typeof outcome === 'string' ? outcome : outcome?.note ?? '';
+      results.push({ name, status: 'pass', note });
+      console.log('PASS', name, note ? '- ' + scrub(note) : '', `(${((Date.now() - started) / 1000).toFixed(1)} s)`);
+    }
   } catch (error) {
-    results.push({ name, ok: false, note: error.message });
+    results.push({ name, status: 'fail', note: error.message });
     console.log('FAIL', name, '-', scrub(error.message).split('\n').slice(0, 6).join(' | '));
   }
 }
 
+const argv = process.argv.slice(2);
+const strict = argv.includes('--strict') || process.env.STRICT === '1';
+let only = process.env.ONLY || null;
+for (const arg of argv) if (arg.startsWith('--only=')) only = arg.slice('--only='.length);
+const baseArg = argv.find(arg => !arg.startsWith('--'));
+const base = new URL(baseArg || 'http://127.0.0.1:8822');
 function tools(base, match) {
   const review = (q = '', m = match) => `${base.origin}/#review?match=${encodeURIComponent(m)}&round=1${q}`;
   const debug = page => page.locator('.native-canvas-wrap canvas').first().evaluate(c => {
     const d = c.__mapDebug;
-    return d && { time: d.time, floor: d.floor, scale: d.scale, setup: d.setup, markers: d.markers, view: d.view };
+    return d && { time: d.time, floor: d.floor, scale: d.scale, setup: d.setup, markers: d.markers, view: d.view, fit: d.fit };
   });
   const at = (page, time, floor, within = 0.00001) => page.waitForFunction(([t, f, w]) => {
     const d = document.querySelector('.native-canvas-wrap canvas')?.__mapDebug;
@@ -75,7 +96,6 @@ async function main() {
   const match = process.env.SRL_VILLA_MATCH;
   assert.ok(match, 'Set SRL_VILLA_MATCH to the local Villa window case key');
   const match2 = process.env.SRL_VILLA_MATCH_2 || null;
-  const base = new URL(process.argv[2] || 'http://127.0.0.1:8822');
   assert.ok(base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname));
   const t = tools(base, match);
   // SwiftShader gives headless Edge a real WebGL 2 context; the fallback check removes it again.
@@ -112,12 +132,45 @@ async function main() {
           const after = await t.debug(page);
           for (const key of ['k', 'dx', 'dy'])
             assert.ok(Math.abs(after.view[key] - before.view[key]) <= 0.5, `view.${key} ${before.view[key]} -> ${after.view[key]}: pan or zoom was not restored`);
+          assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), '1F', 'explicit floor was not restored after the 3D cut');
+          assert.match(await page.evaluate(() => location.hash), /[?&]floor=1F\b/);
           assert.equal(errors.length, 0, errors[0]);
-          return `time ${after.time}, floor ${after.floor}, scale ${after.scale.toFixed(3)}, pan ${after.view.dx.toFixed(0)},${after.view.dy.toFixed(0)} and zoom ${after.view.k.toFixed(2)} restored`;
+          return `time ${after.time}, floor ${after.floor}, scale ${after.scale.toFixed(3)}, pan ${after.view.dx.toFixed(0)},${after.view.dy.toFixed(0)}, zoom ${after.view.k.toFixed(2)} and explicit floor 1F restored`;
         } finally { await context.close(); }
       });
     }
 
+    await step('1. Follow floor: Rewind, View in 3D and browser Back restore Follow and the view', async () => {
+      const { context, page, errors } = await newPage(browser);
+      try {
+        await t.open(page, t.review('&event=3&t=139.272'));
+        assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), 'Follow', 'the test did not start on Follow');
+        await t.button(page, 'Zoom in').click();
+        await t.button(page, 'Zoom in').click();
+        const canvas = page.locator('.native-canvas-wrap canvas').first();
+        const box = await canvas.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 - 60, box.y + box.height / 2 + 30, { steps: 5 });
+        await page.mouse.up();
+        await t.at(page, DEATH, '1F');
+        const before = await t.debug(page);
+        await t.rewind(page);
+        await t.button(page, 'View in 3D').click();
+        await page.locator('.recap-stage canvas').first().waitFor();
+        await page.goBack();
+        await t.at(page, DEATH, '1F');
+        await page.waitForFunction(s => document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.scale === s, before.scale);
+        const after = await t.debug(page);
+        for (const key of ['k', 'dx', 'dy'])
+          assert.ok(Math.abs(after.view[key] - before.view[key]) <= 0.5, `view.${key} ${before.view[key]} -> ${after.view[key]} was not restored`);
+        assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), 'Follow', 'Follow was not restored after the 3D cut');
+        assert.ok(!/[?&]floor=/.test(await page.evaluate(() => location.hash)), 'the URL kept an explicit floor instead of Follow');
+        assert.equal(await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).count(), 0, 'the comparison reopened after browser Back');
+        assert.equal(errors.length, 0, errors[0]);
+        return `time ${after.time}, floor ${after.floor} following the player, pan/zoom restored and Follow kept`;
+      } finally { await context.close(); }
+    });
     await step('1. No WebGL 2: explained fallback and no dead button', async () => {
       const { context, page, errors } = await newPage(browser);
       try {
@@ -191,7 +244,7 @@ async function main() {
 
     // ---- A1.3 Cross-match Watch example ----------------------------------------------------
     await step('3. Cue saved in one match shows in another and Watch example opens the unchanged source', async () => {
-      if (!match2) return 'SKIPPED: set SRL_VILLA_MATCH_2 to a second Villa match to run this check';
+      if (!match2) return skip('set SRL_VILLA_MATCH_2 to a second Villa match to run this check');
       const { context, page, errors } = await newPage(browser);
       try {
         await t.open(page, t.review(EVENT));
@@ -223,7 +276,7 @@ async function main() {
       ['source match gone', cue => { cue.matchId = '0000000000000000'; }, /no longer in the replay library/i],
     ]) {
       await step(`3. Watch example refuses cleanly: ${name}`, async () => {
-        if (!match2) return 'SKIPPED: set SRL_VILLA_MATCH_2 to a second Villa match to run this check';
+        if (!match2) return skip('set SRL_VILLA_MATCH_2 to a second Villa match to run this check');
         const { context, page, errors } = await newPage(browser);
         try {
           await t.open(page, t.review(EVENT));
@@ -255,7 +308,7 @@ async function main() {
       });
     }
 
-    await step('3. Open exact cue from Notes starts the comparison', async () => {
+    await step('3. Open exact cue from Notes starts the comparison; View in 3D and Back do not replay it', async () => {
       const { context, page, errors } = await newPage(browser);
       try {
         await t.open(page, t.review(EVENT));
@@ -263,17 +316,32 @@ async function main() {
         await page.getByLabel('Practice cue', { exact: true }).fill('Check the ground before vaulting');
         await t.button(page, 'Save cue').click();
         await page.getByText('Saved in Notes', { exact: true }).waitFor();
-        await page.goto(t.review('&workspace=notes'));
+        const savedRef = await page.evaluate(k => JSON.parse(JSON.parse(localStorage.getItem(k)).cues[0].findingId), KEY);
+        assert.equal(savedRef.length, 8, 'the saved cue does not include label and operator identity');
+        assert.equal(typeof savedRef[6], 'string');
+        assert.equal(typeof savedRef[7], 'string');
+        await page.getByRole('button', { name: 'Practice notes', exact: true }).first().click();
         await page.getByRole('button', { name: 'Open exact cue' }).first().waitFor();
         await page.getByRole('button', { name: 'Open exact cue' }).first().click();
         await t.ready(page);
         await t.at(page, THEN, '1F');
-        await t.button(page, 'Death · 139.3 s').waitFor();
+        await page.waitForFunction(() => Array.isArray(document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.setup));
+        await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).waitFor();
+        await t.button(page, 'View in 3D').click();
+        await page.locator('.recap-stage canvas').first().waitFor();
+        await page.goBack();
+        await t.at(page, DEATH, '1F');
+        await page.waitForTimeout(700);
+        const after = await t.debug(page);
+        assert.ok(Math.abs(after.time - DEATH) < 0.02, 'browser Back reopened the cue and sought Then: ' + after.time);
+        assert.equal(after.setup, null, 'the comparison reopened after browser Back');
+        assert.equal(await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).count(), 0, 'the comparison panel stayed active after browser Back');
+        assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), '1F', 'the explicit floor was not restored after the cue comparison 3D cut');
+        assert.match(await page.evaluate(() => location.hash), /[?&]floor=1F\b/);
         assert.equal(errors.length, 0, errors[0]);
-        return 'cue opened at ' + THEN.toFixed(1) + ' s with the comparison active';
+        return 'cue opened at ' + THEN.toFixed(1) + ' s with exact identity; Back returned to ' + after.time.toFixed(1) + ' s on explicit 1F without replaying the cue';
       } finally { await context.close(); }
     });
-
     // ---- A1.4 Team Recap Focus: keyboard trap, Escape, focus return, export -----------------
     await step('4. Team Recap Focus traps Tab and Shift+Tab, Escape returns focus', async () => {
       const { context, page, errors } = await newPage(browser, { viewport: { width: 1440, height: 500 } });
@@ -317,7 +385,7 @@ async function main() {
           if (await disclosure.count()) await disclosure.click();
         }
         await download.waitFor({ state: 'attached' });
-        if (await download.isDisabled()) return 'SKIPPED: the reel download is disabled for this round (' + (await page.locator('.recap-export').innerText()).replace(/\s+/g, ' ').slice(0, 120) + ')';
+        if (await download.isDisabled()) return skip('the reel download is disabled for this round (' + (await page.locator('.recap-export').innerText()).replace(/\s+/g, ' ').slice(0, 120) + ')');
         await download.click({ force: true });
         await page.getByRole('button', { name: 'Cancel recording' }).first().waitFor();
         const toggle = page.locator('.recap-focus-toggle').first();
@@ -335,9 +403,9 @@ async function main() {
       const response = await fetch(base.origin + '/api/live-review');
       assert.ok(response.ok, 'live-review route returned ' + response.status);
       const live = await response.json();
-      if (!live.round) return 'SKIPPED: the server has no readable last save to stub from';
+      if (!live.round) return skip('the server has no readable last save to stub from');
       const republished = JSON.parse(JSON.stringify(live));
-      republished.round.fileRevision = 'e'.repeat(64);
+      republished.round.fileRevision = live.round.fileRevision === 'e'.repeat(64) ? 'f'.repeat(64) : 'e'.repeat(64);
       let current = live;
       const { context, page, errors } = await newPage(browser);
       try {
@@ -350,29 +418,99 @@ async function main() {
         const seen = await link.getAttribute('href');
         assert.ok(seen.includes(live.round.fileRevision), 'link does not carry the seen revision');
         await link.focus();
+        await page.evaluate(() => { window.__focusedSaveLink = document.activeElement; });
         current = republished;
         await page.getByRole('button', { name: 'Check now' }).evaluate(b => b.click());
-        await page.waitForTimeout(5500);
-        const hash = await page.evaluate(() => location.hash);
-        const stale = await page.getByRole('link', { name: 'Review last round' }).count()
-          ? await page.getByRole('link', { name: 'Review last round' }).getAttribute('href') : null;
-        assert.ok(stale === null || stale === seen || stale.includes(republished.round.fileRevision), 'link target is neither the seen nor the published save');
+        await page.waitForFunction(() => {
+          const a = [...document.querySelectorAll('a')].find(el => el.textContent?.trim() === 'Review last round');
+          return a && a.getAttribute('aria-disabled') === 'true';
+        }, null, { timeout: 8000 });
+        const disabled = await link.evaluate(a => ({
+          href: a.getAttribute('href'), aria: a.getAttribute('aria-disabled'),
+          focused: document.activeElement === a && a === window.__focusedSaveLink,
+        }));
+        assert.equal(disabled.aria, 'true');
+        assert.equal(disabled.href, null, 'the disabled save link still has a usable href');
+        assert.equal(disabled.focused, true, 'focus left the disabled save link');
+        assert.equal(await page.evaluate(() => location.hash), '#live');
         await page.keyboard.press('Enter');
-        await page.waitForTimeout(500);
-        const afterEnter = await page.evaluate(() => location.hash);
-        assert.ok(!afterEnter.includes(live.round.fileRevision) || stale === seen, 'Enter followed a stale target');
-        // Leave the link: the control must offer the published save again, never stay dead.
-        await page.mouse.click(5, 5);
-        await page.getByRole('button', { name: 'Check now' }).evaluate(b => b.click());
-        await page.waitForTimeout(1500);
-        const fresh = page.getByRole('link', { name: 'Review last round' });
-        await fresh.waitFor({ timeout: 8000 });
-        assert.ok((await fresh.getAttribute('href')).includes(republished.round.fileRevision), 'after blur the link does not follow the republished save');
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => location.hash), '#live', 'Enter activated the stale save link');
+        assert.equal(await link.evaluate(a => document.activeElement === a && a === window.__focusedSaveLink), true);
+        await link.click({ force: true });
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => location.hash), '#live', 'a pointer click activated the stale save link');
+        assert.equal(await link.getAttribute('href'), null, 'pointer down rebound the disabled save link');
+        assert.equal(await link.getAttribute('aria-disabled'), 'true', 'pointer down re-enabled the disabled save link');
+        assert.equal(await link.evaluate(a => document.activeElement === a && a === window.__focusedSaveLink), true, 'the click dropped focus from the disabled save link');
+        const aux = await link.evaluate(a => {
+          const event = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 });
+          return { allowed: a.dispatchEvent(event), href: a.getAttribute('href'), aria: a.getAttribute('aria-disabled') };
+        });
+        assert.equal(aux.allowed, false, 'auxiliary activation was not prevented on the stale save link');
+        assert.equal(aux.href, null, 'auxiliary activation found a usable href');
+        assert.equal(aux.aria, 'true');
+        assert.equal(await page.evaluate(() => location.hash), '#live');
+        // Leave the link: blur clears the bound save, so the control follows the republished revision.
+        await page.getByRole('button', { name: 'Pause auto-check' }).click();
+        await page.waitForFunction(rev => {
+          const a = [...document.querySelectorAll('a')].find(el => el.textContent?.trim() === 'Review last round');
+          return a && !a.getAttribute('aria-disabled') && (a.getAttribute('href') || '').includes(rev);
+        }, republished.round.fileRevision, { timeout: 8000 });
+        const freshHref = await link.getAttribute('href');
+        assert.ok(freshHref.includes(republished.round.fileRevision), 'after blur the link does not follow the republished save');
         assert.equal(errors.length, 0, errors[0]);
-        return `hash after Enter: ${afterEnter.startsWith('#live') ? 'stayed on Live' : 'left Live'}; after blur the link targets the republished save (SIMULATED service response)`;
+        return 'focus stayed on the disabled save link; Enter, click and auxiliary activation kept #live; after blur the link targets the republished save (SIMULATED service response)';
       } finally { await context.close(); }
     });
 
+    await step('5b. SIMULATED Live republish preserves focus on another report link when invalidated', async () => {
+      const response = await fetch(base.origin + '/api/live-review');
+      assert.ok(response.ok, 'live-review route returned ' + response.status);
+      const live = await response.json();
+      if (!live.round) return skip('the server has no readable last save to stub from');
+      const republished = JSON.parse(JSON.stringify(live));
+      republished.round.fileRevision = live.round.fileRevision === 'd'.repeat(64) ? 'f'.repeat(64) : 'd'.repeat(64);
+      let current = live;
+      const { context, page, errors } = await newPage(browser);
+      try {
+        await page.route('**/api/live-review*', route => route.fulfill({ json: current }));
+        await page.goto(base.origin + '/#live');
+        const reportLink = page.locator('.live-report a').filter({ hasText: /^Review round \d+$/ }).first();
+        await reportLink.waitFor();
+        const seen = await reportLink.getAttribute('href');
+        assert.ok(seen.includes(live.round.fileRevision), 'the report link does not carry the seen revision');
+        await reportLink.focus();
+        await page.evaluate(() => { window.__focusedReportLink = document.activeElement; });
+        current = republished;
+        await page.getByRole('button', { name: 'Check now' }).evaluate(b => b.click());
+        await page.getByRole('button', { name: 'Show new round' }).waitFor({ timeout: 8000 });
+        await page.waitForFunction(() => window.__focusedReportLink?.getAttribute('aria-disabled') === 'true');
+        const state = await page.evaluate(() => {
+          const a = window.__focusedReportLink;
+          return { href: a?.getAttribute('href'), aria: a?.getAttribute('aria-disabled'),
+            focused: a === document.activeElement, connected: Boolean(a?.isConnected) };
+        });
+        assert.equal(state.connected, true, 'the invalidated report link was replaced');
+        assert.equal(state.aria, 'true');
+        assert.equal(state.href, null, 'the invalidated report link still has a usable href');
+        assert.equal(state.focused, true, 'focus left the invalidated report link');
+        assert.equal(await page.evaluate(() => location.hash), '#live');
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => location.hash), '#live', 'Enter activated the invalidated report link');
+        await page.evaluate(() => window.__focusedReportLink?.click());
+        await page.waitForTimeout(300);
+        assert.equal(await page.evaluate(() => location.hash), '#live', 'a click activated the invalidated report link');
+        await page.getByRole('button', { name: 'Show new round' }).click();
+        await page.waitForFunction(rev => {
+          const a = [...document.querySelectorAll('.live-report a')].find(el => /^Review round \d+$/.test(el.textContent?.trim() || ''));
+          return a && !a.getAttribute('aria-disabled') && (a.getAttribute('href') || '').includes(rev);
+        }, republished.round.fileRevision, { timeout: 8000 });
+        assert.equal(errors.length, 0, errors[0]);
+        return 'the focused report link stayed mounted and inert while the old save was pinned; Show new round re-enabled it for the republished revision';
+      } finally { await context.close(); }
+    });
     // ---- A1.6 Reduced motion ---------------------------------------------------------------
     await step('6. Reduced motion: approach replay is user-started, pausable and ends at the death', async () => {
       const { context, page, errors } = await newPage(browser, { reducedMotion: 'reduce' });
@@ -398,8 +536,8 @@ async function main() {
       } finally { await context.close(); }
     });
 
-    // ---- A2 Coaching: Rewind the setup and Save cue from a finding -------------------------
-    await step('A2. Coaching finding starts Rewind the setup and Save cue stores a setup cue', async () => {
+    // ---- A2 Coaching: Rewind the setup, Save cue, 3D cut and Back -------------------------
+    await step('A2. Coaching finding starts Rewind the setup, saves a cue and restores Follow after 3D', async () => {
       const { context, page, errors } = await newPage(browser);
       try {
         await page.goto(t.review('&workspace=coaching'));
@@ -415,19 +553,65 @@ async function main() {
           await next.click();
         }
         await rewind.first().waitFor({ timeout: 5000 });
+        await page.locator('.review-floor__choices button').filter({ hasText: /^Follow$/ }).first().click();
+        assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), 'Follow');
+        const fitButton = page.getByRole('button', { name: 'Fit all', exact: true });
+        if (await fitButton.count()) await fitButton.click();
+        await t.button(page, 'Zoom in').click();
+        await t.button(page, 'Zoom in').click();
+        const canvas = page.locator('.native-canvas-wrap canvas').first();
+        const box = await canvas.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 - 55, box.y + box.height / 2 + 25, { steps: 5 });
+        await page.mouse.up();
+        const before = await t.debug(page);
         await rewind.first().click();
-        await page.locator('.setup-review').getByRole('button', { name: /^Death ·/ }).waitFor();
+        await t.at(page, THEN, '1F');
+        await page.waitForFunction(() => Array.isArray(document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.setup));
+        await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).waitFor();
+        assert.ok(/workspace=coaching/.test(await page.evaluate(() => location.hash)), 'the Coaching finding left its workspace');
+        assert.match(await page.locator('.setup-review').getByRole('button', { name: /^Then/ }).innerText(), /59\.7/);
+        assert.match(await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).innerText(), /139\.3/);
         await page.getByLabel('Practice cue', { exact: true }).fill('Coaching cue');
         await t.button(page, 'Save cue').click();
         await page.getByText('Saved in Notes', { exact: true }).waitFor();
-        const saved = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).cues.map(c => ({ category: c.category, round: c.round, note: c.note })), KEY);
-        assert.deepEqual(saved, [{ category: 'setup_review', round: 1, note: 'Coaching cue' }]);
-        assert.ok(/workspace=coaching/.test(await page.evaluate(() => location.hash)));
+        const saved = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).cues.map(c => ({ category: c.category, round: c.round, note: c.note, ref: JSON.parse(c.findingId) })), KEY);
+        assert.deepEqual(saved.map(({ category, round, note }) => ({ category, round, note })), [{ category: 'setup_review', round: 1, note: 'Coaching cue' }]);
+        assert.equal(saved[0].ref.length, 8);
+        assert.equal(typeof saved[0].ref[6], 'string');
+        assert.equal(typeof saved[0].ref[7], 'string');
+        await t.button(page, 'View in 3D').click();
+        await page.locator('.recap-stage canvas').first().waitFor();
+        const recapTime = Number(await page.locator('#recap-time').inputValue());
+        assert.ok(Math.abs(recapTime - THEN) < 0.1, 'the 3D cut opened at ' + recapTime + ' s, not the observation');
+        await page.goBack();
+        await t.at(page, DEATH, '1F');
+        await page.waitForFunction(s => document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.scale === s, before.scale);
+        await page.waitForTimeout(700);
+        const after = await t.debug(page);
+        assert.ok(Math.abs(after.time - DEATH) < 0.02, 'browser Back replayed the cue: ' + after.time);
+        assert.equal(after.setup, null, 'the Coaching comparison reopened after browser Back');
+        assert.equal(await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).count(), 0, 'the comparison panel stayed active after browser Back');
+        assert.ok(/workspace=coaching/.test(await page.evaluate(() => location.hash)), 'browser Back did not restore the Coaching workspace');
+        assert.equal(await page.locator('.review-floor__choices button[aria-pressed="true"]').first().innerText().then(s => s.trim()), 'Follow', 'Follow was not restored after the Coaching 3D cut');
+        assert.ok(!/[?&]floor=/.test(await page.evaluate(() => location.hash)), 'the URL kept an explicit floor instead of Follow');
+        for (const key of ['k', 'dx', 'dy'])
+          assert.ok(Math.abs(after.view[key] - before.view[key]) <= 0.5, `view.${key} ${before.view[key]} -> ${after.view[key]} was not restored`);
+        assert.equal(after.fit, before.fit, 'fit mode was not restored after the Coaching 3D cut');
+        // Reopen the cue saved from Coaching through Notes: it must land on the exact observation.
+        await page.goto(t.review('&workspace=notes'));
+        await page.getByRole('button', { name: 'Open exact cue' }).first().waitFor();
+        await page.getByRole('button', { name: 'Open exact cue' }).first().click();
+        await t.ready(page);
+        await t.at(page, THEN, '1F');
+        await page.waitForFunction(() => Array.isArray(document.querySelector('.native-canvas-wrap canvas')?.__mapDebug?.setup));
+        await page.locator('.setup-review').getByRole('button', { name: /^Death/ }).waitFor();
+        assert.ok(!/workspace=coaching/.test(await page.evaluate(() => location.hash)), 'the saved cue did not reopen in Replay');
         assert.equal(errors.length, 0, errors[0]);
-        return 'the finding opened the comparison on the Coaching map and saved one setup_review cue through the shared store';
+        return 'the Coaching finding opened the observation at 59.7 s on 1F and saved one setup cue; 3D and Back restored Follow, pan/zoom/fit and 139.272 s; the saved cue reopened at its observation';
       } finally { await context.close(); }
     });
-
     // ---- E12 deep links into the lazily loaded 3D and Aim routes --------------------------------
     await step('E12. Direct links to Team Recap 3D and Aim load their lazy chunks', async () => {
       const { context, page, errors } = await newPage(browser);
@@ -448,9 +632,19 @@ async function main() {
   } finally {
     await browser.close();
   }
-  const failed = results.filter(r => !r.ok);
-  console.log(`\n${results.length - failed.length}/${results.length} passed${failed.length ? '; failed: ' + failed.map(r => r.name).join(' ; ') : ''}`);
-  if (failed.length) process.exitCode = 1;
+  const passed = results.filter(r => r.status === 'pass').length;
+  const skipped = results.filter(r => r.status === 'skip').length;
+  const failed = results.filter(r => r.status === 'fail');
+  const notRun = discovered - selected;
+  console.log(`\n${passed} passed, ${skipped} skipped, ${failed.length} failed; ${results.length} of ${discovered} checks executed${notRun ? `, ${notRun} not selected` : ''}${strict ? ' (strict)' : ''}`);
+  if (failed.length) console.log('Failed: ' + failed.map(r => r.name).join(' ; '));
+  if (skipped) console.log('Skipped: ' + results.filter(r => r.status === 'skip').map(r => r.name).join(' ; '));
+  if (only && !results.length) {
+    console.error('ONLY/--only selected no checks.');
+    process.exitCode = 1;
+  } else if (failed.length || (strict && (skipped || notRun))) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch(error => {
