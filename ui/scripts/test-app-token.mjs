@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readSrlToken } from '../src/lib/appToken.ts';
+import { needsSrlToken, readSrlToken } from '../src/lib/appToken.ts';
 
 test('reads the injected session token from the meta tag', () => {
   const document = {
@@ -21,4 +21,13 @@ test('returns null when the meta tag or document is missing', () => {
   assert.equal(readSrlToken({ querySelector: () => null }), null);
   assert.equal(readSrlToken({ querySelector: () => ({ getAttribute: () => '' }) }), null);
   assert.equal(readSrlToken(null), null);
+});
+
+test('requires the token on local mutations and the patterns analysis POST', () => {
+  assert.equal(needsSrlToken('/api/coaching/death-patterns/analyse', 'POST'), true);
+  assert.equal(needsSrlToken('/api/coaching/death-patterns/analyse', 'GET'), false);
+  assert.equal(needsSrlToken('/api/coaching/death-patterns?player=Me', 'GET'), false);
+  assert.equal(needsSrlToken('/api/matches/abc/diagnostics', 'POST'), true);
+  assert.equal(needsSrlToken('/api/app/replay-root', 'POST'), true);
+  assert.equal(needsSrlToken('/api/matches/abc/decode', 'POST'), false);
 });

@@ -8,6 +8,8 @@ import type {
   CoachingFinding,
   CoachingDeath,
   CoachingResponse,
+  DeathPattern,
+  DeathPatternRow,
   DecodeEvent,
   DecodeResponse,
   EncounterResponse,
@@ -1735,6 +1737,25 @@ export default function App() {
     if (cue.eventId && !nativeEventFor(target, cue.eventId)) return 'The saved source event is unavailable.';
     return null;
   };
+  /** One death from the cross-match patterns, opened at its own moment so the
+   * Rewind the setup panel is one click away, in this match or another. */
+  const openDeathPattern = (row: DeathPatternRow, _pattern: DeathPattern, href: string) => {
+    const rowPlayer = row.player || coaching?.player || player;
+    const index = decode?.id === row.matchId ? roundIndexFor(row.round) : -1;
+    const entry = index >= 0 ? decode?.rounds[index] : null;
+    const file = index >= 0 ? decode?.files?.[index] : undefined;
+    const nativeRevision = native?.fileRevisions?.[row.file];
+    const current = Boolean(entry && entry.number === row.round && file === row.file
+      && entry.fileRevision === row.revision
+      && (!native || nativeRevision === row.revision)
+      && rowPlayer && decode?.players?.includes(rowPlayer));
+    if (current && entry) {
+      navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: row.feedIndex,
+        player: rowPlayer, t: row.t, floor: null, encounter: null });
+      return;
+    }
+    try { window.location.hash = href; } catch { window.location.href = href; }
+  };
   const openPracticeCue = (cue: PracticeCue) => {
     if (cue.category === 'setup_review') {
       const resolved = resolveSetupCue(cue, { matches, decode });
@@ -2333,6 +2354,7 @@ export default function App() {
                                   onSelectFinding={(finding) => handleCoachingJump(finding)}
                                   cueStore={cueStore}
                                   cueContext={cueContext}
+                                  onOpenDeath={openDeathPattern}
                                   floor={floor}
                                   initialTab={activeLink?.coach ?? 'findings'}
                                   onTabChange={handleCoachTab}

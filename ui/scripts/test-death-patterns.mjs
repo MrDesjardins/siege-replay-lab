@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { deathHref, identityNotice, patternSummary, patternTitle, rowHeading, setupText, sideLabel } from '../src/lib/deathPatterns.ts';
+import { parseReviewLink, REVIEW_COACH_TABS } from '../src/live/reviewLink.ts';
+
+const setup = { label: 'Jammer?', operator: 'Mute', distance: 2.34, age: 31.6, time: 70.5, point: [1, 2, 3] };
+const row = (overrides = {}) => ({
+  matchId: 'm-1', matchName: 'Match-1', playedAt: '2026-12-12T20:00:00Z', round: 3, file: 'R03.rec',
+  revision: 'ab12'.repeat(16), eventIndex: 4, feedIndex: 7, t: 101.2, clock: '2:04', phase: 'action', player: 'Me',
+  side: 'Defense', operator: 'Kapkan', floor: '1F', point: [5, 6, 3], room: null, roomDistance: null,
+  setupCount: 1, setups: [setup], ...overrides,
+});
+const pattern = (kind, overrides = {}) => ({ id: 'p', kind, map: 'villa', mapName: 'Villa', floor: '1F', side: 'Defense',
+  area: kind === 'room' ? 'Aviator Room' : null, deaths: 4, matches: 2, nearSetup: 3, rows: [row()], ...overrides });
+
+test('pattern wording is observation only', () => {
+  assert.equal(patternTitle(pattern('setup')), 'Villa · 1F · defence');
+  assert.equal(patternTitle(pattern('room')), 'Villa · 1F · defence · near Aviator Room');
+  assert.equal(patternSummary(pattern('setup')), '4 deaths in 2 matches, each within 5 m of an earlier placement');
+  assert.equal(patternSummary(pattern('area')), '4 deaths in 2 matches; 3 near an earlier placement');
+  assert.equal(patternSummary(pattern('area', { nearSetup: 0, deaths: 3 })), '3 deaths in 2 matches');
+  assert.equal(patternSummary(pattern('room')), '4 deaths in 2 matches, near the printed name “Aviator Room”');
+  for (const kind of ['setup', 'room', 'area']) {
+    const text = [patternTitle(pattern(kind)), patternSummary(pattern(kind)), setupText(row())].join(' ');
+    assert.doesNotMatch(text, /killed|caused|because|trap(ped)?\b/i);
+  }
+  assert.equal(sideLabel('Attack'), 'attack');
+  assert.equal(sideLabel(null), 'side unknown');
+});
+
+test('a death lists its nearest earlier placement and the rest as a count', () => {
+  assert.equal(setupText(row()), 'Near an earlier Mute Jammer? · 2.3 m, placed 32 s before');
+  assert.equal(setupText(row({ setupCount: 3 })), 'Near an earlier Mute Jammer? · 2.3 m, placed 32 s before (+2 more)');
+  assert.equal(setupText(row({ setupCount: 0, setups: [] })), 'No earlier placement within 5 m');
+  assert.match(rowHeading(row()), /R3 · 2:04 · Kapkan$/);
+  assert.match(rowHeading(row({ playedAt: null, clock: null, operator: null })), /^Unknown date · R3 · 1:41$/);
+});
+
+test('a death opens its exact round, file, revision and feed event', () => {
+  const link = parseReviewLink(deathHref(row(), 'Me'));
+  assert.equal(link.matchId, 'm-1');
+  assert.equal(link.round, 3);
+  assert.equal(link.player, 'Me');
+  assert.equal(link.file, 'R03.rec');
+  assert.equal(link.revision, 'ab12'.repeat(16));
+  assert.equal(link.eventIndex, 7);
+  assert.equal(link.t, 101.2);
+  assert.equal(link.workspace, null, 'Replay is the default workspace');
+  const renamed = parseReviewLink(deathHref(row({ player: 'OldName' }), 'NewName'));
+  assert.equal(renamed.player, 'OldName', 'renamed accounts link with the verified display name for that match');
+  const without = parseReviewLink(deathHref(row({ feedIndex: null }), 'Me'));
+  assert.equal(without.eventIndex, null);
+  assert.equal(without.noEvent, true);
+  assert.equal(without.t, 101.2);
+});
+
+test('ambiguous identities fail closed with clear wording', () => {
+  assert.equal(identityNotice({ status: 'profile' }), null);
+  assert.equal(identityNotice({ status: 'name' }), null);
+  assert.match(identityNotice({ status: 'ambiguous' }) ?? '', /more than one account/i);
+  assert.equal(identityNotice({ status: 'ambiguous', message: 'Pick the decoded player.' }), 'Pick the decoded player.');
+});
+
+test('the patterns tab is a valid coaching deep link', () => {
+  assert.ok(REVIEW_COACH_TABS.includes('patterns'));
+});

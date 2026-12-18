@@ -22,6 +22,26 @@ For new entries, include the expected and observed behavior, scope or reproducti
 - **Observed:** `SRL_PARSER_THREADS` caps parser processes per `_parse_many` call, not globally across concurrent requests. Results keep file order and the earliest failing file raises. The call waits for earlier files to preserve error order. Once it reaches the failing file, pending work is cancelled and later parser processes can finish in the background up to the parser timeout. A synthetic test covers this return path. The running parser processes are not killed.
 - **Impact:** concurrent requests can each start up to the cap, and an error can leave parser processes running briefly in the background. The parser thread pool and error path were tested synthetically, not with real concurrent decodes on saved matches.
 - **Next check:** if concurrent requests become common, add a global parser-process limit or kill running parser processes on error; measure lock wait and process counts under parallel requests.
+## Death pattern cards for setup and room rules are unit-tested only (2026-12-17)
+
+- **Expected:** [Coaching -> Patterns](DEATH_PATTERNS.md) shows populated **Near an earlier placement** and room cards when deaths repeat near a placement or a printed label.
+- **Observed:** On the local saved library (30 matches, one player), the walk produced 14 area patterns and 8 deaths near an earlier placement, but no setup or room pattern reached 3 deaths across 2 matches. Those two card types rendered their empty states; their rules are covered by unit tests and the shared fixture only.
+- **Impact:** Populated setup and room cards and their **Open** links have not been inspected in a browser on saved evidence.
+- **Next check:** Analyse a larger saved library or another player with repeated nearby placements and rooms, then run `ui/scripts/check-death-patterns.cjs` and confirm the card counts and links.
+
+## Death pattern room proximity is a label-centre approximation (2026-12-17)
+
+- **Expected:** A room pattern means a death is in a named room.
+- **Observed:** It means the death is within 4 m horizontally of a printed RainbowReplays label point; labels are points, not room outlines, so large rooms can have deaths farther from the label and unnamed, and a label near a doorway can name a death just outside the room. Room names are available only on maps with a `fitted` registration; maps with only an `approximate` registration get no room patterns, and registered floor bands can themselves be approximate.
+- **Impact:** Room patterns are a review cue, not a room-membership claim.
+- **Next check:** Compare populated room cards with labelled footage or reviewed room polygons before changing the radius or wording.
+
+## Death pattern identity limits (2026-12-17)
+
+- **Expected:** Patterns follow one account, fail closed on ambiguous identities, and never mix evidence across changed files or map fits.
+- **Observed:** Same-name queries with more than one profile id now fail closed with a clear message and no rows; the verified selected profile can narrow the query, and name-only rows are never mixed into a resolved profile. Per-death rows keep their verified display name for renamed-account links; profile ids and private match keys are stripped from responses. Cached records are keyed by replay root, algorithm, extractor, file revisions and duplicate preference and invalidated by the map and room-label file stamps; the service inventory refreshes when membership or revisions change and resets job/inventory by generation when the replay root changes. Without any profile ids, only the exact display name matches, so two same-name accounts with no profile ids cannot be separated.
+- **Impact:** Ambiguous same-name accounts with profile ids show an explanatory message instead of partial or merged patterns until the player is opened in a decoded match; name-only identity is weaker than profile-id identity.
+- **Next check:** Revisit identity if a library has duplicate display names without profile ids.
 
 ## Small screens put replay controls below the fold (2026-12-17)
 
