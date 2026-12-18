@@ -366,6 +366,7 @@ round, `t`, clock and players, so the UI can seek and highlight.
   player with the map. The review route accepts both `workspace=coaching` and the
   legacy `workspace=deterministic`; new links emit `workspace=coaching`, and the
   old slug stays accepted so saved and Live links still resolve.
+- A finding about a kill or death has **Rewind the setup**: it selects that elimination on the map above and starts the [setup comparison](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17) from the nearest earlier placement within 5 m. **Save cue** inside the comparison stores a `setup_review` practice cue through the same store as Replay. The finding's own **Save practice cue** is unchanged. The button is absent for findings without a timed feed elimination.
 - The heatmap is a layer on the Coaching replay map, not a second chart. The
   map's **Heatmap** button and the on-map legend turn it on, choose **Player**
   or **Team** and **Prep**, **Action**, **Post-plant** or **Whole round**, and

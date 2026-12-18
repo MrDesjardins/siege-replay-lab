@@ -437,15 +437,16 @@ async function main() {
         const finding = page.locator('.coach-detail');
         await finding.first().waitFor();
         // The death finding of the followed player is the one with an elimination event.
-        const rewind = t.button(page, 'Rewind the setup');
-        let tries = 0;
-        while (!await rewind.first().isVisible() && tries++ < 12) {
-          const next = page.locator('.coach-ranked button').nth(tries - 1);
+        // Coaching opens on the followed player's death, so the map already offers Rewind; no comparison runs yet.
+        assert.equal(await page.locator('.setup-review').getByRole('button', { name: /^Death ·/ }).count(), 0, 'a comparison was already running');
+        const rewind = page.locator('.coach-detail').getByRole('button', { name: 'Rewind the setup', exact: true });
+        for (let tries = 0; !await rewind.count() && tries < 12; tries++) {
+          const next = page.locator('.coach-ranked button').nth(tries);
           if (!await next.count()) break;
           await next.click();
         }
-        await rewind.first().waitFor({ timeout: 5000 });
-        await rewind.first().click();
+        assert.equal(await page.locator('.coach-detail').getByRole('button', { name: 'Rewind the setup', exact: true }).count(), 1, 'the finding detail has no Rewind button');
+        await page.locator('.coach-detail').getByRole('button', { name: 'Rewind the setup', exact: true }).click();
         await page.locator('.setup-review').getByRole('button', { name: /^Death ·/ }).waitFor();
         await page.getByLabel('Practice cue', { exact: true }).fill('Coaching cue');
         await t.button(page, 'Save cue').click();

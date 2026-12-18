@@ -2,7 +2,7 @@
 
 17 December 2026 · Follow-up to the [previous review](review-5.md). The baseline is `1710114` on main. The search, return, marker layout, contrast and artwork changes below landed in this pass. **The numbered work packages are proposals for the next team.**
 
-**Status, 17 December 2026 (later).** Packets 1–7 are implemented and went through two Crowbot review rounds. The 2D Villa flow, the phone drawer and the seek behaviour were checked in headless Edge; see [Verification](#verification-and-reproduction). Still open: Save cue from Coaching (packet 6), the browser-only paths listed in [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-paths-not-checked-in-a-browser-2026-12-17), and packet 8, independent acceptance.
+**Status, 17 December 2026 (later).** Packets 1–7 are implemented and went through two Crowbot review rounds. The 2D Villa flow, the phone drawer and the seek behaviour were checked in headless Edge; see [Verification](#verification-and-reproduction). Later the same day a desktop browser pass covered the remaining paths and the Coaching entry (see [Browser checks](#browser-checks-of-the-setup-paths-2026-12-17)). Still open: the phone and touch items in [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-what-the-desktop-browser-pass-did-not-cover-2026-12-17), and packet 8, independent acceptance.
 
 ## The moment worth building around
 
@@ -133,3 +133,49 @@ Use one reversible commit per packet. If ranking is misleading, remove the recom
 - With the production UI served by a local instance containing the Villa window case, set `SRL_VILLA_MATCH` privately to that local match key. Run `node ui/scripts/check-gadget-review.cjs http://127.0.0.1:8822` from the repo root, substituting your loopback port. Requires installed Edge and UI dependencies. The check never presses Download or writes screenshots. It is fixture-specific and separate from CI.
 - **After packets 1–7 (2026-12-17).** `npm.cmd --prefix ui test` passed 410 tests, the production build passed with the existing chunk warning, and `python -m unittest discover` ran 945 tests with 7 skips. The extended Villa check passed at all three sizes. It covers **Rewind the setup**, ten Then/Death flips with the anchor within 2 px, cue save and reload, card determinism with no PNG text chunks at 1024×624, **Replay approach**, **Back to play** restoring zoom, and the gallery **Continue** link. Two ad hoc Edge probes, kept in ignored `out/`, checked the phone drawer, and checked a scrub during comparison and an ordinary scrub while playing. Review rounds: two Crowbot GPT-6.2 Sol reviewers per round; all confirmed findings were fixed. The card canvas uses a software context: Chromium's GPU canvas changed anti-aliasing between previews after a pixel read.
 - The artwork offer and expanded details were measured separately on Team Recap at all three sizes. No sampled contrast failures or page-width overflow there. No actual artwork download, installer, Discord, independent gameplay footage, live capture, exhaustive floor survey or usability study was performed. Keep any local artifacts in ignored `out/`.
+
+## Browser checks of the setup paths (2026-12-17)
+
+**What ran.** [`ui/scripts/check-setup-paths.cjs`](../../ui/scripts/check-setup-paths.cjs), headless Edge at 1440×900 (1440×500 for Focus), `--use-angle=swiftshader` so WebGL 2 exists, a fresh browser context per step. Steps: 3D cut and return by browser Back and by the Replay tab (pan, zoom, time and floor compared through the map's debug view); the same flow with `getContext('webgl2')` stubbed to null (the button must be disabled with its reason on screen, and a forced click must not navigate); an event change during a comparison then **Back to play** (original event and time); a scrub during **Replay approach** (pauses and leaves the comparison) against a scrub during ordinary playback (keeps playing); **Watch example** from a cue saved in one match on a different match of the same map, side and player, and its refusals; **Open exact cue** from Notes; the Focus trap; Focus during a reel recording; Live under republish; reduced motion; the Coaching finding entry; deep links to the 3D and Aim chunks.
+
+**Data.** The saved Villa window case, plus two other real Villa matches of the same recording player copied from the local library (round 4 of the 2026-12-15 match carries the cue's side). No second match was fabricated. Only one cue was edited by hand, to simulate a changed replay revision and a vanished source. Every round was decoded through the API first so a cold parse could not look like a UI failure.
+
+**Result.** 16 of 16 steps pass on the final build. The first run passed 9 of 15 and found three bugs, since fixed:
+
+1. **Browser Back from the 3D cut reset pan and zoom.** The saved return was cleared on the mode change, and the decoded round is a new object after navigation. It now waits for the same match, round number and file revision, then restores.
+2. **A saved cue started its comparison and lost it.** From Notes, the route's floor was applied after the map mounted. On another match, the cue resolved on the coarse native floor bands before the registered map loaded and was then dropped. The cue now starts one task after mount, only once the map has settled, and stays until its comparison ends so a remount starts it again. A step in the same script now fails if this regresses.
+3. **A Live save link bound by a press or focus stayed disabled after a republish.** It is released on the next pointer release or focus move.
+
+**Contract confirmed.** A manual seek during a comparison or approach pauses playback and leaves the framing but keeps **Back to play**, which restores the event, time, floor and (after the fix) pan and zoom. An event change keeps the return point. Reduced motion: no autoplay, no transition on the panel, and **Replay approach** only on request, pausable, ending at the death. The 3D camera's instant move under reduced motion was not observed.
+
+**Not covered.** Listed under [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-what-the-desktop-browser-pass-did-not-cover-2026-12-17). The Live steps are simulated. The Focus recording step cancels immediately.
+
+**How to run.** Build the UI, then serve it with `python server.py --port <port> --root <library> --ui ui/dist --cache-dir <scratch> --no-browser`, where the library holds the Villa window case and optionally a second Villa match. Set `SRL_VILLA_MATCH` (and `SRL_VILLA_MATCH_2`) privately, then `node ui/scripts/check-setup-paths.cjs http://127.0.0.1:<port>`. `ONLY="<text>"` runs the steps whose name contains it. Match keys are scrubbed from failures. Without the second key the cross-match steps report SKIPPED. It needs a server, so it is not in `npm test`.
+
+## Pre-score by the implementing agent — NOT independent acceptance (packet 8 still open)
+
+The [scorecard](../SCORECARD.md) says the builder does not score their own work. This is a desktop-only self-assessment of the Rewind flow to show where the evidence is thin; it replaces nothing. Basis: the Edge checks above on one saved Villa round and two other Villa matches, the source, and no screenshot review by anyone else.
+
+| Category | Self-score | Why, and what would lower it |
+| --- | --- | --- |
+| Visual clarity | 7 | One panel under the map, same framing for both moments, elapsed times and distance as text. Not reviewed by eye in both themes this pass; the card and panel were not re-inspected after the fixes. |
+| Navigation | 7.5 | Two actions from a selected death (and one from a Coaching finding); **Back to play**, the Replay tab and browser Back all return to the same time, floor, pan and zoom; Notes and the reminder reopen the exact example. Finding **Rewind the setup** is easy to miss next to the map's own button. |
+| Map / playback | 7 | The anchor stayed within 2 px over ten flips and the approach stops at the death. Only one saved round has a known placement within 5 m; an off-sheet point and a stair were not exercised in the browser. |
+| Coaching | 6.5 | The entry exists and saves a cue, but the cue holds a sentence and a candidate, with no judgement of whether the placement mattered. Cause stays unknown by design. |
+| Team / opponent | not scored | Unchanged by this work; Review 5 stands. |
+| Evidence / trust | 7.5 | Labels are tentative, placement only, revision-bound, and a changed file refuses. The gadget labels themselves have not been compared with footage. |
+| Accessibility / polish | 6.5 | Keyboard trap, Escape and focus return, reduced motion and the disabled-with-reason fallback were exercised. Contrast, 200% zoom, screen reader and touch were not re-checked this pass, and the first run found a stale-disabled Live link. |
+
+Where an independent reviewer should push: any score under 8 above, the unverified 3D camera under reduced motion, a round with several placements near a stair, and a real Live save.
+
+## Bundle size (2026-12-17)
+
+`npm run build`, Vite minified output. `Replay3D`, `AimHub`, `TeamRecap`, `CustomInspector` and the 3D map model were already lazy at `d8c7187`, so the three.js chunk was not the initial cost; the first chunk was.
+
+| Chunk | Before | After |
+| --- | --- | --- |
+| `index` (first load) | 778.24 kB, 254.50 kB gzip | 580.03 kB, 194.51 kB gzip (−198 kB, −25%) |
+| `index` CSS | 146.50 kB | 109.8 kB (per-screen CSS moved with its chunk) |
+| `MapModel` (three.js, lazy) | 933.77 kB, 252.38 kB gzip | unchanged |
+
+Now loaded on first use: Live Review (20 kB), Coaching (38 kB), Team analysis (17 kB), the enemy-reel recorder and MP4 muxer (36 kB, was reached statically through `EnemyReel`), encounter panel, spatial view, plan reference, round lab, diagnostics and the team comparison. The warning remains for the first chunk and for the lazy three.js chunk; the limit was not raised. `PracticeNotebook` stays in the first chunk because `EventDetail` imports its note editor. A direct link to the Team Recap 3D view and to `#aim` was loaded in Edge and fetched `TeamRecap`, `MapModel` and `AimHub` as expected. Load time was not measured.

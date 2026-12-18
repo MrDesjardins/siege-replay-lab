@@ -20,6 +20,12 @@ A player can cover an earlier placement at the exact moment someone is looking f
 
 [Replay activity](research/REPLAY_SCENES.md#reading-activity) uses the same icon in the list, 2D and 3D. After two seconds the label disappears. A dim dashed icon preserves the position of each stationary placement so viewers can revisit an earlier deployment at a later encounter. A throw can first appear at the operator's hand, so its icon disappears with the label. Unknown types also expire. Revisit this distinction if we validate landing, pickup, removal or activation records. No decoder or cache change is needed.
 
+## 2026-12-17 - Load secondary screens on demand and keep the large 3D chunk lazy
+
+- **Choice.** Live, Coaching, Team analysis, the encounter, spatial, plan-reference, round-lab, diagnostics and enemy-reel panels, and the MP4 muxer behind the enemy reel, load with `React.lazy` or a dynamic import on first use. The 3D replay, Team Recap, Aim and Custom screens were already lazy. The chunk-size limit is not raised.
+- **Rationale.** The first chunk was 778 kB (254.5 kB gzip) and is 580 kB (194.5 kB gzip). What remains is React, the 2D replay, its map and room data, and the shell. The three.js chunk (934 kB) is only fetched with a 3D view, so the build warning now names that chunk and the first chunk (580 kB) rather than hiding either.
+- **Would change if.** The 2D map data or the shell is split further, or a measured cold start shows the extra requests cost more than they save.
+
 ## 2026-12-16 - Show roster-linked object observations with tentative labels
 
 The [operator study](research/GADGET_DISCOVERY.md) found distinct layouts for stationary objects and short throws. Preserve their observed point and estimated replay time separately from drone tracks. A two-second display window keeps events readable without assuming persistence. Suppress conflicting roster labels, unknown layouts and unchecked builds. A roster pick alone never emits a marker. Revisit individual names and timing after held-out labelled use and non-use cases. Keep effects, trigger attribution, visibility and coaching outside these rules.
