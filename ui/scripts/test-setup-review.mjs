@@ -167,6 +167,10 @@ test('co-located placements keep label and operator identity; old ambiguous cues
   assert.equal(pickSetupChoice(result.choices, { ...at, label: 'EDD?', operator: 'Kapkan' }).candidate, other);
   assert.equal(pickSetupChoice(result.choices, { ...at, label: 'EDD?', operator: 'Hibana' }), null);
   assert.equal(pickSetupChoice(result.choices, at), null, 'an old spatial-only cue cannot choose between co-located placements');
+  const ranked = find({ gadgetCandidates: [{ ...clay, x: .1 }, { ...clay, x: .2 }, clay, other] });
+  assert.equal(ranked.choices.length, 3);
+  assert.equal(pickSetupChoice(ranked.allChoices, at), null);
+  assert.equal(pickSetupChoice(ranked.allChoices, { ...at, label: 'EDD?', operator: 'Kapkan' }).candidate, other);
   const single = find({ gadgetCandidates: [clay] }).choices;
   assert.equal(pickSetupChoice(single, at).candidate, clay);
 });
@@ -177,7 +181,7 @@ test('a setup-cue seed only matches the route it opened', () => {
   assert.equal(setupCueRouteMatches(seed, link()), true);
   assert.equal(setupCueRouteMatches(seed, link({ workspace: 'replay' })), true);
   assert.equal(setupCueRouteMatches(seed, null), false);
-  for (const changed of [{ matchId: 'm2' }, { round: 3 }, { workspace: 'coaching' }, { workspace: 'recap' }, { eventIndex: 13 }])
+  for (const changed of [{ matchId: 'm2' }, { round: 3 }, { workspace: 'coaching' }, { workspace: 'recap' }, { recap: true }, { mapView: 'aim' }, { eventIndex: 13 }])
     assert.equal(setupCueRouteMatches(seed, link(changed)), false);
   const coaching = { ...seed, workspace: 'Coaching' };
   assert.equal(setupCueRouteMatches(coaching, link({ workspace: 'coaching' })), true);

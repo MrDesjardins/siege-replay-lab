@@ -37,7 +37,7 @@ function observedVictimPoint(
  * A distance is horizontal proximity, never a blast radius or a cause. */
 export function findSetups(round: NativeRound, event: NativeEvent | null, floors: NativeFloor[],
   revision: string | undefined, expectedRevision: string | undefined) {
-  const unavailable = (reason: string) => ({ reason, choices: [] as Setup[], count: 0 });
+  const unavailable = (reason: string) => ({ reason, choices: [] as Setup[], allChoices: [] as Setup[], count: 0 });
   if (!revision || revision !== expectedRevision || !event || !round.events.includes(event))
     return unavailable('No matching event in this replay revision.');
   const duration = roundDuration(round);
@@ -60,7 +60,7 @@ export function findSetups(round: NativeRound, event: NativeEvent | null, floors
     if (distance <= SETUP_RADIUS) choices.push({ event, point, floor, candidate, distance, age: event.t - candidate.time });
   }
   choices.sort((a, b) => a.distance - b.distance || a.age - b.age);
-  return { choices: choices.slice(0, 3), count: choices.length,
+  return { choices: choices.slice(0, 3), allChoices: choices, count: choices.length,
     reason: choices.length ? null : 'No earlier placements within ' + SETUP_RADIUS + ' m on this floor.' };
 }
 
@@ -158,11 +158,11 @@ export function pickSetupChoice(
 /** A setup-cue seed only applies to the route that was opened for it. */
 export function setupCueRouteMatches(
   seed: { workspace: 'Replay' | 'Coaching'; matchId: string; round: number; eventIndex: number | null },
-  link: { matchId: string; round: number | null; workspace: string | null; eventIndex: number | null } | null,
+  link: { matchId: string; round: number | null; workspace: string | null; eventIndex: number | null; recap?: boolean; mapView?: string | null } | null,
 ) {
   if (!link || link.matchId !== seed.matchId || link.round !== seed.round) return false;
   if (seed.workspace === 'Replay') {
-    if (link.workspace !== null && link.workspace !== 'replay') return false;
+    if (link.recap || link.mapView === 'aim' || (link.workspace !== null && link.workspace !== 'replay')) return false;
   } else if (link.workspace !== 'coaching') return false;
   return seed.eventIndex === null || link.eventIndex === seed.eventIndex;
 }

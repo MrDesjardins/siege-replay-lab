@@ -63,11 +63,12 @@ function useLiveReview() {
 
 const disabledReportTitle = "The displayed round's source file changed or was removed.";
 
-function ReportLink({ href, disabled, className, label, children }: {
+function ReportLink({ href, disabled, className, label, reason, children }: {
   href: string;
   disabled: boolean;
   className: string;
   label?: string;
+  reason?: string | null;
   children: ReactNode;
 }) {
   // Keep one anchor mounted when invalidated so focus stays on it; without an
@@ -75,7 +76,7 @@ function ReportLink({ href, disabled, className, label, children }: {
   return <a className={className} href={disabled ? undefined : href} aria-label={label}
     role={disabled ? 'link' : undefined} tabIndex={disabled ? 0 : undefined}
     aria-disabled={disabled || undefined}
-    title={disabled ? disabledReportTitle : undefined}
+    title={disabled ? reason ?? disabledReportTitle : undefined}
     onClick={event => { if (disabled) event.preventDefault(); }}
     onAuxClick={event => { if (disabled) event.preventDefault(); }}
     onKeyDown={event => { if (disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}>
@@ -251,11 +252,12 @@ function LiveToolbar({ round, player, linksDisabled, aim }: {
   const scrollToDeaths = () => document.getElementById('live-deaths')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return <nav className="live-toolbar" aria-label="Open this round in Match Review">
     <span className="live-toolbar__label">Open this round</span>
-    {targets.map(target => target.disabled
-      ? <button key={target.key} type="button" className="live-toolbar__btn" disabled title={target.reason ?? undefined}>{target.label}</button>
-      : target.scrollTo
-        ? <button key={target.key} type="button" className="live-toolbar__btn" onClick={scrollToDeaths}>{target.label}</button>
-        : <a key={target.key} className="live-toolbar__btn" href={target.href ?? undefined}>{target.label}</a>)}
+    {targets.map(target => target.key === 'deaths'
+      ? <button key={target.key} type="button" className="live-toolbar__btn"
+          aria-disabled={target.disabled || undefined} title={target.reason ?? undefined}
+          onClick={() => { if (!target.disabled) scrollToDeaths(); }}>{target.label}</button>
+      : <ReportLink key={target.key} className="live-toolbar__btn" href={target.href ?? ''}
+          disabled={target.disabled} reason={target.reason}>{target.label}</ReportLink>)}
   </nav>;
 }
 

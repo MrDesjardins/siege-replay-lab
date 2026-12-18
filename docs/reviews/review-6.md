@@ -6,6 +6,8 @@
 
 ## The moment worth building around
 
+Local test follow-up: saved setup cues resolve against all eligible placements, while the chooser still shows three. An older coordinates-only cue can reopen only when its candidate is unique. Replay cues stay scoped to their route, and Live controls keep focus when a source update disables them. The follow-up passed all 416 UI tests and the production build; the 17/17 Edge result above is from the preceding revision.
+
 A defender vaults the Villa window. Instead of scrubbing through three minutes of play, they pause at the elimination and choose **Rewind the setup**. One line appears beside the map.
 
 > **Hibana · Claymore?** &nbsp; 1F · 1.2 m from the death position<br>

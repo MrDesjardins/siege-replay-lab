@@ -636,13 +636,13 @@ async function main() {
   const skipped = results.filter(r => r.status === 'skip').length;
   const failed = results.filter(r => r.status === 'fail');
   const notRun = discovered - selected;
-  console.log(`\n${passed} passed, ${skipped} skipped, ${failed.length} failed; ${results.length} of ${discovered} checks executed${notRun ? `, ${notRun} not selected` : ''}${strict ? ' (strict)' : ''}`);
+  console.log(`\n${passed} passed, ${skipped} skipped, ${failed.length} failed; ${passed + failed.length} of ${discovered} checks executed${notRun ? `, ${notRun} not selected` : ''}${strict ? ' (strict)' : ''}`);
   if (failed.length) console.log('Failed: ' + failed.map(r => r.name).join(' ; '));
   if (skipped) console.log('Skipped: ' + results.filter(r => r.status === 'skip').map(r => r.name).join(' ; '));
   if (only && !results.length) {
     console.error('ONLY/--only selected no checks.');
     process.exitCode = 1;
-  } else if (failed.length || (strict && (skipped || notRun))) {
+  } else if (failed.length || (strict && (only || skipped || notRun))) {
     process.exitCode = 1;
   }
 }

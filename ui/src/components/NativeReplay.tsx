@@ -449,11 +449,11 @@ export function NativeReplay({
   const [comparison, setComparison] = useState<SetupComparison | null>(null);
   const [restore, setRestore] = useState<SetupComparison | null>(null);
   const webgl = useMemo(() => hasWebGL(), []);
-  const pair = activeSetupPair(comparison, setups?.choices, time, floor);
+  const pair = activeSetupPair(comparison, setups?.allChoices, time, floor);
   const locked = pair;
   useEffect(() => {
     setComparison(previous => {
-      const next = reconcileSetupComparison(previous, setups?.choices);
+      const next = reconcileSetupComparison(previous, setups?.allChoices);
       return next?.active && !locked ? exitSetupComparison(next) : next;
     });
   }, [locked, setups]);
@@ -480,7 +480,7 @@ export function NativeReplay({
     if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) {
       appliedCue.current = setupCue.key; setupCue.onApplied?.(); return;
     }
-    const match = pickSetupChoice(setups.choices, setupCue.candidate);
+    const match = pickSetupChoice(setups.allChoices, setupCue.candidate);
     if (!match) {
       // A finding-started Rewind with no placement leaves the panel's own reason on screen.
       appliedCue.current = setupCue.key;
@@ -1538,7 +1538,7 @@ export function NativeReplay({
           </div>
         </div>
         {(setupReview || comparison) && <SetupReview key={effectKey + ':' + (setupEvent?.t ?? 'none')}
-          result={setups ?? { choices: [], count: 0,
+          result={setups ?? { choices: [], allChoices: [], count: 0,
             reason: setupReview ? 'Activity is hidden.' : 'No earlier placements to compare.' }}
           active={locked} time={time} duration={duration} playing={playing}
           canReturn={Boolean(comparison)}

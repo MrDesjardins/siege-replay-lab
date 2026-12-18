@@ -331,5 +331,6 @@
 }
 .live-toolbar__label { color: var(--faint); font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
 .live-toolbar__btn { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); color: var(--text); font-size: var(--text-xs); text-decoration: none; }
-.live-toolbar__btn:hover:not(:disabled) { border-color: var(--accent-line); }
-.live-toolbar__btn:disabled { color: var(--faint); cursor: not-allowed; border-style: dashed; }
+.live-toolbar__btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--accent-line); }
+.live-toolbar__btn:disabled,
+.live-toolbar__btn[aria-disabled="true"] { color: var(--faint); cursor: not-allowed; border-style: dashed; }

@@ -15,7 +15,11 @@ export function SetupCue({ pair, round, context, store }: {
     round: round.number, t: candidate.time, clock: null, players: [], evidence: {},
     jump: { round: round.number, t: candidate.time, clock: null, players: [], floor: pair.floor },
   };
-  const saved = store.cueFor(finding,context);
+  const spatialMatches = (round.gadgetCandidates ?? []).filter(point => point.time === candidate.time &&
+    point.x === candidate.x && point.y === candidate.y && point.z === candidate.z);
+  const legacyId = JSON.stringify([event.feedIndex, event.t, candidate.time, candidate.x, candidate.y, candidate.z]);
+  const saved = store.cueFor(finding, context) ?? (spatialMatches.length === 1
+    ? store.cueFor({ ...finding, id: legacyId }, context) : null);
   const [draft,setDraft] = useState(saved?.note ?? '');
   const [error,setError] = useState('');
   if (!context.player || !context.revision || !Number.isInteger(event.feedIndex))
@@ -24,9 +28,13 @@ export function SetupCue({ pair, round, context, store }: {
     e.preventDefault();
     const text = draft.trim();
     if (!text) return;
-    const result = store.saveCue(finding,context);
-    if (!result.ok) { setError(result.reason); return; }
-    store.updateNote(result.cue, text);
+    if (saved) {
+      store.updateNote(saved, text);
+    } else {
+      const result = store.saveCue(finding, context);
+      if (!result.ok) { setError(result.reason); return; }
+      store.updateNote(result.cue, text);
+    }
     setDraft(text);
     setError('');
   }}>

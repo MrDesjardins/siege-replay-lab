@@ -1582,7 +1582,7 @@ export default function App() {
           view: back.view, fit: back.fit });
         navigateReview({ workspace: 'Team Recap', t: at, floor: pair.floor, eventIndex: null });
       },
-      tools: (pair: Setup) => <SetupCue key={pair.candidate.time} pair={pair} round={nativeRound}
+      tools: (pair: Setup) => <SetupCue key={JSON.stringify([pair.event.feedIndex, pair.event.t, pair.candidate])} pair={pair} round={nativeRound}
         context={{ ...cueContext, revision: decodeRound?.fileRevision ?? cueRoundRevision,
           player: player ?? '', side: nativeRound.players.find(p => p.name === player)?.side ?? null }}
         store={cueStore} />,
@@ -2411,7 +2411,8 @@ export default function App() {
                               onManualSeek={markManualSeek}
                               setupCue={setupCueSeed?.workspace === 'Replay' && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
-                                decodeRound?.fileRevision === setupCueSeed.revision
+                                decodeRound?.fileRevision === setupCueSeed.revision &&
+                                setupCueRouteMatches(setupCueSeed, parseReviewLink(window.location.hash))
                                 ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
                                     eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
                                     onApplied: () => setSetupCueSeed(previous =>
@@ -2544,7 +2545,8 @@ export default function App() {
                               onManualSeek={markManualSeek}
                               setupCue={setupCueSeed?.workspace === 'Coaching' && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
-                                decodeRound?.fileRevision === setupCueSeed.revision
+                                decodeRound?.fileRevision === setupCueSeed.revision &&
+                                setupCueRouteMatches(setupCueSeed, parseReviewLink(window.location.hash))
                                 ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
                                     eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
                                     onApplied: () => setSetupCueSeed(previous =>
