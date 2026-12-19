@@ -353,6 +353,11 @@ def main(argv=None):
         return
     base = json.loads((args.base or HERE / f"{args.slug}.json").read_text(encoding="utf-8"))
     parts = dict(plan_camera.split_matches(matches, "source"))
+    rows = doc["registration"]["details"]["heldOut"]
+    if any(row["trainedOn"] not in parts or row["testedOn"] not in parts for row in rows):
+        # The camera fit used the alternate (even/odd) split, e.g. before any
+        # public match of this map was cached.
+        parts = dict(plan_camera.split_matches(matches, "alternate"))
     held = []
     for row in doc["registration"]["details"]["heldOut"]:
         train, test = parts[row["trainedOn"]], parts[row["testedOn"]]

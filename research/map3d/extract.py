@@ -510,14 +510,22 @@ def _pca_segment(comp):
 
 def _bars(ras: Raster, mask_int: int, kind: str):
     """Decompose a line mask into axis-aligned rects + diagonal segments."""
-    hpart = ras.open_h(mask_int, LINE_R)
-    vpart = ras.open_v(mask_int, LINE_R)
+    # Bridge 1-2 px JPEG dropouts along the run before the length test; a
+    # 1-px interior line otherwise breaks into pieces that fail it. Doors are
+    # wider than this on every sheet (>= 5 px at Kafe's 0.18 m/px).
+    # Solid only: gold furniture bits would otherwise join into breakables.
+    solid = kind == "solid"
+    hpart = ras.open_h((ras.close_h(mask_int, 1) | mask_int) if solid else mask_int, LINE_R)
+    vpart = ras.open_v((ras.close_v(mask_int, 1) | mask_int) if solid else mask_int, LINE_R)
     rects = []
+    # A run that survives the opening is already >= 2*LINE_R+1 px long; the
+    # area floor only matters for 1-px lines, so keep it at that length.
+    min_area = 2 * LINE_R + 1 if solid else 20
     for comp in ras.components(ras.to_bytes(hpart)):
-        if comp_area(comp) >= 20:
+        if comp_area(comp) >= min_area:
             rects += [(*r, kind) for r in _columns_to_rects(ras, comp, True)]
     for comp in ras.components(ras.to_bytes(vpart)):
-        if comp_area(comp) >= 20:
+        if comp_area(comp) >= min_area:
             rects += [(*r, kind) for r in _columns_to_rects(ras, comp, False)]
     covered = ras.dilate(hpart | vpart, 2)
     residual = mask_int & ~covered
@@ -622,6 +630,48 @@ def _douglas(pts, eps):
     return _douglas(pts[:idx + 1], eps)[:-1] + _douglas(pts[idx:], eps)
 
 
+# Thin interior walls are 1-2 px anti-aliased lines over dark floor art: their
+# darkest channel often stays at 160-230, below the 205 white gate. They are
+# found by local contrast instead (see docs/research/MAP3D.md, wall recall).
+THIN_FLOOR, THIN_CHROMA, THIN_CONTRAST, THIN_BLOB = 150, 70, 40, 5
+
+
+def _thin_line_ink(path: Path, ras: Raster) -> int:
+    """Light, low-chroma pixels clearly brighter than their 7x7 median.
+
+    Broad pale areas (a THIN_BLOB square opening survives) are removed, so only
+    line-like ink remains. Returns 0 when Pillow is missing or the size differs.
+    """
+    try:
+        from PIL import Image, ImageChops, ImageFilter
+    except ImportError:  # pragma: no cover - Pillow is a declared dependency
+        return 0
+    image = Image.open(path).convert("RGB")
+    if image.size != (ras.w, ras.h):
+        return 0
+    r, g, b = image.split()
+    lo = ImageChops.darker(ImageChops.darker(r, g), b)
+    hi = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    chroma = ImageChops.subtract(hi, lo)
+    contrast = ImageChops.subtract(lo, lo.filter(ImageFilter.MedianFilter(7)))
+    mask = ImageChops.multiply(
+        ImageChops.multiply(lo.point(lambda v: 255 if v >= THIN_FLOOR else 0),
+                            chroma.point(lambda v: 255 if v <= THIN_CHROMA else 0)),
+        contrast.point(lambda v: 255 if v >= THIN_CONTRAST else 0))
+    broad = mask.filter(ImageFilter.MinFilter(THIN_BLOB)).filter(ImageFilter.MaxFilter(THIN_BLOB + 4))
+    mask = ImageChops.subtract(mask, broad)
+    return ras.to_int(mask.point(lambda v: 1 if v >= 128 else 0).tobytes())
+
+
+def _line_shaped(comp) -> bool:
+    """A 1-2 px line at least as long as a bar run: kept although under MIN_WALL_AREA."""
+    ys = [y for y, _, _ in comp]
+    x0 = min(x for _, x, _ in comp)
+    x1 = max(x for _, _, x in comp)
+    long_side = max(x1 - x0, max(ys) - min(ys) + 1)
+    short_side = min(x1 - x0, max(ys) - min(ys) + 1)
+    return long_side >= 2 * LINE_R + 1 and short_side <= 3
+
 def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
                   m_per_px: float = 0.08) -> Sheet:
     w, h, R, G, B = decode_rgb(path)
@@ -636,7 +686,9 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
     bright &= keep
     gold &= keep
     strong &= keep
+    cleared_from = bright | gold
     bright, gold = _clear_nighthaven_objective_glyphs(path, ras, bright, gold)
+    glyphs = cleared_from & ~(bright | gold)
     yellow = bright | gold
 
     # Floor traps (checkered gold blobs) are carried as hatches, not walls.
@@ -691,10 +743,26 @@ def extract_sheet(path: Path, *, white_ok: bool = True, trace_bounds=None,
     foot = ras.paint([r for c in parts for r in c]) if parts else bytes(ras.n)
     foot_i = ras.to_int(foot)
     near = ras.dilate(foot_i, 4)
+    # Add thin interior wall lines inside the building only. The footprint
+    # above still comes from the bright ink alone, so registration is unchanged.
+    # New thin lines: local-contrast ink at least 2 px away from the bright
+    # ink, so anti-aliased fringes never widen an existing wall. Then bridge
+    # 1-2 px JPEG dropouts along each axis of both kinds of line ink, so a
+    # broken 1-px line becomes one component (doors are wider than this).
+    fresh = _thin_line_ink(path, ras) & ~ras.dilate(ink, 2)
+    line_ink = fresh | (lines & near)
+    bridged = ras.close_h(line_ink, 1) | ras.close_v(line_ink, 1)
+    thin_ink = (fresh | bridged) & keep & near & ~ras.dilate(yellow | dash, 1) & ~ras.dilate(glyphs, 3) & ~ink
+    if path.stem == "nighthaven-2":
+        # The pale appliance edge continues below the printed partition.
+        thin_ink &= ~ras.rect_mask(1073, 417, 1081, 429)
+    if thin_ink:
+        ink |= thin_ink
+        comps = ras.components(ras.to_bytes(ink))
 
     keep_runs = []
     for comp in comps:
-        if comp_area(comp) < MIN_WALL_AREA:
+        if comp_area(comp) < MIN_WALL_AREA and not _line_shaped(comp):
             continue
         cm = ras.to_int(ras.paint(comp))
         inside = bin(cm & near).count("1")

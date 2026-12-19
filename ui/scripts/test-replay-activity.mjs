@@ -215,6 +215,26 @@ test('Kafe Cooking retains its partitions without sealing Bakery, Prep or Servic
   assert.deepEqual(reviewedPlan(map,floor,plan).walls,plan.walls);
 });
 
+test('Kafe shows the VIP and Cigar partitions while keeping their gaps open', () => {
+  const map = saved('kafe');
+  for (const [level, walls, gaps] of [
+    ['1F', [[1104.5, 508], [1104.5, 540]], [[1104.5, 523]]],
+    ['3F', [[1026, 457], [1036, 500], [1024, 512], [1119, 518], [1119, 549]],
+      [[968, 496], [1042, 457], [1119, 534]]],
+  ]) {
+    const floor = map.floors.find(f => f.name === level);
+    const [o, r, , b] = floor.imageCorners;
+    const plan = reviewedPlan(map, floor, floor);
+    const hasSolid = ([u, v]) => {
+      const point = o.map((c, i) => c + (r[i]-c)*u/1600 + (b[i]-c)*v/900);
+      return plan.walls.some(w => w.kind === 'solid' && point.every((p, i) =>
+        p >= Math.min(w.a[i], w.b[i]) - .2 && p <= Math.max(w.a[i], w.b[i]) + .2));
+    };
+    for (const point of walls) assert.ok(hasSolid(point), `${level} missing wall at ${point}`);
+    for (const point of gaps) assert.ok(!hasSolid(point), `${level} closed gap at ${point}`);
+  }
+});
+
 test('reviewed Coastline and Outback doorways have no parallel solid backing spans', () => {
   // Coastline's backing stroke is removed for display, Outback's by the published openings;
   // either way nothing solid may cross the doorway.

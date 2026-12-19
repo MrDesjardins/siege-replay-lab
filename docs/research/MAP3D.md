@@ -6,6 +6,27 @@
 positions. At runtime `map3d.load_map(slug)` reads the JSON with the stdlib only; ffmpeg is a build-time
 dependency.
 
+## Thin partitions and replay opening checks (2026-12-18)
+
+The extractor's brightness and component-area thresholds discarded thin, anti-aliased partitions. Missing solid walls could then leave adjacent breakables looking isolated to the cleanup pass. Crossing scores alone rewarded missing walls because a path cannot cross a wall that was omitted. The revised extractor looks for local contrast inside the building footprint and bridges one- or two-pixel dropouts along solid runs. The Nighthaven 2F appliance edge is a known look-alike and is excluded from the added ink.
+
+Build candidates in an ignored trial folder. Use [rewall.py](../../research/map3d/rewall.py) for camera-placed maps, then [passages.py](../../research/map3d/passages.py) and `rewall.py --carry` to carry forward the published opening spans. For other maps use `build_map3d.py --keep-registration --trial`. Run [rewall_gate.py](../../research/map3d/rewall_gate.py) with `--candidates <dir> --json <report>`. The gate compares [thin-line coverage](../../research/map3d/wall_recall.py), crossings per 1,000 eligible steps, and clearances at the quarter points and midpoint of published replay opening spans. It requires at least two cached matches, disallows newly blocked probes, and allows up to 0.5 additional crossings per 1,000 steps. Publication copies interior walls onto the existing plan in the same sheet frame. Run the UI suite as a separate check for display rules and props.
+
+Candidates were generated for all 27 maps from the official sheets. Six updates passed the replay and UI checks. The saved wall-contact fixtures for those six contain 480 rounds across builds `9598646`, `9625601`, `9769907`, `9785623`, `9879602`, `9883691`, `9901603`, `9918362`, `9950954`, `10050079` and `10079330`. None of the 219 previously published replay opening spans on those maps had a newly blocked probe.
+
+| Map | Thin-line coverage | Crossings per 1,000 steps | Saved matches |
+| --- | ---: | ---: | ---: |
+| Border | 62.3% → 72.2% | 0.97 → 1.05 | 8 |
+| Clubhouse | 61.3% → 68.4% | 1.95 → 2.33 | 9 |
+| Consulate | 92.5% → 96.2% | 1.43 → 1.77 | 6 |
+| Kafe | 79.5% → 89.4% | 0.21 → 0.22 | 13 |
+| Nighthaven | 79.1% → 80.7% | 0.88 → 1.32 | 11 |
+| Villa | 88.2% → 92.8% | 0.87 → 0.90 | 8 |
+
+For Kafe, the full retrace filled the existing gap near sheet pixel (968, 496) on 3F. The update adds seven sheet-reviewed segments to the existing walls. Two are along the VIP west wall at x≈1104 on 1F, with the printed doorway retained between them. Five restore Cigar-side and adjoining partitions on 3F. Using the existing per-floor fit of the RainbowReplays SVG cached on December 14, each added segment's midpoint was within 1.4 sheet pixels of an alternate solid line. A 3F candidate near (1058, 457) was 22 pixels from the nearest alternate solid line and was withheld. The alternate plan draws across the gap near (968, 496), where the existing replay-fitted geometry has priority. The [UI regression](../../ui/scripts/test-replay-activity.mjs) pins the openings and earlier Kitchen Cooking routes. The Kafe percentage measures 341 classified pixels on 2F and 3F. The filter detected no qualifying ink on 1F, so both drawings and explicit wall and doorway probes provided the VIP check. [RainbowReplays Kafe plan](https://rainbowreplays.com/maps/kafe-dostoyevsky/).
+
+Bank and Oregon lost measured coverage. Coastline and Kanal exceeded the crossing tolerance. Lair blocked a published opening probe. Chalet, Fortress and Outback failed existing furniture or scene checks. Stadium Alpha had only one cached match and 12 other maps lacked wall-contact fixtures. The metric can count furniture edges and misses thick walls. Replay tracks constrain some routes but cannot establish empty-space coverage or confirm wall appearance. The alternate-plan review covered Kafe only. Independent gameplay footage remains pending.
+
 ## Rebuild
 
 ```

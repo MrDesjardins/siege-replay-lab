@@ -1,5 +1,9 @@
 # Decision log
 
+## 2026-12-18 — Preserve replay opening spans when retracing walls
+
+Accept interior wall changes only after comparing sheet coverage, saved replay crossings, previously published opening probes and the scene regressions. Retain the published registration and floor metadata. Use a targeted addition if a full retrace closes a known gap, as on Kafe 3F. This protects earlier replay fitting while addressing missing lines that crossing scores alone cannot detect. Revisit the acceptance tolerances when independently labelled walls and doorways exist across several maps. See [thin partitions and replay opening checks](research/MAP3D.md#thin-partitions-and-replay-opening-checks-2026-12-18).
+
 ## 2026-12-18 — Serve native evidence for the decode scope the browser holds
 
 - **Choice.** `GET /api/matches/<id>/native`, `/coaching` and `/review` take repeated `file=` names. The browser sends the replay files of its decode; the service answers from the fresh snapshot (active, verified full, or a cached earlier decode) whose file set is exactly that, or returns 409 so the client reopens the files. Without `file=` the active (last) decode answers as before, and `?round=` alone may still fall back to the verified full decode for scripts. Built native payloads are cached per match and per snapshot fingerprint (up to four per match).

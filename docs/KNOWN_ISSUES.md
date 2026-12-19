@@ -1,5 +1,9 @@
 # Known issues and evidence limits
 
+## 2026-12-18 — Static wall coverage and trace artifacts
+
+**Expected:** 3D partitions match the plan without covering known passages or becoming furniture. **Observed:** the [wall retrace](research/MAP3D.md#thin-partitions-and-replay-opening-checks-2026-12-18) improved six maps. Other candidates had blocked openings, more track crossings, furniture overlaps, lower measured coverage or too few replay fixtures. Close Quarter's trial generated hundreds of spans per floor. **Impact:** published geometry can still omit partitions or trace decoration. **Next check:** compare the withheld floors against the alternate 2D plan and labelled in-game footage, then rerun the opening and scene checks on bounded repairs.
+
 ## 2026-12-18 — Review fixes: limits left open
 
 - **Round end time can be unverified.** *Expected:* every round shows when and how it ended. *Observed:* on saved Kafe R5 (`eca59340d997dd74`) the final defender elimination at 141.679 s is packet-timed without a clock bracket, so [Team Recap](ROUND_RECAP.md#round-ending-and-missing-round-data-2026-12-18) says the last elimination has no verified time and marks the end of replay data (145.29 s). Rounds with no wipe or timed defuse say the end reason is not decoded. *Impact:* the end marker is a position in elapsed time, not a feed-clock claim. *Next check:* a captured round with an annotated end time.
