@@ -178,14 +178,18 @@ def cut_doors(doc):
     return out
 
 
-def pieces(wall, spans, length):
-    """The wall without ``spans`` (metres along it); slivers are dropped."""
+def pieces(wall, spans, length, min_stub=MIN_STUB_M):
+    """The wall without ``spans`` (metres along it); slivers are dropped.
+
+    ``min_stub=0`` keeps every positive stub, for carrying a published opening
+    into a new wall without widening it at a short jamb.
+    """
     if not spans:
         return [wall]
     (ax, ay), (bx, by) = wall["a"], wall["b"]
     kept, edge = [], 0.0
     for start, end in [*spans, (length, length)]:
-        if start - edge >= MIN_STUB_M:
+        if start - edge >= min_stub and start - edge > 1e-9:
             kept.append(dict(wall, **{key: [round(ax + (bx - ax) * s / length, 2), round(ay + (by - ay) * s / length, 2)]
                                       for key, s in (("a", edge), ("b", start))}))
         edge = end

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { assessObservation, drawnPlan } from './audit_breach_passages.mjs';
+import { assessObservation, cacheFixtures, drawnPlan } from './audit_breach_passages.mjs';
 
 const wall = { a: [0, 0], b: [5, 0], kind: 'breakable', thickness: .2 };
 const solid = { ...wall, kind: 'solid' };
@@ -76,4 +78,49 @@ test('the current Coastline deck filters matching solid and soft walls from the 
   const effective = drawnPlan(map, upper);
   assert.ok(effective.reviewed.walls.some(w => w.kind === 'solid' && !effective.walls.includes(w)));
   assert.ok(effective.walls.some(w => w.kind === 'breakable'));
+});
+
+test('a parallel solid wall drawn across the lane blocks a cut off its centreline', () => {
+  const blocker = { ...wall, kind: 'solid', a: [0, .1], b: [5, .1], thickness: .38 };
+  const result = assess([opening], { effective: plan([wall, blocker]) });
+  assert.equal(result.status, 'solid-still-blocking');
+});
+
+test('a track ending on the wall centreline has not cleared the far face', () => {
+  const rows = [[9.8, 2, -.75, 3], [10, 2, -.5, 3], [10.2, 2, 0, 3]];
+  const result = assessObservation({ ...row, began: 9.8, time: 10.2 }, wall, floor, plan([wall]),
+    fixture([opening], rows));
+  assert.equal(result.reason, 'actor-track-coverage');
+});
+
+test('a rounded crossing time cannot move a crossing before the displayed cut', () => {
+  // The track crosses at 10.705714... s; the scan rounds that to 10.71 s.
+  const rows = [[10, 2, -.75, 3], [10.25, 2, -.75, 3], [10.5, 2, -.6, 3], [10.74, 2, .1, 3], [10.9, 2, .45, 3]];
+  const observation = { ...row, began: 10, time: 10.71 };
+  assert.equal(assess([{ ...opening, time: 10.71 }], { observation, rows }).status, 'displayed-later');
+  assert.equal(assess([{ ...opening, time: 10.7055 }], { observation, rows }).status, 'displayed-at-observation');
+});
+
+test('a cache missing a scan player leaves the lane unresolved, not unexplained', () => {
+  const result = assessObservation(row, wall, floor, plan([wall]), { ...fixture([opening]), missing: ['B'] });
+  assert.equal(result.status, 'unresolved-fixture');
+  assert.equal(result.reason, 'incomplete-cache');
+});
+
+test('a cache round joins by its source-file round when the header reports another round', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-cache-'));
+  try {
+    writeFileSync(join(dir, 'cache.json'), JSON.stringify({
+      schema: 'native/1', extractor: 'native_tracks/34', trackRate: '5hz', match: { map: 'outback' },
+      provenance: { files: ['Match-2026-12-14_19-53-48-65640-R01.rec'] },
+      rounds: [{ number: 6, build: '10079330', players: [{ name: 'A' }], tracks: { A: [[0, 0, 0, 0]] } }],
+    }));
+    const { entries, matches } = cacheFixtures([dir], new Set(['Match-2026-12-14_19-53-48-65640']), '5hz');
+    assert.equal(matches, 1);
+    assert.equal(entries.size, 1);
+    const [entry] = entries.values();
+    assert.equal(entry.fileRound, 1);
+    assert.equal(entry.cacheRound, 6);
+    assert.equal(JSON.parse([...entries.keys()][0])[1], 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

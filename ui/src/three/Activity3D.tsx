@@ -6,7 +6,7 @@ import { floorForZ } from '../lib/nativeTracks';
 import type { NativeFloor } from '../types';
 import { activityAt, burst, candidateCue, candidateLabel, effectAt, gadgetLabel, MUZZLE_HEIGHT, MUZZLE_REACH, placeCue, SHOT_COLORS, shotDirection, shotFade, shotLength, type Effect, type replayActivity } from '../lib/replayActivity';
 import { OVERLAY_LAYER } from './layers';
-import { drawGadgetIcon, gadgetIcon, HELD_OPACITY } from '../lib/gadgetIcons';
+import { drawGadgetIcon, HELD_OPACITY } from '../lib/gadgetIcons';
 
 const ICON_TEXTURE = 128;
 
@@ -119,7 +119,7 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
   const headingOnlyLabel = useMemo(() => labelTexture(HEADING_ONLY_TEXT, LABEL_COLORS.headingOnly), []);
   const candidateLabels = useMemo(() => signals.candidates.map(candidate => labelTexture(candidateLabel(candidate), LABEL_COLORS.candidate)), [signals]);
   const icons = useMemo(() => new Map([...new Set(signals.candidates.map(c => c.label))].map(label =>
-    [label, { fresh: iconTexture(label, false), held: gadgetIcon(label).placement ? iconTexture(label, true) : null }]
+    [label, { fresh: iconTexture(label, false), held: iconTexture(label, true) }]
   )), [signals]);
   useEffect(() => () => icons.forEach(({ fresh, held }) => { fresh.dispose(); held?.dispose(); }), [icons]);
   useEffect(() => () => [...labels, ...candidateLabels].forEach(texture => texture.dispose()), [labels, candidateLabels]);

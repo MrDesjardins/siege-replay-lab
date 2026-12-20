@@ -116,20 +116,20 @@ test('a drone that stops writing poses stays at its last one, marked as held, an
   assert.match(activityHint,/does not say when a drone is destroyed or picked up/);
 });
 
-test('a throw shows for two seconds on its own floor and nowhere else', () => {
+test('a throw shows for two seconds on its own floor, then leaves quiet history', () => {
   const data = replayActivity(round);
   const at = (t,floor='1F') => activityAt(data,t,floors,floor).candidates;
   assert.deepEqual(at(2.99),[]);
-  assert.deepEqual(at(3).map(c => [c.operator,c.label,c.index]),[['Ace','SELMA?',0]]);
-  assert.deepEqual(at(3+CANDIDATE_SECONDS-.01).map(c => c.index),[0]);
-  assert.deepEqual(at(3+CANDIDATE_SECONDS),[]);
+  assert.deepEqual(at(3).map(c => [c.operator,c.label,c.index,c.held]),[['Ace','SELMA?',0,false]]);
+  assert.deepEqual(at(3+CANDIDATE_SECONDS-.01).map(c => [c.index,c.held]),[[0,false]]);
+  assert.deepEqual(at(3+CANDIDATE_SECONDS).map(c => [c.index,c.held]),[[0,true]]);
   assert.deepEqual(at(4,'2F'),[]);
   assert.equal(candidateLabel(candidate),'Ace · SELMA?');
   const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
-  assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates,[]);
+  assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates.map(c => [c.index,c.held]),[[0,true]]);
 });
 
-test('every known type has a distinct icon and only placement records leave history', () => {
+test('every known type has a distinct icon and every observation leaves quiet history', () => {
   const placements = ['Claymore?', 'EDD?', 'Volcán?', 'Jammer?', 'Battery?', 'ADS?', 'Banshee?'];
   const throws = ['SELMA?', 'Mag-NET?', 'Kiba?', 'Razorbloom?', 'Grzmot?', 'Gu?', 'Electroclaw?',
     'Mine?', 'Gas?', 'Frag?', 'Flash?', 'Smoke?', 'Nitro?'];
@@ -140,7 +140,7 @@ test('every known type has a distinct icon and only placement records leave hist
   const at = t => activityAt(data,t,floors,'1F').candidates;
   assert.equal(at(3).length, labels.length);
   assert.ok(at(4.99).every(c => !c.held));
-  assert.deepEqual(at(5).map(c => c.label), placements);
+  assert.deepEqual(at(5).map(c => c.label), labels);
   assert.ok(at(5).every(c => c.held));
   assert.deepEqual(at(round.duration), at(5));
   assert.deepEqual(at(round.duration + .01), []);
@@ -152,7 +152,7 @@ test('placement history keeps independent positions, stable indices and the orig
   const data = replayActivity({...round, gadgetCandidates:[b, {...candidate,time:1,z:6}, a]});
   const at = (t,floor='1F') => activityAt(data,t,floors,floor).candidates;
   assert.deepEqual(at(12), [{...a,index:1,held:true},{...b,index:2,held:true}]);
-  assert.deepEqual(at(12,'2F'), []);
+  assert.deepEqual(at(12,'2F'), [{...candidate,time:1,z:6,index:0,held:true}]);
   assert.deepEqual(at(7), [{...a,index:1,held:true},{...b,index:2,held:false}]);
   assert.deepEqual(at(3), [{...a,index:1,held:false}]);
   assert.deepEqual(at(2.99), []);

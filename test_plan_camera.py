@@ -11,6 +11,7 @@ import map3d  # noqa: E402
 import map_autobuild  # noqa: E402
 import passages  # noqa: E402
 import plan_camera as camera  # noqa: E402
+import rewall  # noqa: E402
 import wall_contacts  # noqa: E402
 
 
@@ -189,6 +190,15 @@ class PassageTests(unittest.TestCase):
         out, report = passages.open_walls(self.doc, found, {(0, 0): [(3.0, 5.0), (7.0, 8.5)]})
         self.assertEqual([(r["open"], r["printedDoor"]) for r in report], [([3.0, 5.0], True)])
         self.assertEqual([(w["a"][0], w["b"][0]) for w in out["floors"][0]["walls"][:2]], [(0.0, 3.0), (5.0, 10)])
+
+    def test_carry_keeps_a_published_short_stub(self):
+        doc = {"floors": [{"name": "1F", "walls": [wall(0, 0, 9.15, 0)]}], "registration": {}}
+        published = {"registration": {"passages": {"spans": [
+            {"floor": "1F", "a": [0, 0], "b": [9.15, 0], "open": [0.3357, 1.6072]}]}}}
+        out, cut = rewall.carry_openings(doc, published)
+        walls = out["floors"][0]["walls"]
+        self.assertEqual(cut, 1)
+        self.assertEqual([(w["a"][0], w["b"][0]) for w in walls], [(0, 0.34), (1.61, 9.15)])
 
     def test_door_slots_need_white_wall_on_both_sides(self):
         w, h = 120, 40

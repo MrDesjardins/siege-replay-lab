@@ -2,7 +2,6 @@ import type { NativeFloor, NativeGadgetCandidate, NativePayload, NativeSample } 
 import type { Map3D } from '../aim/types';
 import { floorForZ, sampleAt, sampleTrack, type NativeProjection } from './nativeTracks.ts';
 import type { RecapRound } from '../roundRecap/model';
-import { gadgetIcon } from './gadgetIcons.ts';
 
 export const FLASH_SECONDS = .4;
 /** Duration of the bright, labelled observation before placement icons dim. */
@@ -94,7 +93,7 @@ export type GadgetSignal = Signal & { held: boolean; track: number };
 /** `index` points back into `replayActivity().candidates`, so a fixed pool can draw it. */
 export type GadgetCandidateSignal = NativeGadgetCandidate & { index: number; held: boolean };
 export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
-export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, throws disappear and placements stay dim with a dashed rim. A dim icon marks a past observation. Whether the device is still there is unknown. Purple effects are your marks.';
+export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, observations stay dim with a dashed rim. A dim throw icon marks the recorded throw point, not a landing; whether the device is still there or an effect happened is unknown. Purple effects are your marks.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
 // a wide interval, a stale pose or no inferred owner cannot anchor a flash.
@@ -251,7 +250,6 @@ export function activityAt(data: ReturnType<typeof replayActivity>, time: number
     data.candidates.forEach((candidate, index) => {
       if (candidate.time > time || time > data.duration) return;
       const held = time >= candidate.time + CANDIDATE_SECONDS;
-      if (held && !gadgetIcon(candidate.label).placement) return;
       if (visible(candidate.z)) candidates.push({ ...candidate, index, held });
     });
     data.tracks.forEach(({ owner, track }, index) => {

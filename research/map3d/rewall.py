@@ -123,7 +123,7 @@ def carry_openings(doc: dict, published: dict) -> tuple[dict, int]:
                 else:
                     merged.append((lo, hi))
             cut += len(merged)
-            walls += passages.pieces(wall, merged, length)
+            walls += passages.pieces(wall, merged, length, min_stub=0)
         floor["walls"] = walls
     return out, cut
 
