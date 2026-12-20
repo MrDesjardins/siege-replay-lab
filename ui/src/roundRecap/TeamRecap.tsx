@@ -27,7 +27,7 @@ import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFram
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
 import { mapRappelContext, type RappelContext } from './rappel';
 import { hasRecapMap, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
-import { automaticOpenings, openingCenter, passageCount, restoreMarks, visibleChanges, wallDistance, type DamageKind, type WallChange } from './destruction';
+import { automaticOpenings, openingCenter, openingEvidenceLabel, passageCount, restoreMarks, visibleChanges, wallDistance, type DamageKind, type WallChange } from './destruction';
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
@@ -844,7 +844,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const damageElement = fitted && !stageFailed && <details className="recap-damage" onToggle={event => { if (!event.currentTarget.open) setTool(null); }}>
     <summary>Rotations &amp; destruction · {passages} possible {passages === 1 ? 'passage' : 'passages'} · {prepCues} prep cues · {marks.length} marked</summary>
-    <p>Violet marks possible prep damage where repeated defender activity and recorded headings line up with a soft panel. A nearby crossing afterward suggests a rotation. Without a prep cue, two players must cross. Hatch estimates wait for a stable landing. Close parallel faces count once. Actual damage time and shape are unknown.</p>
+    <p>Cyan openings use recorded crossings. When two later crossings support the same lane as a possible gadget or shot cue, the estimated opening starts at the cue time. The cause, damage time and shape remain uncertain. Violet prep cues need a nearby crossing before a rotation appears. Hatch estimates wait for a stable landing. Close parallel faces count once.</p>
     <div className="recap-controls">
       <label><input type="checkbox" checked={showEstimates} disabled={exporting || !estimates.length}
         onChange={e => setShowEstimates(e.target.checked)} /> Show automatic estimates</label>
@@ -868,9 +868,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         const z = map.floors.find(f => f.name === change.floor)!.zBase;
         chooseFloor(change.floor);
         seek(change.time, { focusPoints: [[x, y, z + 0.6]] }, change.floor);
-      }}>{change.floor} · {change.time.toFixed(2)}s · {change.source === 'marked' ? 'Marked ' + change.kind :
+      }}>{change.floor} · {openingEvidenceLabel(change) ?? <>{change.time.toFixed(2)}s · {change.source === 'marked' ? 'Marked ' + change.kind :
         change.kind === 'activity' ? 'Prep · possible damage' : change.kind === 'hatch' ? 'Estimated open hatch' :
-        change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</button>)}</div>}
+        change.kind === 'breach' ? 'Estimated wider breach' : change.prep ? 'Rotation · prep + crossing' : 'Estimated rotation'}</>}</button>)}</div>}
   </details>;
 
   const legendElement = <div className="recap-legend" aria-label="Teams">

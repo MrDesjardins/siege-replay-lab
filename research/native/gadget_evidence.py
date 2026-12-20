@@ -32,7 +32,7 @@ COHORTS = {
 RULES = {
     "c01f.46.cc00": (None, "Claymore?", ("c003.47",)),
     "c01f.46.d300": ("Kapkan", "EDD?", ("c003.47",)),
-    "c01f.46.e600": ("Goyo", "Volcán?", ("c003.47",)),
+    "c01f.46.e600": ("Goyo", "VolcÃ¡n?", ("c003.47",)),
     "c01f.46.cb00": ("Mute", "Jammer?", ("c003.47",)),
     "c01f.46.d100": ("Bandit", "Battery?", ("c003.47",)),
     "e01f.69.d400": ("Jager", "ADS?", ("c003.47", "e003.67")),
@@ -229,6 +229,146 @@ def timed_candidates(stream, frames, round_json, fit):
         # An unrecognized envelope should not cost the viewer the entire round.
         return []
     return markers(hits, round_json, fit)
+
+
+# Breach-related object lifecycles (docs/research/GADGET_DISCOVERY.md, breach
+# lifecycle check 2026-12-19). Kinds are hypotheses; `charge` and
+# `reinforcement?` are unnamed layouts identified by association only.
+BREACH_LAYOUTS = {
+    "e01f.84.1702": "selma",
+    "e01f.93.1802": "charge",
+    "c01f.46.d100": "battery",
+    "e01f.65.8100": "claw",
+    "e01f.50.cf00": "reinforcement?",
+    # Wall passage cause scan 2026-12-19 (docs/research/GADGET_DISCOVERY.md): placed
+    # on breakable lanes. cd00 had owner Thermite in 41/41 linked handles; e500's
+    # owner is shared by six operators, so it is only a generic wall charge.
+    "c01f.46.cd00": "thermite",
+    "c01f.46.e500": "wall-charge",
+}
+BREACH_SCHEMA = "breach-objects/1"
+# One roster id shared by 56 usernames: a placeholder, never an identity.
+PLACEHOLDER_ROSTER_ID = 6366317606386794496
+# Record kinds whose offset-6 XYZ matched the roster-referenced world position
+# on Clubhouse R1-R2 (median 0-3.7 m, max 4.1 m along a SELMA flight). Other
+# kinds on these handles (2001, 4004, c006, a008, ...) carry local or unrelated
+# values up to 760 m away and are ignored.
+WORLD_POINT_KINDS = {b"\xc0\x03", b"\xe0\x03", b"\xc0\x07", b"\xe0\x07", b"\xc0\x01", b"\x80\x03"}
+REST_TOLERANCE_M = .05
+
+
+def breach_owner_offset(r):
+    """Owner u64 offset for breach lifecycles: ``reference_offset`` plus the
+    ``c003`` length-55 form (type byte 6, id at 39) that carries wall-charge and
+    Thermite owners. Evidence paths
+    that use ``reference_offset`` directly are unchanged."""
+    offset = reference_offset(r)
+    if offset is None and r[4:6] == b"\xc0\x03" and len(r) == 55 and r[38] == 6:
+        return 39
+    return offset
+
+
+def breach_lifecycles(records, players):
+    """Per-handle lifecycle for breach-related layouts, in raw ticks.
+
+    Points within 0.5 m of the origin are placeholders. An unsupported flagged
+    lifecycle tag, or records after the terminal tag, void that lifetime. A
+    creation tag after data starts a new lifetime on the reused handle; records
+    are never joined across it. The owner is the unique
+    roster slot referenced by the handle (never the placeholder roster id),
+    else ``None``.
+    """
+    counts = Counter(p.get("id") for p in players)
+    slots = {p["id"]: i for i, p in enumerate(players)
+             if type(p.get("id")) is int and p["id"] > 0 and counts[p["id"]] == 1
+             and p["id"] != PLACEHOLDER_ROSTER_ID}
+    life = defaultdict(lambda: {"layout": None, "points": [], "slots": set(), "end": None})
+    generation, invalid = Counter(), set()
+    for tick, handle, flags, r in records:
+        key = (handle, generation[handle])
+        if ((flags and r[:4] == extract.FRAME_RECORD_TAGS[1])
+                or (r[:4] == extract.FRAME_RECORD_TAGS[3] and (flags or len(r) != 4))):
+            invalid.add(key)
+            continue
+        if flags or len(r) < 4:
+            continue
+        if r[:4] == extract.FRAME_RECORD_TAGS[1]:
+            # A creation tag starts a new lifetime on a reused handle. Never
+            # join records across it.
+            if life[key]["points"] or life[key]["end"] is not None:
+                generation[handle] += 1
+            continue
+        item = life[key]
+        if item["end"] is not None:
+            invalid.add(key)
+        elif r == extract.FRAME_RECORD_TAGS[3]:
+            item["end"] = tick
+        elif r[:4] == extract.REC_MAGIC and len(r) >= 18:
+            if r[4:6] in (b"\xc0\x1f", b"\xe0\x1f", b"\xf0\x1f") and len(r) >= 45:
+                layout = f"{r[4:6].hex()}.{len(r)}.{subtype(r)}"
+                if item["layout"] is not None and item["layout"] != layout:
+                    invalid.add(key)
+                item["layout"] = item["layout"] or layout
+                continue
+            xyz = point(r) if r[4:6] in WORLD_POINT_KINDS else None
+            if xyz and abs(xyz[0]) + abs(xyz[1]) > .5:
+                item["points"].append((tick, xyz))
+                offset = breach_owner_offset(r)
+                if offset is not None:
+                    slot = slots.get(struct.unpack_from("<Q", r, offset)[0])
+                    if slot is not None:
+                        item["slots"].add(slot)
+    result = []
+    for key, item in life.items():
+        kind = BREACH_LAYOUTS.get(item["layout"])
+        if not kind or key in invalid or not item["points"]:
+            continue
+        points = item["points"]
+        rest = len(points) - 1
+        while rest > 0 and math.dist(points[rest - 1][1], points[-1][1]) <= REST_TOLERANCE_M:
+            rest -= 1
+        result.append(dict(kind=kind, layout=item["layout"], first=points[0], rest=points[rest],
+                           end=item["end"], slot=next(iter(item["slots"])) if len(item["slots"]) == 1 else None))
+    return result
+
+
+def breach_objects(stream, frames, round_json, fit):
+    """Timed breach-object lifecycles for playback.
+
+    Returns ``None`` when the build or clock is unsupported, and a possibly
+    empty list otherwise, so playback can tell "no objects" from "not decoded".
+
+    Times use the native elapsed fit and are kept only inside supported anchor
+    intervals. ``restAt`` is the first observation at the final position. A
+    terminal tag time (``endAt``) is a record end, never a cause.
+    """
+    if round_json.get("codeVersion") not in BUILDS or not usable_fit(fit):
+        return None
+    try:
+        lives = breach_lifecycles(scene_probe.snapshot_records(stream, frames), round_json["players"])
+    except (ValueError, struct.error):
+        return None
+    intervals = list(supported_intervals(fit))
+    inside = lambda tick: any(start <= tick <= end for start, end in intervals)
+    sec = lambda tick: round(fit["a"] * tick + fit["b"], 6)
+    rows = []
+    for item in lives:
+        (t0, p0), (t1, p1) = item["first"], item["rest"]
+        if not inside(t0) or not inside(t1) or sec(t0) < 0:
+            continue
+        player = round_json["players"][item["slot"]] if item["slot"] is not None else None
+        operator = (player.get("operator") or {}).get("name") if player else None
+        role = player.get("roleName") if player else None
+        if player and role and normalized(role) != normalized(operator or ""):
+            player = operator = None  # repick or role conflict: keep the object, drop the owner
+        end = item["end"] if item["end"] is not None and inside(item["end"]) else None
+        rows.append(dict(kind=item["kind"], layout=item["layout"],
+                         owner=player.get("username") if player else None, operator=operator,
+                         observedAt=sec(t0), restAt=sec(t1),
+                         x=round(p1[0], 3), y=round(p1[1], 3), z=round(p1[2], 3),
+                         fromX=round(p0[0], 3), fromY=round(p0[1], 3), fromZ=round(p0[2], 3),
+                         endAt=None if end is None else sec(end)))
+    return sorted(rows, key=lambda row: (row["observedAt"], row["kind"]))
 
 
 def supported_intervals(fit):

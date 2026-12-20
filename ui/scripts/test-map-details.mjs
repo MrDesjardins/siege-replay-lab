@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import './test-rotation-coverage.mjs';
-import { furnitureParts, outlineCenter, propSurface, railParts } from '../src/aim/theater/details/build.ts';
+import { furnitureParts, openingFrames, outlineCenter, propSurface, railParts } from '../src/aim/theater/details/build.ts';
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent, detailSheet } from '../src/aim/theater/details/registry.ts';
 import { interiorReference } from '../src/aim/theater/interiorReference.ts';
@@ -13,9 +14,41 @@ import { sheetHatches } from '../src/aim/theater/sheetHatches.ts';
 import { slabGeometry } from '../src/aim/theater/slabGeometry.ts';
 import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
-import { automaticOpenings, hatchEstimates, crossingEstimates, openingExtent, passageCount, restoreMarks, splitPanels, visibleChanges, wallDistance } from '../src/roundRecap/destruction.ts';
+import { actionOpeningLabel, automaticOpenings, bindWallChanges, hatchEstimates, crossingEstimates, openingEvidenceLabel, openingExtent, openingHeight, passageCount, restoreMarks, splitPanels, visibleChanges, wallDistance } from '../src/roundRecap/destruction.ts';
 
 const savedMap = name => JSON.parse(readFileSync(new URL(`../../research/map3d/${name}.json`, import.meta.url), 'utf8'));
+
+test('movement-only opening evidence labels clearance and leaves cause and opening time unknown', () => {
+  const crossing = { kind: 'rotate', source: 'crossings', time: 120.41 };
+  const label = 'Passage observed · Clearance ≈ 120.41 s · Opening time unknown · Cause unknown';
+  assert.equal(openingEvidenceLabel(crossing), label);
+  assert.equal(openingEvidenceLabel({ ...crossing, kind: 'breach' }), label);
+  assert.equal(openingEvidenceLabel({ ...crossing, prep: { time: 20 } }), null);
+  assert.equal(openingEvidenceLabel({ ...crossing, source: 'marked' }), null);
+  const action = { ...crossing, source: 'action', action: { label: 'Frag?', crossings: [128, 131] } };
+  assert.equal(openingEvidenceLabel(action), actionOpeningLabel(action));
+});
+
+test('trim follows angled openings, leaving a clear doorway and a raised window sill', () => {
+  const span = {a: [2, 3], b: [5, 7], thickness: .38};
+  const window = openingFrames([span], [], 2.35);
+  const door = openingFrames([], [span], 2.35);
+  assert.equal(window.length, 5);
+  assert.equal(door.length, 3);
+  for (const part of [...window, ...door]) {
+    assert.equal(part.angle, Math.atan2(4, 3));
+    assert.ok(part.size.every(n => Number.isFinite(n) && n > 0));
+    const [x, y, z] = part.center;
+    const along = (x - 2) * .6 + (y - 3) * .8;
+    assert.ok(Math.abs((x - 2) * .8 - (y - 3) * .6) < 1e-6);
+    if (along > 0 && along < 5) {
+      const bottom = z - part.size[2] / 2;
+      assert.ok(bottom >= 1.999 || (window.includes(part) && z + part.size[2] / 2 <= .86));
+    }
+  }
+  assert.ok(window.some(part => part.center[2] < .85 && part.size[1] > span.thickness));
+  assert.deepEqual(openingFrames([span], [], .75), []);
+});
 
 test('only the eight reviewed keys lose their spurious wall and hatch samples', () => {
   for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,0,0]], ['nighthaven',[0,0,0,0]], ['closequarter',[0,0]]]) {
@@ -107,14 +140,33 @@ test('reviewed props replace only the eight small Chalet dining spans and keep l
   }
 });
 
+test('short climbs and split height clusters retain support without cutting a stairwell', () => {
+  const map = { registration: { status: 'fitted' }, floors: [{ zBase: 0 }, { zBase: 4 }],
+    stairs: { cell: .25, flights: [[16, 17, 18, 19], [1, 2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 18, 19, 20],
+      Array.from({ length: 20 }, (_, i) => i + 1)].map((levels, x) => ({
+        from: 0, to: 1, cells: levels.map(i => [x, i * .25, i * .2]),
+      })) } };
+  const stairs = blueprintStairs(map);
+  assert.deepEqual(stairs.map(s => s.drawFlight), [false, false, true]);
+  assert.deepEqual(stairs.map(s => s.treads.size), [4, 14, 20]);
+  assert.deepEqual(stairOpenings(stairs, 1), [stairs[2].opening]);
+  assert.ok(stairs[2].opening);
+});
+
 test('joined stairs cover exactly the same cells at the same elevations on every saved flight', t => {
   let cells = 0, total = 0, flights = 0;
+  let drawn = 0;
   for (const file of readdirSync(new URL('../../research/map3d/stairs/', import.meta.url)).filter(f => f.endsWith('.json'))) {
     const slug = file.slice(0,-5);
     const map = { ...savedMap(slug), stairs: savedMap('stairs/' + slug) };
-    for (const stair of blueprintStairs(map)) {
+    const stairs = blueprintStairs(map);
+    assert.ok(stairs.some(s => s.drawFlight), slug);
+    for (const stair of stairs) {
+      if (stair.drawFlight) drawn++;
+      else assert.equal(stair.opening, null, slug);
       const { columns, cell } = stair;
       const blocks = stairBlocks(stair);
+      assert.ok(blocks.every(b => b.top > b.bottom && b.top - b.bottom <= stair.rise + 1e-6), slug);
       const key = (x, y, z) => [Math.round(x * 1e5), Math.round(y * 1e5), z].join('/');
       const expanded = [];
       for (const {x, y, width, depth, top} of blocks) {
@@ -128,7 +180,7 @@ test('joined stairs cover exactly the same cells at the same elevations on every
       flights++;
     }
   }
-  t.diagnostic([flights, cells, total].join(' / '));
+  t.diagnostic(`${drawn} drawn of ${flights} clusters, ${cells} cells, ${total} blocks`);
   assert.ok(flights > 0 && total < cells);
 });
 
@@ -146,7 +198,7 @@ test('Nighthaven Lab stair is drawn where the saved climbs are, on the printed L
 });
 
 const soft = { kind: 'breakable', a: [0,0], b: [4,0], thickness: .16 };
-const scene = { registration: { status: 'fitted' }, floors: [{ name: '1F', walls: [soft], zBase: 0, zBand: [-1,1] }] };
+const scene = { registration: { status: 'fitted' }, floors: [{ name: '1F', walls: [soft], zBase: 0, height: 2.5, zBand: [-1,1] }] };
 const player = (name, start, x = 2, z = 0, dt = .2) => ({
   name, track: [[start,x,-.7,z], [start+dt,x,0,z], [start+dt*2,x,.7,z]]
 });
@@ -311,6 +363,462 @@ test('prep requires a known defender, fresh observations, independent timed chan
   for (const extra of [{windows:[closer]}, {walls:[soft,{...closer,kind:'solid'}]}])
     assert.deepEqual(detectPrep({}, {...scene,floors:[{...scene.floors[0],...extra}]}), []);
   assert.deepEqual(detectPrep({}, {...scene, registration:{status:'approximate'}}), []);
+});
+
+const throwPose = [[52, 2, -2, 0, 90], [52.2, 2, -2, 0, 90.2]];
+const selma = { time:52.1, operator:'Ace', label:'SELMA?', x:2, y:-1.4, z:.8 };
+const lateCrossings = [player('A',120), player('B',122,2.18)];
+const actionRound = {
+  duration:160, prepSeconds:45, deaths:new Map(), gadgetCandidates:[selma],
+  players:[{ name:'thrower', operator:'Ace', track:throwPose }, ...lateCrossings],
+};
+const detectAction = (patch = {}, map = scene) => automaticOpenings(map, { ...actionRound, ...patch });
+const inferred = changes => changes.filter(c => c.source === 'action');
+
+test('a throw and two later clean crossings cut a persistent passage from the estimated start', () => {
+  const changes = detectAction();
+  const [opening] = changes;
+  assert.equal(changes.length,1);
+  assert.equal(opening.source,'action');
+  assert.equal(opening.time,selma.time);
+  assert.equal(opening.kind,'breach');
+  assert.equal(openingHeight(opening),2.05);
+  assert.ok(Math.abs(openingExtent(opening).width - 1.2) < 1e-9);
+  assert.deepEqual(opening.action,{ label:'SELMA?', crossings:[120.4,122.4], basis:'heading' });
+  assert.match(actionOpeningLabel(opening), /Estimated breach from 52.10 s.*SELMA\?.*120.40 s and 122.40 s/);
+  const rendered = { ...soft };
+  const bound = bindWallChanges(changes,'1F',[rendered]);
+  for (const time of [null, 52.09, 52.1, 60, 122.4, 160, 51, 70]) {
+    const active = visibleChanges(bound,time);
+    const open = time >= 52.1;
+    assert.equal(passageCount(active),Number(open));
+    assert.equal(splitPanels(rendered,2.1,active).length,open ? 7 : 1);
+  }
+  assert.equal(splitPanels(rendered,2.1,visibleChanges([],160)).length,1);
+  const fallback = detectAction({ gadgetCandidates:[] });
+  assert.deepEqual(fallback.map(c => [c.source,c.time]),[['crossings',122.4]]);
+});
+
+test('full-rate utility can use bounded steady yaw around position-only ticks, while 5 Hz requires a local heading change', () => {
+  const [ace] = actionRound.players;
+  const players = track => [{ ...ace, track }, ...lateCrossings];
+  const full = [
+    [52,2,-2,0,90,'steady','still',null],
+    [52.06,2,-2,0,null,null,true,null],
+    [52.18,2,-2,0,90,'steady','still',null],
+    [52.23,2,-2,0,90,'3806',true,0],
+  ];
+  const detectFull = track => inferred(detectAction({ trackRate:'full', players:players(track) }));
+  assert.equal(detectFull(full).length,1);
+  for (const edit of [[1,6,'held'],[0,5,'held'],[1,1,2.57],[1,3,2],[0,0,51.9]]) {
+    const track = full.map(row => [...row]);
+    track[edit[0]][edit[1]] = edit[2];
+    assert.deepEqual(detectFull(track),[]);
+  }
+  const copied = Array.from({ length:21 }, (_, i) => [50+i*.2,2,-2,0,i < 20 ? 90 : 95]);
+  assert.deepEqual(inferred(detectAction({ players:players(copied) })),[]);
+  assert.equal(buildRecapRound({}, { prepSeconds:45, trackRate:'full' }).prepSeconds,45);
+});
+
+test('a projected cue needs an unobstructed, unambiguous same-floor lane and two later players', () => {
+  const [ace] = actionRound.players;
+  const withPose = track => ({ players:[{ ...ace, track }, ...lateCrossings] });
+  const editCue = patch => ({ gadgetCandidates:[{ ...selma, ...patch }] });
+  for (const invalid of [
+    editCue({ x:5 }), editCue({ z:2 }), editCue({ label:'Flash?' }),
+    withPose([[51,2,-2,0,90], throwPose[1]]), withPose(throwPose.slice(1)),
+    withPose(throwPose.map(p => [...p,'held'])), withPose(throwPose.map(p => [...p.slice(0,4),-90])),
+    withPose([throwPose[0],[52.2,2,-2,0,70]]),
+    { players:[ace,{ ...ace, name:'another Ace' },...lateCrossings] },
+    { players:[ace] }, { players:[ace,...lateCrossings.slice(0,1)] },
+    { players:[ace, lateCrossings[0],player('A',122,2.18)] },
+    { players:[ace, lateCrossings[0],player('B',122,2.18,0,.34)] },
+    { players:[ace, lateCrossings[0],player('B',122,2.18,.6)] },
+    { players:[ace, lateCrossings[0],player('B',122,3.1)] },
+    { players:[ace, player('C',50,2.3),...lateCrossings] },
+    { deaths:new Map([['thrower',52.1]]) }, { deaths:new Map([['B',122.2]]) },
+  ]) assert.deepEqual(inferred(detectAction(invalid)),[]);
+  const blocker = { a:[0,-1], b:[4,-1], thickness:.15 };
+  const corner = { a:[2.04,-1.35], b:[2.04,-.06], thickness:.15, kind:'solid' };
+  const parallelToRay = { a:[2.07,-1.4], b:[2.07,-.8], thickness:.30, kind:'solid' };
+  const backingSolid = { ...soft, a:[0,.25], b:[4,.25], kind:'solid' };
+  const offRayBacking = { ...backingSolid, a:[2.4,.25], b:[3,.25] };
+  for (const extra of [{ windows:[blocker] }, { walls:[soft,{ ...blocker, kind:'solid' }] },
+    { walls:[soft,{ ...soft, a:[1,0], b:[3,0] }] }, { walls:[soft,corner] },
+    { walls:[soft,parallelToRay] }, { walls:[soft,backingSolid] }, { walls:[soft,offRayBacking] }]) {
+    assert.deepEqual(inferred(detectAction({}, { ...scene, floors:[{ ...scene.floors[0], ...extra }] })),[]);
+  }
+});
+
+test('a close parallel trace opens only with the same continuous crossings and counts once', () => {
+  const back = { ...soft, a:[4,.25], b:[0,.25] };
+  const map = { ...scene, floors:[{ ...scene.floors[0], walls:[soft,back] }] };
+  const changes = detectAction({},map);
+  assert.deepEqual(changes.map(c => [c.wall,c.source,c.time]),[[soft,'action',52.1],[back,'action',52.1]]);
+  assert.equal(passageCount(visibleChanges(changes,52.1)),1);
+  const players = actionRound.players.map(p => ({ ...p, track:p.track.map(row =>
+    row[2] > .6 ? [row[0],row[1],.45,row[3]] : row) }));
+  assert.deepEqual(detectAction({ players },map).map(c => [c.wall,c.source,c.time]),[[soft,'crossings',122.4]]);
+  const backOnly = { name:'C', track:[[115,2,.8,0],[115.2,2,.4,0],[115.4,2,.16,0],[115.6,2,-.15,0]] };
+  const paired = detectAction({ players:[...actionRound.players,backOnly] },map);
+  assert.deepEqual(paired,changes);
+});
+
+test('a prior crossing of the rendered lane vetoes cue timing even when it misses the aim tolerance', () => {
+  const [ace] = actionRound.players;
+  const changes = detectAction({ players:[ace,player('C',50,2.59),player('A',120,2.36),player('B',122,2.38)] });
+  assert.deepEqual(changes.map(c => [c.source,c.time]),[['crossings',120.4]]);
+});
+
+test('an earlier marginal exit toward the panel end still vetoes cue timing without becoming a passage', () => {
+  const [ace] = actionRound.players;
+  const cue = { gadgetCandidates:[{ ...selma, x:1.05 }] };
+  const players = [{ ...ace, track:[[52,1.05,-2,0,90],[52.2,1.05,-2,0,90.2]] }, player('A',120,1), player('B',122,1.15)];
+  assert.deepEqual(inferred(detectAction({ ...cue, players })).map(c => c.time),[52.1]);
+  const marginal = { name:'C', track:[[40,1.1,-.7,0],[40.2,1,0,0],[40.4,.3,.7,0]] };
+  const changes = detectAction({ ...cue, players:[...players, marginal] });
+  assert.deepEqual(changes.map(c => [c.source,c.time]),[['crossings',122.4]]);
+});
+
+test('an opening already estimated before the cue, or prep damage on the lane, keeps movement timing', () => {
+  const [ace] = actionRound.players;
+  const prior = detectAction({ players:[ace,player('C',40,2.72),player('D',42,2.78),...lateCrossings] });
+  assert.deepEqual(inferred(prior),[]);
+  assert.deepEqual(prior.map(c => [c.source,c.time]),[['crossings',42.4]]);
+  const prep = { wall:soft, floor:'1F', time:30, along:2.05, kind:'activity', source:'prep' };
+  const withPrep = crossingEstimates(scene, { ...actionRound, players:[ace,...lateCrossings] }, [prep], true);
+  assert.deepEqual(withPrep.map(c => [c.source,c.time,Boolean(c.prep)]),[['crossings',120.4,true]]);
+});
+
+test('only SELMA action cuts are labelled breaches', () => {
+  const [selmaCut] = detectAction();
+  assert.match(actionOpeningLabel(selmaCut), /^Estimated breach from/);
+  const fragCut = { ...selmaCut, kind:'rotate', action:{ ...selmaCut.action, label:'Frag?' } };
+  assert.match(actionOpeningLabel(fragCut), /^Estimated opening from 52.10 s · Possible cue Frag\?/);
+});
+
+const obj = (kind, x, y, z, observedAt, endAt, extra = {}) => ({ kind, layout:'test', owner:null, operator:null,
+  observedAt, restAt:observedAt, x, y, z, fromX:x, fromY:y, fromZ:z, endAt, ...extra });
+const selmaAt = (y, at = 53, end = 70, extra = {}) => obj('selma', 2.05, y, .6, 51, end, { restAt:at, fromX:1, fromY:-3, ...extra });
+const landed = (objects, patch = {}) => detectAction({ gadgetCandidates:[], breachObjects:objects, ...patch });
+
+test('a decoded SELMA resting point times the cut by its first charge record end, never the throw', () => {
+  const objects = [selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,58.5), obj('charge',2.05,-.05,.4,58.5,62),
+    obj('battery',2.4,.4,0,52,58.7,{ owner:'D' }), obj('reinforcement?',2.1,.05,0,10,null,{ owner:'D' })];
+  const [cut, ...rest] = landed(objects);
+  assert.equal(rest.length,0);
+  assert.equal(cut.source,'action');
+  assert.equal(cut.time,58.5);
+  assert.equal(cut.kind,'breach');
+  assert.deepEqual(cut.action.stages,[58.5,62]);
+  assert.equal(cut.action.at,53);
+  assert.equal(cut.action.basis,'landing');
+  assert.match(actionOpeningLabel(cut),/from 58.50 s · SELMA\? on the wall from 53.00 s · charge records end 58.50, 62.00 s · Later crossings 120.40 s and 122.40 s · Battery record \(D\) 52.00–58.70 s, end cause unknown · Possible reinforcement \(D\) seen 10.00 s/);
+  // The landing replaces the heading projection: the same throw candidate adds no earlier cue.
+  assert.deepEqual(inferred(landed(objects,{ gadgetCandidates:[selma] })).map(c => c.time),[58.5]);
+});
+
+test('landings need a charge end on an eligible panel and two later crossings; repeats keep the earliest', () => {
+  for (const objects of [[selmaAt(-.05)], [selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,null)],
+    [selmaAt(-.9), obj('charge',2.05,-.9,.9,53.2,58.5)], [selmaAt(-.05,53,55), obj('charge',2.05,-.05,.9,60,64)],
+    [selmaAt(-.05,53,70,{ z:3 }), obj('charge',2.05,-.05,3,53.2,58.5)]])
+    assert.deepEqual(inferred(landed(objects)),[],JSON.stringify(objects[0]));
+  assert.deepEqual(inferred(landed([selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,58.5)],
+    { players:[actionRound.players[0], lateCrossings[0]] })),[]);
+  const blocked = { ...scene, floors:[{ ...scene.floors[0], walls:[soft,{ a:[0,-.6], b:[4,-.6], thickness:.15, kind:'solid' }] }] };
+  assert.deepEqual(inferred(detectAction({ gadgetCandidates:[], breachObjects:[selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,58.5)] }, blocked)),[]);
+  const twice = landed([selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,58.5),
+    selmaAt(.05,90,100), obj('charge',2.15,.05,.9,90.2,95)]);
+  assert.deepEqual(inferred(twice).map(c => c.time),[58.5]);
+  // A rebuilt cache with no decoded landing never falls back to the aim projection.
+  assert.deepEqual(inferred(landed([], { gadgetCandidates:[selma] })),[]);
+  // An older cache without breach objects keeps the aim projection.
+  assert.deepEqual(inferred(detectAction()).map(c => c.time),[52.1]);
+});
+
+test('separate throws that could explain the same later lane leave the movement estimate', () => {
+  const [ace, ...others] = actionRound.players;
+  const track = [...ace.track, ...ace.track.map(([t,...pose]) => [t+48,...pose])];
+  const changes = detectAction({ gadgetCandidates:[selma,{ ...selma,time:100.1 }], players:[{ ...ace, track },...others] });
+  assert.deepEqual(changes.map(c => [c.source,c.time]),[['crossings',122.4]]);
+});
+
+test('action cut can widen with later independent movement and returns to its original size on rewind', () => {
+  const later = [player('C',140,3.03),player('D',142,3.1)];
+  const changes = detectAction({ players:[...actionRound.players,...later] });
+  assert.equal(changes.length,2);
+  const [initial, wider] = bindWallChanges(changes,'1F',[{ ...soft }]);
+  assert.equal(wider.widens,initial);
+  assert.deepEqual(visibleChanges([initial,wider],160),[wider]);
+  assert.deepEqual(visibleChanges([initial,wider],140),[initial]);
+  assert.ok(openingExtent(wider).radius >= openingExtent(initial).radius + Math.abs(initial.along-wider.along));
+  const geometry = t => splitPanels(initial.wall,2.35,visibleChanges([initial,wider],t));
+  const original = geometry(140);
+  const expanded = geometry(160);
+  const lintel = (panels,x) => panels.find(p => p.wall.a[0] <= x && p.wall.b[0] > x).bottom;
+  const boundaries = [...new Set([...original,...expanded].map(p => p.wall.a[0]))].sort((a,b) => a-b);
+  for (const [i,x] of boundaries.entries()) {
+    const mid = (x + (boundaries[i+1] ?? soft.b[0])) / 2;
+    assert.ok(lintel(expanded,mid) >= lintel(original,mid), `opening re-closed at ${mid}`);
+  }
+  assert.deepEqual(geometry(70),original);
+  assert.equal(geometry(51).length,1);
+});
+
+test('nearby possible explosives and clusters of distinct aimed shots need later traversal', () => {
+  for (const label of ['Frag?','Nitro?']) {
+    const gadgetCandidates = [{ ...selma, label }];
+    assert.deepEqual(inferred(detectAction({ gadgetCandidates })).map(openingHeight),[1.45]);
+    assert.equal(inferred(detectAction({ gadgetCandidates, players:[actionRound.players[0]] })).length,0);
+  }
+  const shots = [55,55.2,55.4].map(time => ({ owner:'thrower', time, x:2, y:-2, z:0, heading:90, pitch:-6 }));
+  const fire = (shotPositions, patch = {}) => inferred(detectAction({ gadgetCandidates:[], shotPositions, ...patch }));
+  assert.deepEqual(fire(shots).map(c => [c.time,c.action.label]),[[55.4,'Aimed shots?']]);
+  const continuous = [...shots,...[55.6,55.8,56].map(time => ({ ...shots[0], time }))];
+  assert.deepEqual(fire(continuous).map(c => c.time),[55.4]);
+  const separate = [...shots,...shots.map(p => ({ ...p, time:p.time+3 }))];
+  assert.deepEqual(fire(separate),[]);
+  const afterUse = [...shots,...shots.map(p => ({ ...p, time:p.time+66 }))];
+  assert.deepEqual(fire(afterUse).map(c => c.time),[55.4]);
+  for (const invalid of [
+    shots.slice(1), shots.map(p => ({ ...p,time:55 })), shots.map(p => ({ ...p,heading:270 })),
+    shots.map(p => ({ ...p,pitch:null })), shots.map(p => ({ ...p,pitch:35 })),
+    [...shots.slice(0,2),{ ...shots[2],owner:'unmatched' }],
+    [...shots.slice(0,2),{ ...shots[2],time:56 }],
+    [...shots.slice(0,2),{ ...shots[2],x:3 }],
+  ]) assert.deepEqual(fire(invalid),[]);
+  assert.deepEqual(fire(shots,{ players:[actionRound.players[0]] }),[]);
+});
+
+// native_tracks/34 device objects: a wall charge or Thermite record end, with one later crossing.
+const deviceAt = (kind, x, y, observedAt, endAt, extra = {}) => obj(kind, x, y, .9, observedAt, endAt,
+  { owner:'JustBad-', operator:'Striker', ...extra });
+const crossers = [player('A',120)];
+const withDevice = (objects, patch = {}, map = scene) =>
+  inferred(detectAction({ gadgetCandidates:[], breachObjects:objects, players:crossers, ...patch }, map));
+
+test('a decoded wall charge or Thermite opens the lane from its record end with one later crossing', () => {
+  const [cut, ...rest] = withDevice([deviceAt('wall-charge',2.05,-.05,53,58.5)]);
+  assert.equal(rest.length,0);
+  assert.equal(cut.source,'action');
+  assert.equal(cut.kind,'breach');
+  assert.equal(cut.time,58.5);
+  assert.equal(openingHeight(cut),2.05);
+  assert.equal(cut.along,2.05);
+  assert.ok(Math.abs(openingExtent(cut).width - 1.5) < 1e-9);
+  assert.deepEqual(cut.action,{ label:'Wall charge?', crossings:[120.2], basis:'device', at:53, stages:[58.5], owner:'JustBad-', notes:[] });
+  assert.equal(actionOpeningLabel(cut),'Estimated opening · Wall charge? (JustBad-) seen 53.00 s · record ends 58.50 s · Later crossing 120.20 s');
+  // Seen elsewhere first: the label gives the first observation at the resting point.
+  const [carried] = withDevice([deviceAt('wall-charge',2.05,-.05,40,58.5,{ restAt:53 })]);
+  assert.equal(carried.action.at,53);
+  assert.equal(withDevice([deviceAt('wall-charge',2.05,-.05,40,58.5,{ restAt:44 })]).length,0);
+  const [thermite] = withDevice([deviceAt('thermite',2.05,-.05,53,58.5,{ owner:null })]);
+  assert.ok(Math.abs(openingExtent(thermite).width - 2) < 1e-9);
+  assert.equal(actionOpeningLabel(thermite),'Estimated opening · Thermite charge? seen 53.00 s · record ends 58.50 s · Later crossing 120.20 s');
+  const noted = withDevice([deviceAt('wall-charge',2.05,-.05,53,58.5), obj('reinforcement?',2.1,.05,0,10,null,{ owner:'D' })]);
+  assert.match(actionOpeningLabel(noted[0]),/Later crossing 120.20 s · Possible reinforcement \(D\) seen 10.00 s$/);
+  // The cut is clamped to the panel and rewinds with the clock; it counts as one passage.
+  const rendered = { ...soft };
+  const bound = bindWallChanges([cut],'1F',[rendered]);
+  for (const time of [null, 58.49, 58.5, 90, 160, 70, 50]) {
+    const active = visibleChanges(bound,time);
+    const open = time >= 58.5;
+    assert.equal(passageCount(active),Number(open));
+    assert.equal(splitPanels(rendered,2.1,active).length,open ? 7 : 1);
+  }
+  const [clamped] = withDevice([deviceAt('thermite',.3,-.05,53,58.5)], { players:[player('A',120,.5)] });
+  assert.deepEqual([clamped.along,openingExtent(clamped).width],[.3,1.3]);
+  // The movement-only estimate is replaced, not duplicated.
+  assert.deepEqual(detectAction({ gadgetCandidates:[], breachObjects:[deviceAt('wall-charge',2.05,-.05,53,58.5)], players:crossers })
+    .map(c => [c.source,c.time]),[['action',58.5]]);
+});
+
+test('a device needs a decoded record end, a panel at its height and a crossing after the end', () => {
+  const ok = deviceAt('wall-charge',2.05,-.05,53,58.5);
+  assert.equal(withDevice([ok]).length,1);
+  assert.equal(withDevice([{ ...ok, z:1.5, endAt:ok.restAt }]).length,1);
+  for (const objects of [
+    [{ ...ok, endAt:null }], [{ ...ok, endAt:NaN }], [{ ...ok, endAt:52 }], [{ ...ok, observedAt:30, restAt:30 }],
+    [{ ...ok, observedAt:30 }].map(o => ({ ...o, restAt:44 })),
+    [{ ...ok, y:-.9 }], [{ ...ok, y:.6 }], [{ ...ok, x:4.2 }], [{ ...ok, z:3 }], [{ ...ok, x:NaN }],
+    [{ ...ok, kind:'charge' }], [{ ...ok, kind:'reinforcement?' }],
+  ]) assert.deepEqual(withDevice(objects),[],JSON.stringify(objects[0]));
+  // No later crossing, a crossing before the record end, or only one outside the 1.5 m cut.
+  assert.deepEqual(withDevice([ok],{ players:[] }),[]);
+  assert.deepEqual(withDevice([ok],{ players:[player('A',50)] }),[]);
+  assert.deepEqual(withDevice([ok],{ players:[player('A',120,.9)] }),[]);
+  assert.deepEqual(withDevice([ok],{ players:[player('A',120,3.1)] }),[]);
+  assert.equal(withDevice([ok],{ players:[player('A',120,2.8)] }).length,1);
+  assert.equal(withDevice([ok],{ players:[player('A',120,1.3)] }).length,1);
+  // A crossing after the player died, or on another floor, is no crossing.
+  assert.deepEqual(withDevice([ok],{ deaths:new Map([['A',120.1]]) }),[]);
+  assert.deepEqual(withDevice([ok],{ players:[player('A',120,2,3)] }),[]);
+  const blocked = { ...scene, floors:[{ ...scene.floors[0], walls:[soft,{ a:[0,-.6], b:[4,-.6], thickness:.15, kind:'solid' }] }] };
+  assert.deepEqual(withDevice([ok],{},blocked),[]);
+  assert.deepEqual(withDevice([ok],{},{ ...scene, floors:[{ ...scene.floors[0], walls:[{ ...soft, kind:'solid' }] }] }),[]);
+  assert.deepEqual(withDevice([ok],{},{ ...scene, registration:{ status:'approximate' } }),[]);
+});
+
+test('an earlier crossing of the lane, or an opening already estimated there, keeps movement timing', () => {
+  const ok = deviceAt('wall-charge',2.05,-.05,53,58.5);
+  // Someone crossed the lane before the record ended (also between placement and end).
+  assert.deepEqual(withDevice([ok],{ players:[player('C',40,2.2),player('A',120)] }),[]);
+  assert.deepEqual(withDevice([ok],{ players:[player('C',56,2.2),player('A',120)] }),[]);
+  // Two players already estimated an opening before the end.
+  const prior = detectAction({ gadgetCandidates:[], breachObjects:[ok], players:[player('C',40,2.72),player('D',42,2.78),player('A',120)] });
+  assert.deepEqual(prior.map(c => [c.source,c.time]),[['crossings',42.4]]);
+  // Prep damage on the lane.
+  const prep = { wall:soft, floor:'1F', time:30, along:2.05, kind:'activity', source:'prep' };
+  assert.deepEqual(inferred(crossingEstimates(scene,{ ...actionRound, gadgetCandidates:[], breachObjects:[ok], players:crossers },[prep],true)),[]);
+  // A crossing far from the cut does not veto.
+  assert.equal(withDevice([ok],{ players:[player('C',40,3.9),player('A',120)] }).length,1);
+});
+
+test('a crossing inside 65 cm of a panel end counts only within the device cut, down to 25 cm', () => {
+  const near = deviceAt('wall-charge',.5,-.05,53,58.5);
+  const [cut] = withDevice([near],{ players:[player('E',120,.4)] });
+  assert.equal(cut.time,58.5);
+  assert.deepEqual([cut.along,openingExtent(cut).width],[.5,1.25]);
+  assert.deepEqual(cut.action.crossings,[120.2]);
+  for (const time of [40,56]) {
+    assert.deepEqual(withDevice([near],{ players:[player('earlier',time,.4),player('E',120,.4)] }),[]);
+  }
+  const marginal = player('E',120,.3);
+  marginal.track[2][1] = .1;
+  assert.deepEqual(withDevice([near],{ players:[marginal] }),[]);
+  assert.equal(withDevice([near],{ players:[player('E',120,.26)] }).length,1);
+  assert.deepEqual(withDevice([near],{ players:[player('E',120,.2)] }),[]);
+  // The far end of the panel, with the cut centred on it.
+  const [far] = withDevice([deviceAt('thermite',3.6,-.05,53,58.5)],{ players:[player('E',120,3.7)] });
+  assert.ok(Math.abs(openingExtent(far).width - 1.4) < 1e-9);
+  assert.deepEqual(withDevice([deviceAt('thermite',3.6,-.05,53,58.5)],{ players:[player('E',120,3.9)] }),[]);
+  // Outside the cut the same end-tier crossing is nothing, and the general detector is unchanged.
+  assert.deepEqual(withDevice([deviceAt('wall-charge',2.05,-.05,53,58.5)],{ players:[player('E',120,.4)] }),[]);
+  assert.deepEqual(withDevice([deviceAt('wall-charge',3.4,-.05,53,58.5)],{ players:[player('E',120,.4)] }),[]);
+  const pair = [player('E',120,.4),player('F',121,.45)];
+  assert.deepEqual(crossingEstimates(scene,{ ...round, duration:160, players:pair }),[]);
+  assert.deepEqual(detectAction({ gadgetCandidates:[], players:pair }),[]);
+  // Without a decoded device the edge pair stays a non-passage; with one, only the cut is opened.
+  assert.deepEqual(detectAction({ gadgetCandidates:[], breachObjects:[], players:pair }),[]);
+});
+
+test('devices keep the earliest of repeated records, outrank a projected heading, and leave older caches alone', () => {
+  const first = deviceAt('wall-charge',2.05,-.05,53,58.5), again = deviceAt('wall-charge',2.4,-.05,60,70);
+  assert.deepEqual(withDevice([again,first]).map(c => c.time),[58.5]);
+  const apart = deviceAt('thermite',.5,-.05,60,70);
+  assert.deepEqual(withDevice([first,apart],{ players:[player('A',120),player('B',130,.5)] }).map(c => c.time).sort((a,b) => a-b),[58.5,70]);
+  // A projected Frag? on the same lane never removes the decoded device.
+  const frag = { ...selma, label:'Frag?' };
+  assert.deepEqual(withDevice([first],{ gadgetCandidates:[frag], players:[...actionRound.players.slice(0,1),...lateCrossings] })
+    .map(c => [c.action.label,c.time]),[['Wall charge?',58.5]]);
+  // Caches built before native_tracks/34 hold no device kinds, or no objects at all.
+  assert.deepEqual(withDevice([]),[]);
+  assert.deepEqual(inferred(detectAction({ breachObjects:undefined, players:crossers })),[]);
+  assert.deepEqual(detectAction({ breachObjects:undefined, players:crossers, gadgetCandidates:[] }).map(c => c.source),[]);
+  assert.deepEqual(inferred(detectAction()).map(c => c.time),[52.1]);
+  assert.deepEqual(inferred(landed([selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,58.5)])).map(c => c.time),[58.5]);
+});
+
+test('overlapping charge cuts leave both supported lanes open at their crossing times', () => {
+  const first = deviceAt('thermite',2.4,-.05,53,58.5);
+  const second = deviceAt('thermite',1.6,-.05,61,66);
+  const cuts = withDevice([second,first],{ players:[player('A',120,2.8),player('B',130,1.1)] });
+  assert.deepEqual(cuts.map(c => c.time),[58.5,66]);
+  const open = (time, x) => splitPanels(soft,2.35,visibleChanges(cuts,time))
+    .filter(p => p.wall.a[0] <= x && x <= p.wall.b[0]).every(p => p.bottom > 1.7);
+  assert.equal(open(65,1.1),false);
+  assert.equal(open(120.2,2.8),true);
+  assert.equal(open(130.2,1.1),true);
+  assert.equal(open(54,2.8),false);
+});
+
+const breachFixture = process.env.SIEGE_BREACH_FIXTURE;
+const fullBreachFixture = process.env.SIEGE_BREACH_FULL_FIXTURE;
+for (const [rate, file, crossings] of breachFixture ? [
+  ['5 Hz',process.env.SIEGE_BREACH_5HZ_FIXTURE ?? join(breachFixture,'native.json'),[170.26,172.1]],
+  ...(fullBreachFixture ? [['full rate',fullBreachFixture,[170.18,172.017]]] : []),
+] : []) test(`saved Clubhouse SELMA candidate and traversal control (${rate})`, () => {
+  const read = path => JSON.parse(readFileSync(path,'utf8'));
+  const map = read(join(breachFixture,'map.json'));
+  const { rounds } = read(file);
+  const [positive, control] = rounds.slice(0,2).map(r => {
+    assert.equal(String(r.build),'10079330');
+    assert.equal(r.trackRate === 'full',rate === 'full rate');
+    const round = buildRecapRound({ events:[] },r);
+    // native_tracks/34 caches add wall-charge openings on other walls: this check is the SELMA cut.
+    return { round, action:inferred(automaticOpenings(map,round)).filter(c => c.action.basis !== 'device') };
+  });
+  const [opening] = positive.action;
+  assert.equal(positive.action.length,1);
+  assert.equal(opening.floor,'2F');
+  // native_tracks/33 caches carry decoded landings; older caches use the aim projection.
+  const landing = Boolean(positive.round.breachObjects);
+  const start = landing ? 78.638666 : 74.175517;
+  assert.equal(opening.time,start);
+  assert.equal(openingHeight(opening),2.05);
+  assert.deepEqual(opening.wall.a,[-50.82,79.19]);
+  assert.deepEqual(opening.wall.b,[-50.82,83]);
+  assert.equal(opening.action.label,'SELMA?');
+  assert.deepEqual(opening.action.crossings,crossings);
+  assert.equal(opening.action.basis,landing ? 'landing' : 'heading');
+  if (landing) {
+    assert.equal(opening.action.at,75.091332);
+    assert.deepEqual(opening.action.stages,[78.638666,81.623759]);
+  }
+  assert.equal(crossingEstimates(map,positive.round).find(c => c.floor === opening.floor &&
+    c.wall.a[0] === opening.wall.a[0] && c.wall.a[1] === opening.wall.a[1]).time,crossings[1]);
+  for (const time of [start - 1e-6,start,100,positive.round.duration,70]) {
+    const active = visibleChanges(positive.action,time);
+    assert.equal(splitPanels(opening.wall,2.1,active).length,time >= opening.time ? 7 : 1);
+  }
+  assert.deepEqual(control.action,[]);
+});
+
+// Acceptance case (docs/research/GADGET_DISCOVERY.md, wall passage cause scan): Clubhouse match
+// f38a8bd2bfc59ec2 R1, JustBad-'s wall charge on the 1F wall x=-62.77, crossed later at ~135.6 s.
+for (const [rate, file, crossing] of breachFixture ? [
+  ['5 Hz',process.env.SIEGE_BREACH_5HZ_FIXTURE ?? join(breachFixture,'native.json'),135.62],
+  ...(fullBreachFixture ? [['full rate',fullBreachFixture,135.64]] : []),
+] : []) test(`saved Clubhouse wall charge opens before the later crossing (${rate})`, t => {
+  const read = path => JSON.parse(readFileSync(path,'utf8'));
+  const map = read(join(breachFixture,'map.json'));
+  const { extractor, rounds } = read(file);
+  const [r1] = rounds;
+  const round = buildRecapRound({ events:[] },r1);
+  if (Number(extractor?.split('/').at(-1)) < 34) return t.skip('cache predates native_tracks/34');
+  assert.ok(round.breachObjects?.some(o => o.kind === 'wall-charge'), 'decoded wall charge missing from supported cache');
+  const doors = inferred(automaticOpenings(map,round)).filter(c => c.floor === '1F' && c.wall.a[0] === -62.77);
+  assert.equal(doors.length,1);
+  const [cut] = doors;
+  assert.deepEqual([cut.wall.a,cut.wall.b],[[-62.77,74.24],[-62.77,70.95]]);
+  assert.equal(cut.time,111.138507);
+  assert.equal(cut.action.basis,'device');
+  assert.equal(cut.action.owner,'JustBad-');
+  assert.equal(actionOpeningLabel(cut),`Estimated opening · Wall charge? (JustBad-) seen 106.09 s · record ends 111.14 s · Later crossing ${crossing.toFixed(2)} s · Possible reinforcement (VelocityIQ) seen 32.89 s`);
+  // The crossing is 37 cm from the panel end (the general 65 cm rule rejects it) and lies in the cut.
+  assert.deepEqual(crossingEstimates(map,round).filter(c => c.floor === '1F' && c.wall.a[0] === -62.77),[]);
+  const track = round.players.find(p => p.name === 'JustBad-').track;
+  const at = track.find(row => row[0] >= crossing);
+  const u = cut.wall.a[1] - at[2];
+  const { width, radius } = openingExtent(cut);
+  assert.ok(u > .25 && u < .65 && Math.abs(u - cut.along) <= radius,`crossing ${u}`);
+  assert.ok(Math.abs(width - 1.3) < .01);
+  // Open from the record end to the end of the round, closed before it.
+  for (const [time,open] of [[111.13,false],[111.138507,true],[crossing,true],[round.duration,true],[90,false]]) {
+    const panels = splitPanels(cut.wall,2.35,visibleChanges([cut],time));
+    const through = panels.find(p => at[2] <= p.wall.a[1] + 1e-9 && at[2] >= p.wall.b[1] - 1e-9);
+    assert.equal(through.bottom >= 1.9,open,`wall at ${time}`);
+  }
+  if (rate === 'full rate') {
+    const r4 = buildRecapRound({ events:[] },rounds.find(r => r.number === 4));
+    const cuts = inferred(automaticOpenings(map,r4)).filter(c =>
+      c.floor === '2F' && c.wall.a[0] === -50.82 && c.action.basis === 'device');
+    assert.deepEqual(cuts.map(c => c.time.toFixed(2)),['79.61','85.41']);
+    for (const [y,time] of [[80.1652,147.9756],[82.2499,149.9655]]) {
+      assert.ok(splitPanels(cuts[0].wall,2.35,visibleChanges(cuts,time)).every(({wall,bottom}) =>
+        y < wall.a[1] || y > wall.b[1] || bottom > 1.7));
+    }
+  }
 });
 
 // Separating-axis check with a 1 mm tolerance for shared edges. Concave

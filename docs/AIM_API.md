@@ -62,6 +62,8 @@ General rules:
 
 An `unregistered` map can still be drawn standalone (pixel scale 0.08 m/px), but the UI must not overlay player tracks on it. Instead it shows a "map not aligned to this replay" chip and falls back to floor grids.
 
+Optional `registration.passages.spans` entries store the source wall endpoints `a` and `b`, a `floor` name, and the open interval in metres from `a`. A span with `reviewedDoor: true` supplies doorway trim for the static gap already cut into the published wall geometry. The span also lets a future wall retrace carry the gap forward.
+
 ## 2. Engine endpoints
 
 All responses are JSON. Errors come back as `{"error": "..."}` with an HTTP status.
@@ -303,6 +305,17 @@ Version 21 accepts build `10079330` for ammo, HP and pitch. Each `shotPositions`
 Version 22 holds a still player's position and a steady facing in 5 Hz tracks, and `shotPositions` includes the first shot after a pause. Version 23 extends both rules to full rate and replaces version 22's `stillRows` with a tag on the row itself. A 5 Hz row may have a sixth value: `"still"` between two records at the same spot, or `"held"` for a last known position. At full rate, `observedPosition` (index 6) may be `"still"` and `yawRecordType` (index 5) `"steady"`. Engagement tracks may start with one `"held"` row for drawing. Never measure from a held row. See [the evidence](research/STILL_POSITIONS.md).
 
 Version 32 (`native_tracks/32`) adds `pitch` to every `shotPositions` row: observed view pitch in degrees (positive up), or null when the build is unchecked or no pitch record lies within 0.25 s before or 0.1 s after the shot. Full rate and 5 Hz both carry it, because the pitch scan now also runs at 5 Hz. The 5 Hz per-sample pitch column does not exist, so `coverage.pitch` stays `false` there; the new `coverage.shotPitch` is `true` when any `shotPositions` row in the payload has a non-null pitch, at either rate. Only the upward sign is verified, and only against kills with the victim clearly above the shooter; see [shot pitch](research/REPLAY_SCENES.md#shot-pitch-and-the-3d-shot-cue-2026-12-18) and its rerunnable `research/native/shot_pitch_check.py`. Re-index saved matches to populate it.
+
+Version 33 (`native_tracks/33`) adds an optional per-round `breachObjects: { schema: "breach-objects/1", objects: [...] }` at both rates. Each object has:
+- `kind`: one of `selma`, `charge`, `battery`, `claw`, `reinforcement?`, and from version 34 `thermite` or `wall-charge`.
+- `layout`, and `owner`/`operator`. These are null without a unique roster link, or when the role conflicts with the operator.
+- `observedAt`, and `restAt`, the first observation at the final position.
+- The final position `x/y/z` and the first position `fromX/fromY/fromZ`.
+- `endAt`: when the record's terminal tag appears, or null. It is never a cause.
+
+Times use the fitted elapsed clock, inside supported anchor intervals only. Points come only from the six record kinds that carried world positions, and a reused handle never joins two lifetimes. `charge` and `reinforcement?` are unnamed layouts identified by association, per the [breach lifecycle check](research/GADGET_DISCOVERY.md#breach-lifecycle-check--2026-12-19). The bump changes the cache key, so saved matches rebuild on first open.
+
+Version 34 (`native_tracks/34`) adds two `breachObjects` kinds from the [wall passage cause scan](research/GADGET_DISCOVERY.md#wall-passage-cause-scan--2026-12-19): `thermite` (layout `c01f.46.cd00`; every linked owner was Thermite) and `wall-charge` (layout `c01f.46.e500`; owner shared by Striker, Zofia, Zero, Fuze, Grim and Ying, so no gadget is named). Both are layout hypotheses, `endAt` is a record end and never a detonation or cause. These objects carry their owner from the `c003` length-55 record whose type byte is 6 and whose roster id sits at offset 39. The shared `reference_offset` is unchanged, so `gadgetCandidates` and every other evidence path read exactly what they did. `breachObjects` owners now also skip the placeholder roster id `6366317606386794496`, which 56 usernames share: that object keeps its position and has `owner: null`. On the 18 saved matches with a `/33` cache, 790 non-device objects matched on kind, observation time, x, y and owner on `/34`. Version 35 invalidates a handle generation if its layout changes without a new creation record. Both rates of the rebuilt Clubhouse match preserved all breach objects. The bump changes the cache key, so saved matches rebuild on first open (the Aim index needs **Update matches** to pick it up).
 
 ## 10. Rotation-only rows (`rotation-only/1`)
 

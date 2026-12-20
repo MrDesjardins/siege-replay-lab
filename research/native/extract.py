@@ -1911,6 +1911,11 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             # put the final observation outside playback.
             if candidates[-1]["time"] > result["durationSeconds"]:
                 result["durationSeconds"] = round(to_sec(frames[-1][1]), 6)
+        breach = gadget_evidence.breach_objects(stream, frames, round_json, fit)
+        if breach is not None:
+            # Lifecycles of SELMA, charge stages, batteries, claws and possible
+            # reinforcements. Record ends are not causes.
+            result["breachObjects"] = {"schema": gadget_evidence.BREACH_SCHEMA, "objects": breach}
         if planted and plant_timestamp_source == "clock_reset" and fit["reset"] is not None and plant_t is not None:
             defuser = plant_evidence.planted_defuser(stream, frames, round_json, fit, plant_t, handles)
             if defuser:

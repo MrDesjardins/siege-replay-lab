@@ -41,6 +41,17 @@ export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFlo
   const uncertain: Map3DWall[] = [];
   const objectives = floor.image === `/blueprints/nighthaven-${floor.sheet}.jpg` ? objectiveSpans[key] : undefined;
   const fitted = map.registration.status === 'fitted';
+  if (fitted) {
+    for (const {floor: name, a, b, open, reviewedDoor} of map.registration.passages?.spans ?? []) {
+      if (name !== floor.name || !reviewedDoor) continue;
+      const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+      if (!(length > 0) || open[0] < 0 || open[1] > length + .001 || !(open[1] > open[0])) continue;
+      const at = (distance: number): Vec2 => [a[0] + dx * distance / length, a[1] + dy * distance / length];
+      const span = { a: at(open[0]), b: at(Math.min(open[1], length)) };
+      passages.push(span);
+      doorFrames.push(span);
+    }
+  }
   const cooking = fitted && key === 'kafe/1F' && floor.sheet === 1 && floor.image === '/blueprints/kafe-1.jpg';
   if (!project || (!cooking && !objectives && !(fitted && (doorways[key] || disputedWalls[key])))) {
     return { ...shown, rails, sills, passages, doorFrames, uncertain };

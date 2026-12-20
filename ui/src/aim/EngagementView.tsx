@@ -12,7 +12,7 @@ import { hasRoomLabels, roomLabels, type RoomLabel } from '../lib/roomLabels';
 import { drawsVector, LABEL_FONT, planPalette, vectorPlan } from '../lib/vectorPlan';
 import { useLightScheme, usePlanArt, type PlanArt } from '../lib/usePlanArt';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from './theater/reviewedPlan';
-import { automaticOpenings } from '../roundRecap/destruction';
+import { automaticOpenings, openingEvidenceLabel } from '../roundRecap/destruction';
 import type { RecapRound } from '../roundRecap/model';
 import type { NativeGadgetCandidate } from '../types';
 import { createPortal } from 'react-dom';
@@ -930,10 +930,27 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <span>Activity</span>
             </label>}
             {stageView === '3d' && openings.length > 0 && <label className="aim-toggle"
-              title="Violet shows possible prep damage. Cyan indicates estimated passages from crossings and hatch drops. Creation time and shape are unknown.">
+              title="Cyan shows estimated passages. Same-lane crossings can support an earlier gadget or shot cue as an estimated start. Cause, damage time and shape are uncertain. Violet shows possible prep damage.">
               <input type="checkbox" checked={showEstimates} onChange={ev => setShowEstimates(ev.target.checked)} />
               <span>Estimated openings</span>
             </label>}
+            {stageView === '3d' && showEstimates && openings.some(openingEvidenceLabel) && <details className="aim-disclosure">
+              <summary>Breach evidence</summary>
+              <ul>{(() => {
+                // A backed lane cuts both faces from one cue: list it once.
+                const seen = new Set<string>();
+                return openings.flatMap((change, i) => {
+                  const label = openingEvidenceLabel(change);
+                  if (!label || change.kind === 'hatch') return [];
+                  if (change.action) {
+                    const key = `${change.floor}|${change.time}|${change.action.label}`;
+                    if (seen.has(key)) return [];
+                    seen.add(key);
+                  }
+                  return [<li key={i}>{change.floor} · {label}</li>];
+                });
+              })()}</ul>
+            </details>}
             {stageView === '3d' && interior.floors > 0 && <label className="aim-toggle" title={INTERIOR_REFERENCE_HINT}>
               <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
               <span>Show blueprint props</span>

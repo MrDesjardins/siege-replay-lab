@@ -7,6 +7,9 @@ import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
 import { detailContent } from '../src/aim/theater/details/registry.ts';
 import { pointInPolygon } from '../src/aim/theater/details/filter.ts';
 import { blueprintStairs, stairDisplayFades, upperStairTreads } from '../src/aim/theater/mapSurfaces.ts';
+import { reviewedPlan } from '../src/aim/theater/reviewedPlan.ts';
+import { sheetProjector } from '../src/aim/theater/details/projection.ts';
+import { Line3, Vector3 } from 'three';
 
 const load = path => JSON.parse(readFileSync(new URL(`../../research/map3d/${path}.json`, import.meta.url), 'utf8'));
 const savedMap = (slug) => {
@@ -17,6 +20,34 @@ const savedMap = (slug) => {
 /** Numbers of an SVG path, as plan-metre points. */
 const points = d => [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => [Number(m[1]), Number(m[2])]);
 const minX = shapes => Math.min(...shapes.flatMap(s => points(s.d).map(p => p[0])));
+
+test('reviewed Oregon and Kafe gaps clear observed lanes and preserve both adjacent walls', () => {
+  const gaps = [
+    ['oregon','2F',963.5237,592.8,597.5,[[963.5,582],[963.5,606]]],
+    ['kafe','1F',959.5325,467,475.8,[[960,461],[960.5,484]]],
+    ['kafe','2F',1028.0179,487,497,[[1028,481],[1028,501]]],
+  ];
+  for (const [slug,name,u,openA,openB,adjacent] of gaps) {
+    const map = savedMap(slug), i = map.floors.findIndex(f => f.name === name), floor = map.floors[i];
+    const project = sheetProjector(floor.imageCorners,{width:1600,height:900});
+    const shown = reviewedPlan(map,floor,floor);
+    const vector = ([x,y]) => new Vector3(x,y,0);
+    const blocked = pixel => {
+      const point = vector(project(pixel));
+      return shown.walls.some(w => {
+        const line = new Line3(vector(w.a),vector(w.b));
+        const at = line.closestPointToPointParameter(point,false);
+        return 0 <= at && at <= 1 && line.at(at,new Vector3()).distanceTo(point) <= w.thickness / 2;
+      });
+    };
+    for (const v of [openA,openB]) assert.equal(blocked([u,v]),false,`${slug}/${name} y=${v}`);
+    for (const pixel of adjacent) assert.equal(blocked(pixel),true,`${slug}/${name} at ${pixel}`);
+    assert.ok(shown.doorFrames.length);
+    const shapes = vectorPlan(map,i).shapes;
+    assert.ok(shapes.some(s => s.key === 'passages'));
+    assert.ok(shapes.some(s => s.key === 'door-jambs'));
+  }
+});
 
 test('the Nighthaven upper plan omits lower-floor walls and keeps only the landing approach', () => {
   const map = savedMap('nighthaven');

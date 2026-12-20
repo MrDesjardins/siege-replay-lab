@@ -264,3 +264,126 @@ class GadgetEvidenceTests(unittest.TestCase):
         self.assertEqual((sig["objects"], sig["rounds"], sig["conflicts"]), (4, 2, 2))
         self.assertEqual((sig["present"]["Ace"], sig["linked"]["Ace"], sig["linked"]["Hibana"]), (2, 0, 1))
         self.assertEqual(sig["closerThanOthers"], 2)
+
+
+def layout(code_hex, length=50, kind="e01f"):
+    start = record(kind, length, (0, 0, -100))
+    start[42:45] = b"\x01" + bytes.fromhex(code_hex)
+    return bytes(start)
+
+
+def at(kind, length, xyz, pid=None):
+    body = record(kind, length, xyz)
+    if pid is not None:
+        struct.pack_into("<BQ", body, 38, 2, pid)
+    return bytes(body)
+
+
+END = extract.FRAME_RECORD_TAGS[3]
+CREATE = extract.FRAME_RECORD_TAGS[1] + bytes(12)
+ACE = dict(id=PID, operator={"name": "Ace"}, roleName="ACE", username="A")
+
+
+def breach(records, player=ACE, build=10079330, fit=FIT):
+    with patch.object(ge.scene_probe, "snapshot_records", return_value=records):
+        return ge.breach_objects(b"", [], dict(players=[player], codeVersion=build), fit)
+
+
+class BreachLifecycleTests(unittest.TestCase):
+    def test_selma_rest_point_and_record_end_on_a_world_position_kind(self):
+        rows = breach([(20, 1, 0, layout("1702", 84)),
+                       (9020, 1, 0, at("c003", 47, (1, 2, 3), PID)),
+                       (9040, 1, 0, at("c001", 57, (4, 2, 3))),
+                       (9060, 1, 0, at("c001", 57, (5, 2, 3.01))),
+                       (9080, 1, 0, at("c001", 57, (5.01, 2, 3.02))),
+                       (9100, 1, 0, at("2001", 159, (0, .8, .6))),   # local values, not a position
+                       (9150, 1, 0, END)])
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["kind"], row["owner"], row["operator"]), ("selma", "A", "Ace"))
+        self.assertEqual((row["x"], row["y"]), (5.0, 2.0))
+        self.assertEqual((row["fromX"], row["observedAt"], row["restAt"], row["endAt"]), (1.0, 45.1, 45.3, 45.75))
+
+    def test_charge_stage_has_no_owner_and_layouts_outside_the_list_are_ignored(self):
+        rows = breach([(20, 2, 0, layout("1802", 93)), (9020, 2, 0, at("e007", 100, (1, 1, 1))),
+                       (20, 3, 0, layout("cf01", 50)), (9020, 3, 0, at("c003", 47, (2, 2, 2)))])
+        self.assertEqual([(r["kind"], r["owner"]) for r in rows], [("charge", None)])
+
+    def test_a_reused_handle_starts_a_new_lifetime_and_never_joins_across_it(self):
+        rows = breach([(20, 4, 0, layout("cf00", 50)), (30, 4, 0, at("c003", 47, (3, 3, 0), PID)),
+                       (40, 4, 0, CREATE), (9020, 4, 0, at("c003", 47, (9, 9, 0), PID))])
+        self.assertEqual([(r["kind"], r["x"]) for r in rows], [("reinforcement?", 3.0)])
+
+    def test_records_after_the_end_void_the_lifetime_and_role_conflicts_drop_the_owner(self):
+        self.assertEqual(breach([(20, 5, 0, layout("d100", 46, "c01f")), (9020, 5, 0, at("c003", 47, (1, 1, 1), PID)),
+                                 (9030, 5, 0, END), (9040, 5, 0, at("c003", 47, (1, 1, 1), PID))]), [])
+        rows = breach([(20, 5, 0, layout("d100", 46, "c01f")), (9020, 5, 0, at("c003", 47, (1, 1, 1), PID))],
+                      player=dict(ACE, roleName="BANDIT"))
+        self.assertEqual((rows[0]["kind"], rows[0]["owner"]), ("battery", None))
+
+    def test_conflicting_layout_voids_only_that_handle_generation(self):
+        records = [(20, 5, 0, layout("e500", 46, "c01f")),
+                   (9020, 5, 0, at("c003", 47, (1, 1, 1), PID)),
+                   (9021, 5, 0, layout("cd00", 46, "c01f")),
+                   (9030, 5, 0, CREATE),
+                   (9040, 5, 0, layout("cd00", 46, "c01f")),
+                   (9050, 5, 0, at("c003", 47, (2, 2, 2), PID))]
+        self.assertEqual(breach(records[:3]), [])
+        self.assertEqual([(row["kind"], row["x"]) for row in breach(records)], [("thermite", 2.0)])
+
+    def test_unsupported_builds_and_unfit_clocks_add_nothing(self):
+        records = [(20, 1, 0, layout("1702", 84)), (9020, 1, 0, at("c003", 47, (1, 2, 3), PID))]
+        self.assertIsNone(breach(records, build=1))
+        self.assertIsNone(breach(records, fit=dict(FIT, anchors=FIT["anchors"][:2], phase=FIT["phase"][:2])))
+        # A supported round with no breach objects is decoded and empty, not absent.
+        self.assertEqual(breach([(20, 3, 0, layout("cf01", 50)), (9020, 3, 0, at("c003", 47, (2, 2, 2)))]), [])
+
+    def test_wall_charge_and_thermite_layouts_read_the_type_6_owner_at_offset_39(self):
+        def device(code, pid=PID, kind="c003", length=55, type_byte=6):
+            body = bytearray(at(kind, length, (-62.89, 73.69, 1.26)))
+            struct.pack_into("<BQ", body, 38, type_byte, pid)
+            return [(20, 6, 0, layout(code, 46, "c01f")), (9020, 6, 0, bytes(body)), (9120, 6, 0, END)]
+        for code, name in (("e500", "wall-charge"), ("cd00", "thermite")):
+            [row] = breach(device(code))
+            self.assertEqual((row["kind"], row["layout"], row["owner"], row["operator"]), (name, f"c01f.46.{code}", "A", "Ace"))
+            self.assertEqual((row["x"], row["y"], row["z"], row["observedAt"], row["endAt"]), (-62.89, 73.69, 1.26, 45.1, 45.6))
+        # Type 2 stays an owner on the existing form; the type-6 form needs c003 length 55.
+        # Other type bytes, lengths and kinds leave the object unowned.
+        self.assertEqual([r["owner"] for r in breach(device("e500", type_byte=2))], ["A"])
+        for records in (device("e500", type_byte=10), device("e500", length=56), device("e500", kind="c001")):
+            rows = breach(records)
+            self.assertEqual([r["owner"] for r in rows], [None] if rows else [])
+        # The shifted control: an id one byte earlier is not read.
+        shifted = bytearray(at("c003", 55, (1, 1, 1)))
+        struct.pack_into("<BQ", shifted, 37, 6, PID)
+        self.assertEqual([r["owner"] for r in breach([(20, 6, 0, layout("e500", 46, "c01f")), (9020, 6, 0, bytes(shifted))])], [None])
+
+    def test_the_placeholder_roster_id_never_links_and_role_conflicts_still_drop_the_owner(self):
+        placeholder = dict(ACE, id=ge.PLACEHOLDER_ROSTER_ID)
+        body = bytearray(at("c003", 55, (1, 1, 1)))
+        struct.pack_into("<BQ", body, 38, 6, ge.PLACEHOLDER_ROSTER_ID)
+        records = [(20, 6, 0, layout("e500", 46, "c01f")), (9020, 6, 0, bytes(body))]
+        [row] = breach(records, player=placeholder)
+        self.assertEqual((row["kind"], row["owner"], row["operator"]), ("wall-charge", None, None))
+        linked = bytearray(at("c003", 55, (1, 1, 1)))
+        struct.pack_into("<BQ", linked, 38, 6, PID)
+        [life] = ge.breach_lifecycles([*records, (9030, 6, 0, bytes(linked))], [placeholder, ACE])
+        self.assertEqual(life["slot"], 1)
+        # The same id on the existing form is also never an owner (SELMA keeps its object).
+        [row] = breach([(20, 1, 0, layout("1702", 84)), (9020, 1, 0, at("c003", 47, (1, 2, 3), ge.PLACEHOLDER_ROSTER_ID))],
+                       player=placeholder)
+        self.assertEqual((row["kind"], row["owner"]), ("selma", None))
+        # A real roster id on the type-6 form with a repick (role conflict) drops the owner, keeps the object.
+        body = bytearray(at("c003", 55, (1, 1, 1)))
+        struct.pack_into("<BQ", body, 38, 6, PID)
+        [row] = breach([(20, 6, 0, layout("cd00", 46, "c01f")), (9020, 6, 0, bytes(body))], player=dict(ACE, roleName="BANDIT"))
+        self.assertEqual((row["kind"], row["owner"]), ("thermite", None))
+
+    def test_reference_offset_and_gadget_candidates_are_unchanged_by_the_type_6_form(self):
+        body = bytearray(at("c003", 55, (1, 1, 1)))
+        struct.pack_into("<BQ", body, 38, 6, PID)
+        self.assertIsNone(ge.reference_offset(bytes(body)))
+        self.assertEqual(ge.breach_owner_offset(bytes(body)), 39)
+        self.assertEqual(ge.breach_owner_offset(at("c003", 47, (1, 1, 1), PID)), ge.reference_offset(at("c003", 47, (1, 1, 1), PID)))
+        # The type-6 record yields no gadget candidate, with or without a creation layout.
+        self.assertEqual(display([(20, 1, 0, layout("e500", 46, "c01f")), (9020, 1, 0, bytes(body))]), [])

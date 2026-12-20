@@ -107,6 +107,42 @@ For the Villa window case, round 1, `native_tracks.build_payload` at both rates 
 
 **Kapkan follow-up.** Coastline trap case, round 6, build 10050079. The patched parser and `process_round` report Kapkan's death at 1:19 (144.344 s elapsed) and a posthumous kill at 0:34 (191.286 s). Five `d300` points link to Kapkan. The one observed at 60.417 s has a `63` tag at 191.021 s, 0.265 s before the kill. Its position is 2.94 m from the victim's death pose. The other four have earlier tags or none. This is a useful second timing example after Villa, with no independent cause or trigger label. The viewer keeps the observation at 60.417 s.
 
+## Breach lifecycle check · 2026-12-19
+
+**Question.** In Clubhouse R1, does the replay show where Ace's SELMA struck the wall, the Bandit batteries it faced, and the Thatcher EMP the player remembers?
+
+**Source and method.** Local match `Match-2026-12-17_18-52-29-56024` (build 10079330). The cross-check used every local round with Ace, Bandit, Kaid or Thatcher on the roster: 62 rounds, of which 48 had a usable clock fit. The first pass used an exploratory version of [breach_lifecycle.py](../../research/native/breach_lifecycle.py). For each object handle it followed the initial inventory layout, then every decoded position, the terminal tag and the linked roster owner. The probe now calls the shipped `gadget_evidence.breach_objects` and applies the same world-position and lifetime rules. Wall distances use the published `research/map3d/<slug>.json` walls on the matching floor band. Ignored output is in `out/breach-life/rounds.jsonl`. Times are fitted elapsed seconds.
+
+**Clubhouse R1 (one round, observed records).**
+
+| Elapsed s | Record | Position (x, y, z) |
+| --- | --- | --- |
+| 4.75, 11.56 | VelocityIQ (Bandit) `e01f.50.cf00` | (−50.90, 82.45, 4.30), (−50.90, 80.35, 4.30), on the 2F wall at x = −50.82 |
+| 71.53 → 75.28 | noSleep_rb6 (Ace) SELMA handle `f002a6ef` | flies from (−44.70, 80.90) and stops at (−50.91, 82.48, 4.98) |
+| 73.53 → 75.76 | noSleep_rb6 (Ace) SELMA handle `f002a68c` | stops at (−50.69, 80.18, 5.01), 6 cm from the later walk-through lane |
+| 73.87, 76.51 | VelocityIQ battery `c01f.46.d100` | (−51.34, 81.53, 4.30), (−51.35, 80.42, 4.30), about 0.5 m behind the wall; both terminal tags at 78.92 |
+| 73.90–78.57 | unlinked `e01f.93.1802` | (−50.90, 82.48, 5.51); no successor |
+| 75.09–78.64, then 78.63–81.62 | unlinked `e01f.93.1802` | (−50.69, 80.18, z 5.54, then 5.01) |
+| 89.44 | VelocityIQ battery | (−51.35, 82.66, 4.30); no terminal tag in the round |
+| 110.74 → 122.03 | unlinked SELMA handle | stops at (−50.69, 80.48); stages at z 5.21 (113.87–117.57) and 4.68 (117.55–121.02) |
+
+opschop (Thatcher) stayed on 1F near (−49, 63–70) from 69 to 80 s, about 14 m from the batteries and one floor below. His only linked objects there are the shared `cc00` layout ("Claymore?") at his own position at 69.13 and 76.68 s. No object with a positioned initial layout appeared within 40 m of the wall between 74 and 80 s, other than those listed.
+
+**Across rounds.** First measured with the probe on 48 local rounds with a usable clock. That probe had the two pitfalls described under *Implemented* below. The figures here are recomputed from the rebuilt `native_tracks/33` 5 Hz payloads: 18 local matches, 98 rounds, 79 with `breachObjects`.
+- **`e01f.93.1802` behaves like SELMA charge stages.** All 54 objects sit within 0.6 m of a SELMA resting point, in rounds with an Ace-layout handle. One of those is a Consulate round where the parser names the owner Thermite. 23 stages end on the tick the next stage starts at the same spot, and the next one is lower every time (about 0.53 m). This fits sequential detonations working down a wall. It does not establish damage, hole size or when the hole became passable. A stage without a successor may have detonated or been destroyed.
+- **SELMA resting points meet the fitted walls.** Of 33 SELMA objects on fitted maps, 23 rest within 0.35 m of a published wall: 21 breakable and 2 solid. Of all 35, 31 have a charge record end at their resting point.
+- **`e01f.50.cf00` fits the reinforcement hypothesis but is unconfirmed.** Of 610 objects, 487 are first seen in prep. All linked owners are defenders. Linked counts per team and round are mostly 4–10 (range 1–17). The median distance to a published wall is 0.18 m (90th percentile 2.31 m, n = 533 on fitted maps), and 346 are within 0.35 m. Barricades or other deployables could share the layout.
+- **Shared battery terminal tags are not EMP evidence.** Two batteries or Electroclaws ended on the same tick in six rounds. Five of those had neither Thatcher nor Ace.
+- **No EMP layout was found.** In the 9 local rounds with Thatcher, the only Thatcher-linked layouts are shared equipment (`cc00`, `6400`, `6500`, `6600`, one `e01f.64.7b00`). The 945-file audit likewise linked only `cc00` to Thatcher three or more times. The EMP may use an unlinked, unpositioned or unrecognised record. The replay therefore neither confirms nor rules out the EMP. The player infers the EMP from the three batteries and the SELMA landing, without having seen it. That inference stays a separate, user-supplied hypothesis. The player also raised Zofia shooting the batteries from 1F. She was about 56 m away at ground level, with no recorded shot positions between 70 and 80 s.
+
+**What this changes.** The [action-timed breach](../WALL_STATE_RESEARCH.md#action-timed-breach-estimates-2026-12-19) start of 74.175517 s was the SELMA object's throw observation. The handle reached the wall at about 75.1 s, and the first stage in that lane ended at 78.64 s.
+
+**Implemented (`native_tracks/33`).** `gadget_evidence.breach_objects` now emits these lifecycles in the native cache as `breachObjects` ([API](../AIM_API.md)), and the breach detector starts the cut at 78.64 s. Building the cache showed two pitfalls that the probe above shared:
+- On reinforcement and SELMA handles, other record kinds (`2001`, `4004`, `c006`, `a008`) carry local or unrelated values up to 760 m from the referenced position. Positions now come only from `c003`, `e003`, `c007`, `e007`, `c001` and `8003`. This dropped two spurious Clubhouse R1 reinforcement points.
+- A creation tag can reuse a handle after positions. It now starts a new lifetime rather than voiding the handle, which recovered the reinforcement at (−50.90, 80.35).
+
+**Rebuilt-cache sweep.** `/33` 5 Hz payloads were built for the 18 local matches that have saved round headers (98 rounds, of which 83 are on maps with published geometry, and 35 SELMA objects). The 12 matches from 2026-12-18 have no local headers in `out/raw_local` and were not rebuilt. The breach detector ran with and without `breachObjects` on the published maps. The only action-timed cut stayed Clubhouse R1, moving from 74.18 s to 78.64 s. Movement-only openings were unchanged, and no other SELMA met all the gates: a charge end, an eligible unobstructed panel and two later independent crossings. Rejection reasons were not tallied per SELMA. This bounds new false holes on these saved matches. It does not measure missed breaches. Synthetic tests cover the extractor (`test_gadget_evidence.BreachLifecycleTests`) and the detector (`ui/scripts/test-map-details.mjs`).
+
 ## Reproduce locally
 
 Use Python 3.12 with the project requirements for the scan. On Python 3.10.21 the probe can run separately with `zstandard==0.25.0`. The project's `0.26.0` pin requires Python 3.11 or newer. On 3.10.21 the 17 focused tests passed, chunked SHA-256 identified the same 945 inputs and Villa R1 decoded at both rates with the same 19 observations.
@@ -120,3 +156,120 @@ python -m unittest test_gadget_evidence
 ```
 
 The second command rebuilds tables from the existing scan. Each scan begins with a `gadget-audit/1` header and the expected number of unique files. The probe writes a temporary file and replaces the previous scan only after all expected rows arrive. Empty, truncated or older scans require a fresh scan without `--summarize`. Parse failures remain explicit rows and cause a nonzero exit even when all inputs were attempted. A simulated interruption preserved the prior scan. Rebuilding the summary from the final 945 rows gave the same SHA-256 as the original summary. Rescan after changing record parsing. Ignored `out/gadget-audit/rounds.jsonl` keeps recording group ordinals, operators, slots, ticks, estimates and points. `summary.json` groups by source/build/map and includes the two source totals and overall totals. In `layouts`, use `rounds − present[O]` to count files with an exact candidate layout and no operator O before ID, role or time checks. In `signatures`, the `other:` prefix separates records without the inventory placeholder and `@8` or `@13` distinguishes throw suffixes. For operator O and signature S use `picked[O]` as the opportunity count, S's `linked[O]` for files with a matching reference after the role check, and S's `rounds − present[O]` for files showing S when O was absent. Missing keys mean zero. Use `hypotheses` for distinct files across multiple accepted layouts. `conflicts` counts objects excluded by role mismatch. Always inspect failures, unsupported clocks and roster gaps before interpreting zeroes.
+
+## Wall passage cause scan · 2026-12-19
+
+**Question.** A player cannot walk through a soft wall, or fire through one, until something opened it. For every saved local round, find where a player passed through a drawn wall panel (or aimed at one), and list the objects seen at that wall beforehand. Aggregate by object layout, owner operator and map, so unnamed breach devices show up. List passages with no observed cause.
+
+**Source and build.** The 30 local matches (2026-12-14 to 2026-12-18, 164 decodable rounds). Builds 10079330 (150 rounds) and 10050079 (14). Times are fitted elapsed seconds from `process_round` (5 Hz tracks, kill-feed deaths). Tool: [breach_causes.py](../../research/native/breach_causes.py), tests `python -m unittest test_breach_causes` (27 tests). Ignored output is in `out/breach-causes/` (`scans/`, `passages.jsonl`, `clusters.jsonl`, `unexplained.json`, `summary.json`, `acceptance.json`).
+
+**Method.**
+1. `scan`: one `process_round` per round, plus every object lifetime of any `c01f/e01f/f01f` layout. Lifetimes follow `gadget_evidence.breach_lifecycles` (creation tag after data starts a new lifetime; world positions only from `WORLD_POINT_KINDS`; origin placeholders dropped). Every offset at which a roster u64 appears in a position record is tallied, so owner fields are found, not assumed.
+2. `analyze`: on each fitted map, floors except Roof, every `breakable` panel >= 1.5 m (solid panels separately). A **passage** mirrors `crossingEstimates` (gaps <= 0.32 s, <= 1.2 s run, <= 6.5 m/s, same floor, `held` rows excluded, perpendicular sign change beyond half thickness + 0.18 m, path stays in the strip). `tier = clean` means >= 0.65 m from the panel ends, the UI's rule. `tier = edge` (>= 0.25 m) is reported apart because a jamb turn can imitate it. A **lane** is a (round, panel, ±0.55 m) group; the cause is attributed to the lane's first passage and later ones inherit it. A **shot cluster** is >= 3 shots by one owner within 0.9 s whose heading ray hits one breakable panel within 4 m.
+3. A **candidate** is an object lifetime with a timed point within 1.5 m (plan) of the crossing point, within 0.5 m of the panel line, between floor `zBase` - 0.3 and + 2.6 m, and seen before the run began. Known non-breach families (`RULES` minus `BREACH_LAYOUTS`) and reinforcement `e01f.50.cf00` stay listed but are not ranked as a cause.
+4. Controls: up to four attempts to sample never-crossed breakable points at the same time (256 control points across 338 lanes) give a base rate, so `enrichment` = share of lanes with the layout / share of control points with it. A forward test starts from objects resting on a panel and asks whether a passage followed.
+
+**Coverage.** 164 of 166 rounds scanned. Skipped: 2 rounds (2026-12-18 R08 of 18-32-29 and R06 of 19-35-14) where the local `r6d.exe` panics, so no header exists. The 12 matches of 2026-12-18 had no header in `out/raw_local`; 66 of their 68 rounds were generated with the shipped `r6d.exe` into `out/breach-causes/headers/` (the same binary reproduced one existing header byte for byte). 32 rounds have no usable clock fit and are excluded from passages. **132 rounds analysed**, 14 fitted maps: kafe 21, chalet 15, oregon 15, clubhouse 14, kanal 12, nighthaven 12, border 10, villa 7, consulate 7, coastline 7, bank 5, fortress 3, calypso 3, outback 1 (rounds with a clock; no `breakable` panel on calypso passed). Not run: the league corpus (`out/public-replays/MatchReplay`, 84 match folders exist on disk). It needs a header per file from `r6d.exe` first, and the `c003.55` type-6 owner field is verified only on builds 10050079 and 10079330, so older league builds would need that check before their layout tables could be compared.
+
+**Deviations from the UI.** Python reads raw `breakable` panels. It does not apply `wallPlan` suppression masks, `reviewedPlan` or the Coastline balcony filter. Check: `crossingEstimates` (run unmodified from a scratch node script, not saved) on all 132 rounds gave 104 opening walls, in the initial comparison. The revised scan also excludes paths whose exit sample lies outside the inner margin. Tracks end at death through kill-feed times, and `held` rows are dropped. Shot clusters use a bare heading ray with no pitch, height, incidence or ±3° side-ray gates (`actionTarget`), so they over-select compared with the recap's cues.
+
+### Acceptance case (Clubhouse R1, build 10079330)
+
+| Item | Value |
+| --- | --- |
+| Passage | JustBad- (Striker, Attack), floor 1F, panel (−62.77, 74.24)-(−62.77, 70.95), thickness 0.26, kind breakable. Centre line crossed at **135.62 s**, point (−62.77, 73.87), run 135.26-135.86 s |
+| Tier | **edge**: 0.37 m from the panel end, so the recap's 0.65 m rule would reject it. The passage is only visible in the edge tier |
+| Candidate 1 | handle `f002ab7f`, layout `c01f.46.e500`, record `c003.55`, first seen 106.09 s at (−62.89, 73.69, 1.26), 0.22 m from the crossing, 0.12 m off the wall line, terminal tag 111.14 s. Owner **JustBad- (Striker)** |
+| Candidate 2 | handle `f002ab2e`, `c01f.45.8500`, moving 102.42-103.16 s from (−64.43, 73.84) to (−63.21, 73.91). No owner field; Striker is the player nearby |
+| Flags | Reinforcement `e01f.50.cf00` on the panel before the crossing (0.6 m and 2.6 m): reinforced panel passed. Known breach layouts within 3 m: only the two `cf00` objects |
+
+The record end (111.14 s) comes 5.05 s after first sight; the passage is 24.5 s after the end. Neither is a detonation time.
+
+### Owner resolution
+
+- `c003.55` holds the owner's roster id at offset **39** after a type byte of **6** (the throw forms use 2, `c003.48` uses 10). The acceptance handle links to JustBad-. The audit's `reference_offset` only accepted byte 2 at offset 38, which is why the league audit never linked this form. The rule now in `breach_causes.owner_key_ok` accepts `c003/e003` len 47-100 with type byte 2, 6, 10 or 14 at offset 39 and `c007/e007` forms ending in `0e` or `02`, plus offset 40 after 6 or 10.
+- Controls over 164 rounds: the rule applied to 4,752 position records, 4,524 matched a roster id (95.2%), 0 matched at offset − 1 (the shifted control; expected near zero for an 8-byte field, so it is not the evidence). As in the shipped `breach_objects`, an owner is dropped when the header `roleName` disagrees with the parser operator, and a roster id that belongs to several usernames in the corpus is never linked: `6366317606386794496` (little-endian `00000000 22b45958`) is the id of 56 different usernames, so it is a placeholder (it links no `e500` handle after the exclusion). Spatial control (the linked owner is the closest alive player within 0.5 s of the first point): `e500` 27 of 27, median 0.53 m; `cd00` 32 of 32, 0.53 m; `e01f.84.1702` 34 of 34, 0.23 m; `e01f.93.1802` 27 of 67, median 6.8 m (charge stages sit away from the thrower).
+- Role control: of 50 `e500` handles, 30 link to an attacker with a consistent role, 10 are dropped on a role conflict (the operator pickers Ace, Finka, Ash, Ram) and 10 hold a u64 that is not on the roster (one checked by hand, 2026-12-14 R03 `f0082ecb`, matches neither a player nor the recording player). `cd00`: 41 linked, 5 dropped on conflict, 17 unlinked.
+- **`c01f.46.e500` owners (n = 30 after the checks): Striker 8, Zofia 7, Zero 6, Fuze 5, Grim 3, Ying 1.** This is still a shared attacker record, not Striker-only. [Ubisoft's Striker page](https://www.ubisoft.com/en-us/game/rainbow-six/siege/game-info/operators/striker) lists the Hard Breach Charge in her gadget pool, and [PCGamesN](https://www.pcgamesn.com/rainbow-six-siege/hard-breach-charge) lists who got it at launch. Older third-party lists put Fuze, Zero, Finka, Ying, Montagne and Capitao on it and Zofia and Ash on the standard breach charge ([Red Bull](https://www.redbull.com/gb-en/sam-zero-fisher-rainbow-six-siege-operator-guide) describes Zero's Argus cameras piercing reinforced walls, another candidate for a shared wall record). None of these is a current-build check, so `e500` is a wall charge: Hard Breach Charge, standard Breach Charge or another device cannot be told apart here. All 3 breakable lanes with an `e500` candidate had a reinforcement on the panel (a fourth passage, Villa R2 B floor, is through a panel drawn solid with an `e500` 0.14 m away whose owner link was dropped on a role conflict). This points to a reinforced-capable charge.
+- League audit consistency (`out/gadget-audit/summary.json`, 945 files): `c01f.46.e500/c003.47` links Montagne 3 and Zofia 3 in 12 rounds; `c01f.45.8500/c007.53@13` links Striker 6 and Capitao 3 in 48 rounds. These are other record forms (`c003.47`, `c007.53`), no contradiction, and `c003.55` could not link there.
+
+### Candidate layouts after the crossing review
+
+The revised scan found 338 breakable lanes (236 clean, 102 edge) and 44 solid-drawn lanes. It uses the same endpoint and face margins as the recap and requires the exit sample to clear the inside edge. The scan found 885 traversals in total. Of the solid-drawn lanes, 17 were on Coastline and 15 on Oregon. Seven were inside a published open span. Check the plan or registration before inferring destruction from a solid-wall crossing.
+
+| Layout | Candidate lanes | Ranked first | Edge lanes | Earlier reinforcement |
+| --- | ---: | ---: | ---: | ---: |
+| `c01f.45.7400` | 30 | 30 | 12 | 0 |
+| `c01f.46.cd00` | 19 | 15 | 1 | 13 |
+| `e01f.84.1702` | 5 | 5 | 1 | 4 |
+| `e01f.68.4002` | 3 | 3 | 3 | 0 |
+| `c01f.46.e500` | 3 | 3 | 3 | 3 |
+| `e01f.77.?` | 4 | 2 | 2 | 2 |
+| `c01f.57.?` | 3 | 2 | 0 | 0 |
+| `c01f.49.?` | 2 | 2 | 0 | 0 |
+| `e01f.65.8100` | 3 | 1 | 0 | 3 |
+| `e01f.88.?` | 2 | 1 | 1 | 2 |
+| `e01f.50.cf00` | 29 | 0 | 10 | 25 |
+| `c01f.45.6500` | 5 | 0 | 2 | 3 |
+| `e01f.93.1802` | 4 | 0 | 1 | 4 |
+| `c01f.45.6800` | 3 | 0 | 0 | 1 |
+| `c01f.45.8500` | 2 | 0 | 2 | 2 |
+| `c01f.46.d300` | 2 | 0 | 0 | 0 |
+
+The broad research owner rule gives 41 role-consistent Thermite links and 30 wall-charge links across Striker, Zofia, Zero, Fuze, Grim and Ying. Every accepted owner link on these two layouts uses type byte 6. The `c003.55` form had 309 roster matches in 857 records across the corpus, with zero shifted matches in the broader control. Unowned devices retain their placement and record end.
+
+The forward test checks whether a device rested on a breakable panel and a passage followed within 1.5 m.
+
+| Layout | Objects | On a panel | Followed by a passage | Attacker-owned on panel / followed |
+| --- | ---: | ---: | ---: | ---: |
+| `c01f.46.cd00` | 53 | 32 | 16 | 22 / 9 |
+| `e01f.93.1802` | 77 | 55 | 12 | 44 / 12 |
+| `e01f.84.1702` | 51 | 32 | 6 | 22 / 4 |
+| `c01f.46.e500` | 44 | 19 | 3 | 13 / 3 |
+| `c01f.45.7400` | 120 | 46 | 29 | 0 / 0 |
+| `e01f.50.cf00` | 978 | 557 | 32 | 0 / 0 |
+
+### Unexplained passages
+
+268 of 338 breakable lanes had no ranked object candidate. Of those, 151 were recurrent, 86 were walked through once, 28 had nearby shots or the crossing player paused at the wall, and three were inside an opening in the map file. A pause could also describe waiting in a doorway. Operator counts describe the players who crossed, with Doc the most frequent among the 28. On attack, 48 lanes were walked through without either signal.
+
+The scan found 320 shot clusters. Of the 51 followed by a nearby passage within 90 s, 32 had no object candidate. The scan locates directions of fire and crossings. It cannot identify an impact, weapon, operator ability or initial wall state from those signals alone. No synchronized gameplay footage was checked.
+
+**Implemented (`native_tracks/34`, 2026-12-19).** `c01f.46.cd00` ships as `thermite` and `c01f.46.e500` as the generic `wall-charge` in `breachObjects` (the label "Wall charge?" does not name Hard Breach Charge). `gadget_evidence.breach_lifecycles` resolves the `c003` length-55 owner (type byte 6, roster id at offset 39) through a breach-only `breach_owner_offset`, and never links the placeholder roster id `6366317606386794496`; `reference_offset` and the `gadgetCandidates` path are untouched, and the role-conflict drop stays. The recap opens a wall from such an object at its record end when one later crossing passes through the cut ([rules, acceptance and cross-map sweep](../WALL_STATE_RESEARCH.md#decoded-wall-charges-and-thermite-native_tracks34)). The acceptance case above now draws a cut from 111.14 s with JustBad-'s crossing inside it. Still not shipped: `7400`, `cf00` as a cause, `8500` and the other layouts in the table.
+
+**Reproduce.** From the repo root with `PYTHONPATH=.`:
+
+```powershell
+python -m research.native.breach_causes scan      # out/breach-causes/scans (headers: out/raw_local, out/breach-causes/headers)
+python -m research.native.breach_causes analyze   # passages.jsonl, clusters.jsonl, unexplained.json, summary.json
+python -m unittest test_breach_causes
+```
+
+Missing headers come from `r6d.exe <rec> > out/breach-causes/headers/<stem>.json`. `analyze` is deterministic (fixed control seed).
+
+### Drawn wall audit · 2026-12-19
+
+The [audit](../../research/map3d/audit_breach_passages.mjs) reads the existing scan and `native_tracks/34` or newer caches. It checks the fitted floor, actor's sample coverage, and aligned panel at the recorded lane. It applies the same detail suppression, reviewed plan and Coastline deck filter as the 3D viewer. It then uses the wall splitter to find when the same lane first loses its blocking panel at floor level. The report keeps the raw map's passage and window flags alongside the drawn result. Shot clusters use saved passage endpoints where available, then check the saved panel index against the cluster's XY and distance along the raw panel.
+
+The 5 Hz run covered 885 crossings in 382 round lanes and 320 heading clusters across 14 fitted maps on builds 10050079 and 10079330. The 30 caches supplied 164 rounds, with 122 of the 123 rounds represented in the crossing and heading rows matching the cache by replay provenance, round, map and build.
+
+| Drawn state at the lane's first crossing | Lanes | Raw soft lanes without a ranked candidate |
+| --- | ---: | ---: |
+| Cut drawn by the reported crossing time | 25 | 2 |
+| Matching cut drawn later | 97 | 81 |
+| Published or reviewed opening or window | 49 | 42 |
+| Filtered or no matching panel | 6 | 0 |
+| Soft panel with no matching cut | 172 | 141 |
+| Solid panel still drawn across the lane | 31 | 0 |
+| Unresolved fixture | 2 | 2 |
+
+Of the 85 candidate-free lanes outside raw openings and windows with two distinct clean crossers, 73 receive a later cut and 12 fall in reviewed openings. Six raw solid lanes use a single Coastline 2F span hidden by the deck filter. Seven still-solid lanes have two clean crossers, across five spans on Coastline, Calypso and Oregon. The JSON ranks those first for plan review and carries the match, floor, operator, elapsed time and panel for each case. The two unresolved lanes come from an Outback round without a matching cache. Three shot-cluster rows also lack that round and two lack adequate actor coverage.
+
+The 32 candidate-free heading clusters followed by a passage remain review leads. Twenty had a clean later passage and the 32 clusters cover 24 round-specific panels. Fifteen have a cut drawn after the cluster, four are at existing openings, nine have a matching soft panel without a cut, and four have unresolved coverage. The saved heading and movement support a review of the lane. Opening time and cause still need a decoded wall state, impact evidence or synchronized footage.
+
+From the repo root, send the JSON report to ignored storage. The optional `--raw-maps` directory supplies pre-review panel indices for shot rows when the plan has changed. It can be a partial snapshot. Repeat `--cache` to select other cache directories and use `--rate full` for full-rate caches.
+
+```powershell
+node --experimental-strip-types --test research/map3d/test_audit_breach_passages.mjs
+cmd /d /c "node --experimental-strip-types research/map3d/audit_breach_passages.mjs --raw-maps out/breach-followup/base/research/map3d > out/breach-followup/audit.json"
+```

@@ -21,6 +21,7 @@ export const STAIR_RISE = 0.2;
  */
 export type BlueprintStair = {
   from: number; to: number; cell: number; rise: number;
+  drawFlight: boolean;
   columns: { x: number; y: number; bottom: number; top: number; step: number }[];
   treads: Map<string, number>;
   opening: Vec2[] | null;
@@ -69,7 +70,7 @@ export function clearStairTreads(stair: BlueprintStair, walls: Map3DWall[], heig
 }
 
 /** Join identical treads, never spanning a gap, a change in elevation or another flight. */
-export function stairBlocks({ columns, cell }: BlueprintStair) {
+export function stairBlocks({ columns, cell, rise }: BlueprintStair) {
   type Block = BlueprintStair['columns'][number] & { width: number; depth: number };
   const rows: Block[] = [];
   const adjacent = (distance: number) => Math.abs(distance) < 1e-6;
@@ -79,7 +80,7 @@ export function stairBlocks({ columns, cell }: BlueprintStair) {
         adjacent(column.x - last.x - (last.width + cell) / 2)) {
       last.width += cell;
       last.x += cell / 2;
-    } else rows.push({ ...column, width: cell, depth: cell });
+    } else rows.push({ ...column, bottom: Math.max(column.bottom, column.top - rise), width: cell, depth: cell });
   }
   const blocks: Block[] = [];
   const previous = new Map<string, Block>();
@@ -122,9 +123,8 @@ export function overlaps(a: Vec2[], b: Vec2[]): boolean {
 const STAIRS = new WeakMap<Map3D, BlueprintStair[]>();
 
 /**
- * Stair flights for a fitted map, mined from saved climbs. Each cell becomes a
- * column from the lower slab up to its tread, quantized to steps between the
- * fitted slabs. Maps with no saved climb have none. Display only.
+ * Preserve every observed cell for foot support and the rappel check. Only
+ * model a flight and cut the slab when climbs also cover the intervening heights.
  */
 export function blueprintStairs(map: Map3D): BlueprintStair[] {
   if (map.registration.status !== 'fitted') return [];
@@ -136,13 +136,14 @@ export function blueprintStairs(map: Map3D): BlueprintStair[] {
     const lower = map.floors[flight.from], upper = map.floors[flight.to];
     if (!lower || !upper || !(upper.zBase > lower.zBase) || !Array.isArray(flight.cells)) continue;
     const lo = lower.zBase, hi = upper.zBase;
-    const rise = (hi - lo) / Math.max(1, Math.round((hi - lo) / STAIR_RISE));
+    const steps = Math.max(1, Math.round((hi - lo) / STAIR_RISE));
+    const rise = (hi - lo) / steps;
     const treads = new Map<string, number>();
     const columns: BlueprintStair['columns'] = [];
     const high: Vec2[] = [];
     for (const [x, y, z] of flight.cells) {
       if (![x, y, z].every(Number.isFinite)) continue;
-      const step = Math.max(0, Math.min(Math.round((hi - lo) / rise), Math.round((z - lo) / rise)));
+      const step = Math.max(0, Math.min(steps, Math.round((z - lo) / rise)));
       const top = lo + step * rise;
       treads.set(cellKey(Math.round(x / cell), Math.round(y / cell)), top);
       if (step > 0) columns.push({ x, y, bottom: lo, top, step });
@@ -153,9 +154,15 @@ export function blueprintStairs(map: Map3D): BlueprintStair[] {
       }
     }
     if (!treads.size) continue;
+    // A jump at one slab or two disconnected patches at opposite heights can
+    // share an XY cluster. Require two thirds of the levels and no gap larger
+    // than a quarter of a storey, including the approaches to both slabs.
+    const levels = [...new Set(columns.map(c => c.step))].sort((a, b) => a - b);
+    const drawFlight = levels.length >= steps * 2 / 3 &&
+      [...levels, steps].every((step, i) => step - (levels[i - 1] ?? 0) <= Math.max(1, steps / 4));
     out.push({
-      from: flight.from, to: flight.to, cell, rise, columns, treads,
-      opening: high.length >= 3 ? hull(high) : null,
+      from: flight.from, to: flight.to, cell, rise, columns, treads, drawFlight,
+      opening: drawFlight && high.length >= 3 ? hull(high) : null,
       evidence: { climbs: flight.evidence?.climbs ?? 0, confidence: flight.confidence ?? 'observed' },
     });
   }

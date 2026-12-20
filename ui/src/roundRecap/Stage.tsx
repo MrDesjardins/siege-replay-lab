@@ -16,7 +16,7 @@ import { MAX_GAP_SECONDS } from '../lib/nativeTracks';
 import { bodyHeading, STANCE_ANCHOR_HEIGHT } from '../lib/stance';
 import { createHumanoidFigure, humanoidBounds, renderStance, type HumanoidFigure, type HumanoidMaterials } from '../three/humanoid';
 import { OVERLAY_LAYER, renderOverlayScene, renderSingleScene } from '../three/layers';
-import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom, type CameraView, type Vec3 } from './camera';
+import { floorOverviews, focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom, type CameraView, type Vec3 } from './camera';
 import { cinematicMove, cinematicSubject } from './cinematicCamera';
 import { visibleRecapHit } from './pivot';
 import { recapFloor, recapLabelPolicy, recapPoses, type Position, type RecapEvent, type RecapPlayer, type RecapRound, type Team } from './model';
@@ -191,6 +191,7 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
     });
   }, [scene]);
   const mapInfo = useMemo(() => measure(model, map), [model, map]);
+  const floorView = useMemo(() => floorOverviews(map, floors, overviewYaw, overviewPitch), [map, floors]);
   const stairs = useMemo(() => map ? blueprintStairs(map) : [], [map]);
   const points = useMemo(() => ({ to: new THREE.Vector3(), scratch: new THREE.Vector3(), bounds: new THREE.Box3(),
     camera: new THREE.PerspectiveCamera(36, 1, 0.1, 1500), exportCamera: new THREE.OrthographicCamera(), buffer: new THREE.Vector2() }), []);
@@ -403,6 +404,7 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       if (cam.floorKey === undefined) cam.floorKey = modeKey;
       else if (cam.floorKey !== modeKey) { cam.floorKey = modeKey; floorChanged = true; }
     }
+    const keepZoom = floorChanged && (cam.manual || cam.zoomHold !== null || cam.lastFocus !== null);
     if (floorChanged) { cam.manual = false; cam.force = true; cam.suppress = null; }
     const viewKeyChanged = !scripted && (moment.viewKey ?? 0) !== cam.viewKey;
     // After an idle (settled) stretch the first step is one frame, not the idle time.
@@ -472,7 +474,9 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
     const aspect = Math.max(0.5, width / Math.max(1, height));
     const { to, scratch } = points;
     const wideHeight = (mapInfo.span + mapInfo.size.z * 0.6) * Math.max(0.88, 1.28 / aspect);
-    if (floorChanged && !viewKeyChanged) cam.zoomHold = viewHeightAtZoom(wideHeight, camera.zoom);
+    if (keepZoom && !viewKeyChanged && !resetNow) cam.zoomHold = viewHeightAtZoom(wideHeight, camera.zoom);
+    const overviewChanged = !scripted && cam.overview !== overview;
+    if (overviewChanged) { cam.overview = overview; cam.manual = false; cam.force = true; cam.zoomHold = null; }
     let worldHeight = wideHeight;
     const wideDistance = Math.min(650, Math.max(150, mapInfo.span * 1.5));
     let renderCamera: THREE.Camera = camera;
@@ -488,8 +492,10 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       focused = { center: [...cam.lastFocus.center], height: heldHeight ?? cam.lastFocus.height };
       floorPoints = cam.lastPoints;
     }
-    const target: CameraView = { center: focused ? [...focused.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z],
-      height: heldHeight ?? focused?.height ?? wideHeight };
+    const level = framing && selectedFloor && !focused ? floorView(selectedFloor, aspect, wideHeight, poses) : null;
+    const view = focused ?? level;
+    const target: CameraView = { center: view ? [...view.center] : [mapInfo.center.x, mapInfo.center.y, mapInfo.center.z],
+      height: heldHeight ?? view?.height ?? wideHeight };
     if (selectedFloor) {
       const band = floors.find(f => f.name === selectedFloor);
       const sheet = map?.floors.find(f => f.name === selectedFloor);
@@ -517,9 +523,6 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       to.copy(mapInfo.center);
       to.z += 0.8;
     } else if (!scripted && c) {
-      const overviewChanged = cam.overview !== overview;
-      cam.overview = overview;
-      if (overviewChanged) { cam.manual = false; cam.force = true; cam.zoomHold = null; }
       // Double-clicking the map re-pivots the orbit without moving the camera.
       const pivot = moment.pivot ?? null;
       if (pivot !== cam.pivot) {
@@ -551,7 +554,8 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
       if (resuming || c.update(dt)) settled = false;
     }
     if (!cinematic) worldHeight = wideHeight / ortho.zoom;
-    const goal = focusAmount(worldHeight, wideHeight, focused?.height ?? cam.zoomHold ?? MIN_FOCUS_HEIGHT);
+    const goal = level && worldHeight >= level.height * .999 ? 0
+      : focusAmount(worldHeight, level?.height ?? wideHeight, focused?.height ?? cam.zoomHold ?? MIN_FOCUS_HEIGHT);
     const ease = dt > 0 ? 1 - Math.exp(-Math.min(0.1, dt) / 0.22) : 1;
     if (!scripted) {
       cam.amount += (goal - cam.amount) * ease;

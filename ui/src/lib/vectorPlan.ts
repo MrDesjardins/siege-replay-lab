@@ -141,6 +141,7 @@ function stairSymbol(stair: BlueprintStair, corners: Map3DFloor['imageCorners'])
 function stairShapes(map: Map3D, index: number): PlanShape[] {
   const out: PlanShape[] = [];
   blueprintStairs(map).forEach((source, k) => {
+    if (!source.drawFlight) return;
     const leaves = source.from === index, arrives = source.to === index;
     if (!leaves && !arrives) return;
     const floor = map.floors[source.from];

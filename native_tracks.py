@@ -12,6 +12,11 @@ research extractor, then emits one round record per replay file:
   from the embedded player id).
 * ``gadgetCandidates``: optional roster-linked points with estimated times and
   tentative labels. These carry no device lifetime or effect.
+* ``breachObjects``: optional ``breach-objects/1`` lifecycles of SELMA,
+  possible charge stages, batteries, Electroclaws, possible reinforcements,
+  Thermite charges and generic wall charges (``wall-charge``, owner shared by
+  several operators): first and resting positions, fitted times and record
+  ends (never causes).
 * ``plantedDefuser``: optional estimated objective-handle position from the
   snapshot stream, shown only with a clock reset and no planter identity.
 * ``possibleProne``: optional separate hypothesis from bounded 3005 records on
@@ -51,7 +56,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/32"  # 32: shot pitch; 31: reject unresolved post-plant feed times
+EXTRACTOR = "native_tracks/35"  # 35: reject conflicting breach layouts within one lifetime; 34: wall charges and Thermite
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS

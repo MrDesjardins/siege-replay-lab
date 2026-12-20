@@ -8,7 +8,7 @@ export type Position = [number, number, number];
 export type Team = 0 | 1 | null;
 type Result = 'kill' | 'death';
 
-export interface RecapPlayer { name: string; team: Team; side: string | null; track: NativeSample[]; health?: HealthTrack;
+export interface RecapPlayer { name: string; team: Team; side: string | null; operator?: string; track: NativeSample[]; health?: HealthTrack;
   /** Candidate timed transitions, clipped to the round. */
   possibleProne?: [number, number][];
   stance?: StanceTransition[] }
@@ -30,12 +30,15 @@ export interface RecapEvent {
 }
 
 export interface RecapRound {
-  /** Retain the native timing basis and ownership for preparation evidence. */
+  /** Native timing and pose format for action and preparation evidence. */
   prepSeconds?: number;
+  trackRate?: NativeRound['trackRate'];
   prepPoses?: NativeRound['prepPoses'];
   ammo?: NativeRound['ammo'];
   gadgets?: NativeRound['gadgets'];
   gadgetCandidates?: NativeRound['gadgetCandidates'];
+  /** Breach-object lifecycles from `breach-objects/1`, when the cache carries them. */
+  breachObjects?: NonNullable<NativeRound['breachObjects']>['objects'];
   shotPositions?: NativeRound['shotPositions'];
   /** Available only on a revision-matched encounter. */
   effectKey?: string;
@@ -75,7 +78,7 @@ const byOrder = (a: Entry, b: Entry) => a.order - b.order;
 
 export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null): RecapRound {
   const players = new Map<string, RecapPlayer>();
-  const addPlayer = (name: string | null, data?: { team: Team; side: string | null }) => {
+  const addPlayer = (name: string | null, data?: { team: Team; side: string | null; operator?: string }) => {
     if (!name) return;
     const previous = players.get(name);
     const health = native?.health?.[name];
@@ -83,7 +86,8 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
     players.set(name, { name, team: data?.team ?? previous?.team ?? null,
       possibleProne: native?.possibleProne?.[name],
       side: data?.side ?? previous?.side ?? null, track: sampleTrack(native?.tracks?.[name]),
-      ...(health ? { health } : {}), ...(stance.length ? { stance: [...stance] } : {}) });
+      ...(data?.operator ? { operator: data.operator } : {}), ...(health ? { health } : {}),
+      ...(stance.length ? { stance: [...stance] } : {}) });
   };
   for (const player of decoded.players ?? []) {
     if (typeof player === 'string') addPlayer(clean(player));
@@ -91,7 +95,7 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
   }
   for (const player of native?.players ?? []) {
     const name = clean(player.name);
-    addPlayer(name, { team: team(player.team), side: clean(player.side) });
+    addPlayer(name, { team: team(player.team), side: clean(player.side), operator: clean(player.operator) ?? undefined });
   }
   for (const name of Object.keys(native?.tracks ?? {})) if (!players.has(name)) addPlayer(name);
   const duration = native ? roundDuration(native) : ROUND_SECONDS + DEFUSE_SECONDS;
@@ -221,7 +225,10 @@ export function buildRecapRound(decoded: DecodeRound, native: NativeRound | null
     ...(native?.gadgets ? { gadgets: native.gadgets } : {}),
     ...(native?.gadgetCandidates?.length ? { gadgetCandidates: native.gadgetCandidates } : {}),
     ...(native?.shotPositions ? { shotPositions: native.shotPositions } : {}),
-    ...(native?.ammo ? { ammo: native.ammo, prepSeconds: native.prepSeconds,
+    ...(native?.breachObjects?.schema === 'breach-objects/1' && Array.isArray(native.breachObjects.objects)
+      ? { breachObjects: native.breachObjects.objects } : {}),
+    prepSeconds: native?.prepSeconds, trackRate: native?.trackRate,
+    ...(native?.ammo ? { ammo: native.ammo,
       prepPoses: native.trackRate === 'full' ? Object.fromEntries([...players.values()].map(p =>
         [p.name, p.track.filter(row => row[0] < PREP_SECONDS && (row as unknown[])[6] === true && row[4] != null)]))
         : native.prepPoses } : {}) };

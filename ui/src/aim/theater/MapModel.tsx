@@ -1,4 +1,4 @@
-import { bindWallChanges, openingExtent, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
+import { bindWallChanges, openingExtent, openingHeight, renderedWallThickness, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
@@ -9,7 +9,7 @@ import { reviewedPlan, uncertainWallColor } from './reviewedPlan';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
-import { furnitureParts, outlineCenter, propSurface, railParts } from './details/build.ts';
+import { furnitureParts, openingFrames, OPENING_HEAD, outlineCenter, propSurface, railParts, WINDOW_SILL } from './details/build.ts';
 import { suppressFloor } from './details/filter.ts';
 import { sheetHatches } from './sheetHatches.ts';
 import { FloorLabels } from './FloorLabels';
@@ -129,8 +129,8 @@ function WallSet({
       if (!breakable) {
         for (const span of windows ?? []) {
           const wall = { ...span, kind: 'solid' };
-          panels.push({ wall, original: wall, bottom: 0, top: Math.min(h, 0.85) });
-          if (h > 2.0) panels.push({ wall, original: wall, bottom: 2.0, top: h });
+          panels.push({ wall, original: wall, bottom: 0, top: Math.min(h, WINDOW_SILL) });
+          if (h > OPENING_HEAD) panels.push({ wall, original: wall, bottom: OPENING_HEAD, top: h });
         }
       }
       mesh.count = panels.length;
@@ -146,7 +146,7 @@ function WallSet({
         const len = Math.max(0.000001, Math.hypot(dx, dy));
         q.setFromAxisAngle(zAxis, Math.atan2(dy, dx));
         p.set((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2, zBase + (bottom + top) / 2);
-        s.set(len, Math.max(0.08, w.thickness), top - bottom);
+        s.set(len, renderedWallThickness(w), top - bottom);
         m.compose(p, q, s);
         mesh.setMatrixAt(i, m);
       });
@@ -164,7 +164,7 @@ function WallSet({
           q.setFromAxisAngle(zAxis, angle);
           const color = new THREE.Color(change.source === 'marked' ? '#ff86cb' :
             change.kind === 'activity' ? '#ad91ff' : '#6febff');
-          const depth = Math.max(.08, change.wall.thickness);
+          const depth = renderedWallThickness(change.wall);
           const bar = (along: number, across: number, z: number, length: number, thick: number, height: number) => {
             p.set(along, across, z).applyQuaternion(q);
             p.x += x; p.y += y; p.z += zBase;
@@ -177,7 +177,7 @@ function WallSet({
             return;
           }
           // Face outlines plus paired cap ticks for top-down views.
-          const top = Math.min(h, change.kind === 'rotate' ? 1.45 : 2.05);
+          const top = Math.min(h, openingHeight(change));
           for (const sign of [-1, 1]) {
             const side = sign * (depth / 2 + .025);
             bar(0, side, top, width, .055, .085);
@@ -373,30 +373,45 @@ function Footprint({ floor, state, hideEdge }: {
   return <Line segments points={pts} color={CAP} lineWidth={state === 'active' ? 2.4 : 1.2} toneMapped={false} transparent opacity={state === 'active' ? 0.9 : 0.35} />;
 }
 
-/** Fixed blueprint openings, not a change to the recorded wall state. */
-function WindowFrames({ floor, state }: { floor: Map3DFloor; state: FloorState }) {
-  if (state === 'hidden' || state === 'ghost' || !floor.windows?.length) return null;
-  return <group>
-    {floor.windows.map(({ a, b }, i) => {
-      const z = floor.zBase;
-      const sill = z + Math.min(0.85, Math.max(0.2, floor.height - 0.05));
-      const lintel = z + Math.min(2, Math.max(0.2, floor.height - 0.05));
-      if (lintel - sill < 0.2) return null;
-      return <Line key={i} points={[[...a, sill], [...b, sill], [...b, lintel], [...a, lintel], [...a, sill]]}
-        color="#a3d6df" lineWidth={state === 'active' ? 1.5 : 1} transparent opacity={state === 'active' ? 0.65 : 0.4} depthWrite={false} toneMapped={false} />;
-    })}
-  </group>;
-}
-
-function DoorFrames({ spans, z, height, state }: {
-  spans: Pick<Map3DWall, 'a' | 'b'>[]; z: number; height: number; state: FloorState;
+// One batch per floor. Decorative trim never intercepts review picks or camera rays.
+function OpeningFrames({ windows, doors, z, height, state, seeThrough, cutaway }: {
+  windows: Map3DFloor['windows'];
+  doors: Pick<Map3DWall, 'a' | 'b'>[];
+  z: number;
+  height: number;
+  state: FloorState;
+  seeThrough: boolean;
+  cutaway: boolean;
 }) {
-  if (state === 'hidden' || state === 'ghost' || height < 1.6) return null;
-  const head = z + Math.min(height, 2);
-  return <group>{spans.map(({ a, b }, i) => <Line key={i}
-    points={[[...a, z + .04], [...a, head], [...b, head], [...b, z + .04]]}
-    color="#73debc" lineWidth={1.5} transparent opacity={state === 'active' ? .8 : .55}
-    depthWrite={false} raycast={noReferenceRaycast} toneMapped={false} />)}</group>;
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const parts = useMemo(() => openingFrames(windows ?? [], doors, height), [windows, doors, height]);
+  const finish = useMemo(() => wallFinish(false, cutaway), [cutaway]);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const transform = new THREE.Object3D();
+    const color = new THREE.Color();
+    parts.forEach(({ center, size, angle, color: tint }, index) => {
+      transform.position.set(...center);
+      transform.rotation.z = angle;
+      transform.scale.set(...size);
+      transform.updateMatrix();
+      mesh.setMatrixAt(index, transform.matrix);
+      mesh.setColorAt(index, color.set(tint));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [parts, state]);
+  if (!parts.length || state === 'hidden' || state === 'ghost') return null;
+  const look = propSurface(state, seeThrough);
+  return <instancedMesh ref={ref} args={[undefined, undefined, parts.length]} position={[0, 0, z]}
+    raycast={noReferenceRaycast} userData={{ recapProp: true }} renderOrder={1}>
+    <boxGeometry />
+    <meshStandardMaterial roughness={.57} metalness={.16} transparent={look.transparent}
+      opacity={look.opacity} depthWrite={look.depthWrite} onBeforeCompile={finish}
+      customProgramCacheKey={() => `aim-frame:${cutaway}`} />
+  </instancedMesh>;
 }
 
 const noReferenceRaycast = () => undefined;
@@ -564,7 +579,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
         const shown = display[i];
         const walls = balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls;
         const windows = balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows;
-        const displayFloor = { ...floor, windows, hatches: shown.hatches };
+        const doors = balcony ? shown.doorFrames.filter(span => !balcony.belowDeck(span)) : shown.doorFrames;
         // Cutaway: walls stop at 2.1 m so fighters stay visible from above (tactical holo-map style).
         const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
@@ -590,14 +605,15 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
                 ghost={state === 'ghost'} timeline={timeline} drop={drop} />;
             })}
             {state === 'active' && <FloorLabels map={map} floor={floor} site={site} />}
-            <WindowFrames floor={displayFloor} state={state} />
-            <DoorFrames spans={shown.doorFrames.filter(span => !balcony?.belowDeck(span))} z={floor.zBase} height={height} state={state} />
+            <OpeningFrames windows={windows} doors={doors} z={floor.zBase} height={height}
+              state={state} seeThrough={seeThrough} cutaway={cutaway} />
             <Footprint floor={floor} state={state} hideEdge={balcony?.belowDeck} />
           </group>
         );
       })}
       <group>
         {visibleStairs.map((stair, k) => {
+          if (!stair.drawFlight) return null;
           const from = floorStates[stair.from] ?? 'active', to = floorStates[stair.to] ?? 'active';
           const rank = (state: FloorState) => state === 'hidden' ? 0 : state === 'ghost' ? .18 : 1;
           const [full, landing] = stairDisplayFades(rank(from), rank(to));

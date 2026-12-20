@@ -993,6 +993,27 @@ export interface NativeGadgetCandidate {
  */
 export interface NativeShotPosition { owner: string; time: number; x: number; y: number; z: number; heading?: number | null; pitch?: number | null }
 
+/**
+ * One breach-related object lifecycle (`breach-objects/1`). `kind` is a layout
+ * hypothesis: `charge` and `reinforcement?` are unnamed layouts identified by
+ * association only; `thermite` (owner Thermite in every linked handle) and
+ * `wall-charge` (owner shared by several operators, so no gadget is named) are
+ * placed on breakable lanes (`native_tracks/34`). `x/y/z` is the resting position first observed at `restAt`;
+ * `from*` is the first observed position. `endAt` is when the record ends,
+ * never a cause. `owner` is null when the object has no unique roster link.
+ */
+export interface NativeBreachObject {
+  kind: 'selma' | 'charge' | 'battery' | 'claw' | 'reinforcement?' | 'thermite' | 'wall-charge';
+  layout: string;
+  owner: string | null;
+  operator: string | null;
+  observedAt: number;
+  restAt: number;
+  x: number; y: number; z: number;
+  fromX: number; fromY: number; fromZ: number;
+  endAt: number | null;
+}
+
 export interface NativeRoundValidation {
   pawnsMapped?: number | null;
   deathsWithin2s?: number | null;
@@ -1016,6 +1037,8 @@ export interface NativeRound {
   gadgets?: NativeGadget[];
   /** Roster-linked object observations, separate from the moving `gadgets`. */
   gadgetCandidates?: NativeGadgetCandidate[];
+  /** Breach-related object lifecycles; absent on older caches and unsupported builds. */
+  breachObjects?: { schema: 'breach-objects/1'; objects: NativeBreachObject[] };
   /** Candidate floor position from an objective snapshot, not a decoded carrier or plant start. */
   plantedDefuser?: { x: number; y: number; z: number; observedAt: number; source: 'plant_snapshot' };
   shotPositions?: NativeShotPosition[];

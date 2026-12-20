@@ -3,6 +3,51 @@ import type { FurnitureProfile } from './types.ts';
 
 export interface RailSegment { a: Vec2; b: Vec2 }
 
+type OpeningSpan = RailSegment & { thickness?: number };
+export const WINDOW_SILL = .85;
+export const OPENING_HEAD = 2;
+
+export interface FramePart {
+  center: [number, number, number];
+  size: [number, number, number];
+  angle: number;
+  color: string;
+}
+
+/** Trim hugs the outside of the clear opening. The sill projects beyond both faces. */
+export function openingFrames(windows: OpeningSpan[], doors: OpeningSpan[], height: number): FramePart[] {
+  const parts: FramePart[] = [];
+  function frame({ a, b, thickness = .2 }: OpeningSpan, window: boolean) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy);
+    const bottom = window ? WINDOW_SILL : 0;
+    const head = Math.min(OPENING_HEAD, height - .065);
+    if (length < .2 || head - bottom < .2) return;
+    const angle = Math.atan2(dy, dx);
+    const depth = Math.max(.08, thickness) + .05;
+    const trim = window ? '#88b7c8' : '#63c5aa';
+    const width = .055;
+    function box(along: number, z: number, span: number, deep: number, tall: number, color: string) {
+      parts.push({
+        center: [a[0] + dx * along / length, a[1] + dy * along / length, z],
+        angle, size: [span, deep, tall], color,
+      });
+    }
+    for (const along of [-width / 2, length + width / 2]) {
+      box(along, (bottom + head) / 2, width, depth, head - bottom, trim);
+    }
+    box(length / 2, head + .03, length + 2 * width, depth, .06, trim);
+    if (window) {
+      box(length / 2, bottom - .04, length + .17, depth + .09, .085, '#b1d2dc');
+      // A slim inlay identifies the window above the otherwise solid lintel.
+      box(length / 2, height + .006, length, .055, .012, '#8acbdd');
+    }
+  }
+  for (const span of windows) frame(span, true);
+  for (const span of doors) frame(span, false);
+  return parts;
+}
+
 export interface RailPart {
   kind: 'cap' | 'post';
   a: Vec2;

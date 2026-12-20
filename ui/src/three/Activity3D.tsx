@@ -207,7 +207,9 @@ export function Activity3D({ signals, effects, map, floors, cursor, visibleFloor
           diamond.scale.setScalar(pulse*.56);
           diamond.material.opacity = held ? .5 : 1;
           const label = diamond.children[0] as THREE.Sprite;
-          label.material.opacity = held ? .7 : 1;
+          // Keep the last-known diamond, but reserve owner labels for live tracks.
+          label.visible = !held;
+          if (held) return;
           const view = camera instanceof THREE.OrthographicCamera ? (camera.top-camera.bottom) / camera.zoom
             : 2 * camera.position.distanceTo(diamond.position) * Math.tan(THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov/2));
           const height = view * LABEL_PIXELS / size.height / diamond.scale.x;

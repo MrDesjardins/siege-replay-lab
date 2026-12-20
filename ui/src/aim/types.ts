@@ -506,6 +506,11 @@ export interface Map3D {
     matches?: string[];
     metrics?: Record<string, number>;
     pixelToWorld?: [[number, number, number], [number, number, number]] | null;
+    passages?: { spans?: {
+      floor: string; a: Vec2; b: Vec2; open: Vec2;
+      /** Show the ends of this reviewed static passage as doorway trim. */
+      reviewedDoor?: boolean;
+    }[] };
   };
   floors: Map3DFloor[];
   outside?: { zBase: number } | null;

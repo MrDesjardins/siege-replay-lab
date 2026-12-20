@@ -6,6 +6,43 @@
 positions. At runtime `map3d.load_map(slug)` reads the JSON with the stdlib only; ffmpeg is a build-time
 dependency.
 
+## Doorway corrections from saved traversal (2026-12-19)
+
+The [wall cause scan](GADGET_DISCOVERY.md#wall-passage-cause-scan--2026-12-19) found recurring same-floor paths through three spans where the official sheet shows a gap or a dark slot. The RainbowReplays plan cached December 14 shows a break at each location. We compared the fitted sheet coordinates and the saved crossings, including paths early in preparation. The gaps now appear from the start of the round. The map retains the adjacent partitions and draws the same doorway frames in the 2D vector plan and the 3D scene.
+
+| Floor | Open section in official sheet pixels | Traversals | Rounds / matches |
+| --- | --- | ---: | ---: |
+| Oregon 2F | x = 963.5, y = 585–600 | 17 | 7 / 3 |
+| Kafe 1F | x = 959.5, y = 464.5–479.5 | 33 | 12 / 4 |
+| Kafe 2F | x = 1028, y = 484.5–499.5 | 42 | 15 / 4 |
+
+The recheck used 5 Hz saved positions from the scan on builds `10050079` and `10079330`. An opening width reflects the two drawings and the registered tracks. No footage established the door type or any round-specific barricade. Kafe's separate run of gold ink at y ≈ 481.5 stayed in place because the positions are spread across several locations and the plans disagree on the opening. Coastline's most frequent raw solid-wall crossings include a span the shared scene already hides under the 2F balcony. The nearby visible span needs another replay source and a separate check of the deck footprint before an edit.
+
+The [wall gate](../../research/map3d/rewall_gate.py) found no newly blocked probes in 30 previously published spans. Crossings per 1,000 cached steps fell from 2.44 to 2.04 on Oregon and stayed at 0.22 on Kafe. Thin ink coverage was unchanged. All three gaps now have a published opening span so a future retrace carries them forward. The [plan tests](../../ui/scripts/test-vector-plan.mjs) verify clear points along each lane, solid walls on either side, and the vector doorway symbols.
+
+Rerunning the same analysis on the corrected plans reduced solid-wall lanes from 44 to 37 and unexplained soft-wall lanes from 268 to 226. These 49 lanes were attributed to three static passages, which account for the 92 removed wall-crossing observations. Of the 32 previous shot-cluster leads before an unexplained crossing, four no longer intersect a wall on the corrected plans.
+
+## Cross-checking individual partitions (2026-12-18)
+
+Against `2954ee6`, [partition_review.py](../../research/map3d/partition_review.py) compared the RainbowReplays plans cached December 14, their per-floor fits, the official sheets and the saved wall-contact tracks. Run `python research/map3d/partition_review.py` from the repo root with those caches present. Optional map slugs restrict the scan. Reports go to `out/map3d/partitions/`. The script never publishes. On a revised plan it only reports remaining candidates.
+
+The 13 fitted maps with both sources and at least two cached matches were Bank, Border, Chalet, Clubhouse, Coastline, Consulate, Fortress, Kafe, Lair, Nighthaven, Oregon, Outback and Villa. The 112 matches contained 936 rounds and 4,274,731 eligible same-floor movement steps across builds `9598646`, `9625601`, `9714772`, `9769907`, `9785623`, `9867974`, `9879602`, `9883691`, `9901603`, `9918362`, `9950954`, `10050079` and `10079330`.
+
+The scan pairs alternate solid and soft spans with near-axis white and dashed gold ink at least 1.4 m long on the official sheet. Filtering existing wall faces, footprints, windows and previously opened spans reduced 68 initial suggestions to 45. A saved step within 0.25 m vetoed 33, including possible breached panels. Each remaining floor had coverage from at least two matches. An unused route alone cannot establish that a wall exists. After sheet and furniture review, nine additions survived the display filters and left crossing rates unchanged on their maps.
+
+| Map | Reviewed changes |
+| --- | --- |
+| Kafe | 1F breakable beside VIP and 2F solid partition |
+| Fortress | Two 2F solid partitions |
+| Oregon and Consulate | One 1F breakable each |
+| Villa | Two 1F breakables and one 2F breakable |
+
+The repeat scan found the same 33 vetoes and three withheld segments. The 1F Kafe Cooking display already covers one. The 3F Kafe segment near (1079, 505) may be a railing. The short Fortress 2F stroke near (862, 402) lacks enough surrounding structure. The 0.24 m wall thickness is schematic.
+
+Separately, [passages.py](../../research/map3d/passages.py) found repeated crossings of three recently traced solid strokes with no corresponding alternate partition. Two 2F Clubhouse strokes near (702, 384) and (1141, 556) had five player-rounds across five matches and two across two. The Nighthaven 2F stroke near (982, 365) had four across three. Sheet review indicated decoration. Removing these reduced crossings per 1,000 steps from 2.33 to 1.95 and 1.32 to 1.28 respectively. These two manual exceptions failed the automatic ink test because it counts those strokes. White-line coverage fell from 68.4% to 67.6% and 80.7% to 78.7%. The automatic threshold stays in place.
+
+Across the seven edited maps, [rewall_gate.py](../../research/map3d/rewall_gate.py) found no newly blocked quarter, midpoint or three-quarter probes on 249 published spans. Only interior wall arrays changed. [Display regressions](../../ui/scripts/test-replay-activity.mjs) check the twelve locations after furniture suppression and plan overrides. Both plans may share errors, and saved movement cannot establish the initial state of destructible surfaces. Independent footage review is pending.
+
 ## Thin partitions and replay opening checks (2026-12-18)
 
 The extractor's brightness and component-area thresholds discarded thin, anti-aliased partitions. Missing solid walls could then leave adjacent breakables looking isolated to the cleanup pass. Crossing scores alone rewarded missing walls because a path cannot cross a wall that was omitted. The revised extractor looks for local contrast inside the building footprint and bridges one- or two-pixel dropouts along solid runs. The Nighthaven 2F appliance edge is a known look-alike and is excluded from the added ink.
@@ -25,7 +62,7 @@ Candidates were generated for all 27 maps from the official sheets. Six updates 
 
 For Kafe, the full retrace filled the existing gap near sheet pixel (968, 496) on 3F. The update adds seven sheet-reviewed segments to the existing walls. Two are along the VIP west wall at x≈1104 on 1F, with the printed doorway retained between them. Five restore Cigar-side and adjoining partitions on 3F. Using the existing per-floor fit of the RainbowReplays SVG cached on December 14, each added segment's midpoint was within 1.4 sheet pixels of an alternate solid line. A 3F candidate near (1058, 457) was 22 pixels from the nearest alternate solid line and was withheld. The alternate plan draws across the gap near (968, 496), where the existing replay-fitted geometry has priority. The [UI regression](../../ui/scripts/test-replay-activity.mjs) pins the openings and earlier Kitchen Cooking routes. The Kafe percentage measures 341 classified pixels on 2F and 3F. The filter detected no qualifying ink on 1F, so both drawings and explicit wall and doorway probes provided the VIP check. [RainbowReplays Kafe plan](https://rainbowreplays.com/maps/kafe-dostoyevsky/).
 
-Bank and Oregon lost measured coverage. Coastline and Kanal exceeded the crossing tolerance. Lair blocked a published opening probe. Chalet, Fortress and Outback failed existing furniture or scene checks. Stadium Alpha had only one cached match and 12 other maps lacked wall-contact fixtures. The metric can count furniture edges and misses thick walls. Replay tracks constrain some routes but cannot establish empty-space coverage or confirm wall appearance. The alternate-plan review covered Kafe only. Independent gameplay footage remains pending.
+Bank and Oregon lost measured coverage. Coastline and Kanal exceeded the crossing tolerance. Lair blocked a published opening probe. Chalet, Fortress and Outback failed existing furniture or scene checks. Stadium Alpha had only one cached match and 12 other maps lacked wall-contact fixtures. The metric can count furniture edges and misses thick walls. Replay tracks constrain some routes but cannot establish empty-space coverage or confirm wall appearance. The first alternate-plan review covered Kafe only. See the [follow-up across thirteen maps](#cross-checking-individual-partitions-2026-12-18).
 
 ## Rebuild
 
@@ -370,9 +407,9 @@ python research/map3d/stairs.py kafe villa oregon      # regenerate selected map
 - In a browser (Recap, Chalet R6 at 2:38 elapsed, floor B), joecho4a stands on stepped treads in the south-west corner of the basement room.
 - Oregon's former `2F→Roof` (`from` 2, `to` 4) fragments spanned an unbanded 3F. The adjacent-storey rule rejects them; the published sidecar is 15 flights/95 climbs and contains no flight across a skipped floor. A climb whose z lies wholly inside 2F (for example 4.05–4.81 m) is no longer mislabelled as a 2F→Roof stair.
 
-**Rendering.** Each cell is drawn as a column from the lower slab up to its tread, quantized to about 0.2 m steps between the two fitted slabs. The upper slab gets a hole above the high treads. A flight is drawn whenever either of its floors is shown. That way a player on a stair never floats beside a hidden floor. The feet rest on the tread when the recorded height is within 0.4 m above or 1.25 m below it. Recorded tracks, floor assignment and measurements are unchanged.
+**Rendering update (2026-12-18).** A short jump near the upper slab used to create columns extending down an entire storey. Two short climbs at opposite heights could also share one XY cluster. The vector plan and 3D model now require measured tread heights at two thirds of the expected step levels, with no gap greater than a quarter of the storey including either end. Only qualifying flights can cut upper slabs. Display blocks extend down at most one rise (about 0.2 m). Incoming flights show the high treads at the landing. Outback keeps its obstruction trimming.
 
-One explicit exception is the [reported Nighthaven Lab stair](map-detail/nighthaven.md#lab-stair-display-review-2026-12-14). At the player's request after reviewing the print/track conflict, its columns and upper-slab opening move 24 source pixels west to the printed L. Its support `treads` remain on the saved climb, so visible treads and recorded climbers can separate. This is a map-specific display override, not a change to the sidecar, registration, movement evidence or rappel support.
+The [geometry tests](../../ui/scripts/test-map-details.mjs) exercised all 340 clusters on 15 saved sidecars, including 40,567 positive-height cells. 93 clusters qualified to draw, including six each on Kafe and Clubhouse. The sidecars and support lookups for all 340 remain available to foot placement and rappel checks. The feet rest on the tread when the recorded height is within 0.4 m above or 1.25 m below it. A genuine partial flight can lose its visible steps while still supporting a figure. Check both landings against footage before adjusting the thresholds. The [Nighthaven Lab stair](map-detail/nighthaven.md#lab-stair-display-review-2026-12-14) uses its refitted coordinates since December 16.
 
 **What this does not establish.** The cells show where saved players climbed. They are not a survey of the stair. Width is the painted corridor, so outlines are blocky, and the step count is schematic. Stairs nobody climbed in a saved replay are missing. A narrow, steep outdoor stair near a wall cannot be told apart from terrain near a wall. Nothing was checked against independent footage.
 

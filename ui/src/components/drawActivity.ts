@@ -46,7 +46,7 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     ctx.fill();
     ctx.stroke();
     const name = { hatch:'Hatch', rotate:'Rotation', breach:'Wide breach', destroy:'Panel removed', activity:'Prep activity' }[change.kind];
-    tag(x,y,(marked ? 'Marked ' : '≈ ')+name,color);
+    tag(x,y,change.source === 'action' ? (change.kind === 'breach' && change.action?.basis !== 'device' ? '≈ Breach' : '≈ Opening') : (marked ? 'Marked ' : '≈ ')+name,color);
   }
   // Two drones parked together keep both names: the later one steps down a line.
   const named: [number, number, number][] = [];

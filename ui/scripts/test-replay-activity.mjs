@@ -4,6 +4,8 @@ import test from 'node:test';
 import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
+import { suppressFloor } from '../src/aim/theater/details/filter.ts';
+import { detailContent } from '../src/aim/theater/details/registry.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
 import { gadgetCallout, gadgetIcon } from '../src/lib/gadgetIcons.ts';
 
@@ -232,6 +234,34 @@ test('Kafe shows the VIP and Cigar partitions while keeping their gaps open', ()
     };
     for (const point of walls) assert.ok(hasSolid(point), `${level} missing wall at ${point}`);
     for (const point of gaps) assert.ok(!hasSolid(point), `${level} closed gap at ${point}`);
+  }
+});
+
+test('two-plan additions survive display filtering and verified paths through false walls stay clear', () => {
+  const cases = [
+    ['kafe', '1F', 1104.5, 492, 'breakable'],
+    ['kafe', '2F', 992.5, 443, 'solid'],
+    ['fortress', '2F', 1020, 526.5, 'solid'],
+    ['fortress', '2F', 930, 457.5, 'solid'],
+    ['oregon', '1F', 1003, 648.5, 'breakable'],
+    ['consulate', '1F', 931.5, 558, 'breakable'],
+    ['villa', '1F', 1074, 419.5, 'breakable'],
+    ['villa', '1F', 1147.5, 232, 'breakable'],
+    ['villa', '2F', 1087, 269.5, 'breakable'],
+    ['clubhouse', '2F', 702, 383.5, undefined],
+    ['clubhouse', '2F', 1141, 555.9, undefined],
+    ['nighthaven', '2F', 981.5, 365, undefined],
+  ];
+  for (const [slug, level, u, v, kind] of cases) {
+    const map = saved(slug);
+    const floor = map.floors.find(f => f.name === level);
+    const [o, r, , b] = floor.imageCorners;
+    const point = o.map((n, i) => n + (r[i]-n)*u/1600 + (b[i]-n)*v/900);
+    const masks = detailContent(slug, floor).suppress.map(m => m.outline);
+    const plan = reviewedPlan(map, floor, suppressFloor(floor, masks));
+    const match = plan.walls.find(w => point.every((p, i) =>
+      p >= Math.min(w.a[i], w.b[i]) - .05 && p <= Math.max(w.a[i], w.b[i]) + .05));
+    assert.equal(match?.kind, kind, `${slug}/${level} at ${u},${v}`);
   }
 });
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom } from '../src/roundRecap/camera.ts';
+import { floorOverviews, focusAmount, focusFrame, framingMoved, MIN_FOCUS_HEIGHT, viewHeightAtZoom } from '../src/roundRecap/camera.ts';
 import { applyOrbitState, orbitState } from '../src/three/cameraOrbit.ts';
 import { cinematicMove, cinematicSubject } from '../src/roundRecap/cinematicCamera.ts';
 import { recapPoses } from '../src/roundRecap/model.ts';
@@ -27,6 +27,24 @@ class StubControls {
 
 const near = (actual, expected, epsilon = 1e-9) =>
   assert.ok(Math.abs(actual - expected) < epsilon, `${actual} should be within ${epsilon} of ${expected}`);
+
+test('single-floor fit includes visible players and walls, then releases old spawn positions', () => {
+  const floors = [{ name: '1F', zMin: -1, zMax: 2 }, { name: '2F', zMin: 2, zMax: 5 }];
+  const map = { floors: [{ name: '2F', zBase: 3, footprint: [[0, 0]], walls: [{ a: [0, -12], b: [20, 0] }] }] };
+  const poses = [{ point: [-200, 300, 0] }, { point: [2, 18, 3] }, { point: [-10, 2, 3] }];
+  const fit = floorOverviews(map, floors, 0, Math.PI / 6);
+  assert.deepEqual(fit('2F', 1, 240, poses), { center: [5, 3, 3], height: 36 });
+  assert.equal(fit('2F', .5, 240, poses).height, 72);
+  assert.equal(fit('2F', 2, 240, poses).height, MIN_FOCUS_HEIGHT);
+  assert.equal(fit('2F', .5, 60, poses).height, 60);
+  assert.deepEqual(fit('2F', 1, 240, []), { center: [10, -6, 3], height: MIN_FOCUS_HEIGHT });
+  assert.equal(fit('Roof', 1, 240, poses), null);
+  assert.equal(fit('1F', 1, 240, poses), null);
+  const turned = floorOverviews(map, floors, Math.PI / 2, Math.PI / 2)('2F', 2, 240, poses);
+  near(turned.height, 36);
+  near(turned.center[0], 5);
+  near(turned.center[1], 3);
+});
 
 test('the closest visible map floor wins over hidden ancestors, fully faded surfaces and player tokens', () => {
   const map = new Group(), hiddenFloor = new Group(), nested = new Group();

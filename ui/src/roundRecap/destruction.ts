@@ -13,7 +13,25 @@ export interface WallChange {
   time: number;
   along: number;
   kind: DamageKind | 'activity';
-  source: 'marked' | 'crossings' | 'prep';
+  source: 'marked' | 'crossings' | 'prep' | 'action';
+  /** Whole-round corroboration for an estimated opening start. */
+  action?: {
+    label: string; crossings: [number, number] | [number];
+    /** `landing`: start from a decoded resting point and charge record ends;
+     * `device`: a decoded wall charge or Thermite record end with one later
+     * crossing; otherwise an aim projection. */
+    basis?: 'landing' | 'device' | 'heading';
+    /** First observation of the object at its resting point (for a device, not where it was first seen). */
+    at?: number;
+    /** Ends of charge-stage records at the resting point, in elapsed seconds. */
+    stages?: number[];
+    /** Nearby record context (batteries, possible reinforcement). Never causes. */
+    notes?: string[];
+    /** Record owner of a decoded device, when the roster link is unique. */
+    owner?: string | null;
+  };
+  /** Display half-width (m) of a decoded device opening: an estimate, not a measurement. */
+  radius?: number;
   /** A nearby preparation cue corroborated by a later traversal. */
   prep?: WallChange;
   /** Previous estimate covered by a later width update. */
@@ -47,16 +65,40 @@ export interface HatchChange {
 }
 export type Opening = WallChange | HatchChange;
 
+export function actionOpeningLabel(change: Opening): string | null {
+  if (change.kind === 'hatch' || !change.action) return null;
+  const { label, crossings, basis, at, stages, notes, owner } = change.action;
+  if (basis === 'device' && at != null && stages?.length) {
+    const context = notes?.length ? ` · ${notes.join(' · ')}` : '';
+    return `Estimated opening · ${label}${owner ? ` (${owner})` : ''} seen ${at.toFixed(2)} s · record ends ${stages[0].toFixed(2)} s · Later crossing ${crossings[0].toFixed(2)} s${context}`;
+  }
+  const landing = basis === 'landing' && at != null && stages?.length
+    ? ` · ${label} on the wall from ${at.toFixed(2)} s · charge records end ${stages.map(t => t.toFixed(2)).join(', ')} s`
+    : ` · Possible cue ${label}`;
+  const context = notes?.length ? ` · ${notes.join(' · ')}` : '';
+  return `Estimated ${change.kind === 'breach' ? 'breach' : 'opening'} from ${change.time.toFixed(2)} s${landing} · Later crossings ${crossings[0].toFixed(2)} s and ${(crossings[1] ?? crossings[0]).toFixed(2)} s${context}`;
+}
+
+export function openingEvidenceLabel(change: Opening): string | null {
+  if (change.kind !== 'hatch' && change.kind !== 'activity' && change.source === 'crossings' && !change.prep) {
+    return `Passage observed · Clearance ≈ ${change.time.toFixed(2)} s · Opening time unknown · Cause unknown`;
+  }
+  return actionOpeningLabel(change);
+}
+
 function axis(wall: Pick<Map3DWall, 'a' | 'b'>) {
   const dx = wall.b[0] - wall.a[0], dy = wall.b[1] - wall.a[1];
   const length = Math.hypot(dx, dy);
   return { length, ux: dx / (length || 1), uy: dy / (length || 1) };
 }
 
-function softWalls(map: Map3D, floor: Map3DFloor) {
+function wallPlan(map: Map3D, floor: Map3DFloor) {
   const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
+  return reviewedPlan(map, floor, suppressFloor(floor, masks));
+}
+
+function softWalls(map: Map3D, floor: Map3DFloor, shown = wallPlan(map, floor)) {
   const balcony = coastlineBalcony(map, floor);
-  const shown = reviewedPlan(map, floor, suppressFloor(floor, masks));
   return shown.walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w));
 }
 
@@ -69,10 +111,10 @@ export function wallDistance(wall: Map3DWall, point: Vec2) {
 // A centre-line hit alone also matches a turn around a door jamb, or a
 // movement almost parallel to the wall. Check the whole path inside the strip.
 function throughPanel(track: RecapPlayer['track'], start: number, end: number, wall: Map3DWall,
-  along: number, direction: number) {
+  along: number, direction: number, endGap = .55) {
   const { length, ux, uy } = axis(wall);
   const [x, y] = wall.a;
-  const depth = wall.thickness / 2 + .12;
+  const depth = renderedWallThickness(wall) / 2 + .12;
   let observed = false, furthest = -Infinity;
   let previousD = 0, previousU = 0;
   for (let i = start; i <= end; i++) {
@@ -86,7 +128,7 @@ function throughPanel(track: RecapPlayer['track'], start: number, end: number, w
       for (const face of [-depth, depth]) {
         const t = d === previousD ? (face < 0 ? 0 : 1) : Math.max(0, Math.min(1, (face - previousD) / (d - previousD)));
         const at = previousU + (u - previousU) * t;
-        if (at < .55 || at > length - .55 || Math.abs(at - along) > .42) return false;
+        if (at < endGap || at > length - endGap || Math.abs(at - along) > .42) return false;
       }
     }
     previousD = d;
@@ -179,75 +221,515 @@ export function prepActivity(map: Map3D | null, round: RecapRound): WallChange[]
   return selected;
 }
 
+type PanelHit = { wall: Map3DWall; along: number; distance: number };
+type ActionCue = { time: number; label: string; hit: PanelHit; backing?: PanelHit;
+  /** A decoded wall device: one later crossing inside its display cut is enough. */
+  device?: { radius: number };
+  detail?: Pick<NonNullable<WallChange['action']>, 'basis' | 'at' | 'stages' | 'notes' | 'owner'> };
+type Crossing = { name: string; along: number; began: number; time: number; direction: number; inside: boolean; prep?: WallChange;
+  /** Interpolated time the path meets the panel's centre plane; `time` is when it clears the face. */
+  cross?: number;
+  /** Exit near a panel end without prep support: veto evidence only, never a passage. */
+  marginal?: boolean };
+type Surface = Map3DWall | Omit<Map3DWall, 'kind'>;
+const BACKING_GAP = .45;
+
+export function renderedWallThickness(wall: Surface) {
+  return Math.max(.08, wall.thickness);
+}
+
+function nearFloor(floor: Map3DFloor, z: number) {
+  return floor.zBand && z >= floor.zBand[0] && z < floor.zBand[1] && Math.abs(z - floor.zBase) <= .5;
+}
+
+function rayInterval(origin: number, direction: number, min: number, max: number): [number, number] {
+  if (Math.abs(direction) < 1e-6)
+    return origin >= min && origin <= max ? [-Infinity, Infinity] : [Infinity, -Infinity];
+  const a = (min - origin) / direction, b = (max - origin) / direction;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+// Find occluders by their rendered footprint. Aim and pitch still use the
+// eligible panel's centre plane, where the opening is measured.
+function actionTarget(floor: Map3DFloor, walls: Map3DWall[], x: number, y: number, yaw: number, range: number) {
+  const soft = new Set(walls);
+  const surfaces: Surface[] = [...floor.walls, ...(floor.windows ?? [])];
+  const cast = (angle: number): { hit: PanelHit; backing?: PanelHit } | null => {
+    const dx = Math.cos(angle * Math.PI / 180), dy = Math.sin(angle * Math.PI / 180);
+    const hits = surfaces.flatMap(wall => {
+      const { ux, uy, length } = axis(wall);
+      if (!length) return [];
+      const ax = x - wall.a[0], ay = y - wall.a[1];
+      const u = ax * ux + ay * uy, v = ay * ux - ax * uy;
+      const du = dx * ux + dy * uy, dv = dy * ux - dx * uy;
+      const depth = renderedWallThickness(wall) / 2;
+      const [u0, u1] = rayInterval(u, du, 0, length);
+      const [v0, v1] = rayInterval(v, dv, -depth, depth);
+      const enter = Math.max(u0, v0), exit = Math.min(u1, v1);
+      if (enter > exit || exit <= 0) return [];
+      const distance = -v / dv;
+      return [{ wall, along: u + du * distance, distance, length, enter, exit, incidence: Math.abs(dv) }];
+    }).sort((a,b) => a.enter - b.enter);
+    const eligible = (hit: typeof hits[number]): hit is typeof hit & PanelHit =>
+      'kind' in hit.wall && soft.has(hit.wall) && hit.length >= 1.5 && hit.distance >= .55 &&
+      hit.incidence >= .65 && hit.along >= .65 && hit.along <= hit.length - .65;
+    const [first, ...others] = hits;
+    if (!first || first.enter <= 0 || first.distance > range || !eligible(first)) return null;
+    const a = axis(first.wall);
+    let backing: typeof first | undefined;
+    for (const next of others) {
+      const previous = backing ?? first;
+      const b = axis(next.wall);
+      const parallel = Math.abs(a.ux * b.uy - a.uy * b.ux) <= .05;
+      const gap = next.enter - previous.exit;
+      if (gap > (parallel ? BACKING_GAP : .18)) continue;
+      if (backing || !parallel || next.distance - first.distance <= .06 || !eligible(next)) return null;
+      backing = next;
+    }
+    return { hit: first, backing };
+  };
+  const center = cast(yaw);
+  if (!center) return null;
+  for (const offset of [-3, 3]) {
+    const side = cast(yaw + offset);
+    if (side?.hit.wall !== center.hit.wall || side.backing?.wall !== center.backing?.wall) return null;
+  }
+  return center;
+}
+
+function heldPosition(row: RecapPlayer['track'][number], full: boolean) {
+  return row.at(full ? 6 : 5) === 'held';
+}
+
+function throwPose(track: RecapPlayer['track'], time: number, floor: Map3DFloor, full: boolean) {
+  const next = track.findIndex(row => row[0] > time);
+  if (next < 1) return null;
+  let left = next - 1, right = next;
+  if (full) {
+    while (left > 0 && time - track[left][0] <= .25 && track[left][4] == null) left--;
+    while (right + 1 < track.length && track[right][0] - time <= .25 && track[right][4] == null) right++;
+  }
+  const before = track[left], after = track[right];
+  const yaw = before[4], endYaw = after[4];
+  if (yaw == null || endYaw == null || !Number.isFinite(yaw + endYaw) || after[0] - before[0] > .25) return null;
+  const turn = Math.abs(((endYaw - yaw + 540) % 360) - 180);
+  // The grid can copy the same yaw for two seconds without recording its age.
+  if (turn > 12 || (!full && turn === 0)) return null;
+  for (let i = left; i <= right; i++) {
+    const row = track[i], [t, x, y, z] = row;
+    if (!Number.isFinite(t + x + y + z) || t < 0 || heldPosition(row, full) || !nearFloor(floor, z) ||
+        Math.hypot(x - before[1], y - before[2]) > .6 || Math.abs(z - before[3]) > .32) return null;
+    if (full && (row.at(5) === 'held' ||
+        (i > left && Math.hypot(x - track[i - 1][1], y - track[i - 1][2]) > 6.5 * (t - track[i - 1][0]) + .03))) return null;
+  }
+  // At 5 Hz the left heading may be a copy up to 2 s old. A non-zero turn means
+  // the right heading is a fresh record, so project with that one.
+  return { before, end: after[0], yaw: full ? yaw : endYaw };
+}
+
+const fmt = (t: number) => t.toFixed(2);
+
+// Battery and possible-reinforcement records near a resting point. Their record
+// ends are listed as observed, with no cause.
+function landingNotes(objects: NonNullable<RecapRound['breachObjects']>, x: number, y: number, z: number, time: number) {
+  const notes: string[] = [];
+  for (const o of objects) {
+    const near = Math.hypot(o.x - x, o.y - y), dz = Math.abs(o.z - z);
+    const who = o.owner ? ` (${o.owner})` : '';
+    if ((o.kind === 'battery' || o.kind === 'claw') && near <= 2 && dz <= 2 && o.observedAt <= time + 2 &&
+        (o.endAt == null || o.endAt >= time - 10)) {
+      const name = o.kind === 'battery' ? 'Battery' : 'Electroclaw';
+      notes.push(`${name} record${who} ${fmt(o.observedAt)}–${o.endAt == null ? 'round end' : `${fmt(o.endAt)} s, end cause unknown`}`);
+    } else if (o.kind === 'reinforcement?' && near <= .6 && dz <= 1.5 && o.observedAt <= time) {
+      notes.push(`Possible reinforcement${who} seen ${fmt(o.observedAt)} s`);
+    }
+  }
+  return notes;
+}
+
+// A SELMA's decoded resting point on an eligible panel, timed by the first
+// charge-stage record end there. Never earlier than the object reached the wall.
+function landingCues(floor: Map3DFloor, walls: Map3DWall[], round: RecapRound): ActionCue[] {
+  const objects = round.breachObjects ?? [];
+  const band = floor.zBand;
+  if (!band || !objects.length) return [];
+  const cues: ActionCue[] = [];
+  for (const s of objects) {
+    if (s.kind !== 'selma' || ![s.x, s.y, s.z, s.fromX, s.fromY, s.restAt].every(Number.isFinite) ||
+        s.z < band[0] || s.z >= band[1] || s.restAt < (round.prepSeconds ?? 0)) continue;
+    const stages = objects.filter(c => c.kind === 'charge' && Math.hypot(c.x - s.x, c.y - s.y) <= .6 &&
+      Math.abs(c.z - s.z) <= 1.5 && c.observedAt >= s.observedAt - .5 && (s.endAt == null || c.observedAt <= s.endAt + .5));
+    const ends = stages.map(c => c.endAt).filter((t): t is number => t != null && Number.isFinite(t)).sort((a, b) => a - b);
+    if (!ends.length) continue;
+    let best: { wall: Map3DWall; ux: number; uy: number; u: number; v: number } | null = null;
+    for (const wall of walls) {
+      const { ux, uy, length } = axis(wall);
+      if (!length) continue;
+      const ax = s.x - wall.a[0], ay = s.y - wall.a[1];
+      const u = ax * ux + ay * uy, v = ay * ux - ax * uy;
+      if (u < 0 || u > length || Math.abs(v) > renderedWallThickness(wall) / 2 + .35) continue;
+      if (!best || Math.abs(v) < Math.abs(best.v)) best = { wall, ux, uy, u, v };
+    }
+    if (!best) continue;
+    // Cast normal to the panel from the thrower's side through the resting point,
+    // so drawn occluders and backing faces follow the aim rules.
+    const fv = (s.fromY - best.wall.a[1]) * best.ux - (s.fromX - best.wall.a[0]) * best.uy;
+    const side = Math.sign(fv) || Math.sign(best.v) || 1;
+    const nx = -best.uy * side, ny = best.ux * side;
+    const px = best.wall.a[0] + best.ux * best.u, py = best.wall.a[1] + best.uy * best.u;
+    const target = actionTarget(floor, walls, px + nx * 1.2, py + ny * 1.2, Math.atan2(-ny, -nx) * 180 / Math.PI, 2.5);
+    if (!target || (target.hit.wall !== best.wall && target.backing?.wall !== best.wall)) continue;
+    const at = Math.min(s.restAt, ...stages.map(c => c.observedAt));
+    cues.push({ ...target, label: 'SELMA?', time: ends[0],
+      detail: { basis: 'landing', at, stages: ends, notes: landingNotes(objects, s.x, s.y, s.z, ends[0]) } });
+  }
+  return cues;
+}
+
+// Display half-widths of an opening from a decoded wall device (1.5 m and 2.0 m
+// wide): estimates for the drawing, not measurements of the hole.
+const DEVICES = {
+  'wall-charge': { label: 'Wall charge?', radius: .75 },
+  thermite: { label: 'Thermite charge?', radius: 1 },
+} as const;
+
+// A decoded wall charge or Thermite record resting on an eligible panel, timed
+// by its record end, which precedes the first corroborating crossing. The same
+// drawn-occluder checks as other cues apply later, in `actionOpenings`.
+function deviceCues(floor: Map3DFloor, walls: Map3DWall[], round: RecapRound): ActionCue[] {
+  const objects = round.breachObjects ?? [];
+  const band = floor.zBand;
+  if (!band) return [];
+  const cues: ActionCue[] = [];
+  for (const o of objects) {
+    const spec = o.kind === 'wall-charge' || o.kind === 'thermite' ? DEVICES[o.kind] : null;
+    if (!spec || ![o.x, o.y, o.z, o.observedAt, o.restAt].every(Number.isFinite) || o.endAt == null ||
+        !Number.isFinite(o.endAt) || o.endAt < o.restAt || o.restAt < (round.prepSeconds ?? 0) ||
+        o.z < floor.zBase - .3 || o.z > floor.zBase + floor.height) continue;
+    const project = (wall: Map3DWall) => {
+      const { ux, uy, length } = axis(wall);
+      const ax = o.x - wall.a[0], ay = o.y - wall.a[1];
+      return { wall, ux, uy, length, u: ax * ux + ay * uy, v: ay * ux - ax * uy };
+    };
+    let best: ReturnType<typeof project> | null = null;
+    for (const wall of walls) {
+      const p = project(wall);
+      if (!(p.length >= 1.5) || p.u < 0 || p.u > p.length || Math.abs(p.v) > renderedWallThickness(wall) / 2 + .35) continue;
+      if (!best || Math.abs(p.v) < Math.abs(best.v)) best = p;
+    }
+    if (!best) continue;
+    // A parallel soft trace right behind the panel is one wall: cut both.
+    const faces = walls.map(project).filter(p => p.wall !== best!.wall && p.length >= 1.5 &&
+      Math.abs(best!.ux * p.uy - best!.uy * p.ux) <= .05 && p.u >= 0 && p.u <= p.length &&
+      Math.abs(p.v) <= renderedWallThickness(p.wall) / 2 + .35);
+    if (faces.length > 1) continue;
+    const hit = { wall: best.wall, along: Math.max(0, Math.min(best.length, best.u)), distance: 0 };
+    const back = faces[0] && { wall: faces[0].wall, along: Math.max(0, Math.min(faces[0].length, faces[0].u)), distance: 0 };
+    cues.push({ time: o.endAt, label: spec.label, hit, ...(back ? { backing: back } : {}), device: { radius: spec.radius },
+      detail: { basis: 'device', at: o.restAt, stages: [o.endAt], owner: o.owner,
+        notes: landingNotes(objects, o.x, o.y, o.z, o.endAt) } });
+  }
+  return cues;
+}
+
+function actionCues(floor: Map3DFloor, walls: Map3DWall[], round: RecapRound): ActionCue[] {
+  const { prepSeconds } = round;
+  if (!prepSeconds || !walls.length) return [];
+  // A cache with breach objects replaces the SELMA aim projection with landings.
+  const landings = round.breachObjects !== undefined;
+  const cues: ActionCue[] = landings ? [...landingCues(floor, walls, round), ...deviceCues(floor, walls, round)] : [];
+  const aliveAt = (name: string, time: number) => Number.isFinite(time) && time >= prepSeconds &&
+    time <= round.duration && time < (round.deaths.get(name) ?? Infinity);
+  for (const gadget of round.gadgetCandidates ?? []) {
+    const { label, time, x, y, z } = gadget;
+    const selma = label === 'SELMA?' && gadget.operator === 'Ace';
+    if ((!selma || landings) && label !== 'Frag?' && label !== 'Nitro?') continue;
+    const owners = round.players.filter(player => player.operator === gadget.operator);
+    if (owners.length !== 1) continue;
+    const [{ name, track }] = owners;
+    if (!aliveAt(name, time) || !Number.isFinite(x + y + z) || !floor.zBand ||
+        z < floor.zBand[0] || z >= floor.zBand[1]) continue;
+    const pose = throwPose(track, time, floor, round.trackRate === 'full');
+    if (!pose || !aliveAt(name, pose.end)) continue;
+    const { before, yaw } = pose;
+    if (!aliveAt(name, before[0]) ||
+        Math.hypot(x - before[1], y - before[2]) > 1.5 || Math.abs(z - before[3]) > 1.5) continue;
+    const a = yaw * Math.PI / 180;
+    const dx = x - before[1], dy = y - before[2];
+    const forward = dx * Math.cos(a) + dy * Math.sin(a);
+    if (forward < .1 || Math.abs(dy * Math.cos(a) - dx * Math.sin(a)) > .65) continue;
+    // The object observation is near the thrower. Its position is not a landing point.
+    const target = actionTarget(floor, walls, before[1], before[2], yaw, selma ? 5.6 : 2.5);
+    if (target && target.hit.distance > forward + .2) cues.push({ ...target, label, time });
+  }
+
+  // These native positions already require a timed counter decrease and an
+  // inferred owner. Keep only short clusters of distinct, locally aimed updates.
+  const groups = new Map<string, { first: ActionCue; recent: ActionCue[]; emitted: boolean }>();
+  const names = new Set(round.players.map(player => player.name));
+  for (const shot of [...(round.shotPositions ?? [])].sort((a,b) => a.time - b.time)) {
+    const { owner, time, x, y, z, heading, pitch } = shot;
+    const target = names.has(owner) && aliveAt(owner, time) && heading != null && pitch != null &&
+      Number.isFinite(x + y + z + heading + pitch) && nearFloor(floor,z)
+      ? actionTarget(floor, walls, x, y, heading, 4) : null;
+    const height = target && pitch != null ? z - floor.zBase + 1.45 + Math.tan(pitch * Math.PI / 180) * target.hit.distance : null;
+    if (!target || pitch == null || height === null || height < .15 || height > 1.85 || Math.abs(pitch) > 30) {
+      groups.delete(owner);
+      continue;
+    }
+    const cue = { ...target, label: 'Aimed shots?', time };
+    let group = groups.get(owner);
+    const last = group?.recent.at(-1);
+    if (last && time - last.time < .04) continue;
+    if (!group || (last && time - last.time > .45) || group.first.hit.wall !== cue.hit.wall ||
+        group.first.backing?.wall !== cue.backing?.wall || Math.abs(group.first.hit.along - cue.hit.along) > .4 ||
+        group.recent.some(p => time - p.time <= .9 && Math.abs(p.hit.along - cue.hit.along) > .4)) {
+      group = { first: cue, recent: [], emitted: false };
+      groups.set(owner, group);
+    }
+    group.recent = group.recent.filter(p => time - p.time <= .9);
+    group.recent.push(cue);
+    if (!group.emitted && group.recent.length >= 3 && time - group.recent[0].time >= .12) {
+      cues.push(cue);
+      group.emitted = true;
+    }
+  }
+  return cues.sort((a,b) => a.time - b.time);
+}
+
+const NARROW_RADIUS = .6;
+
+// The traversal-derived cut may be off the projected aim ray. Check for
+// nearby parallel footprints anywhere in that rendered lane as well.
+function coversLane(panel: WallChange, surface: Surface) {
+  const { ux, uy, length } = axis(panel.wall);
+  const other = axis(surface);
+  const skew = Math.abs(ux * other.uy - uy * other.ux);
+  if (!other.length || skew > .05) return false;
+  const [x, y] = panel.wall.a;
+  const [a, b] = [surface.a, surface.b].map(([px, py]) => (px - x) * ux + (py - y) * uy);
+  const [c, d] = [surface.a, surface.b].map(([px, py]) => (py - y) * ux - (px - x) * uy);
+  const depth = renderedWallThickness(surface) / 2;
+  const radius = openingExtent(panel).radius;
+  const reach = BACKING_GAP + renderedWallThickness(panel.wall) / 2 + depth;
+  return Math.min(a, b) - depth * skew < Math.min(length, panel.along + radius) &&
+    Math.max(a, b) + depth * skew > Math.max(0, panel.along - radius) &&
+    Math.min(c, d) <= reach && Math.max(c, d) >= -reach;
+}
+
+function actionOpenings(floor: Map3DFloor, cues: ActionCue[], crossings: Map<Map3DWall, Crossing[]>, prep: WallChange[] = [],
+  edgeOf: (wall: Map3DWall) => Crossing[] = () => []) {
+  const surfaces = [...floor.walls, ...(floor.windows ?? [])];
+  const general = (wall: Map3DWall) => crossings.get(wall) ?? [];
+  const deviceSupport = new Map<WallChange, Crossing[]>();
+  const isBlocked = (group: WallChange[], hit: PanelHit, backing?: PanelHit) => group.some(panel =>
+    surfaces.some(surface => surface !== hit.wall && surface !== backing?.wall && coversLane(panel, surface)));
+  const wasUsed = (group: WallChange[], cue: ActionCue, list: (wall: Map3DWall) => Crossing[]) =>
+    group.some(panel => list(panel.wall).some(c =>
+      c.began <= cue.time && Math.abs(c.along - panel.along) <= openingExtent(panel).radius));
+  // An opening already estimated before the cue, or a prep cue on the same
+  // lane, explains the later passages equally well: keep movement timing.
+  const wasEarlier = (group: WallChange[], cue: ActionCue, list: (wall: Map3DWall) => Crossing[]) => group.some(panel => {
+    const radius = openingExtent(panel).radius + NARROW_RADIUS;
+    const before = list(panel.wall).filter(c => !c.marginal && c.time <= cue.time);
+    return before.some(c => (c.prep && Math.abs(c.along - panel.along) < radius) || before.some(o =>
+      o.name !== c.name && Math.abs(o.along - c.along) <= .55 && Math.abs((o.along + c.along) / 2 - panel.along) < radius)) ||
+      prep.some(p => samePanel(p.wall, panel.wall) && Math.abs(p.along - panel.along) <= 1.25);
+  });
+  // A decoded device needs one later crossing through its display cut, counting
+  // the 25 cm end tier inside that span only. The same vetoes apply, with the
+  // end-tier crossings included.
+  const deviceGroups = (cue: ActionCue): WallChange[][] => {
+    const { hit, backing, device } = cue;
+    if (!device) return [];
+    const group: WallChange[] = [hit, ...(backing ? [backing] : [])].map(panel => ({
+      wall: panel.wall, along: panel.along, floor: floor.name, time: cue.time, kind: 'breach', source: 'action',
+      radius: device.radius, action: { label: cue.label, crossings: [cue.time], ...(cue.detail ?? {}) } }));
+    const later = group.map(panel => edgeOf(panel.wall).filter(c => !c.marginal && c.began > cue.time &&
+      Math.abs(c.along - panel.along) <= device.radius + 1e-9));
+    if (group.length === 2) {
+      const a = axis(group[0].wall), b = axis(group[1].wall);
+      const orientation = Math.sign(a.ux * b.ux + a.uy * b.uy);
+      const paired = (x: Crossing, y: Crossing) => x.name === y.name && x.direction === y.direction * orientation &&
+        x.began < y.time && y.began < x.time;
+      const [front, back] = later;
+      later[0] = front.filter(x => back.some(y => paired(x,y)));
+      later[1] = back.filter(y => front.some(x => paired(x,y)));
+    }
+    if (later.some(hits => !hits.length)) return [];
+    const both = (wall: Map3DWall) => [...general(wall), ...edgeOf(wall)];
+    if (isBlocked(group, hit, backing) || wasUsed(group, cue, both) ||
+        group.some(panel => prep.some(p => samePanel(p.wall, panel.wall) &&
+          Math.abs(p.along - panel.along) <= device.radius + NARROW_RADIUS))) return [];
+    group.forEach((panel, i) => {
+      deviceSupport.set(panel, later[i]);
+      panel.action!.crossings = [later[i][0].cross ?? later[i][0].time];
+    });
+    return [group];
+  };
+  const candidates = cues.flatMap(cue => {
+    if (cue.device) return deviceGroups(cue);
+    const { hit, backing } = cue;
+    const lane = (panel: PanelHit) => (crossings.get(panel.wall) ?? []).filter(c =>
+      c.inside && c.began > cue.time && Math.abs(c.along - panel.along) <= .4);
+    const front = lane(hit);
+    const back = backing ? lane(backing) : [];
+    const a = axis(hit.wall), b = backing ? axis(backing.wall) : a;
+    const orientation = Math.sign(a.ux * b.ux + a.uy * b.uy);
+    const passes = front.map(first => ({
+      front: first,
+      back: back.find(other => first.name === other.name && first.direction === other.direction * orientation &&
+        first.began < other.time && other.began < first.time),
+    })).filter(pass => !backing || pass.back);
+    const pairFits = (one: Crossing, other: Crossing) => one.name !== other.name &&
+      Math.abs(one.along - other.along) <= .55 && (one.time !== other.time || Math.abs(one.along - other.along) >= .01);
+    const change = (panel: PanelHit, one: Crossing, other: Crossing): WallChange => ({
+      wall: panel.wall, along: (one.along + other.along) / 2, floor: floor.name, time: cue.time,
+      kind: cue.label === 'SELMA?' ? 'breach' : 'rotate', source: 'action',
+      action: { label: cue.label, crossings: [Math.min(one.time, other.time), Math.max(one.time, other.time)],
+        ...(cue.detail ?? { basis: 'heading' as const }) },
+    });
+    for (const [i, exit] of passes.entries()) {
+      const first = passes.slice(0, i).find(pass => pairFits(pass.front, exit.front) &&
+        (!backing || (pass.back && exit.back && pairFits(pass.back, exit.back))));
+      if (!first) continue;
+      const group = [change(hit, first.front, exit.front)];
+      if (backing && first.back && exit.back) group.push(change(backing, first.back, exit.back));
+      return isBlocked(group, hit, backing) || wasUsed(group, cue, general) || wasEarlier(group, cue, general) ? [] : [group];
+    }
+    return [];
+  });
+  // Competing events for the same passage cannot identify its start. Let the
+  // movement-only estimate handle that lane. Repeated decoded SELMA landings on
+  // one lane are one breach growing, not rival causes: keep the earliest. A decoded
+  // device record also outranks a projected heading. Nearby charges can cut
+  // different parts of the same wall.
+  const landed = (group: WallChange[]) => group[0].action?.basis === 'landing';
+  const device = (group: WallChange[]) => group[0].action?.basis === 'device';
+  const overlap = (group: WallChange[], other: WallChange[]) =>
+    group.some(a => other.some(b => a.wall === b.wall && Math.abs(a.along - b.along) <= 1.25));
+  const retained = candidates.filter((group, i) => !candidates.some((other, j) => {
+    if (i === j || !overlap(group, other)) return false;
+    const first = other[0].time < group[0].time || (other[0].time === group[0].time && j < i);
+    if (device(group)) return false;
+    if (device(other)) return !landed(group) || first;
+    return !landed(group) || !landed(other) || first;
+  })).sort((a, b) => a[0].time - b[0].time);
+  const cuts: WallChange[] = [];
+  for (const group of retained) {
+    if (device(group) && group.every(panel => deviceSupport.get(panel)!.every(crossing =>
+      cuts.some(existing => (existing.action?.basis === 'device' || existing.action?.basis === 'landing') &&
+        existing.wall === panel.wall && Math.abs(existing.along - crossing.along) < openingExtent(existing).radius)))) continue;
+    cuts.push(...group);
+  }
+  return cuts;
+}
+
+/** Distances (m) from a panel end that a crossing may use. The general detector
+ * stays at the long-standing margins; `EDGE_MARGINS` is only used inside a
+ * decoded device's cut span. */
+type CrossingMargins = { inner: number; along: number; face: number };
+const GENERAL_MARGINS: CrossingMargins = { inner: .35, along: .65, face: .55 };
+const EDGE_MARGINS: CrossingMargins = { inner: .2, along: .25, face: .2 };
+
+function wallCrossings(wall: Map3DWall, floor: Map3DFloor, round: RecapRound, floorCues: WallChange[],
+  m: CrossingMargins): Crossing[] {
+  const band = floor.zBand!;
+  const { length, ux, uy } = axis(wall);
+  const [x, y] = wall.a;
+  const clears = Math.max(0.38, renderedWallThickness(wall) / 2 + 0.18);
+  const crossings: Crossing[] = [];
+  for (const { name, track } of round.players) {
+    if (!name) continue;
+    const end = Math.min(round.duration, round.deaths.get(name) ?? Infinity);
+    let start = -1, previous = 0, along: number | null = null, planeAt = 0;
+    for (let i = 0; i < track.length; i++) {
+      const [t, px, py, z] = track[i];
+      if (t > end) break;
+      if (!Number.isFinite(t + px + py + z) || t < 0 || heldPosition(track[i], round.trackRate === 'full') ||
+          z < band[0] || z >= band[1] || Math.abs(z - floor.zBase) > 0.5) {
+        start = -1;
+        continue;
+      }
+      const d = (py - y) * ux - (px - x) * uy;
+      const u = (px - x) * ux + (py - y) * uy;
+      const inside = u >= m.inner && u <= length - m.inner;
+      if (Math.abs(d) > 2 || u < 0 || u > length || (!inside && Math.abs(d) < clears)) {
+        start = -1;
+        continue;
+      }
+      if (start >= 0) {
+        const [pt, ax, ay] = track[i - 1];
+        if (t - pt > 0.32 || t <= pt || t - track[start][0] > 1.2 ||
+            Math.abs(z - track[start][3]) > 0.32 || Math.hypot(px - ax, py - ay) > 6.5 * (t - pt) + 0.03) start = -1;
+      }
+      if (start >= 0 && previous * d <= 0 && d !== previous) {
+        const [pt, ax, ay] = track[i - 1];
+        const before = (ax - x) * ux + (ay - y) * uy;
+        along = before + (u - before) * previous / (previous - d);
+        planeAt = pt + (t - pt) * previous / (previous - d);
+      }
+      if (Math.abs(d) >= clears) {
+        if (start >= 0 && along !== null && along >= m.along && along <= length - m.along) {
+          const [began, sx, sy] = track[start];
+          if (((sy - y) * ux - (sx - x) * uy) * d < 0 && throughPanel(track, start, i, wall, along, Math.sign(d), m.face)) {
+            // A coarse sample can already be turning away beyond the
+            // face. Only accept a marginal exit with independent prep
+            // support well inside the estimated 60 cm half-width.
+            const at = along;
+            const prep = floorCues.find(c => samePanel(c.wall,wall) && c.time <= began && Math.abs(c.along - at) <= .4);
+            // A marginal exit without prep support is not a passage, but it
+            // still shows the lane was used and can veto an earlier cue start.
+            crossings.push({ name, along, began, time: t, cross: planeAt, direction: Math.sign(d), inside, prep,
+              ...(inside || prep ? {} : { marginal: true }) });
+          }
+        }
+        start = inside ? i : -1;
+        along = null;
+      }
+      previous = d;
+    }
+  }
+  return crossings.sort((a, b) => a.time - b.time);
+}
+
 // A traversal is evidence of a possible passage, never a destruction timestamp.
 // Wait for a second distinct track to clear the same interior part of the panel.
-export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: WallChange[] = []): WallChange[] {
+export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: WallChange[] = [], inferActions = false): WallChange[] {
   if (map?.registration.status !== 'fitted') return [];
   const changes: WallChange[] = [];
   for (const floor of map.floors) {
     const band = floor.zBand;
     if (!band || floor.name === 'Roof') continue;
-    const walls = softWalls(map, floor);
+    const shown = wallPlan(map,floor);
+    const walls = softWalls(map, floor, shown);
     const floorCues = cues.filter(c => c.floor === floor.name);
+    const byWall = new Map<Map3DWall, Crossing[]>();
     for (const wall of walls) {
-      const { length, ux, uy } = axis(wall);
-      if (!(length >= 1.5)) continue;
-      const [x, y] = wall.a;
-      const clears = Math.max(0.38, wall.thickness / 2 + 0.18);
-      const crossings: { name: string; along: number; time: number; prep?: WallChange }[] = [];
-      for (const { name, track } of round.players) {
-        if (!name) continue;
-        const end = Math.min(round.duration, round.deaths.get(name) ?? Infinity);
-        let start = -1, previous = 0, along: number | null = null;
-        for (let i = 0; i < track.length; i++) {
-          const [t, px, py, z] = track[i];
-          if (t > end) break;
-          if (!Number.isFinite(t + px + py + z) || t < 0 || z < band[0] || z >= band[1] || Math.abs(z - floor.zBase) > 0.5) {
-            start = -1;
-            continue;
-          }
-          const d = (py - y) * ux - (px - x) * uy;
-          const u = (px - x) * ux + (py - y) * uy;
-          const inside = u >= .35 && u <= length - .35;
-          if (Math.abs(d) > 2 || u < 0 || u > length || (!inside && Math.abs(d) < clears)) {
-            start = -1;
-            continue;
-          }
-          if (start >= 0) {
-            const [pt, ax, ay] = track[i - 1];
-            if (t - pt > 0.32 || t <= pt || t - track[start][0] > 1.2 ||
-                Math.abs(z - track[start][3]) > 0.32 || Math.hypot(px - ax, py - ay) > 6.5 * (t - pt) + 0.03) start = -1;
-          }
-          if (start >= 0 && previous * d <= 0 && d !== previous) {
-            const [, ax, ay] = track[i - 1];
-            const before = (ax - x) * ux + (ay - y) * uy;
-            along = before + (u - before) * previous / (previous - d);
-          }
-          if (Math.abs(d) >= clears) {
-            if (start >= 0 && along !== null && along >= 0.65 && along <= length - 0.65) {
-              const [began, sx, sy] = track[start];
-              if (((sy - y) * ux - (sx - x) * uy) * d < 0 && throughPanel(track, start, i, wall, along, Math.sign(d))) {
-                // A coarse sample can already be turning away beyond the
-                // face. Only accept a marginal exit with independent prep
-                // support well inside the estimated 60 cm half-width.
-                const at = along;
-                const prep = floorCues.find(c => samePanel(c.wall,wall) && c.time <= began && Math.abs(c.along - at) <= .4);
-                if (inside || prep) crossings.push({ name, along, time: t, prep });
-              }
-            }
-            start = inside ? i : -1;
-            along = null;
-          }
-          previous = d;
-        }
-      }
-      crossings.sort((a, b) => a.time - b.time);
+      if (!(axis(wall).length >= 1.5)) continue;
+      byWall.set(wall, wallCrossings(wall, floor, round, floorCues, GENERAL_MARGINS));
+    }
+    const rendered = { ...floor, ...shown, walls: [...shown.walls, ...shown.uncertain] };
+    const edges = new Map<Map3DWall, Crossing[]>();
+    const edgeOf = (wall: Map3DWall) => {
+      if (!edges.has(wall)) edges.set(wall, wallCrossings(wall, floor, round, floorCues, EDGE_MARGINS));
+      return edges.get(wall)!;
+    };
+    const actions = inferActions ? actionOpenings(rendered, actionCues(rendered, walls, round), byWall, floorCues, edgeOf) : [];
+    for (const [wall, crossings] of byWall) {
+      const starts = actions.filter(c => c.wall === wall);
+      let nextStart = 0;
       // Each local pair supports its own opening. Widen only after a second
       // independent pair uses another lane, never using future crossings.
       const lanes: WallChange[] = [];
       const pending: typeof crossings = [];
       for (const hit of crossings) {
-        if (lanes.some(c => Math.abs(c.along - hit.along) <= (c.kind === 'rotate' ? .6 : 1.05))) continue;
+        while (nextStart < starts.length && starts[nextStart].time <= hit.time) {
+          const start = starts[nextStart++];
+          lanes.push(start);
+          changes.push(start);
+        }
+        if (hit.marginal || lanes.some(c => Math.abs(c.along - hit.along) <= openingExtent(c).radius)) continue;
         const { prep } = hit;
         if (prep && !lanes.some(c => Math.abs(c.along - hit.along) <= 1.25)) {
           const change: WallChange = { wall, floor: floor.name, time: hit.time, along: hit.along,
@@ -266,7 +748,7 @@ export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: Wa
         if (index < 0) { pending.push(hit); continue; }
         const [prior] = pending.splice(index, 1);
         const along = (prior.along + hit.along) / 2;
-        const neighbor = lanes.find(c => c.kind === 'rotate' && Math.abs(c.along - along) <= 1.25);
+        const neighbor = lanes.find(c => openingExtent(c).radius === NARROW_RADIUS && Math.abs(c.along - along) <= 1.25);
         const wide = neighbor && Math.abs(neighbor.along - along) >= .8;
         if (neighbor && !wide) continue;
         const change: WallChange = { wall, floor: floor.name, time: hit.time,
@@ -277,6 +759,9 @@ export function crossingEstimates(map: Map3D | null, round: RecapRound, cues: Wa
         lanes.push(change);
         changes.push(change);
       }
+      // A decoded device opening whose only crossing is in the end tier has no
+      // general crossing to flush it. Earlier starts were already pushed above.
+      changes.push(...starts.slice(nextStart));
     }
   }
   return changes.sort((a, b) => a.time - b.time);
@@ -364,17 +849,22 @@ export function hatchEstimates(map: Map3D | null, round: RecapRound): HatchChang
 
 export function automaticOpenings(map: Map3D | null, round: RecapRound): Opening[] {
   const cues = prepActivity(map, round);
-  return [...cues, ...crossingEstimates(map, round, cues), ...hatchEstimates(map, round)].sort((a,b) => a.time-b.time);
+  return [...cues, ...crossingEstimates(map, round, cues, true), ...hatchEstimates(map, round)].sort((a,b) => a.time-b.time);
 }
 
-export function openingExtent({ wall, kind, along, widens }: WallChange) {
+export function openingExtent({ wall, kind, along, widens, source, radius: set }: WallChange) {
   const { length, ux, uy } = axis(wall);
   // A later width estimate must never seal part of the earlier opening.
-  const breachRadius = widens ? Math.max(1.05, .6 + Math.abs(widens.along - along)) : 1.05;
-  const radius = kind === 'activity' ? .25 : kind === 'rotate' ? .6 : kind === 'breach' ? breachRadius : length;
+  const breachRadius = widens ? Math.max(1.05, NARROW_RADIUS + Math.abs(widens.along - along)) : 1.05;
+  const radius = set ?? (kind === 'activity' ? .25 : kind === 'rotate' || source === 'action' ? NARROW_RADIUS :
+    kind === 'breach' ? breachRadius : length);
   const a = Math.max(0, along - radius), b = Math.min(length, along + radius);
   return { x: wall.a[0] + ux * (a + b) / 2, y: wall.a[1] + uy * (a + b) / 2,
     angle: Math.atan2(uy, ux), width: b - a, radius };
+}
+
+export function openingHeight(change: WallChange) {
+  return change.kind === 'rotate' ? 1.45 : 2.05;
 }
 
 /** Build a union of openings in wall-local metres. Preserve both ends, even on diagonals. */
@@ -385,10 +875,11 @@ export function splitPanels(wall: Map3DWall, height: number, changes: WallChange
   const active = changes.filter(change => change.kind !== 'activity' && change.wall === wall && change.along >= 0 && change.along <= length);
   if (!active.length) return intact;
   if (active.some(change => change.kind === 'destroy')) return [];
-  const cuts = active.flatMap(change => {
-    const { along, kind } = change;
+  // The wider outline replaces the original guide, but the wall cut is a union.
+  const cuts = [...new Set(active.flatMap(change => change.widens ? [change, change.widens] : [change]))].flatMap(change => {
+    const { along } = change;
     const { radius } = openingExtent(change);
-    const top = kind === 'rotate' ? 1.45 : 2.05;
+    const top = openingHeight(change);
     return [1, 0.87, 0.67].map((width, i) => ({
       a: Math.max(0, along - radius * width), b: Math.min(length, along + radius * width),
       top: Math.min(height, top - (2 - i) * 0.13),
