@@ -68,6 +68,13 @@ class PassageTests(unittest.TestCase):
         wall["length"] = bc.wall_axis(wall)[0]
         self.assertEqual(bc.passages_through(walk(73.6), wall, FLOOR), [])
 
+    def test_run_of_exactly_one_point_two_seconds_is_accepted(self):
+        # 114.42 -> 115.62 is 1.2 s, but the subtraction gives 1.2000000000000028.
+        rows = [[round(114.42 + i * .2, 3), round(-63.27 + i * .15, 3), 72.6, .4, 0.0] for i in range(7)]
+        found = bc.passages_through(rows, WALL, FLOOR)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["began"], 114.42)
+
 
 class OwnerFieldTests(unittest.TestCase):
     @staticmethod
@@ -106,7 +113,7 @@ class OwnerFieldTests(unittest.TestCase):
 
 
 class LifetimeTests(unittest.TestCase):
-    ID = 16691022330663124138
+    ID = 0x1122334455667788  # synthetic, not a roster id
 
     def inventory(self, subtype=b"\xe5\x00", length=46):
         r = bytearray(length)

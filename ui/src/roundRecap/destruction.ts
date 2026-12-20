@@ -660,7 +660,7 @@ function wallCrossings(wall: Map3DWall, floor: Map3DFloor, round: RecapRound, fl
       }
       if (start >= 0) {
         const [pt, ax, ay] = track[i - 1];
-        if (t - pt > 0.32 || t <= pt || t - track[start][0] > 1.2 ||
+        if (t - pt > 0.32 || t <= pt || t - track[start][0] > 1.2 + 1e-6 ||
             Math.abs(z - track[start][3]) > 0.32 || Math.hypot(px - ax, py - ay) > 6.5 * (t - pt) + 0.03) start = -1;
       }
       if (start >= 0 && previous * d <= 0 && d !== previous) {

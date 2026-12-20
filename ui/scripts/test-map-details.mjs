@@ -221,6 +221,14 @@ test('rotations wait for a second distinct track to finish crossing the same sof
   assert.deepEqual(crossingEstimates({ ...scene, floors: [{...scene.floors[0], walls:[{...soft, kind:'solid'}]}] }, round), []);
 });
 
+test('a crossing run of exactly 1.2 s still counts despite float rounding', () => {
+  // 115.62 - 114.42 is 1.2000000000000028 in floating point.
+  const slow = { name: 'slow', track: [114.42, 114.62, 114.82, 115.02, 115.22, 115.42, 115.62]
+    .map((t, i) => [t, 2, -.5 + i * .15, 0]) };
+  const hits = crossingEstimates(scene, { players: [slow, b], duration: 120, deaths: new Map() });
+  assert.deepEqual(hits, [{ wall: soft, floor: '1F', time: 115.62, along: 2.1, kind: 'rotate', source: 'crossings' }]);
+});
+
 test('manual marks require an exact current soft span, valid shape and round time', () => {
   const mark = { ...crossingEstimates(scene, round)[0], source: 'marked' };
   const raw = JSON.parse(JSON.stringify([mark]))[0];

@@ -131,7 +131,7 @@ def _traversals(track, wall, floor, *, margin, dead_at, flag_index):
             continue
         if start >= 0:
             pt, ax, ay = track[i - 1][0], track[i - 1][1], track[i - 1][2]
-            if (t - pt > MAX_SAMPLE_GAP or t <= pt or t - track[start][0] > MAX_SPAN
+            if (t - pt > MAX_SAMPLE_GAP or t <= pt or t - track[start][0] > MAX_SPAN + 1e-6
                     or abs(z - track[start][3]) > Z_SPAN
                     or math.hypot(px - ax, py - ay) > MAX_SPEED * (t - pt) + .03):
                 start = -1
