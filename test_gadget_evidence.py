@@ -45,6 +45,21 @@ def display(records, player=PLAYER, build=10079330, fit=FIT):
 
 
 class GadgetEvidenceTests(unittest.TestCase):
+    def test_goyo_icon_key_on_extraction_and_legacy_cache_hits(self):
+        player = dict(id=PID, operator=dict(name="Goyo"))
+        point = display(placement("e600"), player)[0]
+        self.assertEqual(point["label"], "Volcán?")
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "R01.rec").write_bytes(b"fixture")
+            data = native_tracks.build_payload(root, [{}], cache_dir=root,
+                                               decode_rounds=lambda *_: {"gadgetCandidates": [point]})
+            path = next(Path(root).glob("*.json"))
+            data["rounds"][0]["gadgetCandidates"][0]["label"] = "Volcán?".encode().decode("latin1")
+            path.write_text(json.dumps(data), encoding="utf-8")
+            restored = native_tracks.build_payload(root, [{}], cache_dir=root)
+            self.assertTrue(restored["cached"])
+            self.assertEqual(restored["rounds"][0]["gadgetCandidates"][0]["label"], "Volcán?")
+
     def test_snapshot_to_both_caches(self):
         stream = bytearray()
         for tick, handle, flags, body in placement():

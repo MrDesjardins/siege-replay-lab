@@ -357,9 +357,12 @@ function landingCues(floor: Map3DFloor, walls: Map3DWall[], round: RecapRound): 
   for (const s of objects) {
     if (s.kind !== 'selma' || ![s.x, s.y, s.z, s.fromX, s.fromY, s.restAt].every(Number.isFinite) ||
         s.z < band[0] || s.z >= band[1] || s.restAt < (round.prepSeconds ?? 0)) continue;
+    // A nearby earlier charge can end while this SELMA is still in flight.
+    // Exclude it from both the arrival label and the estimated cut time.
     const stages = objects.filter(c => c.kind === 'charge' && Math.hypot(c.x - s.x, c.y - s.y) <= .6 &&
-      Math.abs(c.z - s.z) <= 1.5 && c.observedAt >= s.observedAt - .5 && (s.endAt == null || c.observedAt <= s.endAt + .5));
-    const ends = stages.map(c => c.endAt).filter((t): t is number => t != null && Number.isFinite(t)).sort((a, b) => a - b);
+      Math.abs(c.z - s.z) <= 1.5 && c.observedAt >= s.observedAt && (s.endAt == null || c.observedAt <= s.endAt + .5) &&
+      c.endAt != null && Number.isFinite(c.endAt) && c.endAt >= Math.max(c.observedAt, s.restAt));
+    const ends = stages.map(c => c.endAt!).sort((a, b) => a - b);
     if (!ends.length) continue;
     let best: { wall: Map3DWall; ux: number; uy: number; u: number; v: number } | null = null;
     for (const wall of walls) {

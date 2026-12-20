@@ -32,7 +32,7 @@ COHORTS = {
 RULES = {
     "c01f.46.cc00": (None, "Claymore?", ("c003.47",)),
     "c01f.46.d300": ("Kapkan", "EDD?", ("c003.47",)),
-    "c01f.46.e600": ("Goyo", "VolcÃ¡n?", ("c003.47",)),
+    "c01f.46.e600": ("Goyo", "Volcán?", ("c003.47",)),
     "c01f.46.cb00": ("Mute", "Jammer?", ("c003.47",)),
     "c01f.46.d100": ("Bandit", "Battery?", ("c003.47",)),
     "e01f.69.d400": ("Jager", "ADS?", ("c003.47", "e003.67")),

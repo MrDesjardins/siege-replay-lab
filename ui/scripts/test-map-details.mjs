@@ -526,6 +526,16 @@ test('a decoded SELMA resting point times the cut by its first charge record end
   assert.deepEqual(inferred(landed(objects,{ gadgetCandidates:[selma] })).map(c => c.time),[58.5]);
 });
 
+test('a stale charge ending before SELMA settles cannot backdate the opening or its wall contact', () => {
+  const stale = obj('charge',2.05,-.05,.9,51.1,52);
+  const landing = selmaAt(-.05,53);
+  assert.deepEqual(inferred(landed([landing,stale])),[]);
+  const [cut] = inferred(landed([landing,stale,obj('charge',2.05,-.05,.9,53.2,58.5)]));
+  assert.equal(cut.time,58.5);
+  assert.equal(cut.action.at,53);
+  assert.deepEqual(cut.action.stages,[58.5]);
+});
+
 test('landings need a charge end on an eligible panel and two later crossings; repeats keep the earliest', () => {
   for (const objects of [[selmaAt(-.05)], [selmaAt(-.05), obj('charge',2.05,-.05,.9,53.2,null)],
     [selmaAt(-.9), obj('charge',2.05,-.9,.9,53.2,58.5)], [selmaAt(-.05,53,55), obj('charge',2.05,-.05,.9,60,64)],

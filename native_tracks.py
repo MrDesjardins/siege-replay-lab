@@ -589,6 +589,12 @@ def build_payload(
         except (OSError, ValueError):
             cached = None
         if isinstance(cached, dict) and cached.get("cacheKey") == key:
+            # Early /35 caches double-encoded Goyo's label, which is also the
+            # icon lookup key. Repair only that display field on read.
+            for row in cached.get("rounds", []):
+                for point in row.get("gadgetCandidates") or ():
+                    if point.get("operator") == "Goyo" and point.get("label") == "Volc\xc3\xa1n?":
+                        point["label"] = "Volcán?"
             cached["cached"] = True
             return cached
 

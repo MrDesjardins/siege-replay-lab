@@ -1,5 +1,9 @@
 # Finding gadget use in saved rounds
 
+## Goyo icon lookup (2026-12-19)
+
+The viewer uses the exact label `Volcán?` for the flame icon. In the saved Clubhouse R3 match `f38a8bd2bfc59ec2` on build 10079330, all four Goyo candidates in each of the 5 Hz and full-rate `native_tracks/35` caches had a double-encoded accent. The extractor now emits the expected label. Cache reads repair only that specific spelling for Goyo in memory, preserving the source files, times, positions and Aim import keys. A synthetic placement and cache-hit test checks both paths. This correction identifies the icon and supplies no evidence of ignition.
+
 ## Implementation plan · 2026-12-16
 
 Goal: let a viewer locate a possible deployment or throw in time and space across registered maps. An operator pick gives an opportunity. A roster-linked position gives an observation. The gadget name, owner, outcome and duration each need separate evidence.
