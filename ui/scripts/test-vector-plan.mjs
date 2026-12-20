@@ -23,11 +23,12 @@ const minX = shapes => Math.min(...shapes.flatMap(s => points(s.d).map(p => p[0]
 
 test('reviewed Oregon and Kafe gaps clear observed lanes and preserve both adjacent walls', () => {
   const gaps = [
-    ['oregon','2F',963.5237,592.8,597.5,[[963.5,582],[963.5,606]]],
-    ['kafe','1F',959.5325,467,475.8,[[960,461],[960.5,484]]],
-    ['kafe','2F',1028.0179,487,497,[[1028,481],[1028,501]]],
+    ['oregon','2F',[[963.5237,592.8],[963.5237,597.5]],[[963.5,582],[963.5,606]]],
+    ['oregon','1F',[[822,573.5],[826.5,573.5],[830,573.5]],[[816,573.5],[834,573.5]]],
+    ['kafe','1F',[[959.5325,467],[959.5325,475.8]],[[960,461],[960.5,484]]],
+    ['kafe','2F',[[1028.0179,487],[1028.0179,497]],[[1028,481],[1028,501]]],
   ];
-  for (const [slug,name,u,openA,openB,adjacent] of gaps) {
+  for (const [slug,name,open,adjacent] of gaps) {
     const map = savedMap(slug), i = map.floors.findIndex(f => f.name === name), floor = map.floors[i];
     const project = sheetProjector(floor.imageCorners,{width:1600,height:900});
     const shown = reviewedPlan(map,floor,floor);
@@ -40,7 +41,7 @@ test('reviewed Oregon and Kafe gaps clear observed lanes and preserve both adjac
         return 0 <= at && at <= 1 && line.at(at,new Vector3()).distanceTo(point) <= w.thickness / 2;
       });
     };
-    for (const v of [openA,openB]) assert.equal(blocked([u,v]),false,`${slug}/${name} y=${v}`);
+    for (const pixel of open) assert.equal(blocked(pixel),false,`${slug}/${name} at ${pixel}`);
     for (const pixel of adjacent) assert.equal(blocked(pixel),true,`${slug}/${name} at ${pixel}`);
     assert.ok(shown.doorFrames.length);
     const shapes = vectorPlan(map,i).shapes;

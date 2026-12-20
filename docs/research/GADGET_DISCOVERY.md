@@ -273,3 +273,22 @@ From the repo root, send the JSON report to ignored storage. The optional `--raw
 node --experimental-strip-types --test research/map3d/test_audit_breach_passages.mjs
 cmd /d /c "node --experimental-strip-types research/map3d/audit_breach_passages.mjs --raw-maps out/breach-followup/base/research/map3d > out/breach-followup/audit.json"
 ```
+
+## Parser rebuild and solid-span plan review · 2026-12-19
+
+**Parser rebuild.** The two 2026-12-18 rounds in the earlier audit failed in `dissect.(*Reader).roundEnd` only because the source checkout kept the stale `r6d.exe` (2026-12-05, SHA-256 prefix `98f0e4da29f3`). Rebuilding from the pinned r6-dissect commit `e6c2ca8` plus [parser.patch](../../parser.patch) (SHA-256 prefix `109902167f64`; `go test ./dissect` passed) parses both `Match-2026-12-18_18-32-29-26812-R08` and `Match-2026-12-18_19-35-14-26812-R06` (exit 0; JSON headers in ignored `out/breach-causes/headers/`). With those headers `python -m research.native.breach_causes scan` covered **166 of 166** local rounds (0 skipped; was 164 of 166) and **134** rounds had a usable clock fit (was 132). The two matches' `native_tracks/35` 5 Hz caches were rebuilt with all rounds. The audit then read 30 cached matches and 166 rounds; 123 observed rounds appear in the walking rows and 122 match the cache by provenance. The newly parsed round added three solid-drawn passages on Calypso 1F.
+
+**Solid-span plan review.** The full-round audit first listed eight solid-drawn lanes with two clean crossers across six spans. For each span the official sheet was inspected at the crossing for a printed gap or dark slot, and the RainbowReplays alternate-plan segments were projected into the same sheet pixels. Crossings come from the saved 5 Hz tracks.
+
+| Span | Official sheet at the crossings | Alternate plan | Traversals | Outcome |
+| --- | --- | --- | --- | --- |
+| Oregon 1F, (-9.76, -39.91)-(-8.02, -39.91) | dark doorway slot x = 817–832 inside the white band y = 569–573 | break at x ≈ 819.5–833.1 | 5 (3 rounds, 3 matches) | restored as a 1.30 m reviewed doorway, see [doorway evidence](MAP3D.md#doorway-corrections-from-saved-traversal-2026-12-19) |
+| Coastline 2F, x = 24.91, y 43.35–60.77 | 5 px white wall continuous (ink 0.995) | wall recessed right for y ≈ 341.3–353.7 at the crossing | 5 (1 match) | left solid |
+| Coastline 1F, x = 55.57, y 56.94–63.97 | 6–7 px white band continuous (ink 1.0) | wall absent above y ≈ 308 | 8, seven during prep (1 match, R6) | left solid |
+| Coastline 2F, y = 63.93, x 53.29–54.89 | 2 px white band continuous (ink 1.0) | recess to y = 234.8 over x 892.4–904.7 | 5 (1 match, R6) | left solid |
+| Calypso 2F, x ≈ -1.1, y -7.83 to -15.78 | 1 px white line continuous (ink 1.0) | gap y 498.4–517 | 4, two during prep (1 match, 2 rounds) | left solid |
+| Calypso 1F, x ≈ -17.4, y 14.78–17.81 | 2 px white line continuous (ink 0.96) | gap y 270–279.4 | 2 (1 match, R6) | left solid |
+
+Only the Oregon 1F span agrees across both plans. The other five show a continuous drawn wall on the official sheet, so the plan keeps them solid; an alternate-plan gap or recess is not enough without another replay source and synchronized footage.
+
+After the Oregon 1F doorway the rescan has 791 passages in 332 lanes, 296 soft-wall lanes (226 unexplained: 113 walked straight through repeatedly, 85 once, 25 with aim or dwell evidence, 3 inside a map-file open span) and 36 solid-drawn lanes. The drawn-wall audit on this scan has 30 solid-blocking lanes over 16 spans: 25 lanes have a cut drawn by the reported crossing time, 97 receive one later, 172 soft lanes have no matching cut, 6 are filtered or have no matching panel, and 2 are unresolved fixtures. Seven of the solid-blocking lanes have two clean crossers, across the five spans listed above. The cluster rows are 14 cut at observation, 17 cut later, 274 soft without a matching cut and 5 unresolved (310 clusters). To repeat, use the rebuilt parser, rerun `analyze`, and add `--cache out/breach-life/v35all` to the audit command above (with the current maps as `--raw-maps`).

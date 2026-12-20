@@ -8,19 +8,24 @@ dependency.
 
 ## Doorway corrections from saved traversal (2026-12-19)
 
-The [wall cause scan](GADGET_DISCOVERY.md#wall-passage-cause-scan--2026-12-19) found recurring same-floor paths through three spans where the official sheet shows a gap or a dark slot. The RainbowReplays plan cached December 14 shows a break at each location. We compared the fitted sheet coordinates and the saved crossings, including paths early in preparation. The gaps now appear from the start of the round. The map retains the adjacent partitions and draws the same doorway frames in the 2D vector plan and the 3D scene.
+The [wall cause scan](GADGET_DISCOVERY.md#wall-passage-cause-scan--2026-12-19) found recurring same-floor paths through four spans where the official sheet shows a gap or a dark slot. The RainbowReplays plan cached December 14 shows a break at each location. We compared the fitted sheet coordinates and the saved crossings, including paths early in preparation. The gaps now appear from the start of the round. The map retains the adjacent partitions and draws the same doorway frames in the 2D vector plan and the 3D scene.
 
 | Floor | Open section in official sheet pixels | Traversals | Rounds / matches |
 | --- | --- | ---: | ---: |
 | Oregon 2F | x = 963.5, y = 585–600 | 17 | 7 / 3 |
 | Kafe 1F | x = 959.5, y = 464.5–479.5 | 33 | 12 / 4 |
 | Kafe 2F | x = 1028, y = 484.5–499.5 | 42 | 15 / 4 |
+| Oregon 1F | y = 571, x = 817–832 | 5 | 3 / 3 |
+
+The Oregon 1F gap was added later the same day, after the [parser rebuild](GADGET_DISCOVERY.md#parser-rebuild-and-solid-span-plan-review--2026-12-19) let the scan include two previously unparsable 2026-12-18 rounds. Its solid wall from (-9.76, -39.91) to (-8.02, -39.91) printed a dark doorway slot at sheet x = 817–832 inside the white band y = 569–573; the alternate plan breaks at x ≈ 819.5–833.1. The published opening is metres [0.1747, 1.4772] along the wall (1.30 m), with the two short wall stubs kept. Its five traversals span three rounds and three matches: clean crossings at 74.82, 118.93 and 139.50 s, a 41.62 s crossing during preparation, and an edge-tier crossing at 49.37 s.
 
 The recheck used 5 Hz saved positions from the scan on builds `10050079` and `10079330`. An opening width reflects the two drawings and the registered tracks. No footage established the door type or any round-specific barricade. Kafe's separate run of gold ink at y ≈ 481.5 stayed in place because the positions are spread across several locations and the plans disagree on the opening. Coastline's most frequent raw solid-wall crossings include a span the shared scene already hides under the 2F balcony. The nearby visible span needs another replay source and a separate check of the deck footprint before an edit.
 
-The [wall gate](../../research/map3d/rewall_gate.py) found no newly blocked probes in 30 previously published spans. Crossings per 1,000 cached steps fell from 2.44 to 2.04 on Oregon and stayed at 0.22 on Kafe. Thin ink coverage was unchanged. All three gaps now have a published opening span so a future retrace carries them forward. The [plan tests](../../ui/scripts/test-vector-plan.mjs) verify clear points along each lane, solid walls on either side, and the vector doorway symbols.
+The [wall gate](../../research/map3d/rewall_gate.py) found no newly blocked probes in 30 previously published spans. Crossings per 1,000 cached steps fell from 2.44 to 2.04 on Oregon and stayed at 0.22 on Kafe. Thin ink coverage was unchanged. All four gaps now have a published opening span so a future retrace carries them forward. The [plan tests](../../ui/scripts/test-vector-plan.mjs) verify clear points along each lane, solid walls on either side, and the vector doorway symbols.
 
-Rerunning the same analysis on the corrected plans reduced solid-wall lanes from 44 to 37 and unexplained soft-wall lanes from 268 to 226. These 49 lanes were attributed to three static passages, which account for the 92 removed wall-crossing observations. Of the 32 previous shot-cluster leads before an unexplained crossing, four no longer intersect a wall on the corrected plans.
+Rerunning the same analysis on the corrected plans reduced solid-wall lanes from 44 to 37 and unexplained soft-wall lanes from 268 to 226. These 49 lanes were attributed to three static passages, which account for the 92 removed wall-crossing observations. Of the 32 previous shot-cluster leads before an unexplained crossing, four no longer intersect a wall on the corrected plans. After the parser rebuild and the Oregon 1F doorway, the 166-round rescan has 296 soft-wall lanes (226 unexplained) and 36 solid-drawn lanes, with 791 passages in 332 lanes.
+
+Five solid-drawn spans with two clean crossers remain: Coastline 2F at x = 24.91 (y 43.35–60.77), Coastline 1F at x = 55.57, Coastline 2F at y = 63.93 (x 53.29–54.89), Calypso 2F at x ≈ -1.1 and Calypso 1F at x ≈ -17.4. Each draws a continuous white wall on the official sheet at every crossing; the alternate plan instead shows a gap, a recess or an omitted wall there. They stay solid pending another replay source and footage, as recorded in the [plan review](GADGET_DISCOVERY.md#parser-rebuild-and-solid-span-plan-review--2026-12-19).
 
 ## Cross-checking individual partitions (2026-12-18)
 
