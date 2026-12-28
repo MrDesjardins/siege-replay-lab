@@ -1,9 +1,8 @@
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
-import { reviewedPlan } from '../aim/theater/reviewedPlan.ts';
+import { displayedPlan } from '../aim/theater/displayedPlan.ts';
 import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings } from '../aim/theater/mapSurfaces.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
-import { sheetHatches } from '../aim/theater/sheetHatches.ts';
-import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
+import { pointInPolygon } from '../aim/theater/details/filter.ts';
 import type { RecapPlayer, RecapRound } from './model';
 
 export type DamageKind = 'rotate' | 'breach' | 'destroy';
@@ -92,9 +91,9 @@ function axis(wall: Pick<Map3DWall, 'a' | 'b'>) {
   return { length, ux: dx / (length || 1), uy: dy / (length || 1) };
 }
 
-function wallPlan(map: Map3D, floor: Map3DFloor) {
+export function wallPlan(map: Map3D, floor: Map3DFloor) {
   const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-  return reviewedPlan(map, floor, suppressFloor(floor, masks));
+  return displayedPlan(map, floor, masks).shown;
 }
 
 function softWalls(map: Map3D, floor: Map3DFloor, shown = wallPlan(map, floor)) {
@@ -167,7 +166,7 @@ export function prepActivity(map: Map3D | null, round: RecapRound): WallChange[]
     const band = floor.zBand;
     if (!band || floor.name === 'Roof') continue;
     const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-    const shown = { ...floor, ...reviewedPlan(map, floor, suppressFloor(floor, masks)) };
+    const shown = { ...floor, ...displayedPlan(map, floor, masks).shown };
     const balcony = coastlineBalcony(map, floor);
     const soft = new Set(shown.walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w)));
     if (!soft.size) continue;
@@ -836,7 +835,7 @@ export function hatchEstimates(map: Map3D | null, round: RecapRound): HatchChang
     const holes = stairOpenings(stairs, i);
     const deck = coastlineBalcony(map, floor);
     if (deck) holes.push(deck.outline);
-    for (const hatch of suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, masks).hatches) {
+    for (const hatch of displayedPlan(map, floor, masks, true).suppressed.hatches) {
       const [x,y] = hatch.center, [w,d] = hatch.size;
       if (Math.min(w,d) < .65 || Math.max(w,d) > 3.5) continue;
       const outline: Vec2[] = [[x-w/2,y-d/2],[x+w/2,y-d/2],[x+w/2,y+d/2],[x-w/2,y+d/2]];

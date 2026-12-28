@@ -5,13 +5,12 @@ import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
-import { reviewedPlan, uncertainWallColor } from './reviewedPlan';
+import { uncertainWallColor } from './reviewedPlan';
+import { displayedPlan } from './displayedPlan.ts';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
 import { furnitureParts, openingFrames, OPENING_HEAD, outlineCenter, propSurface, railParts, WINDOW_SILL } from './details/build.ts';
-import { suppressFloor } from './details/filter.ts';
-import { sheetHatches } from './sheetHatches.ts';
 import { FloorLabels } from './FloorLabels';
 import { useBlueprintGlyphImage } from '../../lib/useBlueprintGlyphImage';
 
@@ -394,9 +393,10 @@ function Footprint({ floor, state, hideEdge }: {
 }
 
 // One batch per floor. Decorative trim never intercepts review picks or camera rays.
-function OpeningFrames({ windows, doors, z, height, state, seeThrough, cutaway }: {
+function OpeningFrames({ windows, doors, unknown, z, height, state, seeThrough, cutaway }: {
   windows: Map3DFloor['windows'];
   doors: Pick<Map3DWall, 'a' | 'b'>[];
+  unknown: Pick<Map3DWall, 'a' | 'b'>[];
   z: number;
   height: number;
   state: FloorState;
@@ -404,7 +404,7 @@ function OpeningFrames({ windows, doors, z, height, state, seeThrough, cutaway }
   cutaway: boolean;
 }) {
   const ref = useRef<THREE.InstancedMesh>(null);
-  const parts = useMemo(() => openingFrames(windows ?? [], doors, height), [windows, doors, height]);
+  const parts = useMemo(() => openingFrames(windows ?? [], doors, height, unknown), [windows, doors, height, unknown]);
   const finish = useMemo(() => wallFinish(false, cutaway), [cutaway]);
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -576,7 +576,16 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   const details = useMemo(() => map.floors.map(floor => detailContent(map.map, floor)), [map]);
   const display = useMemo(() => map.floors.map((floor, i) =>
-    reviewedPlan(map, floor, suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, details[i]?.suppress.map(item => item.outline) ?? []))), [map, details]);
+    displayedPlan(map, floor, details[i]?.suppress.map(item => item.outline) ?? [], true).shown), [map, details]);
+  // Stable per floor, so the door trim is only rebuilt when the plan changes.
+  const framed = useMemo(() => display.map((shown, i) => {
+    const keep = (span: Pick<Map3DWall, 'a' | 'b'>) => !balconies[i]?.belowDeck(span);
+    const openings = shown.openings.filter(keep);
+    return {
+      doors: [...shown.doorFrames.filter(keep), ...openings.filter(o => o.kind === 'door')],
+      unknown: openings.filter(o => o.kind === 'opening'),
+    };
+  }), [display, balconies]);
   const visibleStairs = useMemo(() => map.map === 'outback' ? stairs.map(stair =>
     clearStairTreads(stair, display[stair.from].walls,
       Math.min(2.35, Math.max(.2, map.floors[stair.from].height - .05)),
@@ -599,7 +608,9 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
         const shown = display[i];
         const walls = balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls;
         const windows = balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows;
-        const doors = balcony ? shown.doorFrames.filter(span => !balcony.belowDeck(span)) : shown.doorFrames;
+        const { doors, unknown } = framed[i];
+        const footprint = details[i]?.footprint;
+        const outlined = footprint ? { ...floor, footprint } : floor;
         // Cutaway: walls stop at 2.1 m so fighters stay visible from above (tactical holo-map style).
         const height = Math.min(cutaway ? 2.35 : 2.1, Math.max(0.2, floor.height - 0.05));
         return (
@@ -625,9 +636,9 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
                 ghost={state === 'ghost'} timeline={timeline} drop={drop} />;
             })}
             {state === 'active' && <FloorLabels map={map} floor={floor} site={site} />}
-            <OpeningFrames windows={windows} doors={doors} z={floor.zBase} height={height}
+            <OpeningFrames windows={windows} doors={doors} unknown={unknown} z={floor.zBase} height={height}
               state={state} seeThrough={seeThrough} cutaway={cutaway} />
-            <Footprint floor={floor} state={state} hideEdge={balcony?.belowDeck} />
+            <Footprint floor={outlined} state={state} hideEdge={balcony?.belowDeck} />
           </group>
         );
       })}

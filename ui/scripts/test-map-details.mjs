@@ -54,7 +54,8 @@ test('only the eight reviewed keys lose their spurious wall and hatch samples', 
   for (const [slug, counts] of [['hereford',[7,7,7,7,7]], ['fortress',[0,0,0]], ['nighthaven',[0,0,0,0]], ['closequarter',[0,0]]]) {
     // Nighthaven's roof key is already gone from the published data: the passages tidy drops roof terrain and the key.
     for (const floor of savedMap(slug).floors) {
-      const masks = detailContent(slug, floor)?.suppress.map(item => item.outline) ?? [];
+      // Scenery outlines are tested with the sheet review; this is the legend keys alone.
+      const masks = detailContent(slug, floor)?.suppress.filter(item => !item.id.includes('-scenery-')).map(item => item.outline) ?? [];
       const kept = suppressFloor(floor, masks);
       const count = counts[floor.sheet - 1];
       assert.equal(floor.walls.length - kept.walls.length, count, slug + floor.name);

@@ -1,5 +1,6 @@
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { sheetProjector } from './details/projection.ts';
+import { sheetReview } from './sheetReview.ts';
 
 // Centres in original sheet pixels, from repeated near-level crossings.
 // Do not bind overrides to generated span numbers or to a replay owner.
@@ -31,7 +32,15 @@ const objectiveSpans: Record<string, [Vec2, Vec2][]> = {
 export const uncertainWallColor = '#efbc72';
 export const uncertainWallLegend = 'Dashed amber lines mark uncertain wall geometry.';
 
-export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Pick<Map3DFloor, 'walls' | 'windows' | 'hatches'>) {
+type Shown = Pick<Map3DFloor, 'walls' | 'windows' | 'hatches'>;
+
+/** The hand-reviewed corrections, then the reviewed sheet data (doorways, windows, false panels). */
+export function reviewedPlan(map: Map3D, floor: Map3DFloor, shown: Shown) {
+  return sheetReview(map, floor, handReviewedPlan(map, floor, shown));
+}
+
+/** Without the reviewed sheet data: the input of the research script that proposes it. */
+export function handReviewedPlan(map: Map3D, floor: Map3DFloor, shown: Shown) {
   const key = map.map + '/' + floor.name;
   const project = sheetProjector(floor.imageCorners, { width: 1600, height: 900 });
   const rails: Map3DWall[] = [];

@@ -6,12 +6,13 @@
  */
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
 import { bindWallChanges, splitPanels, visibleChanges, type Opening } from '../roundRecap/destruction.ts';
-import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
+import { pointInPolygon } from '../aim/theater/details/filter.ts';
 import { sheetProjector } from '../aim/theater/details/projection.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
 import { interiorReference } from '../aim/theater/interiorReference.ts';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, stairBlocks, upperStairTreads, type BlueprintStair } from '../aim/theater/mapSurfaces.ts';
-import { reviewedPlan } from '../aim/theater/reviewedPlan.ts';
+import { displayedPlan } from '../aim/theater/displayedPlan.ts';
+import { printedStairs } from '../aim/theater/sheetStairs.ts';
 import { blueprintGlyphPlan } from './blueprintGlyphs.ts';
 import { labelWidth, ROOM_LABEL_CREDIT, roomLabels, siteBombs, type RoomLabel } from './roomLabels.ts';
 import { APPROXIMATE_SCALE, PLAN_HATCHES } from './planSheetData.ts';
@@ -79,12 +80,14 @@ const SHEET = { width: 1600, height: 900 };
 /** The same display geometry `MapModel` draws for one floor. */
 function floorGeometry(map: Map3D, floor: Map3DFloor) {
   const details = detailContent(map.map, floor);
-  const shown = reviewedPlan(map, floor, suppressFloor(floor, details?.suppress.map(item => item.outline) ?? []));
+  const { shown } = displayedPlan(map, floor, details?.suppress.map(item => item.outline) ?? []);
   const balcony = coastlineBalcony(map, floor);
   return {
     details, balcony, shown,
     walls: balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls,
     windows: (balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows) ?? [],
+    openings: balcony ? shown.openings.filter(o => !balcony.belowDeck(o)) : shown.openings,
+    footprint: details?.footprint ?? floor.footprint,
   };
 }
 
@@ -201,12 +204,15 @@ export const drawsVector = (art: 'vector' | 'sheet', floor: Map3DFloor, imageMis
 export function vectorPlan(map: Map3D, index: number, { site = null as string | null } = {}): VectorPlan | null {
   const floor = map.floors[index];
   if (!floor) return null;
-  const { details, balcony, shown, walls, windows } = floorGeometry(map, floor);
+  const { details, balcony, shown, walls, windows, openings, footprint } = floorGeometry(map, floor);
   const shapes: PlanShape[] = [];
   const add = (shape: PlanShape) => { if (shape.d) shapes.push(shape); };
 
-  add({ key: 'floor', d: polygon(floor.footprint), fill: 'floor', stroke: 'floorLine', width: .1 });
+  add({ key: 'floor', d: polygon(footprint), fill: 'floor', stroke: 'floorLine', width: .1 });
   shapes.push(...stairShapes(map, index));
+  // Stairs the sheet prints that no mined flight draws: treads only, never an arrow.
+  printedStairs(map, index, unitsPerMetre(map)).forEach((treads, i) =>
+    add({ key: `printed-steps-${i}`, d: treads.map(([a, b]) => line(a, b)).join(''), stroke: 'stair', width: .07, opacity: .85 }));
   interiorReference(map.map, floor).forEach(item =>
     add({ key: `detail-${item.id}`, d: polygon(item.outline), fill: 'detail', stroke: 'detail', width: .06, opacity: .45 }));
 
@@ -214,8 +220,12 @@ export function vectorPlan(map: Map3D, index: number, { site = null as string | 
     add({ key: kind, d: lines(walls.filter(w => w.kind === kind)), stroke: kind === 'solid' ? 'wall' : 'breakable', width: WALL_M[kind] });
   }
   add({ key: 'uncertain', d: lines(shown.uncertain), stroke: 'uncertain', width: .18, dash: [.45, .3] });
-  add({ key: 'passages', d: lines(shown.passages), stroke: 'passage', width: .08, dash: [.25, .25], opacity: .8 });
-  add({ key: 'door-jambs', d: jambs(shown.doorFrames), stroke: 'passage', width: .13 });
+  const doors = openings.filter(o => o.kind === 'door'), unknown = openings.filter(o => o.kind === 'opening');
+  add({ key: 'passages', d: lines([...shown.passages, ...doors]), stroke: 'passage', width: .08, dash: [.25, .25], opacity: .8 });
+  add({ key: 'door-jambs', d: jambs([...shown.doorFrames, ...doors]), stroke: 'passage', width: .13 });
+  // Barricadable, but the sheet does not say door or window: dotted, in the window colour.
+  add({ key: 'openings', d: lines(unknown), stroke: 'window', width: .14, dash: [.08, .22] });
+  add({ key: 'opening-jambs', d: jambs(unknown), stroke: 'window', width: .13 });
   const rails = [...shown.rails, ...shown.sills, ...balcony?.rails ?? []];
   const traced = (details?.rails ?? []).map(rail => `M${rail.path.map(at).join('L')}`).join('');
   add({ key: 'rails', d: lines(rails) + traced, stroke: 'rail', width: .1, dash: [.3, .2] });
@@ -316,9 +326,11 @@ export function planView(map: Map3D): [number, number, number, number] {
     const [tl, tr, , bl] = floor.imageCorners;
     const a = tr[0] - tl[0], b = tr[1] - tl[1], c = bl[0] - tl[0], d = bl[1] - tl[1], det = a * d - b * c;
     if (!det) continue;
+    // Frame what is drawn, so removed scenery does not keep the view zoomed out.
     // Roof sheets carry traced lines far beyond the building; its footprint bounds that floor.
-    const traced = floor.name === 'Roof' ? [] : floor.walls.flatMap(wall => [wall.a, wall.b]);
-    for (const [x, y] of [...floor.footprint, ...traced]) {
+    const { walls, footprint } = floorGeometry(map, floor);
+    const traced = floor.name === 'Roof' ? [] : walls.flatMap(wall => [wall.a, wall.b]);
+    for (const [x, y] of [...footprint, ...traced]) {
       xs.push(SHEET.width * (d * (x - tl[0]) - c * (y - tl[1])) / det);
       ys.push(SHEET.height * (a * (y - tl[1]) - b * (x - tl[0])) / det);
     }

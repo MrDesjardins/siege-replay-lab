@@ -1,0 +1,732 @@
+{
+  "_about": "Hand readings of the stairs the official sheets print, in 1600x900 sheet pixels, keyed map:sheet. `runs` are straight or curved stretches: `path` is the centre line, along which travel goes, and `width` is across it; tread marks are drawn across the path. The path order says nothing about which way is up. Landings are implied by the gap between runs. `rejected` records things that look like stairs but are not drawn, as [x, y, reason]; `_checked` lists sheets looked at with no printed flight. Read by sheet_review.py. Nothing here was checked against in-game footage.",
+  "_checked": ["bank:4", "chalet:4", "clubhouse:4", "coastline:3", "consulate:4", "favela:1", "favela:3", "favela:4", "hereford:5", "house:4", "kafe:4", "kanal:5", "oregon:4", "oregon:5", "outback:3", "skyscraper:3", "stadiumalpha:4", "stadiumbravo:4", "tower:4", "villa:5", "yacht:4", "yacht:5"],
+  "bank:1": {
+    "runs": [
+      {"path": [[559, 430], [561, 446], [569, 461], [581, 475], [596, 487], [613, 495], [630, 500]], "width": 21},
+      {"path": [[1025, 346], [1119, 346]], "width": 28},
+      {"path": [[763, 624], [763, 658]], "width": 22},
+      {"path": [[797, 624], [797, 658]], "width": 26}
+    ],
+    "rejected": [
+      [559, 400, "flat carpet runner above the curved flight"]
+    ]
+  },
+  "bank:2": {
+    "runs": [
+      {"path": [[1046, 350], [1112, 350]], "width": 30},
+      {"path": [[763, 628], [763, 657]], "width": 20},
+      {"path": [[797, 628], [797, 657]], "width": 26}
+    ],
+    "rejected": [
+      [570, 460, "curved flight seen through the atrium void; recorded on 1F"]
+    ]
+  },
+  "bank:3": {
+    "runs": [
+      {"path": [[757, 620], [757, 658]], "width": 18},
+      {"path": [[795, 626], [795, 656]], "width": 26},
+      {"path": [[1017, 345], [1090, 345]], "width": 23}
+    ],
+    "rejected": [
+      [1105, 295, "rubble slope into the tunnel, no printed steps"]
+    ]
+  },
+  "border:1": {
+    "runs": [
+      {"path": [[628, 391], [721, 391]], "width": 29},
+      {"path": [[953, 158], [1068, 158]], "width": 28}
+    ],
+    "rejected": [
+      [1130, 580, "east stairwell shows no readable treads"]
+    ]
+  },
+  "border:2": {
+    "runs": [
+      {"path": [[642, 391], [721, 391]], "width": 29},
+      {"path": [[953, 158], [1068, 158]], "width": 28}
+    ],
+    "rejected": [
+      [1130, 580, "east stairwell shows no readable treads"]
+    ]
+  },
+  "border:3": {
+    "runs": [
+      {"path": [[953, 158], [1068, 158]], "width": 28}
+    ],
+    "rejected": [
+      [805, 492, "short steps between roof levels, no way into the building shown"]
+    ]
+  },
+  "calypso:1": {
+    "runs": [
+      {"path": [[1050, 229], [1096, 229]], "width": 15}
+    ],
+    "rejected": [
+      [1223, 466, "east stairwell is too dim to read treads"],
+      [876, 277, "west corner is too dim to read treads"]
+    ]
+  },
+  "calypso:2": {
+    "runs": [
+      {"path": [[772, 280], [772, 303]], "width": 14},
+      {"path": [[774, 486], [774, 512]], "width": 14},
+      {"path": [[841, 501], [841, 522]], "width": 21},
+      {"path": [[1060, 229], [1096, 229]], "width": 15},
+      {"path": [[1117, 515], [1146, 515]], "width": 17}
+    ]
+  },
+  "calypso:3": {
+    "runs": [
+      {"path": [[772, 278], [772, 301]], "width": 13},
+      {"path": [[818, 521], [818, 543]], "width": 12}
+    ],
+    "rejected": [
+      [841, 512, "too dim to read treads"],
+      [878, 252, "too dim to read treads"]
+    ]
+  },
+  "calypso:4": {
+    "runs": [
+      {"path": [[818, 514], [818, 565]], "width": 14}
+    ]
+  },
+  "chalet:1": {
+    "runs": [
+      {"path": [[865, 338], [865, 400]], "width": 36},
+      {"path": [[1140, 337], [1200, 337]], "width": 32},
+      {"path": [[1140, 356], [1140, 402]], "width": 30},
+      {"path": [[592, 549], [633, 549]], "width": 30},
+      {"path": [[600, 583], [636, 583]], "width": 32},
+      {"path": [[757, 833], [836, 833]], "width": 30}
+    ],
+    "rejected": [
+      [752, 785, "faint lines on a dark platform, not readable"],
+      [1155, 760, "outdoor garden steps, not joined to the building"]
+    ]
+  },
+  "chalet:2": {
+    "runs": [
+      {"path": [[865, 342], [865, 400]], "width": 36},
+      {"path": [[590, 553], [645, 553]], "width": 32},
+      {"path": [[590, 586], [636, 586]], "width": 30},
+      {"path": [[850, 836], [972, 836]], "width": 36},
+      {"path": [[1140, 337], [1200, 337]], "width": 32},
+      {"path": [[1140, 356], [1140, 402]], "width": 30}
+    ],
+    "rejected": [
+      [815, 450, "dark void with a picket edge, no treads"],
+      [935, 345, "dark landing, no readable treads"],
+      [1155, 760, "outdoor garden steps, not joined to the building"]
+    ]
+  },
+  "chalet:3": {
+    "runs": [
+      {"path": [[590, 553], [645, 553]], "width": 32},
+      {"path": [[590, 587], [636, 587]], "width": 32}
+    ],
+    "rejected": [
+      [905, 62, "dark stairwell top, faint lines could be floor boards"],
+      [1140, 340, "ground-level outdoor steps seen from above; recorded on B and 1F"]
+    ]
+  },
+  "closequarter:1": {
+    "runs": [
+      {"path": [[748, 92], [748, 118]], "width": 26},
+      {"path": [[780, 93], [780, 134]], "width": 24},
+      {"path": [[945, 145], [976, 145]], "width": 33},
+      {"path": [[1022, 178], [1022, 209]], "width": 29},
+      {"path": [[1049, 178], [1049, 199]], "width": 21},
+      {"path": [[1090, 468], [1083, 500], [1072, 536]], "width": 22},
+      {"path": [[631, 416], [667, 416]], "width": 27},
+      {"path": [[631, 461], [666, 461]], "width": 27},
+      {"path": [[683, 690], [683, 731]], "width": 27},
+      {"path": [[713, 753], [753, 761]], "width": 29},
+      {"path": [[805, 689], [810, 733]], "width": 27},
+      {"path": [[846, 708], [843, 739]], "width": 25}
+    ]
+  },
+  "closequarter:2": {
+    "runs": [
+      {"path": [[748, 92], [748, 118]], "width": 26},
+      {"path": [[780, 93], [780, 117]], "width": 24},
+      {"path": [[945, 135], [976, 138]], "width": 28},
+      {"path": [[1029, 180], [1029, 200]], "width": 8},
+      {"path": [[1048, 179], [1048, 198]], "width": 22},
+      {"path": [[1102, 468], [1101, 488]], "width": 7},
+      {"path": [[631, 416], [665, 416]], "width": 27},
+      {"path": [[631, 461], [665, 461]], "width": 27},
+      {"path": [[683, 714], [683, 731]], "width": 27},
+      {"path": [[713, 753], [753, 761]], "width": 29},
+      {"path": [[815, 708], [815, 733]], "width": 19},
+      {"path": [[846, 708], [843, 739]], "width": 25},
+      {"path": [[627, 675], [634, 699]], "width": 16}
+    ]
+  },
+  "clubhouse:1": {
+    "runs": [
+      {"path": [[695, 162], [695, 210]], "width": 28},
+      {"path": [[739, 170], [739, 214]], "width": 30},
+      {"path": [[1130, 403], [1171, 403]], "width": 30},
+      {"path": [[1197, 421], [1197, 456]], "width": 26},
+      {"path": [[1042, 563], [1042, 583]], "width": 19}
+    ]
+  },
+  "clubhouse:2": {
+    "runs": [
+      {"path": [[720, 165], [720, 212]], "width": 24},
+      {"path": [[754, 165], [754, 210]], "width": 30},
+      {"path": [[535, 353], [535, 372]], "width": 36},
+      {"path": [[1167, 362], [1167, 422]], "width": 24},
+      {"path": [[1208, 420], [1208, 462]], "width": 18},
+      {"path": [[1121, 558], [1121, 579]], "width": 16},
+      {"path": [[1022, 763], [1072, 763]], "width": 30}
+    ],
+    "rejected": [
+      [598, 355, "dim recess behind a door, no readable treads"],
+      [900, 400, "dark diagonal band in the bar room, no treads"],
+      [790, 510, "porch deck"]
+    ]
+  },
+  "clubhouse:3": {
+    "runs": [
+      {"path": [[723, 165], [723, 212]], "width": 24},
+      {"path": [[760, 165], [760, 210]], "width": 30},
+      {"path": [[1157, 346], [1157, 402]], "width": 14},
+      {"path": [[1178, 348], [1178, 402]], "width": 12}
+    ]
+  },
+  "coastline:1": {
+    "runs": [
+      {"path": [[649, 263], [649, 291]], "width": 24},
+      {"path": [[679, 263], [679, 292]], "width": 26},
+      {"path": [[758, 470], [758, 530]], "width": 26},
+      {"path": [[963, 595], [963, 611]], "width": 33}
+    ]
+  },
+  "coastline:2": {
+    "runs": [
+      {"path": [[649, 263], [649, 292]], "width": 24},
+      {"path": [[679, 266], [679, 293]], "width": 24}
+    ],
+    "rejected": [
+      [758, 500, "courtyard flight seen through the open roof; recorded on 1F"],
+      [940, 635, "pale room with a diagonal edge, no treads"]
+    ]
+  },
+  "consulate:1": {
+    "runs": [
+      {"path": [[839, 471], [857, 471]], "width": 13},
+      {"path": [[839, 499], [857, 499]], "width": 12}
+    ],
+    "rejected": [
+      [962, 446, "curved passage with lamps, no treads printed"]
+    ]
+  },
+  "consulate:2": {
+    "runs": [
+      {"path": [[840, 471], [857, 471]], "width": 13},
+      {"path": [[864, 478], [864, 491]], "width": 13},
+      {"path": [[941, 466], [944, 454], [952, 447], [962, 444], [973, 447]], "width": 14}
+    ]
+  },
+  "consulate:3": {
+    "runs": [
+      {"path": [[847, 471], [861, 471]], "width": 13},
+      {"path": [[866, 479], [866, 493]], "width": 13},
+      {"path": [[942, 465], [945, 453], [952, 447], [962, 444], [973, 446]], "width": 12}
+    ]
+  },
+  "emeraldplains:1": {
+    "runs": [
+      {"path": [[740, 138], [830, 138]], "width": 36},
+      {"path": [[384, 166], [389, 278]], "width": 42},
+      {"path": [[473, 672], [481, 718]], "width": 42},
+      {"path": [[532, 669], [531, 719]], "width": 40},
+      {"path": [[1037, 675], [1037, 718]], "width": 30},
+      {"path": [[1104, 670], [1109, 719]], "width": 28}
+    ],
+    "rejected": [
+      [620, 195, "planter beside the pool, not steps"]
+    ]
+  },
+  "emeraldplains:2": {
+    "runs": [
+      {"path": [[742, 140], [812, 140]], "width": 22},
+      {"path": [[384, 166], [389, 278]], "width": 36},
+      {"path": [[474, 682], [479, 726]], "width": 36},
+      {"path": [[532, 700], [532, 730]], "width": 38},
+      {"path": [[1044, 667], [1044, 712]], "width": 24},
+      {"path": [[1111, 676], [1115, 712]], "width": 19}
+    ]
+  },
+  "emeraldplains:3": {
+    "runs": [
+      {"path": [[383, 162], [383, 278]], "width": 36}
+    ]
+  },
+  "favela:2": {
+    "rejected": [
+      [912, 268, "painted L-shaped bands, could be winder steps or floor paint"]
+    ]
+  },
+  "favela:5": {
+    "rejected": [
+      [1206, 572, "narrow rungs on a roof edge read as a ladder"]
+    ]
+  },
+  "fortress:1": {
+    "rejected": [
+      [880, 492, "sheet is too coarse to read treads (stair room west)"],
+      [1018, 540, "sheet is too coarse to read treads"]
+    ]
+  },
+  "fortress:2": {
+    "rejected": [
+      [922, 518, "square stairwell round a pillar, too coarse to read treads"],
+      [1018, 540, "sheet is too coarse to read treads"]
+    ]
+  },
+  "fortress:3": {
+    "rejected": [
+      [950, 572, "a few pixels of steps between roof levels, too small to read"]
+    ]
+  },
+  "hereford:1": {
+    "rejected": [
+      [950, 615, "stairwell too dark to read treads"],
+      [1036, 710, "stairwell too dark to read treads"]
+    ]
+  },
+  "hereford:2": {
+    "runs": [
+      {"path": [[945, 606], [945, 625]], "width": 11}
+    ],
+    "rejected": [
+      [1038, 712, "stairwell too dark to read treads"]
+    ]
+  },
+  "hereford:3": {
+    "runs": [
+      {"path": [[1051, 700], [1051, 713]], "width": 10}
+    ],
+    "rejected": [
+      [966, 611, "faint lines only"]
+    ]
+  },
+  "hereford:4": {
+    "runs": [
+      {"path": [[1051, 706], [1051, 718]], "width": 12}
+    ],
+    "rejected": [
+      [958, 620, "shaft with no readable treads"]
+    ]
+  },
+  "house:1": {
+    "runs": [
+      {"path": [[810, 368], [856, 368]], "width": 33},
+      {"path": [[632, 413], [672, 413]], "width": 33}
+    ],
+    "rejected": [
+      [825, 160, "paving outside the north wall, no readable treads"]
+    ]
+  },
+  "house:2": {
+    "runs": [
+      {"path": [[874, 263], [924, 263]], "width": 37},
+      {"path": [[942, 286], [942, 320]], "width": 32},
+      {"path": [[815, 370], [857, 370]], "width": 34},
+      {"path": [[638, 414], [682, 414]], "width": 31},
+      {"path": [[638, 458], [673, 458]], "width": 26},
+      {"path": [[996, 604], [1000, 645]], "width": 28},
+      {"path": [[944, 670], [975, 670]], "width": 29}
+    ],
+    "rejected": [
+      [825, 165, "paving outside the north wall, no readable treads"]
+    ]
+  },
+  "house:3": {
+    "runs": [
+      {"path": [[874, 262], [924, 262]], "width": 37},
+      {"path": [[942, 286], [942, 320]], "width": 32},
+      {"path": [[638, 414], [682, 414]], "width": 31},
+      {"path": [[638, 458], [673, 458]], "width": 26},
+      {"path": [[944, 672], [975, 672]], "width": 29}
+    ]
+  },
+  "kafe:1": {
+    "rejected": [
+      [1112, 580, "bottom-right stairwell is too dark at this sheet size to read any tread"],
+      [1078, 432, "dark void under the top rail, no treads"],
+      [975, 448, "red carpet with a rail, no treads"]
+    ]
+  },
+  "kafe:2": {
+    "runs": [
+      {"path": [[1112, 570], [1131, 570]], "width": 12}
+    ],
+    "rejected": [
+      [1078, 432, "dark void under the top rail, no treads"],
+      [975, 448, "red carpet with a rail, no treads"]
+    ]
+  },
+  "kafe:3": {
+    "runs": [
+      {"path": [[1114, 570], [1131, 570]], "width": 12}
+    ],
+    "rejected": [
+      [1078, 432, "dark void under the top rail, no treads"],
+      [975, 448, "red carpet with a rail, no treads"]
+    ]
+  },
+  "kanal:1": {
+    "rejected": [
+      [912, 523, "narrow grille along the wall, not steps"]
+    ]
+  },
+  "kanal:2": {
+    "runs": [
+      {"path": [[857, 395], [870, 395]], "width": 13},
+      {"path": [[848, 402], [848, 418]], "width": 13},
+      {"path": [[928, 523], [950, 523]], "width": 12},
+      {"path": [[1101, 518], [1101, 535]], "width": 13},
+      {"path": [[1086, 519], [1086, 532]], "width": 11}
+    ]
+  },
+  "kanal:3": {
+    "runs": [
+      {"path": [[937, 395], [952, 395]], "width": 12},
+      {"path": [[961, 402], [961, 417]], "width": 12},
+      {"path": [[935, 518], [951, 518]], "width": 26},
+      {"path": [[1180, 445], [1180, 478]], "width": 12}
+    ]
+  },
+  "kanal:4": {
+    "runs": [
+      {"path": [[937, 395], [952, 395]], "width": 12},
+      {"path": [[964, 402], [964, 417]], "width": 11},
+      {"path": [[936, 518], [952, 518]], "width": 24},
+      {"path": [[1106, 520], [1106, 535]], "width": 12}
+    ]
+  },
+  "lair:1": {
+    "runs": [
+      {"path": [[858, 590], [885, 590]], "width": 12},
+      {"path": [[992, 642], [992, 677]], "width": 11}
+    ],
+    "rejected": [
+      [934, 350, "narrow top corridor, no treads printed"]
+    ]
+  },
+  "lair:2": {
+    "runs": [
+      {"path": [[857, 593], [884, 593]], "width": 14},
+      {"path": [[992, 640], [992, 677]], "width": 11},
+      {"path": [[796, 509], [819, 509]], "width": 12},
+      {"path": [[862, 393], [885, 393]], "width": 11}
+    ],
+    "rejected": [
+      [934, 300, "narrow walkway, no treads"],
+      [797, 476, "two white rails, not treads"]
+    ]
+  },
+  "lair:3": {
+    "runs": [
+      {"path": [[797, 510], [819, 510]], "width": 11}
+    ],
+    "rejected": [
+      [872, 590, "the 1F flight seen from above outside the walls"],
+      [934, 320, "narrow walkway, no treads"]
+    ]
+  },
+  "lair:4": {
+    "rejected": [
+      [857, 447, "four bars on the roof read as a louvre, not steps"],
+      [872, 590, "the 1F flight seen from above outside the walls"]
+    ]
+  },
+  "nighthaven:1": {
+    "runs": [
+      {"path": [[1035, 498], [1035, 514]], "width": 13},
+      {"path": [[1019, 503], [1019, 515]], "width": 8}
+    ],
+    "rejected": [
+      [848, 440, "bent passage, no treads printed"]
+    ]
+  },
+  "nighthaven:2": {
+    "runs": [
+      {"path": [[983, 299], [1037, 299]], "width": 11},
+      {"path": [[824, 387], [863, 387]], "width": 14},
+      {"path": [[764, 549], [764, 569]], "width": 13},
+      {"path": [[1039, 499], [1039, 515]], "width": 10},
+      {"path": [[742, 439], [742, 482]], "width": 16}
+    ],
+    "rejected": [
+      [780, 578, "evenly spaced uprights under a rail, read as a railing"],
+      [1052, 510, "no clear treads in the right-hand bay"]
+    ]
+  },
+  "nighthaven:3": {
+    "runs": [
+      {"path": [[983, 292], [1037, 292]], "width": 10},
+      {"path": [[824, 384], [862, 384]], "width": 14},
+      {"path": [[766, 552], [766, 570]], "width": 13},
+      {"path": [[742, 439], [742, 482]], "width": 16}
+    ],
+    "rejected": [
+      [780, 578, "evenly spaced uprights under a rail, read as a railing"],
+      [1067, 515, "open shaft, no treads"]
+    ]
+  },
+  "nighthaven:4": {
+    "runs": [
+      {"path": [[933, 290], [963, 290]], "width": 15},
+      {"path": [[743, 465], [743, 486]], "width": 14}
+    ]
+  },
+  "oregon:1": {
+    "runs": [
+      {"path": [[846, 255], [846, 296]], "width": 20},
+      {"path": [[875, 250], [875, 272]], "width": 20},
+      {"path": [[658, 592], [658, 615]], "width": 22},
+      {"path": [[672, 632], [712, 632]], "width": 26},
+      {"path": [[919, 592], [919, 652]], "width": 22}
+    ]
+  },
+  "oregon:2": {
+    "runs": [
+      {"path": [[857, 250], [857, 274]], "width": 14},
+      {"path": [[884, 247], [884, 273]], "width": 22},
+      {"path": [[668, 640], [724, 640]], "width": 24},
+      {"path": [[931, 600], [931, 640]], "width": 20},
+      {"path": [[970, 235], [970, 290]], "width": 14}
+    ]
+  },
+  "oregon:3": {
+    "runs": [
+      {"path": [[884, 247], [884, 273]], "width": 22},
+      {"path": [[940, 602], [940, 638]], "width": 13}
+    ]
+  },
+  "outback:1": {
+    "runs": [
+      {"path": [[563, 253], [563, 291]], "width": 13},
+      {"path": [[806, 590], [793, 632]], "width": 21},
+      {"path": [[856, 580], [856, 604]], "width": 11}
+    ],
+    "rejected": [
+      [1008, 268, "tiled L-shaped passage, no readable treads"]
+    ]
+  },
+  "outback:2": {
+    "runs": [
+      {"path": [[806, 590], [793, 632]], "width": 21},
+      {"path": [[866, 564], [892, 564]], "width": 21},
+      {"path": [[1030, 398], [1030, 435]], "width": 14}
+    ],
+    "rejected": [
+      [578, 232, "wood boards, not clearly steps"]
+    ]
+  },
+  "plane:1": {
+    "runs": [
+      {"path": [[801, 534], [825, 534]], "width": 13}
+    ],
+    "rejected": [
+      [775, 555, "boarding ramp with cross ribs, ramp or ladder, not clearly steps"]
+    ]
+  },
+  "plane:2": {
+    "rejected": [
+      [1074, 528, "stair bay with no readable treads"],
+      [775, 555, "boarding ramp with cross ribs, ramp or ladder, not clearly steps"]
+    ]
+  },
+  "plane:3": {
+    "rejected": [
+      [1084, 528, "stair bay with no readable treads; the pale triangle beside it has no flight to attach to"],
+      [1030, 548, "diagonal rail over a few faint bands"]
+    ]
+  },
+  "plane:4": {
+    "rejected": [
+      [775, 555, "boarding ramp with cross ribs, ramp or ladder, not clearly steps"]
+    ]
+  },
+  "skyscraper:1": {
+    "runs": [
+      {"path": [[620, 349], [620, 377]], "width": 20},
+      {"path": [[819, 556], [819, 602]], "width": 25},
+      {"path": [[988, 317], [988, 347]], "width": 68},
+      {"path": [[1245, 376], [1245, 404]], "width": 28},
+      {"path": [[1131, 461], [1166, 461]], "width": 24},
+      {"path": [[1124, 492], [1149, 492]], "width": 23}
+    ]
+  },
+  "skyscraper:2": {
+    "runs": [
+      {"path": [[633, 332], [682, 332]], "width": 28},
+      {"path": [[820, 591], [820, 615]], "width": 27},
+      {"path": [[791, 600], [791, 617]], "width": 20},
+      {"path": [[914, 428], [914, 445]], "width": 32},
+      {"path": [[914, 516], [914, 533]], "width": 32},
+      {"path": [[862, 593], [862, 614]], "width": 25},
+      {"path": [[910, 593], [910, 614]], "width": 28},
+      {"path": [[1141, 463], [1175, 463]], "width": 27},
+      {"path": [[1141, 494], [1164, 494]], "width": 25},
+      {"path": [[1245, 376], [1245, 404]], "width": 28}
+    ]
+  },
+  "stadiumalpha:2": {
+    "runs": [
+      {"path": [[1012, 379], [1012, 394]], "width": 18},
+      {"path": [[1061, 651], [1061, 664]], "width": 8},
+      {"path": [[881, 715], [883, 773]], "width": 27},
+      {"path": [[752, 691], [794, 731]], "width": 22}
+    ],
+    "rejected": [
+      [948, 600, "uprights under a rail, read as a railing"],
+      [990, 645, "short barred shape, ladder or shelf"],
+      [888, 663, "ladder"]
+    ]
+  },
+  "stadiumalpha:3": {
+    "runs": [
+      {"path": [[994, 379], [994, 401]], "width": 16},
+      {"path": [[881, 674], [906, 674]], "width": 14},
+      {"path": [[1054, 652], [1053, 673]], "width": 15},
+      {"path": [[1020, 681], [1039, 681]], "width": 20},
+      {"path": [[881, 715], [883, 773]], "width": 27},
+      {"path": [[752, 691], [794, 731]], "width": 22}
+    ]
+  },
+  "stadiumalpha:5": {
+    "rejected": [
+      [881, 740, "ground stair seen past the roof; recorded on the floor sheets it serves"],
+      [773, 711, "ground stair seen past the roof; recorded on the floor sheets it serves"]
+    ]
+  },
+  "stadiumbravo:1": {
+    "rejected": [
+      [1180, 620, "ground stair seen past the roof, not a roof flight"],
+      [1185, 710, "ground stair seen past the roof, not a roof flight"]
+    ]
+  },
+  "stadiumbravo:2": {
+    "runs": [
+      {"path": [[842, 493], [884, 493]], "width": 16},
+      {"path": [[1027, 623], [1027, 643]], "width": 13},
+      {"path": [[1046, 626], [1046, 644]], "width": 12},
+      {"path": [[773, 497], [773, 547]], "width": 13}
+    ],
+    "rejected": [
+      [865, 354, "outdoor steps in the grounds, not joined to the building"],
+      [1005, 338, "outdoor steps in the grounds, not joined to the building"],
+      [1180, 374, "outdoor steps in the grounds, not joined to the building"],
+      [925, 676, "outdoor grating under the south canopy, not clearly steps into the building"]
+    ]
+  },
+  "stadiumbravo:3": {
+    "runs": [
+      {"path": [[835, 482], [877, 482]], "width": 16},
+      {"path": [[1026, 616], [1026, 636]], "width": 13},
+      {"path": [[1048, 616], [1048, 636]], "width": 15}
+    ]
+  },
+  "themepark:1": {
+    "runs": [
+      {"path": [[755, 274], [758, 301]], "width": 19},
+      {"path": [[795, 274], [795, 299]], "width": 16},
+      {"path": [[548, 436], [574, 436]], "width": 16},
+      {"path": [[548, 458], [567, 458]], "width": 15},
+      {"path": [[913, 525], [956, 525]], "width": 18},
+      {"path": [[964, 525], [976, 525]], "width": 18},
+      {"path": [[943, 445], [956, 445]], "width": 16},
+      {"path": [[964, 445], [975, 445]], "width": 16},
+      {"path": [[542, 354], [542, 392]], "width": 13}
+    ]
+  },
+  "themepark:2": {
+    "runs": [
+      {"path": [[759, 272], [759, 302]], "width": 16},
+      {"path": [[805, 272], [805, 301]], "width": 18},
+      {"path": [[561, 435], [577, 435]], "width": 14},
+      {"path": [[562, 459], [577, 459]], "width": 15},
+      {"path": [[915, 527], [972, 527]], "width": 16},
+      {"path": [[944, 445], [975, 445]], "width": 16},
+      {"path": [[546, 356], [546, 391]], "width": 15}
+    ]
+  },
+  "themepark:3": {
+    "runs": [
+      {"path": [[548, 353], [548, 393]], "width": 21}
+    ]
+  },
+  "tower:2": {
+    "runs": [
+      {"path": [[818, 178], [861, 178]], "width": 23},
+      {"path": [[889, 178], [937, 178]], "width": 23},
+      {"path": [[874, 201], [874, 228]], "width": 22},
+      {"path": [[578, 488], [610, 488]], "width": 26},
+      {"path": [[1064, 553], [1092, 553]], "width": 26}
+    ],
+    "rejected": [
+      [662, 240, "oval void with no readable treads"],
+      [1070, 240, "oval void with no readable treads"]
+    ]
+  },
+  "tower:3": {
+    "runs": [
+      {"path": [[814, 174], [860, 174]], "width": 20},
+      {"path": [[893, 174], [936, 174]], "width": 20},
+      {"path": [[585, 453], [607, 453]], "width": 26},
+      {"path": [[1063, 551], [1095, 551]], "width": 26}
+    ]
+  },
+  "villa:1": {
+    "runs": [
+      {"path": [[1016, 218], [1016, 239]], "width": 13},
+      {"path": [[1070, 369], [1095, 369]], "width": 14}
+    ],
+    "rejected": [
+      [1170, 222, "stairwell without readable treads, only lengthwise streaks"]
+    ]
+  },
+  "villa:3": {
+    "runs": [
+      {"path": [[1031, 199], [1055, 199]], "width": 11},
+      {"path": [[1083, 369], [1106, 369]], "width": 14},
+      {"path": [[966, 531], [966, 546]], "width": 15},
+      {"path": [[990, 529], [990, 546]], "width": 15}
+    ]
+  },
+  "villa:4": {
+    "runs": [
+      {"path": [[1048, 196], [1068, 196]], "width": 12}
+    ],
+    "rejected": [
+      [1110, 378, "red stairwell room with no readable treads"],
+      [970, 545, "tread lines too faint to place"]
+    ]
+  },
+  "yacht:1": {
+    "rejected": [
+      [915, 462, "metal platform with railing and grating, no treads"],
+      [815, 430, "uprights under a rail, not treads"]
+    ]
+  },
+  "yacht:2": {
+    "runs": [
+      {"path": [[797, 510], [821, 510]], "width": 12}
+    ],
+    "rejected": [
+      [885, 448, "dark stairwell with no readable treads"]
+    ]
+  },
+  "yacht:3": {
+    "rejected": [
+      [1052, 470, "lines too faint to read as treads"]
+    ]
+  }
+}

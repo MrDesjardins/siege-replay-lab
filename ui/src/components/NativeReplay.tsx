@@ -1721,6 +1721,12 @@ export function NativeReplay({
         <div className="native-legend__items">
           <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
           <span><i className="native-swatch native-swatch--defense" /> Defender</span>
+          {registeredShown && vector && <>
+            <span title="Two short ticks across the wall line: a doorway"><i className="native-swatch" style={{ background: planPalette(light).passage }} /> Doorway</span>
+            <span title="Thick blue line: a window"><i className="native-swatch" style={{ background: planPalette(light).window }} /> Window</span>
+            <span title="Dotted blue line: an exterior opening; the sheet does not show whether it is a door or a window">
+              <i className="native-swatch" style={{ border: `2px dotted ${planPalette(light).window}` }} /> Opening · door or window</span>
+          </>}
           {(display !== 'Blueprint' || !registeredShown) && legendTeams.map((team) => {
             const side = sideForTeam(team);
             return (

@@ -1,0 +1,18 @@
+{
+ "_about": "Least saved positions per fitted map that sheet_review.py --write accepts, as [matches, rounds]: out/map3d/contacts plus research/map3d/tracks on 2026-12-20. Raise it when more matches are collected.",
+ "bank": [7, 76],
+ "border": [8, 75],
+ "calypso": [1, 4],
+ "chalet": [19, 152],
+ "clubhouse": [16, 150],
+ "coastline": [6, 35],
+ "consulate": [7, 39],
+ "fortress": [8, 77],
+ "kafe": [14, 115],
+ "kanal": [2, 11],
+ "lair": [16, 122],
+ "nighthaven": [13, 99],
+ "oregon": [6, 23],
+ "outback": [5, 20],
+ "villa": [8, 64]
+}
