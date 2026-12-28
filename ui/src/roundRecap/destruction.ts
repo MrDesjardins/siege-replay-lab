@@ -871,7 +871,7 @@ export function openingHeight(change: WallChange) {
 }
 
 /** Build a union of openings in wall-local metres. Preserve both ends, even on diagonals. */
-export function splitPanels(wall: Map3DWall, height: number, changes: WallChange[]): WallPanel[] {
+export function splitPanels(wall: Map3DWall, height: number, changes: WallChange[], overhead = false): WallPanel[] {
   const intact = [{ wall, bottom: 0, top: height }];
   if (wall.kind !== 'breakable') return intact;
   const { length, ux, uy } = axis(wall);
@@ -893,7 +893,8 @@ export function splitPanels(wall: Map3DWall, height: number, changes: WallChange
   return stops.slice(1).flatMap((b, i) => {
     const a = stops[i];
     const bottom = Math.max(0, ...cuts.filter(c => a >= c.a && b <= c.b).map(c => c.top));
-    return bottom >= height || b - a < 1e-6 ? [] : [{ wall: { ...wall, a: point(a), b: point(b) }, bottom, top: height }];
+    // Lintels cover the gap from above. Retain them for side views.
+    return bottom >= height || (overhead && bottom > 0) || b - a < 1e-6 ? [] : [{ wall: { ...wall, a: point(a), b: point(b) }, bottom, top: height }];
   });
 }
 
@@ -903,6 +904,24 @@ export function visibleChanges<T extends Opening>(changes: T[], time: number | n
   return active.filter(c => !active.some(later => (later.kind === 'breach' && later.widens === c) ||
     (c.kind === 'activity' && later.kind !== 'hatch' && later.kind !== 'activity' && later.floor === c.floor && samePanel(later.wall, c.wall) &&
       Math.abs(later.along - c.along) <= openingExtent(later).radius)));
+}
+
+/** The charge is visible before the estimated breach. Never count it as a passage. */
+export function pendingCharges(changes: Opening[], time: number | null): WallChange[] {
+  if (time === null) return [];
+  return changes.filter((c): c is WallChange => c.kind === 'breach' && c.action?.basis === 'device' &&
+    c.action.at != null && c.action.at <= time && time < c.time);
+}
+
+// The device stays at its projected position even when a jamb clips the opening.
+export function chargePoint({ wall, along }: WallChange): Vec2 {
+  const { ux, uy } = axis(wall);
+  return [wall.a[0] + along * ux, wall.a[1] + along * uy];
+}
+
+export function chargeLabel(change: WallChange) {
+  const owner = change.action?.owner;
+  return [change.action?.label, owner].filter(Boolean).join(' · ');
 }
 
 export function openingCenter(change: Opening): Vec2 {

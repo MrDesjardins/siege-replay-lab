@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { planSvg, planView, vectorPlan } from '../src/lib/vectorPlan.ts';
+import { planSvg, planView, replayPlan, vectorPlan } from '../src/lib/vectorPlan.ts';
+import { automaticOpenings, chargePoint, pendingCharges, splitPanels, visibleChanges } from '../src/roundRecap/destruction.ts';
 import { APPROXIMATE_SCALE, PLAN_HATCHES } from '../src/lib/planSheetData.ts';
 import { BLUEPRINT_MAPS } from '../src/lib/blueprintMaps.ts';
 import { detailContent } from '../src/aim/theater/details/registry.ts';
@@ -20,6 +21,39 @@ const savedMap = (slug) => {
 /** Numbers of an SVG path, as plan-metre points. */
 const points = d => [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => [Number(m[1]), Number(m[2])]);
 const minX = shapes => Math.min(...shapes.flatMap(s => points(s.d).map(p => p[0])));
+
+test('Chalet Wine Cellar shows the charge first, then a gap in plan and overhead 3D until rewind', () => {
+  const map = savedMap('chalet'), plan = vectorPlan(map,0);
+  const placed = 114.518754, end = 120.968464;
+  const round = {
+    duration:138.21, prepSeconds:45, deaths:new Map(),
+    breachObjects:[{kind:'thermite', observedAt:placed, restAt:placed, endAt:end, x:8.39, y:-2.88, z:-2.227}],
+    players:[{name:'A',track:[[137.28,8.79,-2.36,-3.7],[137.48,8.76,-2.98,-3.7],[137.68,8.98,-3.55,-3.7]]}],
+  };
+  const changes = automaticOpenings(map,round);
+  assert.equal(changes.length,1);
+  const [cut] = changes;
+  assert.deepEqual(chargePoint(cut),[8.39,-2.95]);
+  assert.equal(cut.action.crossings[0].toFixed(2),'137.47');
+  const path = p => p.shapes.find(s => s.key === 'breakable').d;
+  const intact = 'M6.62 2.95L10.39 2.95';
+  const split = 'M6.62 2.95L7.39 2.95M9.39 2.95L10.39 2.95';
+  for (const time of [placed-.01,placed,116,end-.001,end,137.47,round.duration,116,0]) {
+    const open = time >= end;
+    assert.equal(pendingCharges(changes,time).length,Number(time >= placed && !open));
+    const active = visibleChanges(changes,time);
+    const shown = replayPlan(plan,changes,time);
+    assert.equal(path(shown),open ? path(plan).replace(intact,split) : path(plan));
+    assert.ok(path(plan).includes(intact));
+    const panels = splitPanels(cut.wall,2.1,active,true);
+    assert.equal(panels.length,open ? 2 : 1);
+    assert.equal(panels.some(p => p.wall.a[0] < 8.39 && p.wall.b[0] > 8.39),!open);
+    assert.equal(splitPanels(cut.wall,2.1,active).some(p => p.bottom > 0),open);
+  }
+  assert.equal(replayPlan(plan,[{...cut,floor:'1F'}],130),plan);
+  assert.equal(replayPlan(plan,[{...cut,kind:'activity'}],130),plan);
+  assert.deepEqual(automaticOpenings(map,{...round,players:[]}),[]);
+});
 
 test('reviewed Oregon and Kafe gaps clear observed lanes and preserve both adjacent walls', () => {
   const gaps = [

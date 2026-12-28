@@ -5,6 +5,7 @@
  * standalone file all draw them with one affine transform. Display only.
  */
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
+import { bindWallChanges, splitPanels, visibleChanges, type Opening } from '../roundRecap/destruction.ts';
 import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
 import { sheetProjector } from '../aim/theater/details/projection.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
@@ -34,6 +35,8 @@ export interface VectorPlan {
   floor: string;
   status: Map3D['registration']['status'];
   shapes: PlanShape[];
+  /** Retain the reviewed spans so playback can cut only the breakable stroke. */
+  breakableWalls?: Map3DWall[];
   /** Room names, drawn upright after the shapes. */
   labels: RoomLabel[];
 }
@@ -247,7 +250,18 @@ export function vectorPlan(map: Map3D, index: number, { site = null as string | 
     if (shape.width) shape.width *= k;
     if (shape.dash) shape.dash = shape.dash.map(value => value * k);
   }
-  return { map: map.map, floor: floor.name, status: map.registration.status, shapes, labels: roomLabels(map, floor) };
+  return { map: map.map, floor: floor.name, status: map.registration.status, shapes, labels: roomLabels(map, floor),
+    breakableWalls: walls.filter(w => w.kind === 'breakable') };
+}
+
+/** A horizontal slice through the same openings as the theater, below any lintel. */
+export function replayPlan(plan: VectorPlan, changes: Opening[], time: number): VectorPlan {
+  if (!plan.breakableWalls?.length || !changes.length) return plan;
+  const active = bindWallChanges(visibleChanges(changes, time), plan.floor, plan.breakableWalls)
+    .filter(c => c.kind !== 'activity');
+  if (!active.length) return plan;
+  const d = lines(plan.breakableWalls.flatMap(wall => splitPanels(wall, 1, active).map(p => p.wall)));
+  return { ...plan, shapes: plan.shapes.map(shape => shape.key === 'breakable' ? { ...shape, d } : shape) };
 }
 
 /** Draw on a canvas where plan units map to `(ox + x * scale, oy + y * scale)`. */

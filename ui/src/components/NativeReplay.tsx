@@ -48,7 +48,7 @@ import { getMap3D } from '../aim/data';
 import { RoomLabelCredit } from './RoomLabelCredit';
 import { roomLabels } from '../lib/roomLabels';
 import { defaultCameras, DEFAULT_CAMERA_CREDIT } from '../lib/defaultCameras';
-import { drawPlan, drawRoomLabels, drawsVector, planPalette, vectorPlan } from '../lib/vectorPlan';
+import { drawPlan, drawRoomLabels, drawsVector, planPalette, replayPlan, vectorPlan } from '../lib/vectorPlan';
 import { useLightScheme, usePlanArt } from '../lib/usePlanArt';
 import type { Map3D } from '../aim/types';
 import { blueprintMap, resolveBlueprintMap } from '../lib/blueprintMaps';
@@ -787,7 +787,7 @@ export function NativeReplay({
     if (offSheet) {
       // A comparison never moves a point onto the nearest room.
     } else if (planMode === 'registered' && vector) {
-      drawPlan(ctx, vector, planPalette(light), projection.scale, projection.px(0), projection.py(0), planOpacity);
+      drawPlan(ctx, replayPlan(vector, changes, time), planPalette(light), projection.scale, projection.px(0), projection.py(0), planOpacity);
     } else if (planMode === 'registered' && planImage && planProjected) {
       const transform = sheetTransform(plan?.imageCorners, (x, y) => [projection.px(x), projection.py(y)]);
       if (transform) {
@@ -1045,7 +1045,7 @@ export function NativeReplay({
       }
       const existing = reserved.length;
       drawActivity(ctx, projection, effectiveFloor, time,
-        activityAt(activity, time, floors, effectiveFloor), registeredShown ? changes : [], effects, size, reserved);
+        activityAt(activity, time, floors, effectiveFloor), registeredShown ? changes : [], effects, size, reserved, !vector);
       reserved.splice(0, existing);
     }
     for (const player of candidates) {

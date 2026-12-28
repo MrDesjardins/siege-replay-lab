@@ -27,7 +27,7 @@ import { exportReelFrame, headingOnlyCamera, previewReelFrame } from './reelFram
 import { buildReelPlan, defaultReelSelection, REEL_MAX_SECONDS, type ReelPlan } from './reelPlan';
 import { mapRappelContext, type RappelContext } from './rappel';
 import { hasRecapMap, recapColor, RecapStage, type StageFrame, type StageHandle } from './Stage';
-import { automaticOpenings, openingCenter, openingEvidenceLabel, passageCount, restoreMarks, visibleChanges, wallDistance, type DamageKind, type WallChange } from './destruction';
+import { automaticOpenings, chargeLabel, pendingCharges, openingCenter, openingEvidenceLabel, passageCount, restoreMarks, visibleChanges, wallDistance, type DamageKind, type WallChange } from './destruction';
 import './TeamRecap.css';
 
 interface Meta { match: string; map: string; round: number; site: string | null; score: string; teams: [string, string]; geometry: string }
@@ -614,6 +614,9 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
   const timedCount = model.eliminations.filter(e => e.time !== null).length;
   const stageClock = moment.time === null ? 'Time unknown' : clockLabel(moment.time, model.plantTime);
   const activeChanges = visibleChanges(changes, moment.time);
+  const estimatedCount = passageCount(activeChanges);
+  const charges = pendingCharges(changes, moment.time).filter(c =>
+    floorChoice === 'auto' || floorChoice === 'all' || floorChoice === c.floor);
   const activeEffects = showActivity && !exporting && !stageFrame.current.cinematic
     ? effects.filter(e => (floorChoice === 'auto' || floorChoice === 'all' || floorChoice === e.floor) && effectAt(e, moment.time))
     : [];
@@ -689,6 +692,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     ? <CameraNavPad actionsRef={navActions} getCompassAngle={compassAngle} placement="center-right" label="Team recap" />
     : null;
 
+  const plantBanner = model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
+      <div className="recap-plant-banner" role="status">
+        Defuser planted · {fmtSeconds(model.plantTime)} elapsed{model.likelyPlanter && ` · Likely planter: ${model.likelyPlanter}`}
+      </div>
+    );
+  const chargeBanner = charges.length > 0 && <small className="recap-charge">On wall · {[...new Set(charges.map(chargeLabel))].join(' / ')}</small>;
   const stageElement = <div className="recap-stage map-pan-surface" tabIndex={0} aria-label="Round 3D stage. Left-drag orbits, right-drag, middle-drag or Shift-drag pans, wheel zooms toward the pointer."
     onContextMenu={event => { if (stage) event.preventDefault(); }}>
     {!stageFailed && <div className="recap-stage__canvas"><RecapStage effects={effects} showActivity={showActivity} changes={changes} markWall={marking ? (wall, point, floorName) => {
@@ -697,15 +706,12 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
       saveMarks([...marks, { wall, floor: floor.name, time: moment.time, along: wallDistance(wall, point), kind: tool, source: 'marked' }]);
       setTool(null);
     } : undefined} model={model} map={map} floors={floors} frame={stageFrame} showInterior={showInterior} rappel={rappelContext} site={meta.site} onReady={setStage} onFailure={handleFailure} onPivot={pivotStage} /></div>}
-    {model.plantTime !== null && moment.time !== null && moment.time >= model.plantTime && (
-      <div className="recap-plant-banner" role="status">
-        Defuser planted · {fmtSeconds(model.plantTime)} elapsed{model.likelyPlanter && ` · Likely planter: ${model.likelyPlanter}`}
-      </div>
-    )}
+    {compact && <div className="recap-stage__status">{plantBanner}{chargeBanner}</div>}
     {!compact && <div className="recap-stage__top">
       <div className="recap-location"><span className="recap-kicker">{stageMode}</span><strong>{meta.map}</strong>{room ? <small title="Estimated from the registered floor plan">{subjectPose?.player.name} · ≈ {room}</small> : meta.site && <small>{meta.site}</small>}
         {marking ? <small>Click an amber wall to mark {tool}</small> : activeChanges.length > 0 &&
-          <small>{activeChanges.filter(c => c.source === 'marked').length} wall marks · {passageCount(activeChanges)} estimated openings</small>}
+          <small>{activeChanges.filter(c => c.source === 'marked').length} wall marks · {estimatedCount} estimated {estimatedCount === 1 ? 'opening' : 'openings'}</small>}
+        {chargeBanner}
         {activeEffects.length > 0 && <small>Marked {Array.from(new Set(activeEffects.map(e => e.kind))).join(' and ')}</small>}
       </div>
       <div className="recap-clock"><small>R{meta.round} · HUD CLOCK</small><strong>{stageClock}</strong><small>{meta.score}</small></div>
@@ -718,6 +724,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     </p>}
     {!compact && <div className="recap-stage__bottom">
       <div className="recap-stage__event">
+        {plantBanner}
         {moment.cameraLabel && <small>{moment.cameraLabel}{headingOnlyCamera(moment.cameraLabel) ? ' · eye height assumed 1.6 m · pitch drawn level · visibility not reconstructed' : ''}</small>}
         {detail ? <><strong>{detail.lead && <><span style={{ color: recapColor(moment.event?.actorTeam ?? null) }}>{detail.lead}</span><span> {detail.verb} </span></>}<span style={{ color: recapColor(moment.event?.targetTeam ?? null) }}>{detail.subject}</span></strong>
            <small>{moment.time !== null && moment.event!.time !== null && moment.time < moment.event!.time ? 'Replay lead-in' : eventEvidence(moment.event!, participantCount ?? 0)} · {moment.time === null && moment.event!.clock ? `Feed clock ${moment.event!.clock}` : geometryLabel}</small></>
@@ -844,7 +851,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
 
   const damageElement = fitted && !stageFailed && <details className="recap-damage" onToggle={event => { if (!event.currentTarget.open) setTool(null); }}>
     <summary>Rotations &amp; destruction · {passages} possible {passages === 1 ? 'passage' : 'passages'} · {prepCues} prep cues · {marks.length} marked</summary>
-    <p>Cyan openings use recorded crossings. When two later crossings support the same lane as a possible gadget or shot cue, the estimated opening starts at the cue time. The cause, damage time and shape remain uncertain. Violet prep cues need a nearby crossing before a rotation appears. Hatch estimates wait for a stable landing. Close parallel faces count once.</p>
+    <p>An amber striped marker shows a possible wall charge until its record ends. A later crossing supports the cyan opening at that time. When two later crossings support the same lane as a possible gadget or shot cue, the estimated opening starts at the cue time. The cause, damage time and shape remain uncertain. Violet prep cues need a nearby crossing before a rotation appears. Hatch estimates wait for a stable landing. Close parallel faces count once.</p>
     <div className="recap-controls">
       <label><input type="checkbox" checked={showEstimates} disabled={exporting || !estimates.length}
         onChange={e => setShowEstimates(e.target.checked)} /> Show automatic estimates</label>

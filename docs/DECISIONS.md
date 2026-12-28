@@ -1,5 +1,9 @@
 # Decision log
 
+## 2026-12-19 — Separate visible charge placement from the estimated opening
+
+The [Chalet R9 check](WALL_STATE_RESEARCH.md#chalet-wine-cellar-round-9) showed that displaying only a small marker on an uninterrupted plan made a detected passage look blocked. Show the supported device from its resting time, split the 2D wall at the existing estimated breach time and hide the lintel in steep overhead 3D views. Preserve side-view geometry and the existing crossing requirement. Revisit timing if a direct destruction signal becomes available.
+
 ## 2026-12-19 — Keep a dim history marker for throw observations
 
 [Replay activity](research/REPLAY_SCENES.md#reading-activity) keeps the two-second bright cue and now leaves every observation as a dim dashed icon through round end, including the 13 throw types that previously disappeared. The user asked to see when flashbangs, smoke and other equipment were used; hiding a throw after two seconds made a past use invisible. The marker stays at the recorded observation point, which can be the thrower's hand. The hint and legend state that it is not a landing and claim no effect, trigger, duration or persistence. Records with no decoded use still produce no marker. Revisit when landing, activation or effect records are decoded. This supersedes the throw exclusion in the [2026-12-17 placement-history entry](#2026-12-17---keep-a-dim-history-of-observed-placements).

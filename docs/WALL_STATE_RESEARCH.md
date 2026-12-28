@@ -1,5 +1,11 @@
 # Siege wall-state extraction
 
+## Chalet Wine Cellar round 9
+
+On 2026-12-19, checked match `8230d3118d69f230`, R9, build `10079330`, at 5 Hz and full rate with `native_tracks/35`. Both caches show two Thermite records linked to Prime-. The first ended at 94.2568 s. The second rested at (8.39, −2.88, −2.227) on the north Wine Cellar panel from 114.518754 s. Its record ended at 120.968464 s. The plant clock reset at 99.6 s, so 116 s elapsed shows 0:29 and the estimated opening starts around 0:24 remaining. Dinguz. crossed the lane at 137.47 s at both rates. These times support an estimate. The exact detonation and hole shape remain unverified against footage.
+
+The detector already returned both cuts. The 2D plan kept its continuous wall under the old circular marker, and the lintel could hide the cut from above in 3D. The [regression](../ui/scripts/test-vector-plan.mjs) checks the timed charge, both jambs, overhead and side views, round end, rewind, other floors and the missing-crossing control. The local browser showed the charge at 116 s and the second opening at 122 s in Replay and Team Recap.
+
 ## Action-timed breach estimates (2026-12-19)
 
 **Timing regression check.** A synthetic charge at the same location ended at 52 s while the SELMA was still moving until 53 s. Previously this produced a 52 s cut. The matcher now requires a charge observation at or after the first SELMA observation and a terminal time at or after both the charge observation and the SELMA resting time. The stale stage contributes neither a cut nor an arrival label. Adding a valid stage ending at 58.5 s produces only that estimate. The saved Clubhouse R1 cut on build 10079330 remains at 78.638666 s at 5 Hz and full rate. A record end alone cannot establish when the wall became passable.

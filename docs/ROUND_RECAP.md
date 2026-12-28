@@ -21,6 +21,8 @@ On narrow screens Team Recap shows one context line (map, round, floor, elapsed 
 
 ## Rotations and destruction
 
+On a fitted map, look for an amber striped marker while a supported wall charge is on the panel. Team Recap names the possible charge and its owner when known. At the estimated opening time, cyan brackets mark the gap. The registered Replay vector plan splits the wall stroke, and the registered image view covers the corresponding printed segment. In 3D, looking down from above hides the lintel over an opening. Lowering the camera restores the lintel. Rewinding restores the previous state. See the [Chalet Wine Cellar check](WALL_STATE_RESEARCH.md#chalet-wine-cellar-round-9).
+
 Open **3D Team Recap → Rotations & destruction** below the playback controls on a fitted map. A rotation here means an opening through a soft wall. Player facing still uses the heading and stance samples available to the replay.
 
 1. Pause or scrub to an elapsed time. Select a floor if another slab is in front of the wall. Choose **Rotate hole**, **Wide breach** or **Remove panel** and click an amber panel. Picking a tool pauses playback. Dragging the camera does not place a mark.

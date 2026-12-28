@@ -1,4 +1,4 @@
-import { bindWallChanges, openingExtent, openingHeight, renderedWallThickness, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
+import { bindWallChanges, chargePoint, pendingCharges, openingExtent, openingHeight, renderedWallThickness, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
@@ -117,15 +117,26 @@ function WallSet({
     ? bindWallChanges(timeline.changes, floorName, base) : [], [timeline, floorName, breakable, base]);
   const metadata = useMemo(() => ({ recapRoomSurface: !breakable, recapWall: true, breakable, floorName }), [breakable, floorName]);
   const capacity = base.length + changes.length * 6 + (breakable ? 0 : (windows?.length ?? 0) * 2);
+  const camera = useThree(s => s.camera);
   const draw = useMemo(() => {
     let previous: WallChange[] | null = null;
+    let previousOverhead = false;
+    let previousPending: WallChange[] = [];
     return (force: boolean) => {
       const mesh = body.current;
       if (!mesh) return;
-      const active = visibleChanges(changes, timeline?.frame.current?.time ?? null);
-      if (!force && previous && previous.length === active.length && previous.every((c, i) => c === active[i])) return;
+      const time = timeline?.frame.current?.time ?? null;
+      const active = visibleChanges(changes, time);
+      const pending = pendingCharges(changes, time);
+      // Local camera +Z points back towards the eye. Keep eye-level geometry intact.
+      const overhead = camera.matrixWorld.elements[10] >= .7 && !cutaway;
+      if (!force && previousOverhead === overhead && previous && previous.length === active.length &&
+          previous.every((c, i) => c === active[i]) && previousPending.length === pending.length &&
+          previousPending.every((c, i) => c === pending[i])) return;
+      previousOverhead = overhead;
+      previousPending = pending;
       previous = active;
-      const panels = base.flatMap(wall => splitPanels(wall, h, active).map(panel => ({ ...panel, original: wall })));
+      const panels = base.flatMap(wall => splitPanels(wall, h, active, overhead).map(panel => ({ ...panel, original: wall })));
       if (!breakable) {
         for (const span of windows ?? []) {
           const wall = { ...span, kind: 'solid' };
@@ -152,15 +163,17 @@ function WallSet({
       });
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
-      // Overhead views hide the lintel cut. Highlight its extent on the cap,
-      // or along the slab if the entire panel is gone.
+      // A pending charge and its later cut share the same guide pool.
       const guides = cues.current;
       if (guides) {
         const gone = new Set(active.filter(c => c.kind === 'destroy').map(c => c.wall));
-        const shown = active.filter(c => c.kind === 'destroy' || !gone.has(c.wall));
+        const shown = [...active, ...pending].filter(c => c.kind === 'destroy' || !gone.has(c.wall));
         guides.count = 0;
         shown.forEach(change => {
-          const { x, y, angle, width } = openingExtent(change);
+          const extent = openingExtent(change);
+          const { angle, width } = extent;
+          const placed = pending.includes(change);
+          const [x,y] = placed ? chargePoint(change) : [extent.x, extent.y];
           q.setFromAxisAngle(zAxis, angle);
           const color = new THREE.Color(change.source === 'marked' ? '#ff86cb' :
             change.kind === 'activity' ? '#ad91ff' : '#6febff');
@@ -172,6 +185,13 @@ function WallSet({
             guides.setMatrixAt(index, m.compose(p, q, s.set(length, thick, height)));
             guides.setColorAt(index, color);
           };
+          if (placed) {
+            color.set('#ffbd54');
+            bar(0, 0, h + .10, .75, depth + .3, .16);
+            color.set('#38200a');
+            for (const end of [-1, 1]) bar(end * .2, 0, h + .2, .10, depth + .31, .05);
+            return;
+          }
           if (change.kind === 'activity' || change.kind === 'destroy') {
             bar(0, 0, change.kind === 'destroy' ? .035 : h + .035, width, depth, .045);
             return;
@@ -180,7 +200,7 @@ function WallSet({
           const top = Math.min(h, openingHeight(change));
           for (const sign of [-1, 1]) {
             const side = sign * (depth / 2 + .025);
-            bar(0, side, top, width, .055, .085);
+            if (!overhead) bar(0, side, top, width, .055, .085);
             for (const end of [-1, 1]) bar(end * width / 2, side, top / 2, .085, .055, top);
             bar(sign * width / 2, 0, h + .045, .13, depth + .64, .08);
             bar(0, sign * (depth / 2 + .55), .045, width, .14, .06);
@@ -191,7 +211,7 @@ function WallSet({
         guides.computeBoundingSphere();
       }
     };
-  }, [base, breakable, changes, h, timeline, windows, zBase]);
+  }, [base, breakable, camera, changes, cutaway, h, timeline, windows, zBase]);
   useLayoutEffect(() => draw(true), [draw, state]);
   useFrame(() => { if (changes.length) draw(false); }, -2);
 
