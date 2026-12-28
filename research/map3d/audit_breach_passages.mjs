@@ -4,10 +4,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { detailContent } from '../../ui/src/aim/theater/details/registry.ts';
-import { suppressFloor } from '../../ui/src/aim/theater/details/filter.ts';
 import { coastlineBalcony } from '../../ui/src/aim/theater/mapSurfaces.ts';
-import { reviewedPlan } from '../../ui/src/aim/theater/reviewedPlan.ts';
-import { sheetHatches } from '../../ui/src/aim/theater/sheetHatches.ts';
+import { displayedPlan } from '../../ui/src/aim/theater/displayedPlan.ts';
 import { automaticOpenings, bindWallChanges, renderedWallThickness, splitPanels, visibleChanges } from '../../ui/src/roundRecap/destruction.ts';
 import { buildRecapRound } from '../../ui/src/roundRecap/model.ts';
 
@@ -47,8 +45,7 @@ function footprintCovers(wall, x, y) {
 
 export function drawnPlan(map, floor) {
   const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-  const suppressed = suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, masks);
-  const reviewed = reviewedPlan(map, floor, suppressed);
+  const { suppressed, shown: reviewed } = displayedPlan(map, floor, masks, true);
   const balcony = coastlineBalcony(map, floor);
   return { suppressed, reviewed,
     walls: reviewed.walls.filter(wall => !balcony?.belowDeck(wall)),

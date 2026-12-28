@@ -1,11 +1,11 @@
 import { type activityAt, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
-import { openingCenter, visibleChanges, type Opening } from '../roundRecap/destruction';
+import { chargeLabel, chargePoint, openingCenter, openingExtent, pendingCharges, visibleChanges, type Opening } from '../roundRecap/destruction';
 import type { NativeProjection } from '../lib/nativeTracks';
 import { drawGadgetIcon, gadgetCallout, HELD_OPACITY, ICON_INK } from '../lib/gadgetIcons';
 
 export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativeProjection, floor: string | null, time: number,
   { shots, gadgets, candidates }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[],
-  viewport: { w: number; h: number }, occupied: { x: number; y: number; w: number; h: number }[]) {
+  viewport: { w: number; h: number }, occupied: { x: number; y: number; w: number; h: number }[], sheet = false) {
   const { px, py, scale } = projection;
   ctx.save();
   ctx.lineWidth = 2;
@@ -33,21 +33,6 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     tag(x,y,'Marked '+mark.kind,'#e7cbff');
     ctx.globalAlpha = 1;
   }
-  for (const change of visibleChanges(changes,time)) {
-    if (change.floor !== floor) continue;
-    const [u,v] = openingCenter(change), x = px(u), y = py(v);
-    const marked = change.source === 'marked';
-    const color = marked ? '#ff94cc' : change.kind === 'activity' ? '#d6afff' : '#77ecff';
-    ctx.strokeStyle = color;
-    ctx.fillStyle = '#0a1322';
-    ctx.beginPath();
-    if (change.kind === 'hatch') ctx.rect(x-6,y-6,12,12);
-    else ctx.arc(x,y,6,0,2*Math.PI);
-    ctx.fill();
-    ctx.stroke();
-    const name = { hatch:'Hatch', rotate:'Rotation', breach:'Wide breach', destroy:'Panel removed', activity:'Prep activity' }[change.kind];
-    tag(x,y,change.source === 'action' ? (change.kind === 'breach' && change.action?.basis !== 'device' ? '≈ Breach' : '≈ Opening') : (marked ? 'Marked ' : '≈ ')+name,color);
-  }
   // Two drones parked together keep both names: the later one steps down a line.
   const named: [number, number, number][] = [];
   for (const gadget of [...gadgets].sort((a,b) => Number(a.held) - Number(b.held))) {
@@ -65,6 +50,85 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     tag(x,line,text,gadget.held ? '#62bda8' : '#8dffe2');
   }
   for (const [x,y,w] of named) occupied.push({ x: x+8, y: y-9, w, h: 17 });
+  const wallTag = (x: number, y: number, text: string, color: string) => {
+    const w = ctx.measureText(text).width + 8;
+    const side = w/2 + 30;
+    for (const [dx,dy] of [[0,-22],[0,22],[-side,-22],[side,-22],[-side,22],[side,22],[0,-44],[0,44]]) {
+      const box = { x: x+dx-w/2, y: y+dy-9, w, h: 17 };
+      if (box.x < 0 || box.y < 0 || box.x+w > viewport.w || box.y+17 > viewport.h ||
+          occupied.some(b => box.x < b.x+b.w && box.x+w > b.x && box.y < b.y+b.h && box.y+17 > b.y)) continue;
+      occupied.push(box);
+      if (dx || Math.abs(dy) > 22) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(x,y+Math.sign(dy)*7);
+        ctx.lineTo(x+Math.sign(dx)*32,y+dy);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+      tag(box.x-8, y+dy, text, color);
+      break;
+    }
+  };
+  for (const charge of pendingCharges(changes,time)) {
+    if (charge.floor !== floor) continue;
+    const [x,y] = chargePoint(charge);
+    const { angle } = openingExtent(charge);
+    ctx.save();
+    ctx.translate(px(x),py(y));
+    ctx.rotate(-angle);
+    ctx.fillStyle = '#101927';
+    ctx.fillRect(-8,-6,16,12);
+    ctx.strokeStyle = '#ffbd54';
+    ctx.strokeRect(-7,-5,14,10);
+    ctx.fillStyle = '#ffbd54';
+    ctx.fillRect(-2,-3,4,6);
+    ctx.restore();
+    occupied.push({ x:px(x)-9, y:py(y)-9, w:18, h:18 });
+    wallTag(px(x),py(y),chargeLabel(charge),'#ffcf81');
+  }
+  for (const change of visibleChanges(changes,time)) {
+    if (change.floor !== floor) continue;
+    const [u,v] = openingCenter(change), x = px(u), y = py(v);
+    const marked = change.source === 'marked';
+    const color = marked ? '#ff94cc' : change.kind === 'activity' ? '#d6afff' : '#77ecff';
+    if (change.kind !== 'hatch' && change.kind !== 'activity') {
+      const { width, angle } = openingExtent(change);
+      const half = width * scale / 2;
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.rotate(-angle);
+      // The vector stroke is already split. Cover only the printed wall on raster plans.
+      if (sheet) {
+        const depth = Math.max(5, scale * (change.wall.thickness + .2));
+        ctx.fillStyle = '#25374b';
+        ctx.fillRect(-half,-depth/2,2*half,depth);
+      }
+      ctx.beginPath();
+      for (const sign of [-1,1]) {
+        const end = sign * half;
+        ctx.moveTo(end+sign*4,-5); ctx.lineTo(end,-5);
+        ctx.lineTo(end,5); ctx.lineTo(end+sign*4,5);
+      }
+      ctx.lineWidth = 4; ctx.strokeStyle = '#0a1322'; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = color; ctx.stroke();
+      ctx.restore();
+      occupied.push({ x:x-8, y:y-8, w:16, h:16 });
+      const name = { rotate:'Rotation', breach:'Breach', destroy:'Panel removed' }[change.kind];
+      wallTag(x,y,(marked ? 'Marked ' : '≈ ')+name,color);
+      continue;
+    }
+    ctx.strokeStyle = color;
+    ctx.fillStyle = '#0a1322';
+    ctx.beginPath();
+    if (change.kind === 'hatch') ctx.rect(x-6,y-6,12,12);
+    else ctx.arc(x,y,6,0,2*Math.PI);
+    ctx.fill();
+    ctx.stroke();
+    tag(x,y,change.kind === 'hatch' ? '≈ Hatch' : '≈ Prep activity',color);
+  }
   ctx.font = '600 12px system-ui';
   for (const candidate of candidates) {
     const x = px(candidate.x), y = py(candidate.y);

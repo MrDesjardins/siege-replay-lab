@@ -6,6 +6,16 @@
 positions. At runtime `map3d.load_map(slug)` reads the JSON with the stdlib only; ffmpeg is a build-time
 dependency.
 
+## Official-sheet display review (2026-12-19)
+
+Scenery, false breakable strokes, doorways and windows are now corrected for display only; see [the vector plan](MAP_SVG_PLAN.md#official-sheet-review-2026-12-19). The published JSON is unchanged, so a rebuild or retrace does not carry these corrections into the data.
+
+Printed walls that the tracing missed or flattened are added the same way ([method and refusals](MAP_SVG_PLAN.md#walls-the-first-tracing-missed-2026-12-20)). Saved crossings can refuse a printed solid wall but never a breakable panel, since panels are opened during rounds. Nothing was checked against in-game footage. A [second review](MAP_SVG_PLAN.md#second-review-2026-12-21) removed false walls and openings and added printed hazard walls. Added breakable walls raise the replay detector's estimated breaches (144 to 191 on one saved sample).
+
+Stairs the sheets print are drawn in the 2D plan only ([method](MAP_SVG_PLAN.md#printed-stairs-2026-12-20)). The sheets give no height or climb direction, so they make no 3D flight, slab hole or player support, and `stairs.py` sidecars are unchanged.
+
+This revises one reading below. Coastline 2F at y = 63.93 (x 53.29–54.89) was recorded as a continuous white wall. The sheet prints a dark slot there, without jamb ticks, so the plan now marks an `opening` of unknown type. Oregon B at y = -24.35 is cut the same way, at a printed door slot.
+
 ## Doorway corrections from saved traversal (2026-12-19)
 
 The [wall cause scan](GADGET_DISCOVERY.md#wall-passage-cause-scan--2026-12-19) found recurring same-floor paths through four spans where the official sheet shows a gap or a dark slot. The RainbowReplays plan cached December 14 shows a break at each location. We compared the fitted sheet coordinates and the saved crossings, including paths early in preparation. The gaps now appear from the start of the round. The map retains the adjacent partitions and draws the same doorway frames in the 2D vector plan and the 3D scene.

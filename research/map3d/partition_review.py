@@ -57,6 +57,16 @@ def protected_spans(doc, floor):
         yield window["a"], window["b"]
 
 
+def wall_ink(r, g, b):
+    """A pixel of a printed wall line: bright and unsaturated."""
+    return min(r, g, b) >= 176 and max(r, g, b) - min(r, g, b) <= 48
+
+
+def hazard_ink(r, g, b):
+    """A pixel of the yellow in a printed hazard dash."""
+    return r >= 115 and g >= 90 and min(r, g) - b >= 48
+
+
 def fit_stroke(image, segment, transform, soft):
     """Snap a straight reference line to a continuous white or dashed gold stroke."""
     scale, angle, dx, dy = transform
@@ -80,11 +90,10 @@ def fit_stroke(image, segment, transform, soft):
         return
     pixels = image.load()
 
+    ink = hazard_ink if soft else wall_ink
+
     def marked(x, y):
-        r, g, blue = pixels[y, x] if vertical else pixels[x, y]
-        if soft:
-            return r >= 115 and g >= 90 and min(r, g) - blue >= 48
-        return min(r, g, blue) >= 176 and max(r, g, blue) - min(r, g, blue) <= 48
+        return ink(*(pixels[y, x] if vertical else pixels[x, y]))
 
     def score(row):
         return sum(marked(x, row) for x in range(start, end))

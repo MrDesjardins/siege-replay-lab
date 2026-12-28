@@ -1,5 +1,59 @@
 # Decision log
 
+## 2026-12-21 — Second review of the sheet layer: reject by eye, keep the tool honest
+
+[Method, numbers and limits](research/MAP_SVG_PLAN.md#second-review-2026-12-21).
+
+- **Doors across open floor are rejected by hand.** Pixels did not separate a printed door slot from a bare gap between two wall ends (the two sets overlapped), and a rule that required a grey slot removed more than 100 real doors and windows. The tool still proposes a door when the second drawing has a cue; a reviewer rejects the false ones in `openings.json`. Only a pure-white thin line is read as wall, never as a gap.
+- **Amber beside drawn solid wall is removed, not made solid.** Making it solid drew every such wall twice, 4–9 px apart.
+- **More estimated breaches are accepted.** Added breakable walls raise the replay detector's estimates (144 → 191 on the saved 5 Hz sample, most on Bank, Clubhouse and Fortress). The panels are printed hazard walls, and a panel that players cross is never refused. A wrong panel shows as an extra estimate, a missing one as a missed breach. Revisit with labelled footage.
+- **Regeneration cannot be quietly weaker.** It stops on missing hand files, sheets, contacts, unresolved archives or thin coverage, and on any hand entry that does nothing. Generated data carries a hash of its inputs so a test finds stale or hand-edited data on a clean checkout.
+- **One plan for every view.** 2D, 3D and breach detection call `displayedPlan`, and a test fails if one stops.
+
+Revisit if footage contradicts a rejected door or a kept panel, or when a way to read slots reliably at 1600x900 appears.
+
+## 2026-12-20 — Require printed evidence and replay coverage before regenerating the plan
+
+Automatic breakable additions require alternating hazard ink. Thin white partitions remain solid, and visually confirmed exceptions go in the hand readings. Regeneration requires the fitted-map replay coverage recorded in the generator baseline because missing tracks can let a candidate wall cover an observed route. Revisit the thresholds when newly labeled footage or a newer Ubisoft sheet contradicts a reading. [Review findings and replay checks](research/MAP_SVG_PLAN.md#review-corrections-2026-12-20).
+
+## 2026-12-20 — Show printed stairs as flat tread marks in 2D only
+
+[Method and numbers](research/MAP_SVG_PLAN.md#printed-stairs-2026-12-20). The official sheets show where stairs exist, including ones nobody climbed in saved matches.
+
+- **Hand readings only.** All sheets were read by eye. Line periodicity was only probed on a few candidates.
+- **No direction, height or step count.** The sheets print none of these, so there is no arrow and the tread spacing is a symbol.
+- **A mined flight wins.** It has climb evidence; a printed run it covers is left out.
+- **2D only.** A flat mark in 3D would read as paint on a solid floor beside flights that climb.
+- **A separate data path.** Only the vector plan reads it, so walls, holes, breach detection and player positions cannot change.
+
+Revisit if footage gives a flight's direction and height, or contradicts a reading.
+
+## 2026-12-20 — Add missing walls only on the sheet's ink, and let saved tracks veto them
+
+[Method and numbers](research/MAP_SVG_PLAN.md#walls-the-first-tracing-missed-2026-12-20). The walls go in the same display layer as the openings; published JSON is unchanged.
+
+- **The sheet's ink decides.** The second drawing says where to look. It states no game build and simplifies some rooms, so its line adds a wall only where the sheet prints ink under it: white for solid, alternating hazard dashes for breakable. A yellowish tint is not hazard ink. A hand trace is its own confirmation.
+- **A crossed solid wall is refused.** A wrong wall is worse than a missing one: it blocks a route players use.
+- **A crossed hazard wall is always kept.** Panels are opened during rounds, so crossings do not show that the wall is absent. A first version refused routinely crossed panels and lost real site walls on Bank, Kafe, Fortress and Clubhouse. Only a hand review can reject one (two on Kafe 1F).
+- **Use every saved match.** The veto reads the collected crossing files and the committed track archive. The first folder alone missed the newest matches and all of Calypso.
+
+Revisit if footage shows a refused wall stands, or an added wall or panel is missing at round start.
+
+## 2026-12-19 — Correct floor plans for display from the official sheets
+
+[Method and numbers](research/MAP_SVG_PLAN.md#official-sheet-review-2026-12-19). Corrections are a display layer over the published JSON, so they can be changed or dropped without refitting. Choices that affect what is drawn as passable or breachable:
+
+- **Never guess a type.** An exterior opening is `opening` unless two lines are printed. An automatic `door` rule for exterior walls was tried and marked doors on upper floors.
+- **Cut solid walls on an eye-reviewed print.** 220 openings have no second-drawing cue. The alternative, marking only two-source openings, left most printed doorways as solid wall. Breakable panels are never cut.
+- **Amber on a printed white wall is solid, not removed.** Removing it lost real walls. Breach detection no longer treats those 40 strokes as breakable.
+- **Saved replay evidence wins.** An amber stroke near a saved crossing or destruction cluster stays.
+
+Revisit if footage or a newer sheet contradicts an entry, or if published geometry gains its own openings.
+
+## 2026-12-19 — Separate visible charge placement from the estimated opening
+
+The [Chalet R9 check](WALL_STATE_RESEARCH.md#chalet-wine-cellar-round-9) showed that displaying only a small marker on an uninterrupted plan made a detected passage look blocked. Show the supported device from its resting time, split the 2D wall at the existing estimated breach time and hide the lintel in steep overhead 3D views. Preserve side-view geometry and the existing crossing requirement. Revisit timing if a direct destruction signal becomes available.
+
 ## 2026-12-19 — Keep a dim history marker for throw observations
 
 [Replay activity](research/REPLAY_SCENES.md#reading-activity) keeps the two-second bright cue and now leaves every observation as a dim dashed icon through round end, including the 13 throw types that previously disappeared. The user asked to see when flashbangs, smoke and other equipment were used; hiding a throw after two seconds made a past use invisible. The marker stays at the recorded observation point, which can be the thrower's hand. The hint and legend state that it is not a landing and claim no effect, trigger, duration or persistence. Records with no decoded use still produce no marker. Revisit when landing, activation or effect records are decoded. This supersedes the throw exclusion in the [2026-12-17 placement-history entry](#2026-12-17---keep-a-dim-history-of-observed-placements).

@@ -15,9 +15,11 @@ export interface FramePart {
 }
 
 /** Trim hugs the outside of the clear opening. The sill projects beyond both faces. */
-export function openingFrames(windows: OpeningSpan[], doors: OpeningSpan[], height: number): FramePart[] {
+export function openingFrames(windows: OpeningSpan[], doors: OpeningSpan[], height: number,
+  unknown: OpeningSpan[] = []): FramePart[] {
   const parts: FramePart[] = [];
-  function frame({ a, b, thickness = .2 }: OpeningSpan, window: boolean) {
+  // `tint` marks an opening whose type the sheet does not say: no sill, no door colour.
+  function frame({ a, b, thickness = .2 }: OpeningSpan, window: boolean, tint?: string) {
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const length = Math.hypot(dx, dy);
     const bottom = window ? WINDOW_SILL : 0;
@@ -25,7 +27,7 @@ export function openingFrames(windows: OpeningSpan[], doors: OpeningSpan[], heig
     if (length < .2 || head - bottom < .2) return;
     const angle = Math.atan2(dy, dx);
     const depth = Math.max(.08, thickness) + .05;
-    const trim = window ? '#88b7c8' : '#63c5aa';
+    const trim = tint ?? (window ? '#88b7c8' : '#63c5aa');
     const width = .055;
     function box(along: number, z: number, span: number, deep: number, tall: number, color: string) {
       parts.push({
@@ -45,6 +47,7 @@ export function openingFrames(windows: OpeningSpan[], doors: OpeningSpan[], heig
   }
   for (const span of windows) frame(span, true);
   for (const span of doors) frame(span, false);
+  for (const span of unknown) frame(span, false, '#7fa6d6');
   return parts;
 }
 

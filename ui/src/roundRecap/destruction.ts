@@ -1,9 +1,8 @@
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../aim/types';
-import { reviewedPlan } from '../aim/theater/reviewedPlan.ts';
+import { displayedPlan } from '../aim/theater/displayedPlan.ts';
 import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings } from '../aim/theater/mapSurfaces.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
-import { sheetHatches } from '../aim/theater/sheetHatches.ts';
-import { pointInPolygon, suppressFloor } from '../aim/theater/details/filter.ts';
+import { pointInPolygon } from '../aim/theater/details/filter.ts';
 import type { RecapPlayer, RecapRound } from './model';
 
 export type DamageKind = 'rotate' | 'breach' | 'destroy';
@@ -92,9 +91,9 @@ function axis(wall: Pick<Map3DWall, 'a' | 'b'>) {
   return { length, ux: dx / (length || 1), uy: dy / (length || 1) };
 }
 
-function wallPlan(map: Map3D, floor: Map3DFloor) {
+export function wallPlan(map: Map3D, floor: Map3DFloor) {
   const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-  return reviewedPlan(map, floor, suppressFloor(floor, masks));
+  return displayedPlan(map, floor, masks).shown;
 }
 
 function softWalls(map: Map3D, floor: Map3DFloor, shown = wallPlan(map, floor)) {
@@ -167,7 +166,7 @@ export function prepActivity(map: Map3D | null, round: RecapRound): WallChange[]
     const band = floor.zBand;
     if (!band || floor.name === 'Roof') continue;
     const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
-    const shown = { ...floor, ...reviewedPlan(map, floor, suppressFloor(floor, masks)) };
+    const shown = { ...floor, ...displayedPlan(map, floor, masks).shown };
     const balcony = coastlineBalcony(map, floor);
     const soft = new Set(shown.walls.filter(w => w.kind === 'breakable' && !balcony?.belowDeck(w)));
     if (!soft.size) continue;
@@ -836,7 +835,7 @@ export function hatchEstimates(map: Map3D | null, round: RecapRound): HatchChang
     const holes = stairOpenings(stairs, i);
     const deck = coastlineBalcony(map, floor);
     if (deck) holes.push(deck.outline);
-    for (const hatch of suppressFloor({ ...floor, hatches: sheetHatches(map, floor) }, masks).hatches) {
+    for (const hatch of displayedPlan(map, floor, masks, true).suppressed.hatches) {
       const [x,y] = hatch.center, [w,d] = hatch.size;
       if (Math.min(w,d) < .65 || Math.max(w,d) > 3.5) continue;
       const outline: Vec2[] = [[x-w/2,y-d/2],[x+w/2,y-d/2],[x+w/2,y+d/2],[x-w/2,y+d/2]];
@@ -871,7 +870,7 @@ export function openingHeight(change: WallChange) {
 }
 
 /** Build a union of openings in wall-local metres. Preserve both ends, even on diagonals. */
-export function splitPanels(wall: Map3DWall, height: number, changes: WallChange[]): WallPanel[] {
+export function splitPanels(wall: Map3DWall, height: number, changes: WallChange[], overhead = false): WallPanel[] {
   const intact = [{ wall, bottom: 0, top: height }];
   if (wall.kind !== 'breakable') return intact;
   const { length, ux, uy } = axis(wall);
@@ -893,7 +892,8 @@ export function splitPanels(wall: Map3DWall, height: number, changes: WallChange
   return stops.slice(1).flatMap((b, i) => {
     const a = stops[i];
     const bottom = Math.max(0, ...cuts.filter(c => a >= c.a && b <= c.b).map(c => c.top));
-    return bottom >= height || b - a < 1e-6 ? [] : [{ wall: { ...wall, a: point(a), b: point(b) }, bottom, top: height }];
+    // Lintels cover the gap from above. Retain them for side views.
+    return bottom >= height || (overhead && bottom > 0) || b - a < 1e-6 ? [] : [{ wall: { ...wall, a: point(a), b: point(b) }, bottom, top: height }];
   });
 }
 
@@ -903,6 +903,24 @@ export function visibleChanges<T extends Opening>(changes: T[], time: number | n
   return active.filter(c => !active.some(later => (later.kind === 'breach' && later.widens === c) ||
     (c.kind === 'activity' && later.kind !== 'hatch' && later.kind !== 'activity' && later.floor === c.floor && samePanel(later.wall, c.wall) &&
       Math.abs(later.along - c.along) <= openingExtent(later).radius)));
+}
+
+/** The charge is visible before the estimated breach. Never count it as a passage. */
+export function pendingCharges(changes: Opening[], time: number | null): WallChange[] {
+  if (time === null) return [];
+  return changes.filter((c): c is WallChange => c.kind === 'breach' && c.action?.basis === 'device' &&
+    c.action.at != null && c.action.at <= time && time < c.time);
+}
+
+// The device stays at its projected position even when a jamb clips the opening.
+export function chargePoint({ wall, along }: WallChange): Vec2 {
+  const { ux, uy } = axis(wall);
+  return [wall.a[0] + along * ux, wall.a[1] + along * uy];
+}
+
+export function chargeLabel(change: WallChange) {
+  const owner = change.action?.owner;
+  return [change.action?.label, owner].filter(Boolean).join(' · ');
 }
 
 export function openingCenter(change: Opening): Vec2 {

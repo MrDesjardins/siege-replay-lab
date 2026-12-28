@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
-import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
+import { handReviewedPlan, reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent } from '../src/aim/theater/details/registry.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
@@ -291,7 +291,7 @@ test('an explicitly missing killer or victim position does not become a held or 
 test('Nighthaven R3 disputed solid spans are guides, with the adjoining geometry intact', () => {
   const map = saved('nighthaven');
   const floor = map.floors.find(f => f.name === '1F');
-  const shown = reviewedPlan(map, floor, floor);
+  const shown = handReviewedPlan(map, floor, floor);
   const crosses = ({ a, b }, from, to) => {
     const side = ([x,y], [u,v], [p,q]) => (u-x)*(q-y) - (v-y)*(p-x);
     return side(a,b,from)*side(a,b,to) < 0 && side(from,to,a)*side(from,to,b) < 0;
@@ -308,9 +308,13 @@ test('Nighthaven R3 disputed solid spans are guides, with the adjoining geometry
   assert.deepEqual(shown.windows, floor.windows);
   assert.deepEqual(shown.passages, []);
   const reversed = { ...floor, walls: floor.walls.map(w => ({ ...w, a: w.b, b: w.a })) };
-  assert.equal(reviewedPlan(map, reversed, reversed).uncertain.length, 2);
+  assert.equal(handReviewedPlan(map, reversed, reversed).uncertain.length, 2);
+  // The sheet review on top keeps the guides and puts no solid wall back across the step.
+  const drawn = reviewedPlan(map, floor, floor);
+  assert.deepEqual(drawn.uncertain, shown.uncertain);
+  assert.ok(!drawn.walls.some(w => w.kind === 'solid' && crosses(w, ...returnStep)));
   const upper = map.floors.find(f => f.name === '2F');
-  assert.deepEqual(reviewedPlan(map, upper, upper).uncertain, []);
+  assert.deepEqual(handReviewedPlan(map, upper, upper).uncertain, []);
 });
 
 const saved = slug => JSON.parse(readFileSync(new URL('../../research/map3d/'+slug+'.json',import.meta.url)));
@@ -318,7 +322,7 @@ test('Lair, Outback and Coastline keep doorways open and scope low edges to thei
   for (const [slug, counts] of [['lair',[5,1,7,0]],['outback',[4,12,0]],['coastline',[8,2,0]]]) {
     const map = saved(slug);
     for (const [i,f] of map.floors.entries()) {
-      const shown = reviewedPlan(map,f,f);
+      const shown = handReviewedPlan(map,f,f);
       assert.equal(f.windows.length - shown.windows.length, counts[i], slug + f.name);
       if (slug === 'lair' && f.name === '2F') {
         assert.ok(!shown.windows.includes(f.windows[5]), 'level crossings at (1010,551) in three league matches');

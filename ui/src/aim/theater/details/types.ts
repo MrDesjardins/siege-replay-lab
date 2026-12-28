@@ -44,7 +44,19 @@ export interface SuppressDetail {
   outline: Vec2[];
 }
 
-export type DetailItem = FurnitureDetail | RailDetail | SuppressDetail;
+/**
+ * Replaces a published floor footprint that fills traced scenery (a wing, a
+ * yard). An empty outline drops the fill. Display only.
+ */
+export interface FootprintDetail {
+  kind: 'footprint';
+  id: string;
+  label: string;
+  cue: string;
+  outline: Vec2[];
+}
+
+export type DetailItem = FurnitureDetail | RailDetail | SuppressDetail | FootprintDetail;
 
 export interface DetailSheet {
   map: string;
