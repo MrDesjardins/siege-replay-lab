@@ -1,6 +1,6 @@
 /**
- * Detailed scene pack for Chalet: the basement. See
- * docs/research/CHALET_BASEMENT_PLACEMENT.md for sources and limits.
+ * Detailed scene pack for Chalet: B, 1F and 2F. See
+ * docs/research/CHALET_BASEMENT_PLACEMENT.md (B) and docs/research/maps/CHALET_PLACEMENT.md (1F, 2F).
  */
 import type { ScenePack } from '../../pack.ts';
 import { car } from '../../props/car.ts';
@@ -11,7 +11,10 @@ import { clutter, garageSink, greenBench, greenChest, hardCase, hoseReel, jerryC
   toolChest, viseStand, wallFrame, wallShelf, workbench } from '../../props/garage.ts';
 import { barrel, boxStack, cardboard, crates, drawerChest, drawerPile, drum, extinguisher, greyBench, ledCase, openShelving, wallLamp, wallPipe,
   woodBench } from '../../props/storage.ts';
+import { floor1 } from './floor-1f.ts';
+import { floor2 } from './floor-2f.ts';
 import { floorB } from './floor-b.ts';
+import { LODGE_BUILDERS } from './lodge.ts';
 
 const pack: ScenePack = {
   map: 'chalet',
@@ -22,8 +25,9 @@ const pack: ScenePack = {
     chaletWorkbench: workbench, chaletToolChest: toolChest, viseStand, smallCabinet, hardCase, chaletPipeRun: pipeRun, clutter,
     paintCans, pots, hoseReel, redTable, woodBench, greyBench, drum, ledCase, drawerPile, drawerChest, chaletShelving: openShelving,
     chaletBoxStack: boxStack, cardboard, crates, chaletBarrel: barrel, chaletWallLamp: wallLamp, extinguisher, wallPipe,
+    ...LODGE_BUILDERS,
   },
-  floors: [floorB],
+  floors: [floorB, floor1, floor2],
 };
 
 export default pack;
