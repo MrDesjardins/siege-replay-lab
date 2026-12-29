@@ -157,7 +157,8 @@
   display: block;
   width: 100%;
   height: 100%;
-  cursor: crosshair;
+  /* Match the global pan-surface rule so chunk load order cannot change the cursor. */
+  cursor: grab;
   outline: none;
 }
 

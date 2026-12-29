@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RESUME_KEY, sameLiveSave, resumeTarget, liveDisplayedLinksDisabled, liveRoundHref, liveSaveLinkTarget, liveSaveLinkView, loadResumePoint } from '../src/live/returnToReview.ts';
+import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture } from '../src/live/liveLinkGesture.ts';
+import { parseReviewLink, resolveLinkFloor } from '../src/live/reviewLink.ts';
 
 test('gallery resumes only the exact elapsed round and falls back without a stale time', () => {
   const file = 'R01.rec', revision = 'a'.repeat(64);
@@ -77,6 +79,62 @@ test('a republished revision disables a pinned report even without a source erro
     published: oldRound, source: { state: 'removed', matchId: 'a', file: 'R01.rec', detail: 'gone' }, player: null });
   assert.equal(sourceGone.disabled, true);
   assert.equal(sourceGone.href, null);
+});
+
+test('a republished save keeps the press bound until click or auxclick is blocked', () => {
+  const oldRound = { key:'1', matchId:'a', number:1, file:'R01.rec', fileRevision:'a'.repeat(64), recordingPlayer:'P1' };
+  const republished = { ...oldRound, key:'2', fileRevision:'b'.repeat(64) };
+  let gesture = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'bind', round:oldRound, disabled:false });
+  assert.equal(gesture.bound, oldRound);
+  // Republish while pressed: pointerup must not expose the new href before activation.
+  gesture = liveSaveLinkGesture(gesture, { type:'pointerup', onLink:true, invalidated:true });
+  assert.equal(gesture.bound, oldRound);
+  assert.equal(gesture.blockActivation, true);
+  assert.equal(liveSaveLinkActivationBlocked(gesture, true), true);
+  const blockedView = liveSaveLinkView({ seen:republished, bound:gesture.bound, published:republished, source:null, player:null });
+  assert.equal(blockedView.disabled, true);
+  assert.equal(blockedView.href, null);
+  gesture = liveSaveLinkGesture(gesture, { type:'activate', disabled:true });
+  assert.equal(gesture.bound, null);
+  assert.equal(gesture.blockActivation, false);
+  const newView = liveSaveLinkView({ seen:republished, bound:gesture.bound, published:republished, source:null, player:null });
+  assert.equal(newView.disabled, false);
+  assert.match(newView.href, /revision=b{64}/);
+  // The same sequence for auxclick.
+  let auxiliary = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'bind', round:oldRound, disabled:false });
+  auxiliary = liveSaveLinkGesture(auxiliary, { type:'pointerup', onLink:true, invalidated:true });
+  auxiliary = liveSaveLinkGesture(auxiliary, { type:'activate', disabled:true });
+  assert.equal(auxiliary.bound, null);
+  assert.equal(auxiliary.blockActivation, false);
+  // A release outside the link has no activation to protect and exposes the new save.
+  let outside = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'bind', round:oldRound, disabled:false });
+  outside = liveSaveLinkGesture(outside, { type:'pointerup', onLink:false, invalidated:true });
+  assert.equal(outside.bound, null);
+  assert.equal(outside.blockActivation, false);
+  // No rebinding while invalid or blocked; focus move, cancel and blur release.
+  let blocked = { bound: oldRound, blockActivation: true };
+  blocked = liveSaveLinkGesture(blocked, { type:'bind', round:republished, disabled:false });
+  assert.equal(blocked.bound, oldRound);
+  assert.equal(blocked.blockActivation, true);
+  assert.equal(liveSaveLinkGesture(blocked, { type:'focusmove' }).bound, null);
+  assert.equal(liveSaveLinkGesture(blocked, { type:'pointercancel' }).bound, null);
+  assert.equal(liveSaveLinkGesture(blocked, { type:'blur' }).bound, null);
+  // A normal click keeps the bound save; only a blocked activation releases it.
+  let normal = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'bind', round:oldRound, disabled:false });
+  normal = liveSaveLinkGesture(normal, { type:'activate', disabled:false });
+  assert.equal(normal.bound, oldRound);
+});
+
+test('Continue for a legacy Kanal floor resolves to B1 once the map is known, schema 2 stays 1F', () => {
+  const file = 'R01.rec', revision = 'a'.repeat(64);
+  const unknown = { id:'k', mapName:null, files:[file], fileRevisions:{[file]:revision}, decodedFiles:[file] };
+  const point = { matchId:'k', file, revision, round:1, player:null, t:12, eventIndex:null };
+  const continueLegacy = parseReviewLink(resumeTarget([unknown], { ...point, floor:'1F' }).href);
+  assert.deepEqual([continueLegacy.floor, continueLegacy.floorSchema], ['1F', 1]);
+  assert.equal(resolveLinkFloor(continueLegacy, 'Kanal'), 'B1');
+  const continueCurrent = parseReviewLink(resumeTarget([{ ...unknown, mapName:'Kanal' }], { ...point, floor:'1F', floorSchema:2 }).href);
+  assert.deepEqual([continueCurrent.floor, continueCurrent.floorSchema], ['1F', 2]);
+  assert.equal(resolveLinkFloor(continueCurrent, 'Kanal'), '1F');
 });
 
 test('resume point storage failures return null instead of throwing', () => {

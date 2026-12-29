@@ -290,7 +290,7 @@ export interface NativeReplayProps {
       time: number; floor: string | null; view: { k: number; dx: number; dy: number };
       fit: 'floor' | 'all'; eventIndex: number | null;
     }) => void;
-    tools: (pair: Setup) => React.ReactNode;
+    tools: (pair: Setup, choices: readonly Setup[]) => React.ReactNode;
   };
   /** Restore pan, zoom and fit when returning from the 3D cut. */
   setupView?: {
@@ -466,6 +466,9 @@ export function NativeReplay({
     onSetupActiveChange?.(Boolean(comparison?.active));
   }, [comparison?.active, onSetupActiveChange]);
   const appliedCue = useRef<string | null>(null);
+  const setupCueRef = useRef(setupCue);
+  setupCueRef.current = setupCue;
+  const manualSeekSeen = useRef(manualSeek);
   useEffect(() => {
     setComparison(null);
     setRestore(null);
@@ -473,15 +476,23 @@ export function NativeReplay({
     appliedCue.current = null;
   }, [matchId, round.number, fileRevision]);
   useEffect(() => {
-    if (!manualSeek) return;
+    if (manualSeek === manualSeekSeen.current) return;
+    manualSeekSeen.current = manualSeek;
     setComparison(previous => exitSetupComparison(previous));
+    const pending = setupCueRef.current;
+    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
   }, [manualSeek]);
+  useEffect(() => {
+    if (!playing) return;
+    const pending = setupCueRef.current;
+    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
+  }, [playing]);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
     // Wait for the registered floor bands before choosing a placement: a cue
     // applied against fallback bands can pick the wrong floor and exit.
     if (!setupCue || !setups || !setupEvent || (geometrySlug && geometry === undefined)) return;
-    if (appliedCue.current === setupCue.key) return;
+    if (appliedCue.current === setupCue.key || playing) return;
     if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) {
       appliedCue.current = setupCue.key; setupCue.onApplied?.(); return;
     }
@@ -501,7 +512,7 @@ export function NativeReplay({
     canvasRef.current?.focus({ preventScroll: true });
     // Consume the seed once applied so Back or a remount cannot replay it.
     setupCue.onApplied?.();
-  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex, matchId, round.number, fileRevision, geometrySlug, geometry, floor, view]);
+  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, playing, setupReview?.eventIndex, matchId, round.number, fileRevision, geometrySlug, geometry, floor, view]);
   const subject = hovered ?? focus ?? payload.match.recordingPlayer;
   const current = subject && sampleAt(cleanedTracks[subject], time, floors);
   const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
@@ -1661,7 +1672,7 @@ export function NativeReplay({
             setComparison(null);
             canvasRef.current?.focus({ preventScroll: true });
           }}>
-          {locked && setupReview && setupReview.tools(locked)}
+          {locked && setupReview && setupReview.tools(locked, setups?.allChoices ?? [])}
           {locked && !offSheet && vector && <SetupCard pair={locked} plan={vector} />}
         </SetupReview>}
         {transport}

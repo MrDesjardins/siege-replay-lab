@@ -159,14 +159,65 @@ export function pickSetupChoice(
   return spatial.length === 1 ? spatial[0] : null;
 }
 
-/** A setup-cue seed only applies to the route that was opened for it. */
+/** A setup-cue seed only applies to the visit, perspective and revision that opened it. */
 export function setupCueRouteMatches(
-  seed: { matchId: string; round: number; eventIndex: number | null },
-  link: { matchId: string; round: number | null; workspace: string | null; eventIndex: number | null; recap?: boolean; mapView?: string | null } | null,
+  seed: { matchId: string; round: number; eventIndex: number | null; entry?: string; player?: string | null; revision?: string | null },
+  link: { matchId: string; round: number | null; workspace: string | null; eventIndex: number | null;
+    recap?: boolean; mapView?: string | null; player?: string | null; revision?: string | null } | null,
+  entryId?: string | null,
 ) {
   if (!link || link.matchId !== seed.matchId || link.round !== seed.round) return false;
+  if (seed.entry !== undefined && entryId !== seed.entry) return false;
+  if (seed.player !== undefined && (link.player ?? null) !== seed.player) return false;
+  if (seed.revision !== undefined && (link.revision ?? null) !== seed.revision) return false;
   if (link.recap || link.mapView === 'aim' || (link.workspace !== null && link.workspace !== 'replay')) return false;
   return seed.eventIndex === null || link.eventIndex === seed.eventIndex;
+}
+
+/** Whether a waiting cue seed should be dropped. The route decides until the
+ * target round is loaded; before that, loaded state still describes the
+ * previous view and must not cancel a cross-match or undecoded-round cue. */
+export function setupCueSeedStale(
+  seed: { matchId: string; round: number; eventIndex: number | null; entry: string; player: string | null; revision: string },
+  link: Parameters<typeof setupCueRouteMatches>[1],
+  entryId: string | null,
+  loaded: { matchId: string | null; round: number | null; revision: string | null; player: string | null },
+) {
+  if (!setupCueRouteMatches(seed, link, entryId)) return true;
+  if (loaded.matchId !== seed.matchId || loaded.round !== seed.round || !loaded.revision) return false;
+  return loaded.revision !== seed.revision || loaded.player !== seed.player;
+}
+
+interface ReturnRound { number?: number | null; fileRevision?: string | null }
+
+/** What to do with the view saved for the 3D cut. Browser Back changes the URL
+ * before the workspace, and then re-decodes, so the snapshot is held through
+ * both; it is restored only on the entry and perspective it came from. */
+export function setupReturnStep(
+  saved: { entry: string; recapEntry: string; player: string | null; matchId: string; round: ReturnRound },
+  view: {
+    workspace: 'recap' | 'replay' | 'other'; leftViaRecap: boolean; entryId: string | null;
+    player: string | null; matchId: string | null; round: ReturnRound | null | undefined;
+  },
+): 'hold' | 'wait' | 'restore' | 'drop' {
+  if (view.workspace === 'other') return 'drop';
+  if (view.workspace === 'recap') {
+    const expected = view.entryId === saved.recapEntry || view.entryId === saved.entry;
+    return expected && view.player === saved.player ? 'hold' : 'drop';
+  }
+  if (!view.leftViaRecap) return 'drop';
+  if (!view.round) return 'wait';
+  return view.entryId === saved.entry && view.player === saved.player && view.matchId === saved.matchId &&
+    view.round.number === saved.round.number && Boolean(view.round.fileRevision) &&
+    view.round.fileRevision === saved.round.fileRevision ? 'restore' : 'drop';
+}
+
+/** A cue saved before labels and operators were stored belongs to this pair
+ * only when its time and position name exactly one eligible choice. */
+export function isLegacySetupCueFor(pair: Setup, choices: readonly Setup[]) {
+  const { time, x, y, z } = pair.candidate;
+  const match = pickSetupChoice(choices, { time, x, y, z });
+  return Boolean(match && sameSetup(match, pair));
 }
 
 /** A finding can start Rewind only from a timed kill or death in the feed. */

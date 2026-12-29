@@ -2,10 +2,10 @@ import { useState } from 'react';
 import type { CoachingFinding, NativeRound } from '../types';
 import { setupCueFindingId, type PracticeCueContext, type PracticeCuesStore } from '../lib/practiceCues';
 import { candidateLabel } from '../lib/replayActivity';
-import type { Setup } from '../lib/setupReview';
+import { isLegacySetupCueFor, type Setup } from '../lib/setupReview';
 
-export function SetupCue({ pair, round, context, store }: {
-  pair: Setup; round: NativeRound; context: PracticeCueContext; store: PracticeCuesStore;
+export function SetupCue({ pair, choices, round, context, store }: {
+  pair: Setup; choices: readonly Setup[]; round: NativeRound; context: PracticeCueContext; store: PracticeCuesStore;
 }) {
   const { event, candidate } = pair;
   const finding: CoachingFinding = {
@@ -15,10 +15,8 @@ export function SetupCue({ pair, round, context, store }: {
     round: round.number, t: candidate.time, clock: null, players: [], evidence: {},
     jump: { round: round.number, t: candidate.time, clock: null, players: [], floor: pair.floor },
   };
-  const spatialMatches = (round.gadgetCandidates ?? []).filter(point => point.time === candidate.time &&
-    point.x === candidate.x && point.y === candidate.y && point.z === candidate.z);
   const legacyId = JSON.stringify([event.feedIndex, event.t, candidate.time, candidate.x, candidate.y, candidate.z]);
-  const saved = store.cueFor(finding, context) ?? (spatialMatches.length === 1
+  const saved = store.cueFor(finding, context) ?? (isLegacySetupCueFor(pair, choices)
     ? store.cueFor({ ...finding, id: legacyId }, context) : null);
   const [draft,setDraft] = useState(saved?.note ?? '');
   const [error,setError] = useState('');

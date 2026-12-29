@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchLiveReview } from '../api';
 import { getMatch } from '../aim/data';
 import type { AimMatch } from '../aim/types';
@@ -12,6 +12,7 @@ import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSourc
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
 import { liveDisplayedLinksDisabled, liveSaveLinkView, sameLiveSave } from './returnToReview';
+import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture } from './liveLinkGesture';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import { liveToolbarLinks } from '../lib/reviewModel';
@@ -101,31 +102,66 @@ function LiveSaveLink({ round, source, player, className, children }: {
   className: string;
   children: ReactNode;
 }) {
-  const [bound, setBound] = useState<LiveReviewRound | null>(null);
+  const [gesture, setGestureState] = useState(EMPTY_LIVE_SAVE_LINK_GESTURE);
+  const gestureRef = useRef(gesture);
+  const anchorRef = useRef<HTMLAnchorElement>(null);
+  const updateGesture = useCallback((event: Parameters<typeof liveSaveLinkGesture>[1]) => {
+    const previous = gestureRef.current;
+    const next = liveSaveLinkGesture(previous, event);
+    if (next === previous) return;
+    gestureRef.current = next;
+    setGestureState(next);
+  }, []);
+  const bound = gesture.bound;
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
-  // A republish of the same file while the link was pressed or focused disables
-  // it, so end the binding on the next pointer release or focus move and offer
-  // the current save again, never in the middle of the press.
+  // A republish of the same file while the link is pressed or focused disables
+  // it. Keep the binding through the rest of the press so its click/auxclick
+  // cannot follow the new revision, then expose the current save once blocked.
   const republished = view.disabled && bound !== null && !sameLiveSave(bound, round);
   useEffect(() => {
     if (!republished) return undefined;
-    const release = () => setBound(null);
-    const events = ['pointerup', 'pointercancel', 'focusin'] as const;
-    for (const name of events) window.addEventListener(name, release, true);
-    return () => { for (const name of events) window.removeEventListener(name, release, true); };
-  }, [republished]);
-  const bind = () => { if (!view.disabled) setBound(round); };
-  return <a className={className} href={view.href ?? undefined}
+    const onPointerUp = (event: PointerEvent) => {
+      const anchor = anchorRef.current;
+      const onLink = Boolean(anchor && event.target instanceof Node && anchor.contains(event.target));
+      updateGesture({ type: 'pointerup', onLink, invalidated: true });
+    };
+    const onPointerCancel = () => updateGesture({ type: 'pointercancel' });
+    const onFocusIn = (event: FocusEvent) => {
+      const anchor = anchorRef.current;
+      if (anchor && event.target instanceof Node && anchor.contains(event.target)) return;
+      updateGesture({ type: 'focusmove' });
+    };
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerCancel, true);
+    window.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerCancel, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [republished, updateGesture]);
+  const bind = () => updateGesture({ type: 'bind', round, disabled: view.disabled });
+  const activate = (event: { preventDefault: () => void }) => {
+    if (!liveSaveLinkActivationBlocked(gestureRef.current, view.disabled)) return;
+    event.preventDefault();
+    updateGesture({ type: 'activate', disabled: view.disabled });
+  };
+  return <a ref={anchorRef} className={className} href={view.href ?? undefined}
     role={view.disabled ? 'link' : undefined} tabIndex={view.disabled ? 0 : undefined}
     aria-disabled={view.disabled || undefined}
     title={view.disabled ? disabledReportTitle : undefined}
-    onClick={event => { if (view.disabled) event.preventDefault(); }}
-    onAuxClick={event => { if (view.disabled) event.preventDefault(); }}
-    onKeyDown={event => { if (view.disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+    onClick={activate}
+    onAuxClick={activate}
+    onKeyDown={event => {
+      if (liveSaveLinkActivationBlocked(gestureRef.current, view.disabled) &&
+          (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        updateGesture({ type: 'activate', disabled: view.disabled });
+      }
+    }}
     onPointerDown={bind}
     onFocus={bind}
-    onPointerCancel={() => setBound(null)}
-    onBlur={() => setBound(null)}>{children}</a>;
+    onBlur={() => updateGesture({ type: 'blur' })}>{children}</a>;
 }
 
 /**

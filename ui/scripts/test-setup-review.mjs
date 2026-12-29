@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
+import { activeSetupPair, exitSetupComparison, findSetups, isLegacySetupCueFor, setupCueSeedStale, setupReturnStep, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
   { name:'Outside bands', zMin:-Infinity, zMax:Infinity }];
@@ -186,6 +186,20 @@ test('co-located placements keep label and operator identity; old ambiguous cues
   assert.equal(pickSetupChoice(single, at).candidate, clay);
 });
 
+test('a setup-cue seed is bound to its history entry, player and file revision', () => {
+  const revision = 'a'.repeat(64);
+  const seed = { matchId:'m1', round:2, eventIndex:12, entry:'entry-1', player:'Alice', revision };
+  const link = (overrides = {}) => ({ matchId:'m1', round:2, workspace:null, eventIndex:12,
+    player:'Alice', revision, ...overrides });
+  assert.equal(setupCueRouteMatches(seed, link(), 'entry-1'), true);
+  assert.equal(setupCueRouteMatches(seed, link(), 'entry-2'), false);
+  assert.equal(setupCueRouteMatches(seed, link(), null), false);
+  assert.equal(setupCueRouteMatches(seed, link({ player:'Bob' }), 'entry-1'), false);
+  assert.equal(setupCueRouteMatches(seed, link({ player:null }), 'entry-1'), false);
+  assert.equal(setupCueRouteMatches(seed, link({ revision:'b'.repeat(64) }), 'entry-1'), false);
+  assert.equal(setupCueRouteMatches(seed, link({ revision:null }), 'entry-1'), false);
+});
+
 test('a setup-cue seed only matches the route it opened', () => {
   const seed = { matchId: 'm1', round: 2, eventIndex: 12 };
   const link = (overrides = {}) => ({ matchId: 'm1', round: 2, workspace: null, eventIndex: 12, ...overrides });
@@ -195,4 +209,59 @@ test('a setup-cue seed only matches the route it opened', () => {
   for (const changed of [{ matchId: 'm2' }, { round: 3 }, { workspace: 'team' }, { workspace: 'notes' }, { workspace: 'recap' }, { recap: true }, { mapView: 'aim' }, { eventIndex: 13 }])
     assert.equal(setupCueRouteMatches(seed, link(changed)), false);
   assert.equal(setupCueRouteMatches({ ...seed, eventIndex: null }, link({ eventIndex: null })), true);
+});
+
+test('a cue seed waits for another match or an undecoded round before comparing loaded state', () => {
+  const revision = 'a'.repeat(64);
+  const seed = { matchId:'m2', round:3, eventIndex:12, entry:'entry-1', player:'Alice', revision };
+  const link = { matchId:'m2', round:3, workspace:null, eventIndex:12, player:'Alice', revision };
+  const stale = (loaded, route = link, entry = 'entry-1') => setupCueSeedStale(seed, route, entry, loaded);
+  // Previous match, reset decode, then an older round of the same match.
+  assert.equal(stale({ matchId:'m1', round:3, revision, player:'Bob' }), false);
+  assert.equal(stale({ matchId:null, round:null, revision:null, player:null }), false);
+  assert.equal(stale({ matchId:'m2', round:1, revision:'b'.repeat(64), player:'Bob' }), false);
+  assert.equal(stale({ matchId:'m2', round:3, revision, player:'Alice' }), false);
+  // Once the target round is loaded, a different perspective or file drops it.
+  assert.equal(stale({ matchId:'m2', round:3, revision, player:'Bob' }), true);
+  assert.equal(stale({ matchId:'m2', round:3, revision:'b'.repeat(64), player:'Alice' }), true);
+  // The route drops it even while nothing is loaded yet.
+  const nothing = { matchId:null, round:null, revision:null, player:null };
+  assert.equal(stale(nothing, link, 'entry-2'), true);
+  assert.equal(stale(nothing, { ...link, player:'Bob' }), true);
+});
+
+test('the 3D return view survives Back and the re-decode, only for its own visit', () => {
+  const round = { number:2, fileRevision:'a'.repeat(64) };
+  const saved = { entry:'replay', recapEntry:'recap', player:'Alice', matchId:'m1', round };
+  const view = { workspace:'recap', leftViaRecap:false, entryId:'recap', player:'Alice', matchId:'m1', round };
+  const step = (overrides) => setupReturnStep(saved, { ...view, ...overrides });
+  assert.equal(step({}), 'hold');
+  // Back changes the URL while Team Recap is still on screen.
+  assert.equal(step({ entryId:'replay', leftViaRecap:true }), 'hold');
+  const back = { workspace:'replay', leftViaRecap:true, entryId:'replay' };
+  assert.equal(step({ ...back, matchId:null, round:undefined, player:null }), 'wait');
+  assert.equal(step({ ...back, round:{ ...round } }), 'restore');
+  assert.equal(step({ ...back, entryId:'other' }), 'drop');
+  assert.equal(step({ ...back, player:'Bob' }), 'drop');
+  assert.equal(step({ ...back, round:{ ...round, fileRevision:'b'.repeat(64) } }), 'drop');
+  assert.equal(step({ ...back, leftViaRecap:false }), 'drop');
+  assert.equal(step({ entryId:'other' }), 'drop');
+  assert.equal(step({ workspace:'other' }), 'drop');
+});
+
+test('a legacy cue resolves against the same eligible choices as the saved-cue opener', () => {
+  // Header-role eligibility needs no roster match; an unlisted operator without it is ineligible.
+  const headerRole = { ...clay, operator:'Thorn', label:'EDD?', basis:'header role' };
+  const ineligible = { ...clay, operator:'Thorn' };
+  const at = { time:clay.time, x:clay.x, y:clay.y, z:clay.z };
+  const [pair, ...rest] = find({ gadgetCandidates:[headerRole, ineligible] }).allChoices;
+  assert.equal(rest.length, 0);
+  assert.equal(pair.candidate, headerRole);
+  assert.equal(isLegacySetupCueFor(pair, [pair]), true);
+  assert.equal(pickSetupChoice([pair], at), pair);
+  // Two eligible co-located observations are ambiguous for both.
+  const both = find({ gadgetCandidates:[headerRole, clay] }).allChoices;
+  assert.equal(both.length, 2);
+  assert.equal(pickSetupChoice(both, at), null);
+  assert.equal(both.some(choice => isLegacySetupCueFor(choice, both)), false);
 });
