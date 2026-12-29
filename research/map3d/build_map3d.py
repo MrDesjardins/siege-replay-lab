@@ -216,7 +216,7 @@ def calibrated_layout(slug, zs):
         bands[1]["hi"] = bands[2]["lo"] = 2.0
     elif slug == "kanal" and len(bands) == 3:
         # The small basement is below the automatic peak threshold. Keep the
-        # z≈5.6 landings with the 2F bridge; roof traffic is a separate stratum.
+        # z≈5.6 landings with the 1F bridge; roof traffic is a separate stratum.
         low, high = bands[0]["lo"], bands[-1]["hi"]
         bands[0]["lo"] = -1.6
         bands[1]["hi"] = bands[2]["lo"] = 5.9

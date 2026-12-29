@@ -239,6 +239,8 @@ Snapshot of local catalogue and published geometry at `ff8ec75` on 2026-12-13. I
 
 **Kanal · fitted · 35 published fragments**
 
+*Floor names changed 2026-12-17 (sheet numbers did not): the rows below say 1F, 2F, 3F for what the app now calls B1, 1F, 2F. [Why](MAP3D.md#kanal-floor-names-2026-12-17).*
+
 **Two buildings and bridges.** Resolve the documented 35 published versus 30 trial flight discrepancy in a separate evidence task. Until reviewed, trace connector edges in pixels only. Do not infer a link across the dark gap.
 
 | Sheet | Start (px) | S/B/W/H | First inspection and local check |

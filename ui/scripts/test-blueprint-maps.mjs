@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   BLUEPRINT_MAPS,
@@ -24,6 +25,14 @@ test('sheet order keeps split floors and non-bottom-up numbering explicit', () =
   assert.deepEqual(stadium.sheets.map((sheet) => sheet.floor), ['B', '1F', '2F', 'Roof']);
   const tower = blueprintMap('tower');
   assert.equal(tower.sheets[0].sheet, 2, 'blank archive sheet 1 is not offered');
+});
+
+test('bundled sheet floor names match the published geometry', () => {
+  for (const map of BLUEPRINT_MAPS) {
+    const doc = JSON.parse(readFileSync(new URL(`../../research/map3d/${map.slug}.json`, import.meta.url), 'utf8'));
+    assert.deepEqual(map.sheets.map((sheet) => [sheet.sheet, sheet.floor]),
+      doc.floors.map((floor) => [floor.sheet, floor.name]), map.slug);
+  }
 });
 
 test('catalogue is complete, indexed and source-linked without inventing maps', () => {

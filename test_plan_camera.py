@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "research" / "map3d"))
 import map3d  # noqa: E402
@@ -124,6 +125,38 @@ class CameraTests(unittest.TestCase):
     def test_camera_maps_are_not_rebuilt_by_imports(self):
         geometry = {"registration": {"status": "fitted", "camera": {"m0": 0.1}, "matches": ["one"]}}
         self.assertIsNone(map_autobuild.build_reason("chalet", "two", geometry))
+
+    def test_reference_sheet_prefers_explicit_then_matrix_then_1f(self):
+        floors = [{"sheet": 1, "name": "B", "pixelToWorld": [[1, 0, 0], [0, -1, 0]]},
+                  {"sheet": 2, "name": "B1", "pixelToWorld": [[2, 0, 0], [0, -2, 0]]},
+                  {"sheet": 3, "name": "1F", "pixelToWorld": [[3, 0, 0], [0, -3, 0]]}]
+        doc = {"floors": floors, "registration": {"pixelToWorld": [[2, 0, 0], [0, -2, 0]]}}
+        self.assertEqual(camera.reference_sheet(doc), 2)
+        doc["registration"]["referenceSheet"] = 3
+        self.assertEqual(camera.reference_sheet(doc), 3)
+        self.assertEqual(camera.reference_sheet(
+            {"floors": [{"sheet": 2, "name": "B1"}, {"sheet": 3, "name": "1F"}], "registration": {}}), 3)
+
+    def test_apply_camera_keeps_an_explicit_reference_sheet(self):
+        def floor(sheet, name, z):
+            return {"sheet": sheet, "name": name, "zBase": z, "zBand": [z - 1, z + 3], "height": 4.0,
+                    "walls": [], "windows": [], "hatches": [],
+                    "footprint": [[0, 0], [1, 0], [1, 1]],
+                    "pixelToWorld": [[0.2, 0, 0], [0, -0.2, 0]], "metersPerPixel": 0.2}
+        doc = {"floors": [floor(1, "B", 0.0), floor(2, "B1", 4.0), floor(3, "1F", 8.0)],
+               "registration": {"status": "fitted", "pixelToWorld": [[0.2, 0, 0], [0, -0.2, 0]],
+                                "metersPerPixel": 0.2, "referenceSheet": 2,
+                                "camera": {"m0": 0.2, "slope": 0.01, "x": 0.0, "y": 0.0, "z0": 4.0}}}
+        result = {"slug": "kanal", "camera": {"m0": 0.2, "slope": 0.01, "x": 0.0, "y": 0.0, "z0": 4.0},
+                  "matches": ["m"], "builds": ["10050079"], "heldOut": [],
+                  "all": {"insideRatio": 1.0, "crossingsPer1000": 0.0, "contactAgreement": 0.0}}
+        with mock.patch.object(camera, "load_matches", return_value=[]), \
+                mock.patch.object(camera, "traced_outlines", return_value=None):
+            out = camera.apply_camera(doc, result)
+        self.assertEqual(out["registration"]["referenceSheet"], 2)
+        sheet2 = next(f for f in out["floors"] if f["sheet"] == 2)
+        self.assertEqual(out["registration"]["pixelToWorld"], sheet2["pixelToWorld"])
+        self.assertEqual(out["registration"]["metersPerPixel"], sheet2["metersPerPixel"])
 
 
 class RoofLevelTests(unittest.TestCase):

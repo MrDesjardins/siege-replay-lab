@@ -13,6 +13,29 @@ test('gallery resumes only the exact elapsed round and falls back without a stal
   assert.equal(resumeTarget([],point),null);
 });
 
+test('resume translates legacy Kanal floors and keeps current-schema floor labels', () => {
+  const file = 'R01.rec', revision = 'a'.repeat(64);
+  const kanal = { id:'k', mapName:'Kanal', files:[file], fileRevisions:{[file]:revision}, decodedFiles:[file] };
+  const point = { matchId:'k', file, revision, round:1, player:null, t:12, eventIndex:null };
+  const params = href => new URLSearchParams(href.slice(href.indexOf('?')));
+  for (const [floor, expected] of [['1F', 'B1'], ['2F', '1F'], ['3F', '2F'], ['B', 'B'], ['Roof', 'Roof']]) {
+    const one = params(resumeTarget([kanal], { ...point, floor }).href);
+    assert.deepEqual([one.get('floor'), one.get('floorSchema')], [expected, '2'], floor);
+  }
+  const legacyOne = params(resumeTarget([kanal], { ...point, floor:'1F' }).href);
+  const currentOne = params(resumeTarget([kanal], { ...point, floor:'1F', floorSchema:2 }).href);
+  assert.deepEqual([legacyOne.get('floor'), currentOne.get('floor')], ['B1', '1F']);
+  const otherMap = params(resumeTarget([{ ...kanal, mapName:'Oregon' }], { ...point, floor:'1F' }).href);
+  assert.equal(otherMap.get('floor'), '1F');
+  const unknownMap = params(resumeTarget([{ ...kanal, mapName:null }], { ...point, floor:'1F' }).href);
+  assert.deepEqual([unknownMap.get('floor'), unknownMap.get('floorSchema')], ['1F', '1']);
+  const unknownCurrent = params(resumeTarget([{ ...kanal, mapName:null }], { ...point, floor:'1F', floorSchema:2 }).href);
+  assert.deepEqual([unknownCurrent.get('floor'), unknownCurrent.get('floorSchema')], ['1F', '2']);
+  const follow = params(resumeTarget([kanal], { ...point, floor:null }).href);
+  assert.equal(follow.has('floor'), false);
+  assert.equal(follow.has('floorSchema'), false);
+});
+
 test('Live keeps a reviewed save separate when the source, match or revision changes', () => {
   const a = { key:'1',matchId:'a',file:'R01.rec',fileRevision:'v1' };
   assert.ok(sameLiveSave(a,{...a}));

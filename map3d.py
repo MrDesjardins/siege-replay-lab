@@ -61,7 +61,12 @@ MAPS: dict[str, dict[str, Any]] = {
     "kanal": {
         "title": "Kanal",
         "native": ["KanalY10", "Kanal", "Map(441408792952)"],
-        "sheets": [(1, "B"), (2, "1F"), (3, "2F"), (4, "3F"), (5, "Roof")],
+        # The game names the three building floors B1, 1F and 2F, and they are
+        # sheets 2, 3 and 4: defenders at "B1 Kayaks" stand at z 0.6 m, at
+        # "2F Server Room" at 7.4 m (one match, five rounds; see
+        # docs/research/MAP3D.md#kanal-floor-names-2026-12-17).  Sheet 1 is a
+        # near-empty overview below the lowest floor; its name "B" is provisional.
+        "sheets": [(1, "B"), (2, "B1"), (3, "1F"), (4, "2F"), (5, "Roof")],
     },
     "oregon": {
         "title": "Oregon",
@@ -216,6 +221,21 @@ def map_path(slug: str) -> Path | None:
     return BUNDLED_DATA_DIR / name
 
 
+# A local copy written before the Kanal rename still uses these names.
+LEGACY_FLOOR_NAMES = {"kanal": (["B", "1F", "2F", "3F", "Roof"], ["B", "B1", "1F", "2F", "Roof"])}
+
+
+def _current_floor_names(slug: str, floors: Any) -> dict[str, str]:
+    """Rename legacy floor names in place, by sheet; return old -> new (empty if current)."""
+    old, new = LEGACY_FLOOR_NAMES.get(slug, ([], []))
+    if not (isinstance(floors, list) and old and all(isinstance(f, dict) for f in floors)
+            and [f.get("name") for f in floors] == old):
+        return {}
+    for floor, name in zip(floors, new):
+        floor["name"] = name
+    return dict(zip(old, new))
+
+
 def load_map(slug: str) -> dict | None:
     """Return the generated ``map3d/1`` geometry for ``slug`` or ``None``.
 
@@ -231,7 +251,8 @@ def load_map(slug: str) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return None
-    stairs = load_stairs(slug, data.get("floors"))
+    renamed = _current_floor_names(slug, data.get("floors"))
+    stairs = load_stairs(slug, data.get("floors"), renamed)
     if stairs is not None:
         data["stairs"] = stairs
     return data
@@ -282,7 +303,8 @@ def validated_stairs(data: Any, floors: Sequence[Mapping[str, Any]] | None = Non
             "sources": data.get("sources") or [], "caveats": data.get("caveats") or [], "flights": flights}
 
 
-def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None,
+                renamed: Mapping[str, str] | None = None) -> dict | None:
     """Load display-only stair flights beside the selected geometry.
 
     Malformed flights are skipped, never repaired. With ``floors``, a flight
@@ -295,6 +317,11 @@ def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) ->
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if renamed and isinstance(data, dict) and isinstance(data.get("flights"), list):
+        for flight in data["flights"]:
+            names = flight.get("floors") if isinstance(flight, dict) else None
+            if isinstance(names, list):
+                flight["floors"] = [renamed.get(n, n) if isinstance(n, str) else n for n in names]
     return validated_stairs(data, floors)
 
 

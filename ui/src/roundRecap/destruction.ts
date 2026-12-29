@@ -3,6 +3,7 @@ import { displayedPlan } from '../aim/theater/displayedPlan.ts';
 import { blueprintStairs, coastlineBalcony, overlaps, stairOpenings } from '../aim/theater/mapSurfaces.ts';
 import { detailContent } from '../aim/theater/details/registry.ts';
 import { pointInPolygon } from '../aim/theater/details/filter.ts';
+import { FLOOR_SCHEMA, floorSchemaVersion, resolveFloorLabel } from '../lib/floorSchema.ts';
 import type { RecapPlayer, RecapRound } from './model';
 
 export type DamageKind = 'rotate' | 'breach' | 'destroy';
@@ -35,6 +36,8 @@ export interface WallChange {
   prep?: WallChange;
   /** Previous estimate covered by a later width update. */
   widens?: WallChange;
+  /** Floor-label schema for a restored marked span. */
+  floorSchema?: number;
 }
 
 export interface WallPanel { wall: Map3DWall; bottom: number; top: number }
@@ -964,10 +967,15 @@ export function restoreMarks(map: Map3D, duration: number, raw: unknown): WallCh
   for (const item of raw) {
     if (!item || item.source !== 'marked' || !['rotate', 'breach', 'destroy'].includes(item.kind) ||
         !Number.isFinite(item.time) || item.time < 0 || item.time > duration || !Number.isFinite(item.along)) continue;
-    const floor = map.floors.find(f => f.name === item.floor);
+    const schema = floorSchemaVersion(item.floorSchema);
+    const floorName = resolveFloorLabel(map.map, item.floor, schema);
+    const floor = floorName === null ? undefined : map.floors.find(f => f.name === floorName);
     const walls = floor && softWalls(map, floor).filter(w => JSON.stringify(w) === JSON.stringify(item.wall));
     if (walls?.length !== 1 || item.along < 0 || item.along > axis(walls[0]).length) continue;
-    marks.push({ wall: walls[0], floor: item.floor, time: item.time, kind: item.kind, along: item.along, source: 'marked' });
+    const mark: WallChange = { wall: walls[0], floor: floorName!, time: item.time, kind: item.kind,
+      along: item.along, source: 'marked' };
+    if (schema >= FLOOR_SCHEMA || floorName !== item.floor) mark.floorSchema = schema >= FLOOR_SCHEMA ? schema : FLOOR_SCHEMA;
+    marks.push(mark);
   }
   return marks;
 }
