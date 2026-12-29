@@ -125,8 +125,7 @@ export const floorB: FloorPack = {
     item('toxin-lamp', 'toxin', 'ceilingLamp', 'Fluorescent fitting (dressing)', facing(922, 540, 924, 546, 'E'), 2.6, 'low', { ...hung, variant: 1 }),
 
     // Rocket Room.
-    // It stands nose up in the game (stated by the user); the sheet shows it from above.
-    item('rocket', 'rocket', 'rocket', 'Rocket standing on its launch table', facing(993.5, 542.4, 1007.5, 552.6, 'E'), 2.8, 'inferred'),
+    item('rocket', 'rocket', 'rocket', 'Rocket lying on its cradle', facing(989, 542.8, 1015.6, 552.2, 'W'), 1.5, 'traced'),
     item('rocket-chest', 'rocket', 'toolChest', 'Red chest on the south wall', facing(993.6, 558.6, 1001, 561.4, 'N'), 1.1, 'traced', { variant: 0 }),
     item('rocket-drum', 'rocket', 'barrel', 'Round item by the east wall', facing(1012.4, 553.8, 1016.8, 558.2, 'W'), .9, 'inferred', { variant: 2 }),
     item('rocket-extinguisher', 'rocket', 'extinguisher', 'Red mark on the north wall', facing(998.6, 531.8, 1001.4, 534.6, 'S'), .65, 'inferred'),

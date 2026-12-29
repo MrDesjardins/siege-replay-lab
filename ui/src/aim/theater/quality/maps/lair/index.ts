@@ -5,7 +5,7 @@
 import type { ScenePack } from '../../pack.ts';
 import { canisters, filterTank, fumeHood, labBench, medScreen, recliner, toxinRig } from './builders-lab.ts';
 import { console_, extinguisher, hazardBeam, holoTable, pillar, switchgear, weaponRack, weaponTable } from './builders-ops.ts';
-import { cargo, dockLight, machinePit, rib, rocket, rubble, yellowDrums } from './builders-yard.ts';
+import { cargo, dockLight, machinePit, rib, rocket, rocketUpright, rubble, yellowDrums } from './builders-yard.ts';
 import { floor1 } from './floor-1f.ts';
 import { floor2 } from './floor-2f.ts';
 import { floorB } from './floor-b.ts';
@@ -15,7 +15,7 @@ const pack: ScenePack = {
   builders: {
     canisters, filterTank, fumeHood, labBench, medScreen, recliner, toxinRig,
     console: console_, extinguisher, hazardBeam, holoTable, pillar, switchgear, weaponRack, weaponTable,
-    cargo, dockLight, machinePit, rib, rocket, rubble, yellowDrums,
+    cargo, dockLight, machinePit, rib, rocket, rocketUpright, rubble, yellowDrums,
   },
   floors: [floorB, floor1, floor2],
 };

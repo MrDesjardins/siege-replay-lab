@@ -1,5 +1,5 @@
 /**
- * Dock, silo and yard models: the rocket on its launch table, inflatable boats, ribbed cargo
+ * Dock, silo and yard models: the two rockets, inflatable boats, ribbed cargo
  * containers, the warehouse machine pit, yellow drums, dock lamps and rock.
  */
 import * as THREE from 'three';
@@ -11,8 +11,35 @@ const ballShape = () => new THREE.SphereGeometry(1, 16, 10);
 const ball = (prop: Prop, finish: 'paint' | 'rubber' | 'glow' | 'metal', color: string, at: P3, scale: P3) =>
   prop.instance('lair-ball', ballShape, finish, color, matrix(at[0], at[1], at[2], 0, 0, 0, scale));
 
-/** A missile standing on a launch table, nose up, with a service mast at -X. */
+/** A missile lying on two cradles, nose toward +X (the basement Rocket Room). */
 export const rocket: Builder = (prop, { L, W, H }) => {
+  const r = Math.min(.42, W * .24, H * .3), z = Math.max(r + .34, H - r - .05);
+  const tail = -L / 2 + .14, shoulder = L / 2 - r * 3.2;
+  prop.rod('paint', '#dfe2df', [tail, 0, z], [shoulder, 0, z], r, r, 24);
+  prop.rod('paint', '#e8e9e4', [shoulder, 0, z], [L / 2 - r * 1.1, 0, z], r, r * .55, 24);
+  prop.rod('paint', '#b3251d', [L / 2 - r * 1.1, 0, z], [L / 2, 0, z], r * .55, .02, 24);
+  for (const [x, tone] of [[tail + L * .12, '#b3251d'], [tail + L * .16, '#22262c'], [shoulder - L * .1, '#b3251d']] as const) {
+    prop.rod('paint', tone, [x, 0, z], [x + L * .03, 0, z], r * 1.02, r * 1.02, 24);
+  }
+  prop.rod('metal', '#4a4f56', [tail - .14, 0, z], [tail, 0, z], r * .55, r * .8, 20);
+  for (let i = 0; i < 4; i++) {
+    const roll = Math.PI / 4 + i * Math.PI / 2;
+    prop.box('paint', '#b3251d', [tail + .24, Math.cos(roll) * r * 1.45, z + Math.sin(roll) * r * 1.45], [.44, r * 1.1, .04], .008, 0, 0, roll);
+  }
+  for (const x of [-L * .24, L * .2]) {
+    const y = Math.min(W / 2 - .07, r * 1.7);
+    for (const s of [-1, 1]) {
+      prop.rod('metal', YELLOW, [x, s * y, 0], [x, s * r * .8, z - r * .6], .055, .05, 8);
+      prop.box('metal', DARK, [x, s * y, .03], [.34, .13, .06], .012);
+    }
+    prop.box('metal', YELLOW, [x, 0, z - r - .05], [.16, r * 1.8, .09], .02);
+    prop.rod('metal', YELLOW, [x, -y * .7, z * .3], [x, y * .7, z * .3], .035, .035, 8);
+  }
+  for (let i = 0; i < 4; i++) prop.box('metal', STEEL, [-L * .12 + i * L * .1, 0, z + r], [.1, .09, .03], .006);
+};
+
+/** A missile standing on a launch table, nose up, with a service mast at -X. */
+export const rocketUpright: Builder = (prop, { L, W, H }) => {
   const r = Math.min(.3, W * .24, L * .16), x = L * .1, base = .42, shoulder = H - r * 3.4;
   const body = (from: number, to: number, tone: string, r0 = r, r1 = r) => prop.rod('paint', tone, [x, 0, from], [x, 0, to], r0, r1, 24);
   prop.rod('metal', DARK, [x, 0, 0], [x, 0, .1], r * 1.9, r * 1.8, 24);

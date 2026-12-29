@@ -41,15 +41,15 @@ the sheet and a third bunk north of the bunk-room divider were removed.
 Confidence: **traced** means the outline is visible on the sheet; **inferred** means the identity is a guess;
 **low** means barely visible or added as room dressing (wall lamps, pictures, screens, pipes, some chairs).
 
-The Rocket Room missile was first read as lying on a cradle. On 2026-12-29 the user, who plays the map, said it points at the
-sky, so it now stands nose up on a launch table. The sheet shows only a dark streak with red and white parts, so its exact spot,
-size, table and service mast are estimates.
+There are two rockets, both described by the user, who plays the map (2026-12-29): the one in the basement Rocket Room lies on
+its side, and one on 1F stands upright. The sheet draws the first clearly. For the second it shows only a pale, lit object under the
+Briefing Room's sightline hatching, near (987, 486), so its room, size and launch table are a guess until the user confirms them.
 
 ## Coverage
 
 | Floor | Rooms | Props (traced / inferred / low) | Textiles (traced / inferred / low) | Stairwells | Prop triangles in preview |
 | --- | --- | --- | --- | --- | --- |
-| B | 30, six of them outdoor or tunnel: filtration, lab, lab support, lockers, rocket room, toxin, stock, warehouse, electrical, pump room, barrels, gallery, dock, dock store, canal, corridors and stairs | 88 (57 / 26 / 5) | 9 (9 / 0 / 0) | 4 | 175,982 |
+| B | 30, six of them outdoor or tunnel: filtration, lab, lab support, lockers, rocket room, toxin, stock, warehouse, electrical, pump room, barrels, gallery, dock, dock store, canal, corridors and stairs | 88 (58 / 25 / 5) | 9 (9 / 0 / 0) | 4 | 175,982 |
 | 1F | 31, seven outdoor: armory, weapon maintenance, bunks, briefing, medical, entrance, lift room, CCTV, booth, exit, the blue, green and yellow halls, yard, south deck, north terrace | 80 (32 / 28 / 20) | 9 (8 / 1 / 0) | 5 | 176,838 |
 | 2F | 26, four outdoor: operational, master office, R6, server, bathroom, gallery, atrium, corridors, pool room, lift room, decks and terrace | 59 (14 / 14 / 31) | 8 (7 / 1 / 0) | 0 | 161,484 |
 
@@ -146,7 +146,7 @@ Remaining, as samples / rounds at floor height inside a footprint, at the drawn 
 
 | Floor | Prop | Samples / rounds | Note |
 | --- | --- | --- | --- |
-| B | rocket | 30 / 1 | One round; counted while it was drawn lying down on a longer footprint, not recounted |
+| B | rocket | 30 / 1 | One round |
 | B | stock-canisters, machine-pit | 19 / 2 each | |
 | B | lab-bank-east | 15 / 2 | Within 0.5 m of an edge |
 | 1F | armory-gun-table | 74 / 1 | One round |

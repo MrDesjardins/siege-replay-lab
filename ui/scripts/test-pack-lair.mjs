@@ -219,7 +219,7 @@ const facing = ({ from, to }) => {
 
 test('the pieces that make a room recognizable face the right way', () => {
   const expected = [
-    { 'boat-west': 'W', 'boat-east': 'W', 'support-console': 'E', 'lab-fume-hood': 'N' },
+    { rocket: 'W', 'boat-west': 'W', 'boat-east': 'W', 'support-console': 'E', 'lab-fume-hood': 'N' },
     { 'armory-rack-west': 'E', 'armory-rack-north': 'S', 'cctv-screens': 'W' },
     { 'bath-shower': 'W' },
   ];
@@ -236,7 +236,7 @@ test('the pieces that make a room recognizable face the right way', () => {
 // drawn pixels; floorScale moves them only when rendering.
 const ANCHORS = [
   { 'filter-tank-b': [859.7, 460.7], 'chair-nw': [886.3, 487.3], 'lab-fume-hood': [925, 518.5],
-    rocket: [1000.5, 547.5], 'machine-pit': [1071, 528], switchgear: [990.7, 445.4], 'boat-west': [1155, 529.5], 'store-container-west': [1164.5, 451] },
+    rocket: [1002.5, 547.5], 'machine-pit': [1071, 528], switchgear: [990.7, 445.4], 'boat-west': [1155, 529.5], 'store-container-west': [1164.5, 451] },
   { 'armory-rack-west': [847.9, 501.8], 'med-cot-middle': [924.4, 489.7], 'briefing-pillar': [976.1, 464],
     'green-pillar': [963, 417.5], 'yard-container-a': [936, 644], 'bunk-north': [1053, 448.5], 'wm-beam-south': [870.7, 543.5] },
   { 'oper-table': [874, 550.9], 'bath-vanity': [1001.6, 573.2], 'deck-unit': [1080, 522], 'rack-wall-north': [1026, 517] },

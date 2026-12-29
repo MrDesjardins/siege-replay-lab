@@ -138,7 +138,8 @@ export const floor1: FloorPack = {
     item('briefing-chair-a', 'briefing', 'chair', 'Folding chair', facing(976, 439.5, 979, 442.5, 'W'), .9, 'low', { variant: 3 }),
     item('briefing-chair-b', 'briefing', 'chair', 'Folding chair', facing(979.5, 445.5, 982.5, 448.5, 'W'), .9, 'low', { variant: 3 }),
     item('briefing-chair-c', 'briefing', 'chair', 'Folding chair', facing(975.5, 451, 978.5, 454, 'W'), .9, 'low', { variant: 3 }),
-    item('briefing-diagonal-table', 'briefing', 'table', 'Diagonal piece under the sightline marking', angled(987, 486, .5, .87, 12.5, 6), .95, 'low', { variant: 3 }),
+    // The user says a rocket stands upright on this floor; the lit object here is the best match on the sheet.
+    item('rocket-upright', 'briefing', 'rocketUpright', 'Rocket standing on its launch table', facing(980.5, 480, 993.5, 491, 'E'), 2.8, 'low'),
     item('briefing-board', 'briefing', 'painting', 'Map board (dressing)', facing(960, 476, 960.6, 486, 'E'), 1.6, 'low', { ...onWall, variant: 3 }),
 
     // Bunks.
