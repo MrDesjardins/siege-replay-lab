@@ -229,6 +229,14 @@ class MetricTests(unittest.TestCase):
                 self.assertNotIn("plot_kill_t", m)
                 self.assertIn("same yaw sample", m["reasons"]["plotKillVerticalErrorHead"])
 
+    def test_kill_plot_uses_a_steady_facing_only_without_a_recorded_one(self):
+        enemy = ae.Track([[1, 4, 0, 3], [1.2, 4, 0, 3], [1.4, 4, 0, 3]])
+        steady = [1.35, 0, 0, 0, 10, "steady", True, 30]
+        for first, source, tick in (([1, 0, 0, 0, 10, "b803", True, 45], "steady", 1.35),
+                                    ([1.32, 0, 0, 0, 10, "b803", True, 45], "b803", 1.32)):
+            m = ae.compute_metrics(ae.Track([first, steady, [1.4, 0, 0, 0, None]]), enemy, 1, 1.4)
+            self.assertEqual((m["plot_kill_t"], m["plot_kill_yaw_source"]), (tick, source))
+
     def test_kill_plot_requires_both_positions_at_the_elimination_anchor(self):
         p = [[1, 0, 0, 0, 10, "b803", True, 30]]
         e = [[1, 4, 0, 3]]
@@ -1187,7 +1195,7 @@ class ViewTests(unittest.TestCase):
         self.assertIsNone(s["plotKillVerticalErrorHead"])
         self.assertEqual(s["horizontalErrorKillHead"], 0.4)
         self.assertEqual(s["reasons"]["plotKillVerticalErrorHead"],
-                         "not computed in this index version (re-import to tierA/8)")
+                         "not computed in this index version (re-import saved matches)")
         # Stray plot_kill values without the gap-check flag are never exposed.
         stray = {"metrics": {**base, "plot_kill_vertical_error_head": -0.3, "plot_kill_horizontal_error_head": 0.4,
                              "plot_kill_t": 2.5, "plot_kill_yaw_source": "b801"}}

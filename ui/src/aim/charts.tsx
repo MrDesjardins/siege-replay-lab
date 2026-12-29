@@ -486,7 +486,7 @@ export function Dartboard({
         {PHASE_NOT_A_SHOT} The elimination heading is read at outcome time, which can trail the actual shot by about a second.
         {' '}{eliminationUnavailable ? ELIMINATION_NOT_COMPUTED
           : `${selection.measured.elimination} of ${data.checked} checked fights have a paired elimination heading.`}
-        {notComputed > 0 && !eliminationUnavailable ? ` Elimination points were not computed for ${notComputed} fights. Re-import to tierA/8 to check them.` : ''}
+        {notComputed > 0 && !eliminationUnavailable ? ` Elimination points were not computed for ${notComputed} fights. Use Index all saved matches to check them.` : ''}
         {' '}Head outline assumes a standing target at equal eye height; a candidate stance may exist elsewhere but is not applied to this outline, and lean is not decoded.
       </p>
       <PhaseLegend />
