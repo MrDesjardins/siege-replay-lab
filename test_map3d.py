@@ -644,5 +644,15 @@ class WindowSafetyTests(unittest.TestCase):
         self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', collect)
 
 
+class LegacyKanalNamesTests(unittest.TestCase):
+    def test_local_copy_with_old_names_is_renamed_by_sheet(self):
+        floors = [{"name": n} for n in ("B", "1F", "2F", "3F", "Roof")]
+        renamed = map3d._current_floor_names("kanal", floors)
+        self.assertEqual([f["name"] for f in floors], ["B", "B1", "1F", "2F", "Roof"])
+        self.assertEqual(renamed["3F"], "2F")
+        self.assertEqual(map3d._current_floor_names("kanal", floors), {})
+        self.assertEqual(map3d._current_floor_names("bank", [{"name": "1F"}]), {})
+
+
 if __name__ == "__main__":
     unittest.main()

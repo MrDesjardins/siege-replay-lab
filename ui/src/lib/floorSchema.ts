@@ -20,5 +20,5 @@ export function resolveFloorLabel(
 ): string | null {
   if (typeof floor !== 'string' || !floor) return null;
   if (floorSchemaVersion(schema) >= FLOOR_SCHEMA) return floor;
-  return knownMapSlug(map) === 'kanal' ? KANAL_SCHEMA_1_FLOORS[floor] ?? floor : floor;
+  return knownMapSlug(map) === 'kanal' ? (Object.hasOwn(KANAL_SCHEMA_1_FLOORS, floor) ? KANAL_SCHEMA_1_FLOORS[floor] : floor) : floor;
 }

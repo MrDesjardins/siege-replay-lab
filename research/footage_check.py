@@ -15,7 +15,7 @@ folder). Player names in a labels file stay local.
 Columns (header row required, extra columns ignored):
 
     check      anchor | clock_event | pitch | hp | stance
-    round      decoded header round number, 1-based (not the .rec filename; blank only in a single-round labels file)
+    round      decoded header round number, 1-based (not the .rec filename, which is used only if the header has none; blank only in a single-round labels file)
     video_s    seconds into the footage, decimal (required for anchor rows)
     hud_clock  the HUD countdown as shown, m:ss
     phase      prep | action | postplant (required whenever hud_clock is given)
@@ -251,8 +251,9 @@ def align_video(anchors: Sequence[Mapping[str, Any]],
     if len(ordered) >= 3:
         held = [round(abs(offsets[i] - statistics.median(offsets[:i] + offsets[i + 1:])), 3)
                 for i in range(len(ordered))]
-    spread = round(max(offsets) - min(offsets), 3)
-    usable = spread <= resolution_s + 1e-9
+    raw_spread = max(offsets) - min(offsets)
+    usable = raw_spread <= resolution_s + 1e-9
+    spread = round(raw_spread, 3)
     reason = None if usable else (
         f"anchor offsets disagree by {spread:g} s, beyond the {resolution_s:g} s HUD resolution; video timing withheld")
     return {"status": "ok" if usable else "inconsistent", "reason": reason, "anchors": len(ordered),

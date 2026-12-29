@@ -58,9 +58,11 @@ def breakable_panels_crossed(tracks, floors, band_index, step_ok, crosses) -> tu
         for p, q in zip(rows, rows[1:]):
             if not step_ok(*p, *q, floors):
                 continue
-            eligible += 1
             floor = band_index(q[3], floors)
-            for index, wall in soft[floor] if floor is not None else ():
+            if floor is None or not soft[floor]:
+                continue  # nothing on this floor could have been crossed
+            eligible += 1
+            for index, wall in soft[floor]:
                 if crosses((p[1], p[2]), (q[1], q[2]), tuple(wall["a"]), tuple(wall["b"])):
                     found.add((floor, index))
     return len(found), eligible

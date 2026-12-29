@@ -221,6 +221,21 @@ def map_path(slug: str) -> Path | None:
     return BUNDLED_DATA_DIR / name
 
 
+# A local copy written before the Kanal rename still uses these names.
+LEGACY_FLOOR_NAMES = {"kanal": (["B", "1F", "2F", "3F", "Roof"], ["B", "B1", "1F", "2F", "Roof"])}
+
+
+def _current_floor_names(slug: str, floors: Any) -> dict[str, str]:
+    """Rename legacy floor names in place, by sheet; return old -> new (empty if current)."""
+    old, new = LEGACY_FLOOR_NAMES.get(slug, ([], []))
+    if not (isinstance(floors, list) and old and all(isinstance(f, dict) for f in floors)
+            and [f.get("name") for f in floors] == old):
+        return {}
+    for floor, name in zip(floors, new):
+        floor["name"] = name
+    return dict(zip(old, new))
+
+
 def load_map(slug: str) -> dict | None:
     """Return the generated ``map3d/1`` geometry for ``slug`` or ``None``.
 
@@ -236,7 +251,8 @@ def load_map(slug: str) -> dict | None:
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return None
-    stairs = load_stairs(slug, data.get("floors"))
+    renamed = _current_floor_names(slug, data.get("floors"))
+    stairs = load_stairs(slug, data.get("floors"), renamed)
     if stairs is not None:
         data["stairs"] = stairs
     return data
@@ -287,7 +303,8 @@ def validated_stairs(data: Any, floors: Sequence[Mapping[str, Any]] | None = Non
             "sources": data.get("sources") or [], "caveats": data.get("caveats") or [], "flights": flights}
 
 
-def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) -> dict | None:
+def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None,
+                renamed: Mapping[str, str] | None = None) -> dict | None:
     """Load display-only stair flights beside the selected geometry.
 
     Malformed flights are skipped, never repaired. With ``floors``, a flight
@@ -300,6 +317,11 @@ def load_stairs(slug: str, floors: Sequence[Mapping[str, Any]] | None = None) ->
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    if renamed and isinstance(data, dict) and isinstance(data.get("flights"), list):
+        for flight in data["flights"]:
+            names = flight.get("floors") if isinstance(flight, dict) else None
+            if isinstance(names, list):
+                flight["floors"] = [renamed.get(n, n) if isinstance(n, str) else n for n in names]
     return validated_stairs(data, floors)
 
 
