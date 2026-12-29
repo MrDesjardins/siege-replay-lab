@@ -626,7 +626,7 @@ test('Anything missing on a synthetic floor leaves the published view', () => {
 
 test('A finished pack stays on the published view until ready.ts lists it', { skip: Boolean(process.env.PACK) }, () => {
   const modules = [...slugs, 'unlisted'].map(slug => `./${slug}/index.ts`);
-  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'lair', 'nighthaven'], 'adding a map is a deliberate change: update this with it');
+  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'border', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'kanal', 'lair', 'nighthaven', 'oregon', 'villa'], 'adding a map is a deliberate change: update this with it');
   assert.equal(packOffered('chalet', modules), true);
   assert.equal(packOffered('unlisted', modules), false, 'a folder alone is not enough');
   assert.equal(packOffered('chalet', []), false, 'a listed map without a folder');

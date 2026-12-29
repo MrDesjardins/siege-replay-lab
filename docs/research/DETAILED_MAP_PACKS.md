@@ -6,7 +6,7 @@ The contract is [pack.ts](../../ui/src/aim/theater/quality/pack.ts). The rendere
 
 ## Which maps the app offers
 
-A folder under `quality/maps/<slug>/` is not enough. The app offers Detailed for a map only when its slug is also in `READY_PACKS` in [ready.ts](../../ui/src/aim/theater/quality/maps/ready.ts). All eight packs (Bank, Chalet, Clubhouse, Coastline, Consulate, Kafe, Lair, Nighthaven) are listed since 2026-12-29. An unlisted map shows the published view and no Detailed choice.
+A folder under `quality/maps/<slug>/` is not enough. The app offers Detailed for a map only when its slug is also in `READY_PACKS` in [ready.ts](../../ui/src/aim/theater/quality/maps/ready.ts). All twelve packs (Bank, Border, Chalet, Clubhouse, Coastline, Consulate, Kafe, Kanal, Lair, Nighthaven, Oregon, Villa) are listed since 2026-12-29. An unlisted map shows the published view and no Detailed choice.
 
 Add a slug only after looking at the map in the capture tool below, floor by floor. `previewPack` opens an unlisted pack for captures and tests; the app never calls it.
 
@@ -117,13 +117,24 @@ Captures take turns through `out/render-quality/capture.lock`, so several author
 
 `RENDER_PACK=<map[:floors]> node ui/scripts/render-quality.cjs [outDir]` does the same through the main capture script. The script refuses to start a browser while Rainbow Six runs or with less than 6 GB free.
 
-The harness is not the app shell. It does not show the engagement panels, the quality chip or a decoded replay. The full app flow (cuts, rewind, keyboard, fallback) is covered for Chalet only, by [render-quality.cjs](../../ui/scripts/render-quality.cjs). On 2026-12-29 each of the eight maps was also opened in the app on one saved match: every dressed floor was selected, with no page errors. The longest frame gap on first choosing Detailed was 0.7 to 1.1 s, and about 20 ms on coming back. Playing a saved duel with the frame cap off (RTX 5080, headless Edge, 1920 x 1080 page, Siege closed), the interval between drawn frames was 1.8 to 2.0 ms median and 2.1 to 2.5 ms at p95 in Detailed on Chalet B, Clubhouse 1F and Bank 1F, against 1.5 to 1.8 and 1.8 to 2.4 ms in Tactical. That is one machine; it does not cover slower GPUs or playing Siege at the same time.
+The harness is not the app shell. It does not show the engagement panels, the quality chip or a decoded replay. The full app flow (cuts, rewind, keyboard, fallback) is covered for Chalet only, by [render-quality.cjs](../../ui/scripts/render-quality.cjs). On 2026-12-29 each of the twelve maps was also opened in the app on one saved match: every dressed floor was selected, with no page errors. [Loading times](#detailed-loading-measurements) are measured below; coming back to Detailed takes under 20 ms. Playing a saved duel with the frame cap off (RTX 5080, headless Edge, 1920 x 1080 page, Siege closed), the interval between drawn frames was 1.8 to 2.0 ms median and 2.1 to 2.5 ms at p95 in Detailed on Chalet B, Clubhouse 1F and Bank 1F, against 1.5 to 1.8 and 1.8 to 2.4 ms in Tactical. That is one machine; it does not cover slower GPUs or playing Siege at the same time.
 
 ## Detailed loading measurements
 
 On 2026-12-29, a local Playwright harness opened a saved engagement on Chalet, Clubhouse, Bank and Lair in headless Edge at 1920 × 1080, with an RTX 5080 and Siege closed. The old and new UI bundles were served separately against the same local data service. Each run used a fresh browser and clicked Detailed without hovering over it first. The frame-gap probe sampled `requestAnimationFrame`, the long-task probe used `PerformanceObserver`, and the picture probe required the dressed plinth and a running canvas. Full completion also required the floor's ready chip. The second switch followed a six-second idle period.
 
 The original browser CPU profile sampled roughly 950 ms in shader setup and linking at cold entry, with about 600 ms of main-thread texture synthesis and two placements of the same furniture records. A Node probe separated finish generation, light baking and scene assembly. In the staged renderer, the worker handles finish pixels, the loader places each floor once, and the viewer starts its rig shaders before the first dress draw. Driver work for first use and texture upload can still occupy a frame.
+
+Medians of three runs, milliseconds. "Picture" is the first frame with furnishings, "complete" the ready chip, "freeze" the longest frame gap on the first choice, "switch" the longest frame gap on a floor change after the idle wait.
+
+| Map | Picture before / after | Complete before / after | Freeze before / after | Switch before / after |
+| --- | --- | --- | --- | --- |
+| Clubhouse | 2583 / 925 | 2586 / 1648 | 1154 / 228 | 556 / 85 |
+| Bank | 2885 / 1051 | 2887 / 1945 | 1327 / 232 | 474 / 161 |
+| Lair | 2608 / 1031 | 2610 / 1725 | 1131 / 335 | 681 / 155 |
+| Chalet | not comparable / 871 | not comparable / 1284 | not comparable / 221 | not comparable / 183 |
+
+Chalet's saved engagement opens on an upper floor, which the old build did not dress. The target of no gap over 100 ms is not met: the freeze is 0.22 to 0.34 s and most switches 0.15 to 0.18 s. The finished pictures of Clubhouse, Bank and Lair match the old build (SSIM above 0.9997). In a separate single run of each map, choosing **All** floors still paused for up to 0.8 s the first time.
 
 ## Limits
 
