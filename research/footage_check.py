@@ -15,7 +15,7 @@ folder). Player names in a labels file stay local.
 Columns (header row required, extra columns ignored):
 
     check      anchor | clock_event | pitch | hp | stance
-    round      round number in the file name, 1-based (blank only in a single-round labels file)
+    round      decoded header round number, 1-based (not the .rec filename; blank only in a single-round labels file)
     video_s    seconds into the footage, decimal (required for anchor rows)
     hud_clock  the HUD countdown as shown, m:ss
     phase      prep | action | postplant (required whenever hud_clock is given)
@@ -27,14 +27,19 @@ Columns (header row required, extra columns ignored):
 
 Three times stay separate (see docs/research/TICK_CLOCK.md): the HUD clock you
 read, the video time, and the decoded elapsed seconds since prep began. Anchor
-rows tie the first two together and must be ``prep`` or ``action``;
+rows tie the first two together and must be ``prep`` or ``action``; they must
+be distinct and chronologically consistent (video time and elapsed both rise).
+Offsets that disagree beyond the HUD's one-second resolution keep their
+residuals and held-out error, but video-based verdicts are withheld; HUD-only
+prep/action checks still run.
 ``elapsed_from_hud`` ties the HUD to elapsed for a **standard** clock only
 (45 s prep, 180 s action). A Custom match with the extended countdown is not
 supported. The ``postplant`` HUD is the 45 s defuse countdown, not round elapsed:
 a postplant row with only ``hud_clock`` has no elapsed time and is reported as
 ``no decoded value``. Give ``video_s`` and at least two prep/action anchors to
 place a postplant label on the round clock. Labels that name a round must match
-the decoded round; a labels file cannot be compared across rounds.
+the decoded header round number (the decode's round, not the .rec filename); a
+labels file cannot be compared across rounds.
 
 What agreement means, and what it does not:
 
@@ -42,7 +47,9 @@ What agreement means, and what it does not:
   victim and match decoded ``kill`` events or a trusted standalone ``death``
   event for that victim. A named kill wins over a death for the same victim;
   identical duplicate events are collapsed and conflicting timed events are
-  reported as ambiguous. Plant rows use the decoded plant event. The HUD shows
+  reported as ambiguous. Plant rows use the decoded plant event only when its
+  timing source is ``clock_reset``; a ``feed_clock`` plant time is reported as a
+  feed comparison, not an agree/disagree verdict. The HUD shows
   whole seconds, so the default tolerance is one second; the raw difference is
   compared before display rounding and the signed differences are printed so a
   constant offset can be told from noise.
@@ -78,6 +85,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 PREP_SECONDS = 45.0
 ACTION_SECONDS = 180.0
+HUD_RESOLUTION_S = 1.0
 DEFAULT_TOLERANCE_S = 1.0
 PARSER_TIMEOUT_S = 120.0
 PHASES = ("prep", "action", "postplant")
@@ -205,13 +213,18 @@ def validate_rounds(labels: Sequence[Mapping[str, Any]], record_number: Any) -> 
             raise LabelError(f"row {row['line']}: round {row['round']} does not match decoded round {decoded}")
 
 
-def align_video(anchors: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Video seconds to elapsed seconds, from at least two anchors, with a held-out error.
+def align_video(anchors: Sequence[Mapping[str, Any]],
+                resolution_s: float = HUD_RESOLUTION_S) -> dict[str, Any]:
+    """Video seconds to elapsed seconds from distinct, chronological anchors.
 
     Video runs in real time, so the map is ``elapsed = video - offset`` with the
-    offset the median of ``video - elapsed`` over the anchors. Each anchor is
-    also predicted from the offset of the others (leave one out). With only two
-    anchors the offset is fitted but the held-out error is unmeasured.
+    offset the median of ``video - elapsed`` over the anchors. Anchors must be
+    distinct and chronological: sorting by video time, both video time and
+    elapsed must rise strictly. Each anchor is also predicted from the offset of
+    the others (leave one out). With only two anchors the offset is fitted but
+    the held-out error is unmeasured. Offsets that spread beyond the HUD
+    resolution keep their residuals and held-out error, but mark video timing
+    unusable so video-based verdicts are withheld.
     """
     points = []
     for row in anchors:
@@ -220,30 +233,49 @@ def align_video(anchors: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             points.append((row["video_s"], elapsed, row["line"]))
     if len(points) < 2:
         return {"status": "unknown", "reason": "needs at least two anchors with a valid HUD reading",
-                "anchors": len(points), "offset": None, "residuals": [], "heldOutError": None}
-    offsets = [v - e for v, e, _ in points]
+                "anchors": len(points), "offset": None, "residuals": [], "heldOutError": None,
+                "videoUsable": False}
+    ordered = sorted(points)
+    if len({v for v, _, _ in ordered}) != len(ordered) or len({e for _, e, _ in ordered}) != len(ordered):
+        return {"status": "unknown", "reason": "anchors must be distinct in video_s and HUD reading",
+                "anchors": len(ordered), "offset": None, "residuals": [], "heldOutError": None,
+                "videoUsable": False}
+    if any(b[0] <= a[0] + 1e-9 or b[1] <= a[1] + 1e-9 for a, b in zip(ordered, ordered[1:])):
+        return {"status": "unknown", "reason": "anchors must be chronologically consistent (video_s and elapsed both rise)",
+                "anchors": len(ordered), "offset": None, "residuals": [], "heldOutError": None,
+                "videoUsable": False}
+    offsets = [v - e for v, e, _ in ordered]
     offset = statistics.median(offsets)
-    residuals = [round(v - e - offset, 3) for v, e, _ in points]
+    residuals = [round(v - e - offset, 3) for v, e, _ in ordered]
     held = None
-    if len(points) >= 3:
+    if len(ordered) >= 3:
         held = [round(abs(offsets[i] - statistics.median(offsets[:i] + offsets[i + 1:])), 3)
-                for i in range(len(points))]
-    return {"status": "ok", "reason": None, "anchors": len(points), "offset": round(offset, 3),
-            "residuals": residuals, "heldOutError": None if held is None else
+                for i in range(len(ordered))]
+    spread = round(max(offsets) - min(offsets), 3)
+    usable = spread <= resolution_s + 1e-9
+    reason = None if usable else (
+        f"anchor offsets disagree by {spread:g} s, beyond the {resolution_s:g} s HUD resolution; video timing withheld")
+    return {"status": "ok" if usable else "inconsistent", "reason": reason, "anchors": len(ordered),
+            "offset": round(offset, 3), "residuals": residuals, "videoUsable": usable,
+            "offsetSpread": spread, "heldOutError": None if held is None else
             {"max": max(held), "median": round(statistics.median(held), 3), "values": held},
             "note": "two anchors fit the offset but leave the held-out error unmeasured" if held is None else None}
+
+
+def _video_usable(alignment: Mapping[str, Any]) -> bool:
+    return alignment.get("videoUsable") is True and alignment.get("offset") is not None
 
 
 def label_elapsed(row: Mapping[str, Any], alignment: Mapping[str, Any]) -> tuple[float | None, str]:
     """Prefer aligned video time when comparing states or a post-plant event."""
     if (row.get("check") != "clock_event" and row.get("video_s") is not None
-            and alignment.get("offset") is not None):
+            and _video_usable(alignment)):
         return row["video_s"] - alignment["offset"], "video"
     if row.get("remaining_s") is not None and row.get("phase") in ("prep", "action"):
         elapsed = elapsed_from_hud(row["phase"], row["remaining_s"])
         if elapsed is not None:
             return elapsed, "hud"
-    if row.get("video_s") is not None and alignment.get("offset") is not None:
+    if row.get("video_s") is not None and _video_usable(alignment):
         return row["video_s"] - alignment["offset"], "video"
     return None, "none"
 
@@ -253,9 +285,12 @@ def elapsed_missing_reason(row: Mapping[str, Any], alignment: Mapping[str, Any])
     if row.get("remaining_s") is not None and row.get("phase") == "postplant":
         if row.get("video_s") is None:
             return "postplant HUD is the 45 s defuse countdown; add video_s with at least two anchors"
-        if alignment.get("offset") is None:
-            return "postplant HUD is the 45 s defuse countdown; video_s needs at least two valid anchors"
+        if not _video_usable(alignment):
+            detail = alignment.get("reason") or "needs at least two valid anchors"
+            return f"postplant HUD is the 45 s defuse countdown; video alignment withheld ({detail})"
         return "no elapsed time for the label"
+    if row.get("video_s") is not None and not _video_usable(alignment):
+        return alignment.get("reason") or "video alignment unavailable"
     if row.get("remaining_s") is not None and row.get("phase") in ("prep", "action"):
         return "HUD reading outside the phase"
     return "no elapsed time for the label"
@@ -317,8 +352,17 @@ def decoded_eliminations(events: Sequence[Mapping[str, Any]]) -> dict[str, tuple
 
 
 def decoded_plant(events: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, str | None]:
-    plants = [event for event in events if isinstance(event, Mapping) and event.get("type") == "plant"]
-    return _one_timed_event(plants, "plant")
+    """A timed plant event timed by the decoded clock reset, never a feed clock."""
+    plants = [event for event in events if isinstance(event, Mapping) and event.get("type") == "plant"
+              and event.get("timestampSource") == "clock_reset"]
+    return _one_timed_event(plants, "clock_reset plant")
+
+
+def feed_plant(events: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any] | None, str | None]:
+    """A timed plant event from the feed clock, used only for feed comparison."""
+    plants = [event for event in events if isinstance(event, Mapping) and event.get("type") == "plant"
+              and event.get("timestampSource") == "feed_clock"]
+    return _one_timed_event(plants, "feed_clock plant")
 
 
 def _verdict(kind: str, row: Mapping[str, Any], **fields: Any) -> dict[str, Any]:
@@ -331,6 +375,7 @@ def check_clock_events(rows: Iterable[Mapping[str, Any]], record: Mapping[str, A
     events = [e for e in record.get("events", ()) if isinstance(e, Mapping)]
     eliminations = decoded_eliminations(events)
     plant, plant_reason = decoded_plant(events)
+    feed_plant_event, _feed_reason = feed_plant(events)
     for row in rows:
         elapsed, basis = label_elapsed(row, alignment)
         if elapsed is None:
@@ -342,6 +387,16 @@ def check_clock_events(rows: Iterable[Mapping[str, Any]], record: Mapping[str, A
         else:
             event, reason = plant, plant_reason
         if event is None:
+            if row["value"] == "plant" and feed_plant_event is not None:
+                decoded_t = _event_time(feed_plant_event)
+                if decoded_t is not None:
+                    raw_diff = decoded_t - elapsed
+                    out.append(_verdict("feed comparison", row, labeledElapsed=round(elapsed, 3), basis=basis,
+                                        decodedT=decoded_t, differenceS=round(raw_diff, 3),
+                                        timestampSource="feed_clock", eventType="plant",
+                                        withinTolerance=abs(raw_diff) <= tolerance,
+                                        reason="plant time is feed_clock, not clock_reset; feed comparison only"))
+                    continue
             out.append(_verdict("no decoded value", row, labeledElapsed=round(elapsed, 3), basis=basis,
                                 reason=reason))
             continue
@@ -622,8 +677,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     align = report["alignment"]
     print(f"labels: {report['labelCounts']}")
-    print(f"video alignment: {align['status']}" + (f" ({align['reason']})" if align["reason"] else
-          f", offset {align['offset']} s, residuals {align['residuals']}, held-out {align['heldOutError']}"))
+    if align.get("offset") is None:
+        print(f"video alignment: {align['status']} ({align['reason']})")
+    else:
+        line = (f"video alignment: {align['status']}, offset {align['offset']} s, "
+                f"residuals {align['residuals']}, held-out {align['heldOutError']}")
+        if align.get("reason"):
+            line += f" ({align['reason']})"
+        print(line)
     for name in ("clock_event", "hp", "pitch", "stance"):
         if name in report:
             print(f"{name}: {report[name]['summary']}")

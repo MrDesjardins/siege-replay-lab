@@ -5,6 +5,7 @@ import {
   isReviewContextLink,
   parseReviewLink,
   parseReviewRound,
+  resolveLinkFloor,
   reviewHref,
   reviewFileScope,
   reviewLinkFiles,
@@ -21,7 +22,7 @@ test('review links carry round, player, exact file, workspace, map view, event a
   assert.ok(href.startsWith('#review?'));
   assert.deepEqual(parseReviewLink(href), {
     matchId: 'm1', round: 4, player: 'Alice', file: 'R04.rec', files: null,
-    workspace: 'team', mapView: 'aim', coach: null, floor: null,
+    workspace: 'team', mapView: 'aim', coach: null, floor: null, floorSchema: null,
     eventIndex: 12, t: 103.5, tick: null, encounter: null,
     encounter: null, revision, recap: false,
   });
@@ -29,6 +30,29 @@ test('review links carry round, player, exact file, workspace, map view, event a
   const custom = reviewHref({ matchId: 'm1', round: 3, workspace: 'custom', tick: 918_273 });
   assert.equal(parseReviewLink(custom).tick, 918273);
   assert.equal(parseReviewLink(custom).t, null);
+});
+
+test('floor links carry a schema and resolve legacy Kanal floors after the map is known', () => {
+  const legacy = parseReviewLink('#review?match=m1&round=2&floor=1F');
+  assert.deepEqual([legacy.floor, legacy.floorSchema], ['1F', 1]);
+  assert.equal(resolveLinkFloor(legacy, 'Kanal'), 'B1');
+  assert.equal(resolveLinkFloor(legacy, 'KanalY10'), 'B1');
+  assert.equal(resolveLinkFloor(legacy, 'Map(441408792952)'), 'B1');
+  assert.equal(resolveLinkFloor(parseReviewLink('#review?match=m1&floor=2F'), 'Kanal'), '1F');
+  assert.equal(resolveLinkFloor(parseReviewLink('#review?match=m1&floor=3F'), 'Kanal'), '2F');
+  assert.equal(resolveLinkFloor(parseReviewLink('#review?match=m1&floor=B'), 'Kanal'), 'B');
+  assert.equal(resolveLinkFloor(legacy, 'Oregon'), '1F');
+  assert.equal(resolveLinkFloor(legacy, null), '1F');
+  const current = reviewHref({ matchId: 'm1', round: 2, floor: '1F' });
+  const params = new URLSearchParams(current.slice(8));
+  assert.deepEqual([params.get('floor'), params.get('floorSchema')], ['1F', '2']);
+  const parsedCurrent = parseReviewLink(current);
+  assert.deepEqual([parsedCurrent.floor, parsedCurrent.floorSchema], ['1F', 2]);
+  assert.equal(resolveLinkFloor(parsedCurrent, 'Kanal'), '1F');
+  const migrated = parseReviewLink('#review?match=m1&floor=2F');
+  const rebuilt = reviewHref({ matchId: migrated.matchId, round: 2, floor: resolveLinkFloor(migrated, 'Kanal') });
+  const rebuiltParams = new URLSearchParams(rebuilt.slice(8));
+  assert.deepEqual([rebuiltParams.get('floor'), rebuiltParams.get('floorSchema')], ['1F', '2']);
 });
 
 test('an explicit embedded encounter requires player, round, and a replay-file revision', () => {

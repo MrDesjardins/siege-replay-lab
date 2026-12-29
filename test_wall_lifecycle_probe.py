@@ -51,6 +51,23 @@ class CorrelationTests(unittest.TestCase):
         self.assertAlmostEqual(table["born"]["rho"], 1.0)
         self.assertIsNone(table["gone"]["rho"])
 
+    def test_analyse_reports_unassessable_rounds_separately_and_excludes_them(self):
+        rows = [{"panels": i % 5, "steps": 10, "breakableSpans": 3,
+                 "counts": {"born": i % 5, "gone": 3}, "duration": 150, "samples": 100 + i} for i in range(30)]
+        rows += [{"panels": 0, "steps": 0, "breakableSpans": 3,
+                  "counts": {"born": 0, "gone": 0}, "duration": 50, "samples": 1},
+                 {"panels": 0, "steps": 10, "breakableSpans": 0,
+                  "counts": {"born": 1, "gone": 1}, "duration": 50, "samples": 1}]
+        report = probe.analyse(rows)
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(report["rounds"], 30)
+        self.assertEqual(report["unassessable"],
+                         {"rounds": 2, "noEligibleSteps": 1, "noBreakableSpans": 1})
+        self.assertEqual(report["eligibleSteps"]["rounds"], 30)
+        self.assertEqual(report["eligibleSteps"]["total"], 300)
+        self.assertEqual(report["eligibleSteps"]["median"], 10)
+        self.assertAlmostEqual(report["againstPanelsCrossed"]["born"]["rho"], 1.0)
+
 
 class GeometryTests(unittest.TestCase):
     FLOORS = [{"zBand": [0, 4], "walls": [{"a": [0, 0], "b": [0, 10], "kind": "solid"},
@@ -64,9 +81,13 @@ class GeometryTests(unittest.TestCase):
     def test_only_a_level_step_across_a_breakable_span_counts_once(self):
         walk = [[0.0, 4.0, 5.0, 1.0], [0.2, 4.8, 5.0, 1.0], [0.4, 5.6, 5.0, 1.0], [0.6, 6.4, 5.0, 1.0]]
         back = [[1.0, 6.4, 5.0, 1.0], [1.2, 5.6, 5.0, 1.0], [1.4, 4.8, 5.0, 1.0]]
-        self.assertEqual(self.crossings({"a": walk + back}), 1)           # same panel twice is one panel
-        self.assertEqual(self.crossings({"a": [[0.0, -1.0, 5.0, 1.0], [0.2, 0.2, 5.0, 1.0]]}), 0)   # solid wall
-        self.assertEqual(self.crossings({"a": [[0.0, 4.0, 5.0, 1.0], [0.2, 6.0, 5.0, 6.0]]}), 0)    # leaves the band
+        self.assertEqual(self.crossings({"a": walk + back}), (1, 5))       # same panel twice is one panel
+        self.assertEqual(self.crossings({"a": [[0.0, -1.0, 5.0, 1.0], [0.2, 0.2, 5.0, 1.0]]}), (0, 1))   # solid wall
+        self.assertEqual(self.crossings({"a": [[0.0, 4.0, 5.0, 1.0], [0.2, 6.0, 5.0, 6.0]]}), (0, 0))    # leaves the band
+        # A jump in time, a tiny hop and a cross-floor step are not eligible.
+        self.assertEqual(self.crossings({"a": [[0.0, 4.0, 5.0, 1.0], [1.0, 6.0, 5.0, 1.0]]}), (0, 0))
+        self.assertEqual(self.crossings({"a": [[0.0, 4.0, 5.0, 1.0], [0.2, 4.01, 5.0, 1.0]]}), (0, 0))
+        self.assertEqual(self.crossings({"a": [[0.0, 4.0, 5.0, 1.0], [0.2, 6.0, 5.0, 5.0]]}), (0, 0))
 
     def test_lifecycle_counts_skip_pawns_and_split_by_class(self):
         handles = {1: {"types": {"b803": 3}, "first": 0, "last": 100},

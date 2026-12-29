@@ -1,6 +1,7 @@
 import type { NativeFloor, NativeGadgetCandidate, NativePayload, NativeSample } from '../types';
 import type { Map3D } from '../aim/types';
 import { floorForZ, sampleAt, sampleTrack, type NativeProjection } from './nativeTracks.ts';
+import { FLOOR_SCHEMA, floorSchemaVersion, resolveFloorLabel } from './floorSchema.ts';
 import type { RecapRound } from '../roundRecap/model';
 
 export const FLASH_SECONDS = .4;
@@ -92,7 +93,7 @@ export function unsupportedNotice(round: { build?: string | null; unsupportedFie
 export type GadgetSignal = Signal & { held: boolean; track: number };
 /** `index` points back into `replayActivity().candidates`, so a fixed pool can draw it. */
 export type GadgetCandidateSignal = NativeGadgetCandidate & { index: number; held: boolean };
-export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
+export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number; floorSchema?: number };
 export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, observations stay dim with a dashed rim. A dim throw icon marks the recorded throw point, not a landing; whether the device is still there or an effect happened is unknown. Purple effects are your marks.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
@@ -275,9 +276,20 @@ export function readEffects(key: string, map: Map3D | null | undefined, duration
   if (map?.registration.status !== 'fitted') return [];
   try {
     const list = JSON.parse(sessionStorage.getItem(key) ?? '[]');
-    return Array.isArray(list) ? list.filter(e => e && (e.kind === 'smoke' || e.kind === 'gadget') &&
-      [e.x,e.y,e.start,e.duration].every(Number.isFinite) && e.start >= 0 && e.start <= duration &&
-      e.duration > 0 && e.duration <= 60 && map.floors.some(f => f.name === e.floor && f.zBand)) : [];
+    if (!Array.isArray(list)) return [];
+    const out: Effect[] = [];
+    for (const raw of list) {
+      if (!raw || (raw.kind !== 'smoke' && raw.kind !== 'gadget')) continue;
+      const schema = floorSchemaVersion(raw.floorSchema);
+      const floor = resolveFloorLabel(map.map, raw.floor, schema);
+      if (!floor || ![raw.x, raw.y, raw.start, raw.duration].every(Number.isFinite) ||
+          raw.start < 0 || raw.start > duration || raw.duration <= 0 || raw.duration > 60 ||
+          !map.floors.some(f => f.name === floor && f.zBand)) continue;
+      const effect: Effect = { kind: raw.kind, floor, x: raw.x, y: raw.y, start: raw.start, duration: raw.duration };
+      if (schema >= FLOOR_SCHEMA || floor !== raw.floor) effect.floorSchema = schema >= FLOOR_SCHEMA ? schema : FLOOR_SCHEMA;
+      out.push(effect);
+    }
+    return out;
   } catch { return []; }
 }
 

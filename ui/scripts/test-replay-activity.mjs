@@ -202,6 +202,42 @@ test('marked smoke is scoped to the file revision and visible only during its in
   }
 });
 
+test('marked effects migrate legacy Kanal floors once and keep current-schema floors', () => {
+  const map = { map:'kanal', registration:{status:'fitted'}, floors:[
+    {name:'B',zBand:[-5,-1]}, {name:'B1',zBand:[-1,2]}, {name:'1F',zBand:[2,5]},
+    {name:'2F',zBand:[5,9]}, {name:'Roof',zBand:[9,12]},
+  ]};
+  const key = annotationKey('effect','match',1,'kanal','revision');
+  const legacy = [
+    {kind:'smoke',start:1,duration:5,floor:'1F',x:1,y:2},
+    {kind:'gadget',start:2,duration:5,floor:'2F',x:1,y:2},
+    {kind:'smoke',start:3,duration:5,floor:'3F',x:1,y:2},
+  ];
+  const current = [
+    {kind:'smoke',start:1,duration:5,floor:'B1',x:1,y:2,floorSchema:2},
+    {kind:'smoke',start:2,duration:5,floor:'1F',x:1,y:2,floorSchema:2},
+    {kind:'smoke',start:3,duration:5,floor:'2F',x:1,y:2,floorSchema:2},
+  ];
+  const storage = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  const read = value => {
+    Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+      getItem:k => k === key ? JSON.stringify(value) : null,
+    }});
+    return readEffects(key,map,10);
+  };
+  try {
+    const migrated = read(legacy);
+    assert.deepEqual(migrated.map(e => e.floor), ['B1','1F','2F']);
+    assert.ok(migrated.every(e => e.floorSchema === 2));
+    assert.deepEqual(read(legacy), migrated, 'reading the same legacy record twice gives the same result');
+    assert.deepEqual(read(JSON.parse(JSON.stringify(migrated))).map(e => e.floor), ['B1','1F','2F']);
+    assert.deepEqual(read(current).map(e => e.floor), ['B1','1F','2F']);
+  } finally {
+    if (storage) Object.defineProperty(globalThis,'sessionStorage',storage);
+    else delete globalThis.sessionStorage;
+  }
+});
+
 test('Kafe Cooking retains its partitions without sealing Bakery, Prep or Service routes', () => {
   const map = saved('kafe'), floor = map.floors[0];
   const plan = reviewedPlan(map, floor, floor);

@@ -1,5 +1,12 @@
 # Decision log
 
+## 2026-12-29 — Version persisted floor labels and keep footage and wall-proxy limits explicit
+
+- **Floor schema.** Persisted review links and saved resume points carry floor schema version 2 (`floorSchema=2` or a saved field). Legacy links and points without it are schema 1; after the map is resolved, Kanal's old labels translate once (1F→B1, 2F→1F, 3F→2F), and other maps or current-schema labels are unchanged. Stored wall marks and effects migrate legacy Kanal records before validation; saves stamp the current schema, readers default missing markers to legacy and treat migrated records as stable, so migration is safe to run twice. The exact wall-span check stays unchanged. Other browser storage and server review/team-review outputs were checked and persist no floor labels.
+- **Footage verdicts.** Plant agreement requires a decoded `clock_reset` plant time; a `feed_clock` plant value is shown only as a feed comparison with its difference and tolerance flag, never as agree/disagree. Video anchors must be distinct and chronologically consistent; offsets that spread beyond the 1 s HUD resolution keep residuals and held-out error, but video-based verdicts are withheld and HUD-only prep/action checks still run. The labels' round is the decoded header round number, not the `.rec` filename.
+- **Wall lifecycle proxy.** The probe counts eligible level steps and reports unassessable rounds (no eligible steps or no breakable spans on the map) separately, excluding them from correlations. The published 147-round cohort was not rerun, so its figures remain the earlier run; rerun before treating them as final.
+- **Would change if.** A stable sheet-id format replaces floor labels, a decoded plant has a verified non-reset timing source, or labelled footage shows that feed-clock comparisons or wider anchor offsets are trustworthy.
+
 ## 2026-12-21 — Second review of the sheet layer: reject by eye, keep the tool honest
 
 [Method, numbers and limits](research/MAP_SVG_PLAN.md#second-review-2026-12-21).

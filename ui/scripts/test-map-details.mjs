@@ -239,6 +239,26 @@ test('manual marks require an exact current soft span, valid shape and round tim
   assert.equal(restored[0].wall, soft);
 });
 
+test('marked wall spans migrate legacy Kanal floors, keep the exact span check and run twice safely', () => {
+  const span = (y) => ({ a: [0, y], b: [2, y], thickness: .3, kind: 'breakable' });
+  const floor = (name, y) => ({ name, walls: [span(y)], windows: [], hatches: [], zBase: 0, height: 3, zBand: [0, 3],
+    footprint: [] });
+  const map = { map: 'kanal', registration: { status: 'fitted' },
+    floors: [floor('B1', 0), floor('1F', 1), floor('2F', 2)] };
+  const mark = (floorName, y) => ({ wall: span(y), floor: floorName, time: 1, along: .5,
+    kind: 'rotate', source: 'marked' });
+  const legacy = [mark('1F', 0), mark('2F', 1), mark('3F', 2)];
+  const migrated = restoreMarks(map, 2, legacy);
+  assert.deepEqual(migrated.map(item => item.floor), ['B1', '1F', '2F']);
+  assert.ok(migrated.every(item => item.floorSchema === 2));
+  assert.deepEqual(restoreMarks(map, 2, legacy), migrated, 'same legacy records migrate the same way');
+  assert.deepEqual(restoreMarks(map, 2, JSON.parse(JSON.stringify(migrated))), migrated, 'migrated records are stable');
+  const current = [mark('B1', 0), { ...mark('1F', 1), floorSchema: 2 }];
+  assert.deepEqual(restoreMarks(map, 2, current).map(item => item.floor), ['B1', '1F']);
+  const wrongSpan = [{ ...legacy[0], wall: span(1) }];
+  assert.deepEqual(restoreMarks(map, 2, wrongSpan), [], 'an exact current soft span is still required');
+});
+
 test('diagonal wall cutouts preserve ends, overlap without filling gaps and rewind exactly', () => {
   const wall = { ...soft, b: [3,4] };
   const rotate = { wall, along: wallDistance(wall, [1.5,2]), kind:'rotate', time:1 };

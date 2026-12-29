@@ -44,20 +44,26 @@ PERMUTATIONS = 5000
 SEED = 20261217
 
 
-def breakable_panels_crossed(tracks, floors, band_index, step_ok, crosses) -> int:
-    """Distinct (floor, wall) breakable spans crossed by any same-player level step."""
+def breakable_panels_crossed(tracks, floors, band_index, step_ok, crosses) -> tuple[int, int]:
+    """Distinct (floor, wall) breakable spans crossed and eligible level steps.
+
+    A step is eligible when the shared ``step_ok`` test accepts it: ordered,
+    timely, at least the minimum distance and in one published floor band.
+    """
     found = set()
+    eligible = 0
     soft = [[(i, w) for i, w in enumerate(f.get("walls", ())) if w.get("kind") == "breakable"] for f in floors]
     for rows in tracks.values():
         rows = [r[:4] for r in rows if len(r) >= 4]
         for p, q in zip(rows, rows[1:]):
             if not step_ok(*p, *q, floors):
                 continue
+            eligible += 1
             floor = band_index(q[3], floors)
             for index, wall in soft[floor] if floor is not None else ():
                 if crosses((p[1], p[2]), (q[1], q[2]), tuple(wall["a"]), tuple(wall["b"])):
                     found.add((floor, index))
-    return len(found)
+    return len(found), eligible
 
 
 def lifecycle_counts(handles, first_tick, last_tick, pawns, classify) -> dict:
@@ -106,10 +112,13 @@ def job(args):
         handles, _ = entity_probe.collect(stream, frames)
         pawns = set(extract.pawn_handles({handle: entry["types"] for handle, entry in handles.items()}))
         counts = lifecycle_counts(handles, frames[0][1], frames[-1][1], pawns, entity_probe.classify)
-        panels = breakable_panels_crossed(tracks, doc["floors"], audit.band_index, audit.step_ok,
-                                          lambda p, q, r, s: audit.segments_properly_cross(p, q, r, s))
+        panels, steps = breakable_panels_crossed(tracks, doc["floors"], audit.band_index, audit.step_ok,
+                                                 lambda p, q, r, s: audit.segments_properly_cross(p, q, r, s))
+        spans = sum(1 for floor in doc["floors"] for wall in floor.get("walls", ())
+                    if wall.get("kind") == "breakable")
         return {"slug": slug, "duration": record.get("durationSeconds"), "samples": sum(map(len, tracks.values())),
-                "panels": panels, "build": record.get("build"), "counts": counts}
+                "steps": steps, "breakableSpans": spans, "panels": panels,
+                "build": record.get("build"), "counts": counts}
     except Exception as error:  # keep the scan going; only the type is kept (messages can quote paths)
         return {"failed": "error." + type(error).__name__}
 
@@ -153,20 +162,40 @@ def permutation_p(xs, ys, observed, runs=PERMUTATIONS, seed=SEED):
     return (hits + 1) / (runs + 1)
 
 
+def assessable(row) -> bool:
+    """Whether the breach proxy could be evaluated at all for this round."""
+    return ("steps" not in row or row["steps"] > 0) and (
+        "breakableSpans" not in row or row["breakableSpans"] > 0)
+
+
 def analyse(rows):
-    """Rank correlation of each lifecycle count with the breach proxy, beside duration and sample count."""
-    rows = [r for r in rows if "failed" not in r]
-    panels = [r["panels"] for r in rows]
-    report = {"rounds": len(rows), "roundsWithAnyPanelCrossed": sum(p > 0 for p in panels),
+    """Rank correlation of each lifecycle count with the breach proxy, beside duration and sample count.
+
+    Parsed rounds with no eligible level steps or no breakable spans on the
+    map are reported separately as unassessable and excluded from the
+    correlation. Parse/extract failures stay with the caller's failure counts.
+    """
+    parsed = [r for r in rows if "failed" not in r]
+    kept = [r for r in parsed if assessable(r)]
+    unassessable = [r for r in parsed if not assessable(r)]
+    panels = [r["panels"] for r in kept]
+    steps = [r["steps"] for r in kept if "steps" in r]
+    report = {"rounds": len(kept), "unassessable": {
+                  "rounds": len(unassessable),
+                  "noEligibleSteps": sum("steps" in r and r["steps"] <= 0 for r in unassessable),
+                  "noBreakableSpans": sum("breakableSpans" in r and r["breakableSpans"] <= 0 for r in unassessable)},
+              "eligibleSteps": {"rounds": len(steps), "total": sum(steps),
+                                "median": statistics.median(steps) if steps else None},
+              "roundsWithAnyPanelCrossed": sum(p > 0 for p in panels),
               "panelsCrossed": {"median": statistics.median(panels) if panels else None, "max": max(panels, default=None)}}
-    if len(rows) < MIN_ROUNDS or len(set(panels)) < 2:
+    if len(kept) < MIN_ROUNDS or len(set(panels)) < 2:
         report["status"] = "unknown"
-        report["reason"] = f"needs at least {MIN_ROUNDS} rounds and a proxy that varies"
+        report["reason"] = f"needs at least {MIN_ROUNDS} assessable rounds and a proxy that varies"
         return report
-    keys = sorted({k for r in rows for k in r["counts"]})
+    keys = sorted({k for r in kept for k in r["counts"]})
     table = {}
     for key in keys + ["duration", "samples"]:
-        values = [(r["counts"].get(key, 0) if key in keys else (r.get(key) or 0)) for r in rows]
+        values = [(r["counts"].get(key, 0) if key in keys else (r.get(key) or 0)) for r in kept]
         rho = spearman(panels, values)
         table[key] = {"rho": None if rho is None else round(rho, 3), "p": None if rho is None else round(permutation_p(panels, values, rho), 4)}
     report["status"] = "ok"

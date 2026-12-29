@@ -101,6 +101,7 @@ class AlignmentTests(unittest.TestCase):
     def test_two_anchors_fit_but_leave_held_out_unmeasured(self):
         a = fc.align_video(self.anchors([(100.0, "2:30", "action"), (160.0, "1:30", "action")]))
         self.assertEqual(a["status"], "ok")
+        self.assertTrue(a["videoUsable"])
         self.assertEqual(a["offset"], 100.0 - 75.0)       # elapsed 75 and 135
         self.assertIsNone(a["heldOutError"])
 
@@ -109,14 +110,69 @@ class AlignmentTests(unittest.TestCase):
         specs = [(100.0, "2:30", "action"), (130.0, "2:00", "action"), (160.0, "1:30", "action"),
                  (190.0, "1:00", "action"), (222.0, "0:30", "action")]
         a = fc.align_video(self.anchors(specs))
+        self.assertEqual(a["status"], "inconsistent")
+        self.assertFalse(a["videoUsable"])
         self.assertEqual(a["offset"], 25.0)
         self.assertEqual(a["heldOutError"]["max"], 2.0)
         self.assertEqual(a["residuals"][-1], 2.0)
+        self.assertEqual(a["offsetSpread"], 2.0)
 
     def test_fewer_than_two_anchors_is_unknown(self):
         a = fc.align_video(self.anchors([(100.0, "2:30", "action")]))
         self.assertEqual(a["status"], "unknown")
+        self.assertFalse(a["videoUsable"])
         self.assertIsNone(a["offset"])
+
+    def test_anchors_must_be_distinct_and_chronological(self):
+        duplicate = fc.align_video(self.anchors([(100.0, "2:30", "action"), (100.0, "2:30", "action")]))
+        self.assertEqual(duplicate["status"], "unknown")
+        self.assertIn("distinct", duplicate["reason"])
+        same_video = fc.align_video(self.anchors([(100.0, "2:30", "action"), (100.0, "2:00", "action")]))
+        self.assertEqual(same_video["status"], "unknown")
+        self.assertIn("distinct", same_video["reason"])
+        same_elapsed = fc.align_video(self.anchors([(100.0, "2:30", "action"), (130.0, "2:30", "action")]))
+        self.assertEqual(same_elapsed["status"], "unknown")
+        self.assertIn("distinct", same_elapsed["reason"])
+        backward = fc.align_video(self.anchors([(100.0, "1:30", "action"), (160.0, "2:30", "action")]))
+        self.assertEqual(backward["status"], "unknown")
+        self.assertIn("chronologically", backward["reason"])
+        out_of_order = fc.align_video(self.anchors([(160.0, "1:35", "action"), (100.0, "2:35", "action")]))
+        self.assertEqual(out_of_order["status"], "ok")
+        self.assertEqual(out_of_order["offset"], 30.0)
+
+    def test_inconsistent_anchors_withhold_video_verdicts_and_keep_hud_checks(self):
+        rows = [
+            ["anchor", "", "100", "2:30", "action", "", "", ""],
+            ["anchor", "", "130", "2:00", "action", "", "", ""],
+            ["anchor", "", "160", "1:30", "action", "", "", ""],
+            ["anchor", "", "190", "1:00", "action", "", "", ""],
+            ["anchor", "", "222", "0:30", "action", "", "", ""],
+            ["clock_event", "", "", "2:05", "action", "P2", "kill", ""],
+            ["clock_event", "", "100", "", "", "P2", "kill", ""],
+            ["hp", "", "110", "1:55", "action", "P1", "66", ""],
+            ["clock_event", "", "150", "0:30", "postplant", "", "plant", ""],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        rec = {**record(), "events": [
+            {"type": "kill", "t": 100.4, "victim": "P2", "timestampSource": "packet"},
+            {"type": "plant", "t": 150.0, "timestampSource": "clock_reset"},
+        ]}
+        report = fc.compare(labels, rec)
+        align = report["alignment"]
+        self.assertEqual(align["status"], "inconsistent")
+        self.assertFalse(align["videoUsable"])
+        self.assertEqual(align["offset"], 25.0)
+        self.assertEqual(align["residuals"][-1], 2.0)
+        self.assertEqual(align["heldOutError"]["max"], 2.0)
+        events = report["clock_event"]["results"]
+        self.assertEqual((events[0]["result"], events[0]["basis"]), ("agree", "hud"))
+        self.assertEqual(events[1]["result"], "no decoded value")
+        self.assertIn("HUD resolution", events[1]["reason"])
+        self.assertEqual(events[2]["result"], "no decoded value")
+        self.assertIn("withheld", events[2]["reason"])
+        hp = report["hp"]["results"][0]
+        self.assertEqual((hp["result"], hp["basis"]), ("agree", "hud"))
 
 
 class CompareTests(unittest.TestCase):
@@ -311,6 +367,37 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(hp["result"], "no decoded value")
         self.assertIn("postplant HUD", hp["reason"])
 
+    def test_plant_verdict_requires_clock_reset_and_feed_clock_is_only_a_feed_comparison(self):
+        rows = [["clock_event", "", "", "1:45", "action", "", "plant", ""]]     # elapsed 120
+        with tempfile.TemporaryDirectory() as tmp:
+            labels = fc.read_labels(write_labels(tmp, rows))
+        reset = fc.compare(labels, {**record(), "events": [
+            {"type": "plant", "t": 120.4, "timestampSource": "clock_reset"}]})["clock_event"]["results"][0]
+        self.assertEqual(reset["result"], "agree")
+        self.assertEqual(reset["timestampSource"], "clock_reset")
+        feed = fc.compare(labels, {**record(), "events": [
+            {"type": "plant", "t": 120.4, "timestampSource": "feed_clock"}]})["clock_event"]
+        feed_result = feed["results"][0]
+        self.assertEqual(feed_result["result"], "feed comparison")
+        self.assertEqual(feed_result["timestampSource"], "feed_clock")
+        self.assertEqual(feed_result["eventType"], "plant")
+        self.assertEqual(feed_result["differenceS"], 0.4)
+        self.assertTrue(feed_result["withinTolerance"])
+        self.assertIn("feed_clock", feed_result["reason"])
+        self.assertEqual(feed["summary"].get("feed comparison"), 1)
+        self.assertEqual(feed["summary"].get("agree", 0), 0)
+        far = fc.compare(labels, {**record(), "events": [
+            {"type": "plant", "t": 125.0, "timestampSource": "feed_clock"}]})["clock_event"]["results"][0]
+        self.assertEqual(far["result"], "feed comparison")
+        self.assertFalse(far["withinTolerance"])
+        both = fc.compare(labels, {**record(), "events": [
+            {"type": "plant", "t": 120.4, "timestampSource": "clock_reset"},
+            {"type": "plant", "t": 125.0, "timestampSource": "feed_clock"}]})["clock_event"]["results"][0]
+        self.assertEqual((both["result"], both["timestampSource"]), ("agree", "clock_reset"))
+        for event in ({"type": "plant", "t": 120.4}, {"type": "plant", "t": None, "timestampSource": "feed_clock"}):
+            result = fc.compare(labels, {**record(), "events": [event]})["clock_event"]["results"][0]
+            self.assertEqual(result["result"], "no decoded value")
+
     def test_pitch_uses_the_hud_tolerance_window(self):
         self.assertEqual(fc.pitch_near([(168.5, 30.0)], 168.0), [30.0])
         rec = {**record(), "tracks": {"P1": [[168.5, 0, 0, 3, 90.0, "b803", True, 30.0]]}}
@@ -374,6 +461,37 @@ class CliTests(unittest.TestCase):
                 fc.main([str(wrong), "--payload", str(payload), "--round", "3"])
             self.assertEqual(raised.exception.code, 2)
             self.assertIn("round 2 does not match decoded round 3", err.getvalue())
+
+    def test_round_number_is_the_decoded_header_round_not_the_filename(self):
+        self.assertIn("not the .rec filename", fc.__doc__)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Match-test"
+            folder.mkdir()
+            rec = folder / "Match-test-R09.rec"
+            rec.write_bytes(b"replay")
+            completed = SimpleNamespace(stdout=b'{"players": [], "matchFeedback": []}')
+
+            def build(match_dir, rounds, **kwargs):
+                return {"rounds": [{**record(), "number": 5}]}
+
+            wrong_dir = Path(tmp) / "wrong"
+            wrong_dir.mkdir()
+            wrong = write_labels(wrong_dir, [["clock_event", "9", "", "2:05", "action", "P2", "kill", ""]])
+            err = io.StringIO()
+            with mock.patch("subprocess.run", return_value=completed), \
+                    mock.patch.object(native_tracks, "build_payload", side_effect=build), \
+                    redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+                fc.main([str(wrong), "--rec", str(rec), "--parser", "fake.exe"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("round 9 does not match decoded round 5", err.getvalue())
+            right_dir = Path(tmp) / "right"
+            right_dir.mkdir()
+            right = write_labels(right_dir, [["clock_event", "5", "", "2:05", "action", "P2", "kill", ""]])
+            with mock.patch("subprocess.run", return_value=completed), \
+                    mock.patch.object(native_tracks, "build_payload", side_effect=build), \
+                    redirect_stdout(io.StringIO()):
+                code = fc.main([str(right), "--rec", str(rec), "--parser", "fake.exe", "--json"])
+            self.assertEqual(code, 0)
 
     def test_rec_cli_uses_a_temporary_cache_and_bounds_the_parser(self):
         with tempfile.TemporaryDirectory() as tmp:
