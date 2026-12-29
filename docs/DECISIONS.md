@@ -129,7 +129,7 @@ The [operator study](research/GADGET_DISCOVERY.md) found distinct layouts for st
 
 ## 2026-12-14 - Hold a likely drone at its last recorded position
 
-- **Choice.** Label each mint diamond **OWNER · drone?** and keep it, dimmed, at its last recorded position until the round ends. This replaces the rule that hid it after a 0.6 s gap.
+- **Choice.** Label each mint diamond **OWNER · Drone** and keep it, dimmed, at its last recorded position until the round ends. The UI legend states that owner and type are inferred. This replaces the rule that hid it after a 0.6 s gap.
 - **Rationale.** The player asked for drones to stay until destroyed. Half of the sampled tracks keep writing records after their last position, so the drone is usually parked, not gone. No record marks destruction, so the dimming says the position is old and the help text says why it stays.
 - **Would change if.** A labelled capture identifies a destruction or pickup record. Then remove the diamond at that time. See [the probe](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found).
 

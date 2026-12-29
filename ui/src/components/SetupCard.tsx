@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { drawGadgetIcon } from '../lib/gadgetIcons';
+import { drawGadgetIcon, gadgetDisplayName } from '../lib/gadgetIcons';
 import { knownMapName } from '../lib/mapLabels';
 import { setupProjection, type Setup } from '../lib/setupReview';
 import { drawPlan, planPalette, type VectorPlan } from '../lib/vectorPlan';
@@ -20,7 +20,7 @@ function renderCard(canvas: HTMLCanvasElement, pair: Setup, plan: VectorPlan, no
   ctx.fillText(map + ' · ' + pair.floor,32,48,480);
   ctx.fillStyle = '#ffd166';
   ctx.textAlign = 'right';
-  ctx.fillText(pair.candidate.label + '   /   ' + pair.distance.toFixed(1) + ' m apart',992,48,460);
+  ctx.fillText(gadgetDisplayName(pair.candidate.label) + '   /   ' + pair.distance.toFixed(1) + ' m apart',992,48,460);
   ctx.textAlign = 'left';
   for (const death of [false,true]) {
     ctx.save();
@@ -63,7 +63,7 @@ export function SetupCard({ pair, plan }: { pair: Setup; plan: VectorPlan }) {
   const [open,setOpen] = useState(false);
   const [ready,setReady] = useState(false);
   const map = knownMapName(plan.map) ?? plan.map;
-  const summary = `${map} · ${pair.floor} · ${pair.candidate.operator} · ${pair.candidate.label} · ${pair.distance.toFixed(1)} m apart · Observation ${pair.candidate.time.toFixed(1)} s elapsed · Death ${pair.event.t.toFixed(1)} s elapsed · Device status and cause unknown`;
+  const summary = `${map} · ${pair.floor} · ${pair.candidate.operator} · ${gadgetDisplayName(pair.candidate.label)} · ${pair.distance.toFixed(1)} m apart · Observation ${pair.candidate.time.toFixed(1)} s elapsed · Death ${pair.event.t.toFixed(1)} s elapsed · Device status and cause unknown`;
   useEffect(() => {
     if (!open || !canvas.current) return;
     try { setReady(renderCard(canvas.current,pair,plan,caption)); }

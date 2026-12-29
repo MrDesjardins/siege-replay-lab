@@ -3,6 +3,7 @@ import { fmtSeconds } from './nativeTracks.ts';
 import { reviewHref } from '../live/reviewLink.ts';
 import { knownMapName } from './mapLabels.ts';
 import { SETUP_RADIUS } from './setupReview.ts';
+import { gadgetDisplayName } from './gadgetIcons.ts';
 
 /** Wording for cross-match death patterns. Observation only: a death "near an
  * earlier placement" or "near a printed room name", never caused by either. */
@@ -31,7 +32,7 @@ export function setupText(row: DeathPatternRow): string {
   if (!row.setups.length) return `No earlier placement within ${SETUP_RADIUS} m`;
   const first = row.setups[0];
   const more = row.setupCount - 1;
-  return `Near an earlier ${first.operator} ${first.label} · ${first.distance.toFixed(1)} m, placed ${Math.round(first.age)} s before`
+  return `Near an earlier ${first.operator} ${gadgetDisplayName(first.label)} · ${first.distance.toFixed(1)} m, placed ${Math.round(first.age)} s before`
     + (more > 0 ? ` (+${more} more)` : '');
 }
 

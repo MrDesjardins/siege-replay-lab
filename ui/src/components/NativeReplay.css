@@ -268,17 +268,24 @@
   color: var(--muted);
 }
 
-.native-legend > summary {
+.native-legend > summary.map-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
   cursor: pointer;
-  color: var(--text-muted);
   font-weight: 600;
   list-style: none;
 }
 
 .native-legend > summary::-webkit-details-marker { display: none; }
+.native-legend:not([open]) .native-legend__hide,
+.native-legend[open] .native-legend__show { display: none; }
+.native-legend[open] > summary svg { transform: rotate(180deg); }
 
 .native-legend__items {
   display: flex;
@@ -305,6 +312,12 @@
 .native-swatch--attack {
   background: var(--danger);
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.native-swatch--drone {
+  background: #48ffd0;
+  border: 1px solid #063b35;
+  transform: rotate(45deg);
 }
 
 .native-swatch--defense {

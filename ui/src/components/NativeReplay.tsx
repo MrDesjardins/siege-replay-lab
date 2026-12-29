@@ -1,4 +1,5 @@
 import { activityAt, annotationKey, candidateView, readEffects, replayActivity, seekActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
+import { gadgetDisplayName } from '../lib/gadgetIcons';
 import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
@@ -7,6 +8,7 @@ import { activeSetupPair, exitSetupComparison, findSetups, onSheet, pickSetupCho
 import { SetupCard } from './SetupCard';
 import { SetupReview } from './SetupReview';
 import { drawActivity } from './drawActivity';
+import { GadgetIcon } from './GadgetIcon';
 import { ReplayActivityMenu } from './ReplayActivityMenu';
 import { HealthBar } from './HealthBar';
 import { healthAt, healthText } from '../lib/health';
@@ -408,6 +410,8 @@ export function NativeReplay({
   const model = useMemo(() => activityEnabled ? buildRecapRound({ number: round.number }, round) : null, [round, activityEnabled]);
   const activity = useMemo(() => model && replayActivity(fixedSize
     ? { ...model, gadgetCandidates: undefined } : model), [model, fixedSize]);
+  const gadgetLabels = useMemo(() => [...new Set(activity?.candidates.map(candidate => candidate.label))]
+    .sort((a, b) => a.localeCompare(b)), [activity]);
   const changes = useMemo(() => {
     if (!geometry || !model) return [];
     const auto = automaticOpenings(geometry, model);
@@ -1604,6 +1608,46 @@ export function NativeReplay({
           <p className="native-note native-map-source">{uncertainWallLegend}</p>}
       </div>
 
+      <details className="native-legend">
+        <summary className="map-btn">
+          <span className="native-legend__show">Show map legend</span>
+          <span className="native-legend__hide">Hide map legend</span>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </summary>
+        <div className="native-legend__items">
+          <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
+          <span><i className="native-swatch native-swatch--defense" /> Defender</span>
+          {(display !== 'Blueprint' || !registeredShown) && legendTeams.map((team) => {
+            const side = sideForTeam(team);
+            return (
+              <span key={team}>
+                <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
+                {teamRelation(payload, team)}
+                {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
+              </span>
+            );
+          })}
+          {(!display || display === 'Native') && <>
+            <span><i className="native-swatch native-swatch--death" /> Elimination</span>
+            <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
+          </>}
+          {activity && <span><i className="native-swatch native-swatch--drone" /> Likely drone · owner inferred</span>}
+          <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
+          <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance · candidate</span>
+          <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
+          <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
+          <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
+        </div>
+        {gadgetLabels.length > 0 && <div>
+          <p className="native-note">Gadgets this round · Types are inferred. Solid rim: recent observation. Dashed rim: last observed placement.</p>
+          <div className="native-legend__items">
+            {gadgetLabels.map(label => <span key={label}><GadgetIcon label={label} size={22} /> {gadgetDisplayName(label)}</span>)}
+          </div>
+        </div>}
+      </details>
+
       {finding ? (
         <aside className="native-finding-summary" aria-label="Selected finding beside the map">
           <div className="native-finding-summary__head">
@@ -1637,33 +1681,6 @@ export function NativeReplay({
           </div>
         </aside>
       ) : null}
-
-      <details className="native-legend">
-        <summary>Legend</summary>
-        <div className="native-legend__items">
-          <span><i className="native-swatch native-swatch--attack" /> Attacker</span>
-          <span><i className="native-swatch native-swatch--defense" /> Defender</span>
-          {(display !== 'Blueprint' || !registeredShown) && legendTeams.map((team) => {
-            const side = sideForTeam(team);
-            return (
-              <span key={team}>
-                <i className={`native-swatch native-swatch--trail native-swatch--team${team}`} />
-                {teamRelation(payload, team)}
-                {side ? ` · ${side.toLowerCase()}` : ''} · {team === 1 ? 'dashed' : 'solid'}
-              </span>
-            );
-          })}
-          {(!display || display === 'Native') && <>
-            <span><i className="native-swatch native-swatch--death" /> Elimination</span>
-            <span><i className="native-swatch native-swatch--killline" /> Kill line</span>
-          </>}
-          <span title="Resampled track pose at the current time (5 Hz decoder grid, not a captured packet)">Track pose</span>
-          <span title="Candidate stance from a supported 3806/3808 pawn-record extension; absent when unknown">Stance · candidate</span>
-          <span title="Position interpolated between resampled poses; dashed marker, no straight bridge across a gap">Interpolated</span>
-          <span title="Last resampled pose held inside a gap of more than 1.5 s; no straight line is drawn">Held</span>
-          <span title="No pose, or no yaw within 1.5 s of this moment; never estimated">Unavailable</span>
-        </div>
-      </details>
 
       <p className="native-note" title="Live / eliminated comes from decoded eliminations. An elimination whose packet time is extrapolated or untimed stays a feed report. HP shows the latest supported replay observation.">
         Life state and HP come from decoded feeds; untimed eliminations stay feed reports.

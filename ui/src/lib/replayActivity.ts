@@ -2,7 +2,7 @@ import type { NativeFloor, NativeGadgetCandidate, NativePayload, NativeSample } 
 import type { Map3D } from '../aim/types';
 import { floorForZ, sampleAt, sampleTrack, type NativeProjection } from './nativeTracks.ts';
 import type { RecapRound } from '../roundRecap/model';
-import { gadgetIcon } from './gadgetIcons.ts';
+import { gadgetDisplayName, gadgetIcon } from './gadgetIcons.ts';
 
 export const FLASH_SECONDS = .4;
 /** Duration of the bright, labelled observation before placement icons dim. */
@@ -59,11 +59,10 @@ export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 
   return { flashes, tracks, candidates, capacity: names.size, duration: round.duration };
 }
 
-/** Owner and type are both inferred, so the label keeps its question mark. */
-export const gadgetLabel = (owner: string) => owner + ' · drone?';
-/** The linked operator stays visible beside the uncertain gadget hypothesis. */
+/** The activity key explains that drone type and ownership are inferred. */
+export const gadgetLabel = (owner: string) => owner + ' · Drone';
 export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label'>) =>
-  candidate.operator + ' · ' + candidate.label;
+  candidate.operator + ' · ' + gadgetDisplayName(candidate.label);
 
 export function filterCandidates(candidates: NativeGadgetCandidate[], floors: NativeFloor[], query: string) {
   const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}|-/gu, '').toLowerCase();

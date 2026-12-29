@@ -29,8 +29,8 @@ test('pattern wording is observation only', () => {
 });
 
 test('a death lists its nearest earlier placement and the rest as a count', () => {
-  assert.equal(setupText(row()), 'Near an earlier Mute Jammer? · 2.3 m, placed 32 s before');
-  assert.equal(setupText(row({ setupCount: 3 })), 'Near an earlier Mute Jammer? · 2.3 m, placed 32 s before (+2 more)');
+  assert.equal(setupText(row()), 'Near an earlier Mute Jammer · 2.3 m, placed 32 s before');
+  assert.equal(setupText(row({ setupCount: 3 })), 'Near an earlier Mute Jammer · 2.3 m, placed 32 s before (+2 more)');
   assert.equal(setupText(row({ setupCount: 0, setups: [] })), 'No earlier placement within 5 m');
   assert.match(rowHeading(row()), /R3 · 2:04 · Kapkan$/);
   assert.match(rowHeading(row({ playedAt: null, clock: null, operator: null })), /^Unknown date · R3 · 1:41$/);

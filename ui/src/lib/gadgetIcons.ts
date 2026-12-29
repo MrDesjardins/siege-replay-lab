@@ -26,6 +26,8 @@ const icons = new Map<string, Icon>([
 ]);
 const unknown: Icon = { path: 'M9 9A3 3 0 1 1 14 11L12 13V14M12 17h.1' };
 export const gadgetIcon = (label: string) => icons.get(label) ?? unknown;
+// Keep the decoder label intact for icon lookup and saved cue identity.
+export const gadgetDisplayName = (label: string) => label.replace(/\?+$/, '').trim() || 'Unknown gadget';
 export const ICON_SIZE = 26;
 export const ICON_INK = '#ffd166';
 export const ICON_BG = '#101927';
@@ -33,21 +35,16 @@ export const HELD_OPACITY = .68;
 
 type Box = { x: number; y: number; w: number; h: number };
 
-/** Move the callout in screen pixels only. A leader stays on the observation. */
-export function gadgetCallout(x: number, y: number, labelWidth: number, width: number, height: number, occupied: Box[]) {
-  const r = ICON_SIZE / 2 + 2;
-  const offsets = [[0,0], [0,-40], [0,40], [-40,0], [40,0], [-34,-34], [34,-34], [-34,34], [34,34]];
-  for (const [dx,dy] of offsets) {
-    const cx = x + dx, cy = y + dy;
-    for (const side of [1,-1]) {
-      const box = { x: cx - r - (side < 0 ? labelWidth : 0), y: cy - r, w: 2*r + labelWidth, h: 2*r };
-      if (box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height) continue;
-      if (occupied.some(o => box.x < o.x + o.w && box.x + box.w > o.x && box.y < o.y + o.h && box.y + box.h > o.y)) continue;
-      return { cx, cy, side, box };
-    }
+/** Fit the text beside the marker without moving the observation. */
+export function gadgetLabelBox(x: number, y: number, labelWidth: number, width: number, height: number, occupied: Box[]) {
+  const gap = ICON_SIZE / 2 + 3;
+  for (const left of [x + gap, x - gap - labelWidth]) {
+    const box = { x: left, y: y - 9, w: labelWidth, h: 17 };
+    if (box.x < 0 || box.y < 0 || box.x + box.w > width || box.y + box.h > height) continue;
+    if (occupied.some(o => box.x < o.x + o.w && box.x + box.w > o.x && box.y < o.y + o.h && box.y + box.h > o.y)) continue;
+    return box;
   }
-  // Dense clusters can exhaust the label positions. Retain the icon at its anchor.
-  return { cx: x, cy: y, side: 0, box: { x: x-r, y: y-r, w: r*2, h: r*2 } };
+  return null;
 }
 const paths = new Map<string, Path2D>();
 

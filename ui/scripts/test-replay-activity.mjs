@@ -5,7 +5,7 @@ import { activityAt, activityHint, annotationKey, candidateLabel, candidateView,
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
-import { gadgetCallout, gadgetIcon } from '../src/lib/gadgetIcons.ts';
+import { gadgetLabelBox, gadgetIcon } from '../src/lib/gadgetIcons.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:4 }, { name:'2F', zMin:4, zMax:8 }];
 const drop = {fromT:1, t:1.1, rounds:1, timeBasis:'group_tick'};
@@ -30,16 +30,12 @@ test('activity search combines floor, operator and gadget without depending on a
   assert.deepEqual(filterCandidates(rows,floors,'2F ace'), []);
 });
 
-test('gadget callouts clear a player, avoid a previous icon and flip at the right edge', () => {
-  const occupied = [{ x:145, y:145, w:30, h:30 }];
-  const first = gadgetCallout(160,160,120,364,318,occupied);
-  assert.equal(first.cx,160);
-  assert.ok(first.box.y + first.box.h < 145);
-  const next = gadgetCallout(160,160,0,364,318,[...occupied,first.box]);
-  assert.ok(next.box.y > 175);
-  assert.equal(gadgetCallout(333,160,130,364,318,[]).side,-1);
-  const dense = gadgetCallout(10,10,130,100,80,[{x:0,y:0,w:100,h:80}]);
-  assert.deepEqual([dense.cx,dense.cy,dense.side],[10,10,0]);
+test('only gadget labels flip or disappear when zoom crowds the projected point', () => {
+  const neighbors = [{ x:178, y:145, w:30, h:30 }];
+  assert.ok(gadgetLabelBox(160,160,100,364,318,[]).x > 160);
+  assert.ok(gadgetLabelBox(160,160,100,364,318,neighbors).x + 100 < 160);
+  assert.ok(gadgetLabelBox(333,160,130,364,318,[]).x + 130 < 333);
+  assert.equal(gadgetLabelBox(160,160,100,364,318,[...neighbors,{x:120,y:145,w:30,h:30}]), null);
 });
 
 test('a jump centers a final-frame point outside the destination player footprint', () => {
@@ -110,7 +106,7 @@ test('a drone that stops writing poses stays at its last one, marked as held, an
   assert.deepEqual([at(5)[0].x,at(5)[0].held],[2,false]);
   assert.deepEqual([at(14)[0].x,at(14)[0].held,at(14)[0].time],[2,true,5]);
   assert.deepEqual(activityAt(data,14,floors,'1F').gadgets,[]);
-  assert.equal(gadgetLabel('a'),'a · drone?');
+  assert.equal(gadgetLabel('a'),'a · Drone');
   assert.match(activityHint,/does not say when a drone is destroyed or picked up/);
 });
 
@@ -122,7 +118,7 @@ test('a throw shows for two seconds on its own floor and nowhere else', () => {
   assert.deepEqual(at(3+CANDIDATE_SECONDS-.01).map(c => c.index),[0]);
   assert.deepEqual(at(3+CANDIDATE_SECONDS),[]);
   assert.deepEqual(at(4,'2F'),[]);
-  assert.equal(candidateLabel(candidate),'Ace · SELMA?');
+  assert.equal(candidateLabel(candidate),'Ace · SELMA');
   const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
   assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates,[]);
 });
