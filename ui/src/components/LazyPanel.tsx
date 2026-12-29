@@ -2,6 +2,8 @@ import { Component, Suspense, type ErrorInfo, type ReactNode } from 'react';
 
 interface BoundaryProps {
   label: string;
+  /** Names the content on screen; a change retries a panel that failed. */
+  resetKey: string;
   children: ReactNode;
 }
 
@@ -15,6 +17,13 @@ class LazyPanelBoundary extends Component<BoundaryProps, BoundaryState> {
 
   static getDerivedStateFromError(error: unknown): BoundaryState {
     return { failed: true, message: error instanceof Error ? error.message : String(error) };
+  }
+
+  componentDidUpdate(previous: BoundaryProps, previousState: BoundaryState) {
+    // `previousState.failed` leaves an error from this same update on screen.
+    // A rejected React.lazy import stays cached and fails again until reload.
+    if (previousState.failed && this.state.failed && previous.resetKey !== this.props.resetKey)
+      this.setState({ failed: false, message: '' });
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
@@ -36,12 +45,13 @@ class LazyPanelBoundary extends Component<BoundaryProps, BoundaryState> {
 }
 
 /** Suspense boundary for a lazy panel that keeps the shell usable if its chunk fails. */
-export function LazyPanel({ label, fallback, children }: {
+export function LazyPanel({ label, resetKey, fallback, children }: {
   label: string;
+  resetKey: string;
   fallback: ReactNode;
   children: ReactNode;
 }) {
-  return <LazyPanelBoundary label={label}>
+  return <LazyPanelBoundary label={label} resetKey={resetKey}>
     <Suspense fallback={fallback}>{children}</Suspense>
   </LazyPanelBoundary>;
 }

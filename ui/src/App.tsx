@@ -1062,6 +1062,7 @@ export default function App() {
     return file && hashes?.[file] ? `file:${hashes[file]}` : undefined;
   };
   const cueRoundRevision = cueRevisionFor(currentRoundNumber);
+  const panelScope = JSON.stringify([decode?.id ?? null, currentRoundNumber, decodeRound?.fileRevision ?? null]);
   const cueContext = useMemo(() => {
     const activePlayer = coaching?.player ?? player ?? '';
     const side = coachingRound?.playerStats[activePlayer]?.side
@@ -1545,6 +1546,8 @@ export default function App() {
   };
 
   const handleFloorChange = (value: string | null) => {
+    // A floor the viewer chose wins over a cue that is still waiting.
+    setSetupCueSeed(null);
     setFloor(value);
     if (!decode) return;
     replaceReviewHref(reviewScopeHref({ floor: value }));
@@ -2218,7 +2221,7 @@ export default function App() {
 
 
   const matchPicker = (
-    <LazyPanel label="Match picker" fallback={panelLoading}><MatchPicker
+    <LazyPanel label="Match picker" resetKey={panelScope} fallback={panelLoading}><MatchPicker
       matches={matches}
       loading={matchesLoading}
       error={matchesError}
@@ -2320,7 +2323,7 @@ export default function App() {
             <span className="topbar__status">Saved replay feed</span>
           </AppHeader>
           {updateNotice}
-          <LazyPanel label="Live review" fallback={<div className="inline-status" role="status">Loading Live…</div>}>
+          <LazyPanel label="Live review" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading Live…</div>}>
             <LiveReview />
           </LazyPanel>
         </div>
@@ -2347,7 +2350,7 @@ export default function App() {
           </AppHeader>
           {updateNotice}
           <main className="main main--aim" id="main">
-            <LazyPanel label="Aim" fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
+            <LazyPanel label="Aim" resetKey={panelScope} fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
               <AimHub />
             </LazyPanel>
           </main>
@@ -2369,7 +2372,7 @@ export default function App() {
       <div className={`layout layout--workspace${decode && appMode === 'Review' && !decodeRoute ? '' : ' layout--library'}`}>
         <main className="main" id="main">
           {showGallery ? (
-            <LazyPanel label="Match library" fallback={<div className="inline-status" role="status">Loading library.</div>}><MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding}
+            <LazyPanel label="Match library" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading library.</div>}><MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding}
               error={decodeError ?? matchesError} queue={queueStatus} queueError={queueError} queueOffline={queueOffline}
               queueStarting={queueStarting} onDecodeAll={() => void handleDecodeAllMaps()}
               onDecodeMatch={(matchId) => void handleQueueMatch(matchId)} /></LazyPanel>
@@ -2384,7 +2387,7 @@ export default function App() {
               {matchPicker}
 
               {decodeRoute && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
-                ? <LazyPanel label="Decode diagnostics" fallback={panelLoading}><DecodeDiagnostics decode={decode} /></LazyPanel> : null}
+                ? <LazyPanel label="Decode diagnostics" resetKey={panelScope} fallback={panelLoading}><DecodeDiagnostics decode={decode} /></LazyPanel> : null}
 
               {decoding ? (
                 <div className="welcome__phase" role="status">
@@ -2489,7 +2492,7 @@ export default function App() {
                             : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
                               : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
                                 <button type="button" className="btn btn--ghost btn--compact" onClick={() => currentCoaching.stale ? redecodeScope() : setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
-                                : coaching && coachingRound && native ? <LazyPanel label="Coaching" fallback={<p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>}><NativeCoaching
+                                : coaching && coachingRound && native ? <LazyPanel label="Coaching" resetKey={panelScope} fallback={<p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>}><NativeCoaching
                                   payload={native}
                                   coaching={coaching}
                                   round={coachingRound}
@@ -2532,7 +2535,7 @@ export default function App() {
                           onToggle={onDisclosureToggle('plan-reference')}>
                           <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
-                            {detailsMounted('plan-reference') && <LazyPanel label="Plan reference" fallback={panelLoading}><BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
+                            {detailsMounted('plan-reference') && <LazyPanel label="Plan reference" resetKey={panelScope} fallback={panelLoading}><BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
                               site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
                               player={player} frozen={appStatus?.frozen ?? false} /></LazyPanel>}
                           </div>
@@ -2542,9 +2545,9 @@ export default function App() {
                           <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
                             {detailsMounted('imported-evidence') && <>
-                            {canScrubAnnotation && <LazyPanel label="Annotation playback" fallback={null}><RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
+                            {canScrubAnnotation && <LazyPanel label="Annotation playback" resetKey={panelScope} fallback={null}><RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
                               time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} /></LazyPanel>}
-                            <LazyPanel label="Imported evidence" fallback={panelLoading}><SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
+                            <LazyPanel label="Imported evidence" resetKey={panelScope} fallback={panelLoading}><SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
                               roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
                             <EncounterPanel
                               matchId={selectedMatch?.id ?? null}
@@ -2567,7 +2570,7 @@ export default function App() {
                         </details>
 
                         <RailSection title="Event detail" kicker={selectedEvent === null ? 'No event selected' : `Feed event ${selectedSourceIndex ?? ''}`} defaultOpen={false}>
-                          <LazyPanel label="Event detail" fallback={panelLoading}><EventDetail
+                          <LazyPanel label="Event detail" resetKey={panelScope} fallback={panelLoading}><EventDetail
                             events={events}
                             roster={roster}
                             selectedIndex={selectedEvent}
@@ -2589,7 +2592,7 @@ export default function App() {
                         </RailSection>
 
                         <RailSection title="POV watchlist" kicker={player ?? 'No player'} defaultOpen={false}>
-                          <LazyPanel label="POV watchlist" fallback={panelLoading}><PovWatchlist
+                          <LazyPanel label="POV watchlist" resetKey={panelScope} fallback={panelLoading}><PovWatchlist
                             round={reviewRound}
                             player={player}
                             absent={playerAbsentInRound}
@@ -2647,10 +2650,10 @@ export default function App() {
                                 ? `: ${reminderResolution.reason}` : ''}</small>}
                             <button type="button" className="link-btn" onClick={() => setDismissedCue(reminder.id)}>Dismiss</button>
                           </aside>}
-                          <LazyPanel label="Enemy reel" fallback={panelLoading}><EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
+                          <LazyPanel label="Enemy reel" resetKey={panelScope} fallback={panelLoading}><EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
                             fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} /></LazyPanel>
                           <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
-                            <LazyPanel label="Replay map" fallback={<div className="inline-status" role="status">Loading replay map.</div>}><NativeReplay
+                            <LazyPanel label="Replay map" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading replay map.</div>}><NativeReplay
                               round={nativeRound}
                               payload={native}
                               fileRevision={decodeRound?.fileRevision}
@@ -2703,13 +2706,13 @@ export default function App() {
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
                             /></LazyPanel>
                           </div>
-                          <LazyPanel label="Round lab" fallback={panelLoading}>{decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
+                          <LazyPanel label="Round lab" resetKey={panelScope} fallback={panelLoading}>{decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
                             selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
                             story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}</LazyPanel>
                           <section className="panel review-timeline" aria-labelledby="review-timeline-title">
                             <header className="panel__head"><div><p className="eyebrow">Round</p><h2 id="review-timeline-title">Timeline</h2></div>
                               <span className="count-chip">{events.length}</span></header>
-                            <LazyPanel label="Event timeline" fallback={panelLoading}><EventTimeline
+                            <LazyPanel label="Event timeline" resetKey={panelScope} fallback={panelLoading}><EventTimeline
                               key={timelineRevision}
                               events={events}
                               roster={decodeRound?.players}
@@ -2739,7 +2742,7 @@ export default function App() {
                     <div className="review-3d" id="replay-workspace">
                       {requestedTime !== null && nativeLoading ? <div className="inline-status" role="status">Checking the linked round time…</div>
                         : indexedRound !== null ? (
-                          <LazyPanel label="Encounter review" fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
+                          <LazyPanel label="Encounter review" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
                             <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
                               matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
                               decoded={decodeRound} nativeRound={nativeRound} mapSlug={floorMapSlug}
@@ -2757,7 +2760,7 @@ export default function App() {
 
                   {reviewMode === 'Custom Inspect' && decodeRound && (
                     decodeRound.inspectionRevision ? (
-                      <LazyPanel label="Custom 3D" fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
+                      <LazyPanel label="Custom 3D" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
                         <CustomInspector key={playbackRevision} matchId={decode.id} round={decodeRound.number}
                           revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === decodeRound ? linkedTick.tick : null}
                           onTick={handleCustomTick} />
@@ -2787,7 +2790,7 @@ export default function App() {
                         : <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode)}>Load round data</button>}
                     </div>
                   ) : (
-                    <LazyPanel label="3D Team Recap" fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
+                    <LazyPanel label="3D Team Recap" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
                       <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
                         decoded={decodeRound} round={nativeRound} native={nativeRound ? native : null}
                         mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
@@ -2806,7 +2809,7 @@ export default function App() {
                   {reviewMode === 'Team' && (
                     <>
                       {review?.teamReview?.schema === 'siege-team-review/1' ? (
-                        <LazyPanel label="Team analysis" fallback={<p className="inline-status" role="status">Loading team analysis…</p>}><TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
+                        <LazyPanel label="Team analysis" resetKey={panelScope} fallback={<p className="inline-status" role="status">Loading team analysis…</p>}><TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
                           coachingStatus={coaching ? 'No native trade or spacing measurements match these rounds.'
                             : nativeLoading || (native && !currentCoaching) ? 'Loading native trade and spacing evidence…'
                               : 'Native trade and spacing evidence is unavailable. You can still review opening picks and round results.'}
@@ -2818,20 +2821,20 @@ export default function App() {
                           : !player ? 'Choose a player to compare their team with the opposition.'
                             : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
                       )}
-                      {coaching && <LazyPanel label="Team comparison" fallback={panelLoading}><NativeTeamComparison coaching={coaching}
+                      {coaching && <LazyPanel label="Team comparison" resetKey={panelScope} fallback={panelLoading}><NativeTeamComparison coaching={coaching}
                         onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Replay'); requestAnimationFrame(() => focusNativeWorkspace()); }} /></LazyPanel>}
                       {review?.stats && <details className="team-briefing-archive" onToggle={onDisclosureToggle('team-stats')}>
                         <summary>Player match statistics and pivotal moments</summary>
-                        {detailsMounted('team-stats') && <LazyPanel label="Match briefing" fallback={panelLoading}><MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} /></LazyPanel>}
+                        {detailsMounted('team-stats') && <LazyPanel label="Match briefing" resetKey={panelScope} fallback={panelLoading}><MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} /></LazyPanel>}
                       </details>}
                     </>
                   )}
 
                   {reviewMode === 'Notes & evidence' && (
                     <div className="workbench">
-                      <LazyPanel label="Practice notebook" fallback={panelLoading}><PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
+                      <LazyPanel label="Practice notebook" resetKey={panelScope} fallback={panelLoading}><PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
                         player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} /></LazyPanel>
-                      <LazyPanel label="Practice cues" fallback={panelLoading}><PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
+                      <LazyPanel label="Practice cues" resetKey={panelScope} fallback={panelLoading}><PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
                         rounds={coaching?.rounds ?? []} onOpenCue={openPracticeCue} unavailableReason={cueUnavailable}
                         onOpenFinding={handleCoachingJump} /></LazyPanel>
                     </div>

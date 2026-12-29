@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RESUME_KEY, sameLiveSave, resumeTarget, liveDisplayedLinksDisabled, liveRoundHref, liveSaveLinkTarget, liveSaveLinkView, loadResumePoint } from '../src/live/returnToReview.ts';
-import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture } from '../src/live/liveLinkGesture.ts';
+import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture, liveSaveLinkKeyBlocked } from '../src/live/liveLinkGesture.ts';
 import { parseReviewLink, resolveLinkFloor } from '../src/live/reviewLink.ts';
 
 test('gallery resumes only the exact elapsed round and falls back without a stale time', () => {
@@ -208,4 +208,39 @@ test('automatic and manual checks coalesce; pause leaves only manual checks', as
   poller.setWatching(false);
   finish();
   await resumed;
+});
+
+test('a press that starts on an inert link cannot follow a save published before release', () => {
+  const round = { key:'2', matchId:'a', number:1, file:'R01.rec', fileRevision:'b'.repeat(64), recordingPlayer:'P1' };
+  // click and auxclick run the same handler; a release on the link precedes both.
+  for (const activation of ['click', 'auxclick']) {
+    let state = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'press', round, disabled:true });
+    assert.deepEqual(state, { bound:null, blockActivation:true }, activation);
+    // Focus follows pointerdown, then the source recovers with a new revision.
+    state = liveSaveLinkGesture(state, { type:'bind', round, disabled:true });
+    state = liveSaveLinkGesture(state, { type:'pointerup', onLink:true, invalidated:true });
+    assert.equal(liveSaveLinkActivationBlocked(state, false), true, activation);
+    state = liveSaveLinkGesture(state, { type:'activate', disabled:false });
+    assert.equal(state, EMPTY_LIVE_SAVE_LINK_GESTURE, activation);
+    state = liveSaveLinkGesture(state, { type:'press', round, disabled:false });
+    assert.equal(liveSaveLinkActivationBlocked(state, false), false, activation);
+  }
+  const inert = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'press', round, disabled:true });
+  assert.equal(liveSaveLinkGesture(inert, { type:'pointerup', onLink:false, invalidated:true }),
+    EMPTY_LIVE_SAVE_LINK_GESTURE, 'a release elsewhere ends the press');
+  // A release without a click cannot swallow the next press.
+  const next = liveSaveLinkGesture(inert, { type:'press', round, disabled:false });
+  assert.deepEqual(next, { bound:round, blockActivation:false });
+});
+
+test('a held Enter on an inert link does not repeat into the new save', () => {
+  const oldRound = { key:'1', matchId:'a', number:1, file:'R01.rec', fileRevision:'a'.repeat(64), recordingPlayer:'P1' };
+  let state = liveSaveLinkGesture(EMPTY_LIVE_SAVE_LINK_GESTURE, { type:'bind', round:oldRound, disabled:false });
+  assert.equal(liveSaveLinkKeyBlocked(state, true, 'Enter', false), true);
+  state = liveSaveLinkGesture(state, { type:'activate', disabled:true });
+  // The binding is gone and the new save is offered; the key is still down.
+  assert.equal(liveSaveLinkKeyBlocked(state, false, 'Enter', true), true);
+  assert.equal(liveSaveLinkKeyBlocked(state, false, 'Enter', false), false);
+  assert.equal(liveSaveLinkKeyBlocked(state, false, ' ', false), false);
+  assert.equal(liveSaveLinkKeyBlocked(state, false, 'Tab', true), false);
 });

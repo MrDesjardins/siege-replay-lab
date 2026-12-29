@@ -12,7 +12,7 @@ import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSourc
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
 import { liveDisplayedLinksDisabled, liveSaveLinkView, sameLiveSave } from './returnToReview';
-import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture } from './liveLinkGesture';
+import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture, liveSaveLinkKeyBlocked } from './liveLinkGesture';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import { liveToolbarLinks } from '../lib/reviewModel';
@@ -118,8 +118,10 @@ function LiveSaveLink({ round, source, player, className, children }: {
   // it. Keep the binding through the rest of the press so its click/auxclick
   // cannot follow the new revision, then expose the current save once blocked.
   const republished = view.disabled && bound !== null && !sameLiveSave(bound, round);
+  // A blocked press must also see its release when nothing is bound.
+  const watching = republished || gesture.blockActivation;
   useEffect(() => {
-    if (!republished) return undefined;
+    if (!watching) return undefined;
     const onPointerUp = (event: PointerEvent) => {
       const anchor = anchorRef.current;
       const onLink = Boolean(anchor && event.target instanceof Node && anchor.contains(event.target));
@@ -139,8 +141,9 @@ function LiveSaveLink({ round, source, player, className, children }: {
       window.removeEventListener('pointercancel', onPointerCancel, true);
       window.removeEventListener('focusin', onFocusIn, true);
     };
-  }, [republished, updateGesture]);
+  }, [watching, updateGesture]);
   const bind = () => updateGesture({ type: 'bind', round, disabled: view.disabled });
+  const press = () => updateGesture({ type: 'press', round, disabled: view.disabled });
   const activate = (event: { preventDefault: () => void }) => {
     if (!liveSaveLinkActivationBlocked(gestureRef.current, view.disabled)) return;
     event.preventDefault();
@@ -153,13 +156,11 @@ function LiveSaveLink({ round, source, player, className, children }: {
     onClick={activate}
     onAuxClick={activate}
     onKeyDown={event => {
-      if (liveSaveLinkActivationBlocked(gestureRef.current, view.disabled) &&
-          (event.key === 'Enter' || event.key === ' ')) {
-        event.preventDefault();
-        updateGesture({ type: 'activate', disabled: view.disabled });
-      }
+      if (!liveSaveLinkKeyBlocked(gestureRef.current, view.disabled, event.key, event.repeat)) return;
+      event.preventDefault();
+      if (!event.repeat) updateGesture({ type: 'activate', disabled: view.disabled });
     }}
-    onPointerDown={bind}
+    onPointerDown={press}
     onFocus={bind}
     onPointerCancel={() => updateGesture({ type: 'pointercancel' })}
     onBlur={() => updateGesture({ type: 'blur' })}>{children}</a>;

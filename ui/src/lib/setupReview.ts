@@ -108,6 +108,13 @@ export function activeSetupPair(
   return time >= state.start - 1e-4 && time <= state.end + 1e-4 ? match : null;
 }
 
+/** A comparison started while one is open or left keeps the view it will return
+ * to: the floor on screen by then is the earlier comparison's, not the viewer's.
+ * Time and event stay with the new one, like the history entry it opened. */
+export function inheritSetupReturnView(previous: SetupComparison | null, next: SetupComparison): SetupComparison {
+  return previous ? { ...next, floor: previous.floor, view: previous.view, fit: previous.fit } : next;
+}
+
 /** A manual seek leaves comparison framing but keeps its return point. */
 export function exitSetupComparison(state: SetupComparison | null): SetupComparison | null {
   return state && state.active ? { ...state, active: false } : state;

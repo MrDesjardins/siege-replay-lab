@@ -4,7 +4,7 @@ import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { hasWebGL } from '../lib/webgl';
-import { activeSetupPair, exitSetupComparison, findSetups, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison, type SetupCueCandidate } from '../lib/setupReview';
+import { activeSetupPair, exitSetupComparison, inheritSetupReturnView, findSetups, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison, type SetupCueCandidate } from '../lib/setupReview';
 import { SetupCard } from './SetupCard';
 import { SetupReview } from './SetupReview';
 import { drawActivity } from './drawActivity';
@@ -507,9 +507,11 @@ export function NativeReplay({
     }
     appliedCue.current = setupCue.key;
     // Capture the view the viewer had before the cue, like a manual Rewind.
-    setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
+    const next: SetupComparison = { pair: match, start: match.candidate.time, end: match.candidate.time,
       time: match.event.t, floor, view, fit: fitMode,
-      eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
+      eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true };
+    // Functional: a round change queues a reset that must win over the old view.
+    setComparison(previous => inheritSetupReturnView(previous, next));
     seekActivity(match.candidate.time, match.floor, { onEventBack, onTime, onFloor, onPlaying });
     canvasRef.current?.focus({ preventScroll: true });
     // Consume the seed once applied so Back or a remount cannot replay it.

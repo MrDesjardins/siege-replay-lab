@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeSetupPair, exitSetupComparison, findSetups, isLegacySetupCueFor, setupCueSeedStale, setupReturnStep, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
+import { activeSetupPair, exitSetupComparison, findSetups, inheritSetupReturnView, isLegacySetupCueFor, setupCueSeedStale, setupReturnStep, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
   { name:'Outside bands', zMin:-Infinity, zMax:Infinity }];
@@ -264,4 +264,12 @@ test('a legacy cue resolves against the same eligible choices as the saved-cue o
   assert.equal(both.length, 2);
   assert.equal(pickSetupChoice(both, at), null);
   assert.equal(both.some(choice => isLegacySetupCueFor(choice, both)), false);
+});
+
+test('a second Rewind keeps the view the first one will return to', () => {
+  const view = (k) => ({ k, dx:0, dy:0 });
+  const first = { time:10, floor:null, view:view(1), fit:'floor', eventIndex:3, active:false };
+  const second = { time:40, floor:'2F', view:view(4), fit:'all', eventIndex:9, active:true };
+  assert.deepEqual(inheritSetupReturnView(first, second), { ...second, floor:null, view:view(1), fit:'floor' });
+  assert.equal(inheritSetupReturnView(null, second), second);
 });
