@@ -470,9 +470,9 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
 
-## A third of the audited build 10079330 rounds fail validation
+## Some build 10079330 rounds still fail validation
 
 - **Expected:** A saved round passes the track validation gate, so it counts in Aim statistics.
-- **Observed (2026-12-29):** 109 of 163 rounds passed. Failures: a victim's pawn has no stop time, or stops more than 2 s from the feed death (29 rounds), listed pawns not mapped (21), under 80% of eligible headings within 30° (9), roster incomplete (2), kill at 45 m or more (1). A round can fail several. See [recording coverage](RECORDING_COVERAGE.md).
-- **Impact:** Failed rounds are left out of validated Aim statistics.
-- **Next check:** Split the two largest failure groups into decoder gaps and real game cases (downs, departures) on saved rounds.
+- **Observed (2026-12-29, `native_tracks/37`):** 142 of 165 rounds pass. On the 153 rounds also decoded before the fix, passes rose from 104 to 132. The death-stop failures that remain are feed times extrapolated past the clock anchors (5), a downed player finished later (2), one unexplained silent pawn and two respawn-mode rounds. Unmapped pawns: the two respawn-mode rounds, one 1.77 s recording and two idle players. Heading (7 rounds) is unexplained. See [validation failures](research/VALIDATION_FAILURES.md).
+- **Impact:** Failed rounds are left out of validated Aim statistics. A still victim's kill can pass validation and still have no distance or heading, because no position was observed at the death.
+- **Next check:** Time feed events past the last clock anchor, using the death record as a comparison; then look for a down state, and record a labelled gadget or melee kill and a down-and-finish.

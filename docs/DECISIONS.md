@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-29 — A pawn that stopped early passes the death check only on its own death record
+
+[Evidence](research/VALIDATION_FAILURES.md#death-record).
+
+- **Why.** A still player writes no positions, so "stops within 2 s of the death" failed correct tracks (16 of 27 death-stop failures). The entity's first `9801` record (`cc01` for a Skopos shell) marks its death: 269 of 282 feed victims had one against 3 of 122 others, at a median of +0.33 s.
+- **Rule.** It only rescues an early stop, and only within 2 s of the feed death. A pawn moving more than 2 s after the death still fails. No threshold changed, and the record's corpse position never enters a track. Build 10079330 only.
+- **Not changed.** The heading and 45 m checks, although some failures may be gadget kills or a real long shot.
+- **Would change if.** Labelled footage shows the record starting at something other than death (a down, for example), or a build is checked where it differs.
+
 ## 2026-12-29 — Version persisted floor labels and keep footage and wall-proxy limits explicit
 
 - **Floor schema.** Persisted review links and saved resume points carry floor schema version 2 (`floorSchema=2` or a saved field). Legacy links and points without it are schema 1; after the map is resolved, Kanal's old labels translate once (1F→B1, 2F→1F, 3F→2F), and other maps or current-schema labels are unchanged. Stored wall marks and effects migrate legacy Kanal records before validation; saves stamp the current schema, readers default missing markers to legacy and treat migrated records as stable, so migration is safe to run twice. The exact wall-span check stays unchanged. Other browser storage and server review/team-review outputs were checked and persist no floor labels.

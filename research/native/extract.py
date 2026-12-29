@@ -41,6 +41,19 @@ PAWN_YAW_OFFSETS = {"b803": 16, "b003": 16, "b807": 16, "bc03": 16,
 VIEW_TAG = bytes.fromhex("01a5f3b2a501000000")
 PITCH_CODE_VERSION = 10050079
 PITCH_VIEW_MASK = b"\x02\x00\x00\x00"
+# Skopos plays two shells. Their records set other type bits than a pawn's; each
+# live type decodes like the pawn type it maps to here.
+SHELL_TYPES = {"dc03": "b803", "d803": "b803", "d801": "b801", "dc01": "b001"}
+# First record an entity writes once its player dies, followed by the corpse
+# settling. Its position is the corpse, so it is never added to a track.
+PAWN_DEATH_TYPE, SHELL_DEATH_TYPE = "9801", "cc01"
+# Checked on these builds only; others keep the movement rule.
+DEATH_RECORD_BUILDS = frozenset({"10079330"})
+# In a player's block before the first snapshot, this property holds the id that
+# their pawn records end with. The parser's players[].id is wrong for some.
+PLAYER_ID_TAG = bytes.fromhex("22eed445c808")
+PLAYER_BLOCK_BYTES = 400
+ID_RECORD_MIN_BYTES = 150
 GADGET_TYPES = ("e003", "c001")
 GADGET_PREF = {"e003": 0, "c001": 1}
 DESC_TYPES = ("f81f", "fe1f", "e01f", "fc1f", "ec07", "f807", "3c06", "bc02")
@@ -122,25 +135,48 @@ def find_all(hay, needle):
 
 
 def load_stream(path):
-    """Decompress every zstd frame in a .rec and concatenate the results."""
+    """Decompress every zstd frame in a .rec and concatenate the results.
+
+    Frames are found by their magic, which can also occur by chance inside
+    compressed data. A frame left unfinished at the next magic is therefore fed
+    the following chunks until it ends; if it never does, only the first chunk
+    is kept and the scan carries on from the next magic.
+    """
     if zstandard is None:
         raise NativeDependencyError("Native replay decoding requires zstandard; run python -m pip install -r requirements.txt")
     with open(path, "rb") as replay:
         data = replay.read()
     offs = find_all(data, ZSTD_MAGIC)
+    ends = [*offs[1:], len(data)]
     dec = zstandard.ZstdDecompressor()
     out = bytearray()
-    for k, off in enumerate(offs):
-        end = offs[k + 1] if k + 1 < len(offs) else len(data)
-        chunk = data[off:end]
+    k = 0
+    while k < len(offs):
+        chunk = data[offs[k]:ends[k]]
+        following = k + 1
         try:
             obj = dec.decompressobj()
-            out += obj.decompress(chunk)
+            part = obj.decompress(chunk)
         except Exception:
             try:
                 out += dec.decompress(chunk)
             except Exception:
                 pass
+        else:
+            joined = [part]
+            j = following
+            try:
+                while not obj.eof and j < len(offs):
+                    joined.append(obj.decompress(data[offs[j]:ends[j]]))
+                    j += 1
+            except Exception:
+                pass
+            if obj.eof:
+                out += b"".join(joined)
+                following = j
+            else:
+                out += part
+        k = following
     return bytes(out)
 
 
@@ -767,8 +803,54 @@ def possible_prone_deaths(recorded, events):
     return result
 
 
-def scan_records(stream, frames, *, pitch=False, stance=False):
-    """Collect poses, ids and descriptor payloads in one pass."""
+def header_player_ids(stream, frames, players):
+    """``{username: id}`` from each player's block before the first snapshot.
+
+    A block starts at the player's profile id and must hold exactly one id
+    property before the next player's. An id that the parser gives to a
+    different player means the blocks were misread, so nothing is returned.
+    """
+    if not frames:
+        return {}
+    prefix = stream[:frames[0][0]]
+    profiles = {p["profileID"]: p["username"] for p in players if p.get("profileID")}
+    marks = sorted((offset, profile) for profile in profiles
+                   for offset in find_all(prefix, profile.encode("utf-8")))
+    tags = find_all(prefix, PLAYER_ID_TAG)
+    found = collections.defaultdict(set)
+    for index, (offset, profile) in enumerate(marks):
+        end = next((at for at, other in marks[index + 1:] if other != profile), len(prefix))
+        end = min(end, offset + PLAYER_BLOCK_BYTES)
+        inside = tags[bisect.bisect_right(tags, offset):bisect.bisect_left(tags, end)]
+        if len(inside) == 1 and inside[0] + len(PLAYER_ID_TAG) + 8 <= len(prefix):
+            value = struct.unpack_from("<Q", prefix, inside[0] + len(PLAYER_ID_TAG))[0]
+            if value:
+                found[profiles[profile]].add(value)
+    ids = {name: next(iter(values)) for name, values in found.items() if len(values) == 1}
+    owners = collections.defaultdict(set)
+    for p in players:
+        owners[p.get("id")].add(p["username"])
+    if len(set(ids.values())) != len(ids) or any(owners.get(v, {n}) - {n} for n, v in ids.items()):
+        return {}
+    return ids
+
+
+def with_header_ids(stream, frames, round_json):
+    """A copy of ``round_json`` whose player ids are the ones pawn records use."""
+    players = round_json.get("players") or []
+    ids = header_player_ids(stream, frames, players)
+    if not ids:
+        return round_json
+    return {**round_json,
+            "players": [{**p, "id": ids.get(p["username"], p.get("id"))} for p in players]}
+
+
+def scan_records(stream, frames, *, pitch=False, stance=False, extras=None):
+    """Collect poses, ids and descriptor payloads in one pass.
+
+    ``extras`` (from ``new_extras``) also receives death records and, for the
+    ids it names, the records of shell entities.
+    """
     pawn_samples = collections.defaultdict(list)    # handle -> [(tick,x,y,z,type)]
     gadget_samples = collections.defaultdict(list)
     pawn_yaws = collections.defaultdict(dict)       # handle -> tick -> (radians,type,field)
@@ -795,6 +877,8 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
             if typ in DESC_TYPES and 150 <= ln <= 400:
                 if len(descriptors[h]) < 2:
                     descriptors[h].append(seg[i:i + ln])
+            if extras is not None:
+                _scan_extra(extras, h, typ, seg, i, ln, tick, pitch)
             if typ in PAWN_POS_TYPES or typ in GADGET_TYPES:
                 xyz = struct.unpack_from("<3f", seg, i + 6)
                 if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
@@ -823,6 +907,120 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
     return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances
 
 
+def new_extras(shell_ids=()):
+    return {
+        "shell_ids": set(shell_ids),
+        "deaths": {},                                 # (handle, type) -> first tick
+        "shell_owners": {},                           # handle -> player id
+        "poses": collections.defaultdict(list),       # handle -> [(tick,x,y,z,type)]
+        "yaws": collections.defaultdict(dict),
+        "pitches": collections.defaultdict(dict),
+    }
+
+
+def _scan_extra(extras, h, typ, seg, i, ln, tick, pitch):
+    if typ in (PAWN_DEATH_TYPE, SHELL_DEATH_TYPE):
+        extras["deaths"].setdefault((h, typ), tick)
+    if not extras["shell_ids"]:
+        return
+    # A second shell's id record is shorter than the ones used for pawn votes.
+    if ln >= ID_RECORD_MIN_BYTES:
+        pid = struct.unpack_from("<Q", seg, i + ln - 8)[0]
+        if pid in extras["shell_ids"]:
+            extras["shell_owners"][h] = pid
+    if typ not in SHELL_TYPES:
+        return
+    xyz = struct.unpack_from("<3f", seg, i + 6)
+    if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
+        extras["poses"][h].append((tick, *xyz, SHELL_TYPES[typ]))
+    payload = seg[i + 6:i + ln]
+    found = pawn_heading(payload, SHELL_TYPES[typ])
+    if found is not None:
+        extras["yaws"][h][tick] = found[0], SHELL_TYPES[typ], found[1]
+    if pitch and (value := pawn_pitch(payload)) is not None:
+        extras["pitches"][h][tick] = value
+
+
+def switch_gaps(samples, min_ticks):
+    """Keep a change of shell visible as a gap.
+
+    ``samples`` are time-sorted ``(handle, sample)``. After a switch to a shell
+    standing elsewhere, incoming poses are left out until ``min_ticks`` have
+    passed, so nothing interpolates a path between the two bodies.
+    """
+    out, previous = [], None
+    for handle, sample in samples:
+        if (previous is not None and handle != previous[0]
+                and math.dist(sample[1:4], previous[1][1:4]) > STILL_MAX_MOVE_M
+                and sample[0] - previous[1][0] <= min_ticks):
+            continue
+        previous = handle, sample
+        out.append(sample)
+    return out
+
+
+def merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches, gap_ticks=0):
+    """Fold one player's shells into a single handle; return ``{handle: name}``.
+
+    Only the shell being played writes positions, so the union is the player's
+    path. The handle with the most poses carries it.
+    """
+    owned = collections.defaultdict(list)
+    for h, pid in extras["shell_owners"].items():
+        if extras["poses"].get(h):
+            owned[name_by_id[pid]].append(h)
+    result = {}
+    for name, shells in owned.items():
+        shells.sort(key=lambda h: (-len(extras["poses"][h]), h))
+        primary = shells[0]
+        pawn_samples[primary] = switch_gaps(
+            sorted(((h, s) for h in shells for s in extras["poses"][h]), key=lambda row: row[1][0]), gap_ticks)
+        for target, key in ((pawn_yaws, "yaws"), (pawn_pitches, "pitches")):
+            target[primary] = {tick: value for h in shells for tick, value in extras[key].get(h, {}).items()}
+        result[primary] = name
+        deaths = [extras["deaths"][h, SHELL_DEATH_TYPE] for h in shells if (h, SHELL_DEATH_TYPE) in extras["deaths"]]
+        if deaths:
+            extras["deaths"][primary, SHELL_DEATH_TYPE] = min(deaths)
+    return result
+
+
+def holograms(handles, id_votes, name_by_id, pawn_samples, names):
+    """Extra pawns carrying the id of a player in ``names`` (Iana).
+
+    The body is the handle that both appears first and has the most poses; when
+    no single handle does, nothing is dropped and the player stays unmapped.
+    """
+    claims = collections.defaultdict(list)
+    for h in handles:
+        named = [(n, pid) for pid, n in id_votes.get(h, {}).items() if name_by_id.get(pid) is not None]
+        if named:
+            claims[name_by_id[max(named)[1]]].append(h)
+    drop = set()
+    for name in names:
+        found = claims.get(name, [])
+        if len(found) < 2 or not all(pawn_samples.get(h) for h in found):
+            continue
+        first = min(found, key=lambda h: min(s[0] for s in pawn_samples[h]))
+        if first == max(found, key=lambda h: len(pawn_samples[h])):
+            drop.update(h for h in found if h != first)
+    return drop
+
+
+def death_stop_ok(stop, death, record=None):
+    """Whether a victim's pawn agrees with the feed death at ``death`` seconds.
+
+    ``stop`` is its last movement and ``record`` its first death record. A pawn
+    that moves more than the limit after the death always fails. One that
+    stopped earlier writes nothing while standing still, so it passes only when
+    its own death record is within the limit.
+    """
+    if stop is None or stop - death > DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+        return False
+    if death - stop <= DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+        return True
+    return record is not None and abs(record - death) <= DEATH_ANCHOR_MAX_SECONDS + 1e-9
+
+
 def roster_expected(round_json):
     """Players a round should have: 10 in a 5v5 mode, else the header count."""
     mode = (round_json.get("gamemode") or {}).get("name") if isinstance(round_json.get("gamemode"), dict)         else round_json.get("gamemode")
@@ -848,8 +1046,12 @@ def pawn_handles(type_counts):
     return out
 
 
-def map_handles(handles, id_votes, name_by_id):
-    """Map pawn handles to usernames; last-8-byte id rule + elimination."""
+def map_handles(handles, id_votes, name_by_id, names=None):
+    """Map pawn handles to usernames; last-8-byte id rule + elimination.
+
+    ``names`` is every player still to be placed. It defaults to the names in
+    ``name_by_id``, which misses players whose ids collide.
+    """
     mapping = {}
     for h in handles:
         best_name, best_n = None, 0
@@ -862,7 +1064,8 @@ def map_handles(handles, id_votes, name_by_id):
 
     counts = collections.Counter(mapping.values())
     mapping = {h: name for h, name in mapping.items() if counts[name] == 1}
-    missing = [nm for nm in name_by_id.values() if nm not in mapping.values()]
+    wanted = dict.fromkeys(name_by_id.values() if names is None else names)
+    missing = [nm for nm in wanted if nm not in mapping.values()]
     mapless = sorted(h for h in handles if h not in mapping)
     if len(mapless) == len(missing) == 1:
         mapping[mapless[0]] = missing[0]
@@ -1515,12 +1718,12 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     pitch_checked = builds.supports("pitch", build)
     pitch_supported = full and pitch_checked
     stance_scope = stance_supported(build)
-    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
-        stream, frames, pitch=pitch_checked, stance=stance_scope)
-    handles = pawn_handles(type_counts)
-
+    round_json = with_header_ids(stream, frames, round_json)
     players = round_json["players"]
-    name_by_id = {p["id"]: p["username"] for p in players}
+    operator = {p["username"]: (p.get("operator") or {}).get("name") for p in players}
+    # An id the parser repeats across players names nobody.
+    shared = {pid for pid, count in collections.Counter(p["id"] for p in players).items() if count > 1}
+    name_by_id = {p["id"]: p["username"] for p in players if p["id"] not in shared}
     # The recorder's roster id in r6-dissect's players[] can differ from the
     # profile id written in its descriptor records; recordingPlayerID carries
     # the descriptor id. Add it only as an alias for the matching profile.
@@ -1531,8 +1734,19 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             if player.get("profileID") == recording_profile:
                 name_by_id.setdefault(recording_id, player["username"])
                 break
+    extras = new_extras(pid for pid, name in name_by_id.items() if operator.get(name) == "Skopos")
+    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
+        stream, frames, pitch=pitch_checked, stance=stance_scope, extras=extras)
+    handles = pawn_handles(type_counts)
+
     player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
-    h2n = map_handles(handles, id_votes, name_by_id)
+    shells = merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches, MAX_GAP_SECONDS * tps)
+    extra_bodies = holograms(handles, id_votes, name_by_id, pawn_samples,
+                             [name for name, op in operator.items() if op == "Iana"])
+    h2n = map_handles([h for h in handles if h not in extra_bodies and h not in shells
+                       and not (h in extras["shell_owners"] and h in extras["poses"])], id_votes, name_by_id,
+                      names=[p["username"] for p in players if p["username"] not in shells.values()])
+    h2n.update(shells)
     n2h = {v: k for k, v in h2n.items()}
     stance_owners = unique_owner_map(handles, id_votes, name_by_id) if stance_scope else {}
     frame_ticks = [frame[1] for frame in frames]
@@ -1704,8 +1918,16 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                 last_move = bb[0]
         return last_move
 
+    death_records = {}
+    if build is not None and str(build) in DEATH_RECORD_BUILDS:
+        for h, name in h2n.items():
+            tick = extras["deaths"].get((h, SHELL_DEATH_TYPE if h in shells else PAWN_DEATH_TYPE))
+            if tick is not None:
+                death_records[name] = to_sec(tick)
+
     deaths_ok = 0
     deaths_n = 0
+    deaths_by_record = 0
     dist_ok = 0
     dist_n = 0
     head_ok = 0
@@ -1730,8 +1952,10 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         if victim in end_t or t is None:
             deaths_n += 1
             ee = effective_end(victim, t) if t is not None else None
-            if ee is not None and abs(ee - t) <= 2.0 + 1e-9:
+            record = death_records.get(victim)
+            if ee is not None and death_stop_ok(ee, t, record):
                 deaths_ok += 1
+                deaths_by_record += not death_stop_ok(ee, t)
             else:
                 failures["death"].append(f"{victim}: no stop time" if ee is None else f"{victim}: stop {ee - t:+.2f}s from feed")
         anchor = anchors_by_victim.get(victim)
@@ -1780,10 +2004,14 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         # player would otherwise validate its own shortened roster.
         "rosterSize": len(players),
         "rosterExpected": roster_expected(round_json),
-        "pawnHandles": len(handles),
+        # Pawn bodies: a hologram is not one, and a player's shells are one.
+        "pawnHandles": len({h for h in handles
+                            if h not in extra_bodies and h not in extras["shell_owners"]} | set(shells)),
         "feedStrangers": feed_strangers(round_json),
         "pawnsMissing": [p["username"] for p in players if not tracks.get(p["username"])],
         "deathsWithin2s": round(deaths_ok / deaths_n, 3) if deaths_n else None,
+        # Victims whose pawn stopped early and passed on its own death record.
+        "deathsByRecord": deaths_by_record,
         "killsUnder45m": round(dist_ok / dist_n, 3) if dist_n else None,
         "headingWithin30Pct": round(head_ok / head_n, 3) if head_n else None,
         "counts": {"death": [deaths_ok, deaths_n], "distance": [dist_ok, dist_n], "heading": [head_ok, head_n]},
