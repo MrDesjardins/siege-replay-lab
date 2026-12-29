@@ -1816,7 +1816,7 @@ def engagement_summary(row: Mapping[str, Any]) -> dict[str, Any]:
                     "plotVerticalErrorHead"):
             metric_reasons.setdefault(key, "no stored pitch evidence; re-import to check for tagged view pitch")
     if row.get("metric_version") == "tierA/6" or (not kill_checked and "plotKillVerticalErrorHead" not in metric_reasons):
-        metric_reasons["plotKillVerticalErrorHead"] = "not computed in this index version (re-import to tierA/8)"
+        metric_reasons["plotKillVerticalErrorHead"] = "not computed in this index version (re-import saved matches)"
     elif kill_checked and m.get("plot_kill_t") is not None and not kill_paired:
         metric_reasons["plotKillVerticalErrorHead"] = "no paired yaw and pitch tick within 100 ms at or before elimination"
     return {
