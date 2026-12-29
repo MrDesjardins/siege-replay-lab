@@ -93,7 +93,7 @@ export type GadgetSignal = Signal & { held: boolean; track: number };
 /** `index` points back into `replayActivity().candidates`, so a fixed pool can draw it. */
 export type GadgetCandidateSignal = NativeGadgetCandidate & { index: number; held: boolean };
 export type Effect = { kind: 'smoke' | 'gadget'; floor: string; x: number; y: number; start: number; duration: number };
-export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, observations stay dim with a dashed rim. A dim throw icon marks the recorded throw point, not a landing; whether the device is still there or an effect happened is unknown. Purple effects are your marks.';
+export const activityHint = 'Muzzle flashes show likely shots. The line follows the recorded facing and up/down aim and runs to the victim of a matching kill; a short level line is heading-only because no up/down aim was recorded. Mint diamonds show likely drones. A dim outline stays at the last recorded spot because the replay does not say when a drone is destroyed or picked up. Amber icons show possible gadget use. After two seconds, observations stay dim with a dashed rim. A dim throw icon marks the recorded throw point, not a landing; whether the device is still there or an effect happened is unknown. Purple effects are your marks. A * at the end of a gadget label means its operator comes from the header role because the parser label differs.';
 
 // Keep timeline evidence independent of render cadence. A counter change with
 // a wide interval, a stale pose or no inferred owner cannot anchor a flash.
@@ -119,9 +119,14 @@ export function replayActivity(round: Pick<RecapRound, 'players' | 'duration' | 
 
 /** Owner and type are both inferred, so the label keeps its question mark. */
 export const gadgetLabel = (owner: string) => owner + ' · drone?';
+export const HEADER_ROLE_BASIS = 'header role';
+export const headerRoleBasisTitle = 'Operator taken from the header role: the parser\u2019s operator label differs';
 /** The linked operator stays visible beside the uncertain gadget hypothesis. */
-export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label'>) =>
-  candidate.operator + ' · ' + candidate.label;
+export const candidateLabel = (candidate: Pick<NativeGadgetCandidate, 'operator' | 'label' | 'basis'>) =>
+  candidate.operator + ' · ' + candidate.label + (candidate.basis === HEADER_ROLE_BASIS ? ' *' : '');
+/** Explanatory title for a candidate whose operator came from the header role. */
+export const candidateBasisTitle = (candidate: Pick<NativeGadgetCandidate, 'basis'>) =>
+  candidate.basis === HEADER_ROLE_BASIS ? headerRoleBasisTitle : undefined;
 
 /** Timed emphasis for a fresh observation; placement history stays smaller and quieter. */
 export function candidateCue(age: number) {

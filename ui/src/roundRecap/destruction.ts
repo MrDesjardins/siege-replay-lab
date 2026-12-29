@@ -444,6 +444,9 @@ function actionCues(floor: Map3DFloor, walls: Map3DWall[], round: RecapRound): A
     time <= round.duration && time < (round.deaths.get(name) ?? Infinity);
   for (const gadget of round.gadgetCandidates ?? []) {
     const { label, time, x, y, z } = gadget;
+    // The roster keeps parser operator labels, so a header-role operator is not
+    // a reliable key to one player's pose and aim.
+    if (gadget.basis === 'header role') continue;
     const selma = label === 'SELMA?' && gadget.operator === 'Ace';
     if ((!selma || landings) && label !== 'Frag?' && label !== 'Nitro?') continue;
     const owners = round.players.filter(player => player.operator === gadget.operator);

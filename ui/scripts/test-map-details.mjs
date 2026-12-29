@@ -459,6 +459,15 @@ test('a projected cue needs an unobstructed, unambiguous same-floor lane and two
   }
 });
 
+test('a header-role cue cannot borrow a different parser player pose or aim', () => {
+  const [ace] = actionRound.players;
+  const players = [{ ...ace, name:'parser Ace', track:throwPose },
+    { name:'header role holder', operator:'Nomad', track:[[52,2,-2,0,0],[52.2,2,-2,0,0]] }, ...lateCrossings];
+  assert.equal(inferred(detectAction({ players })).length, 1);
+  assert.deepEqual(inferred(detectAction({ players,
+    gadgetCandidates:[{ ...selma, basis:'header role' }] })), []);
+});
+
 test('a close parallel trace opens only with the same continuous crossings and counts once', () => {
   const back = { ...soft, a:[4,.25], b:[0,.25] };
   const map = { ...scene, floors:[{ ...scene.floors[0], walls:[soft,back] }] };
