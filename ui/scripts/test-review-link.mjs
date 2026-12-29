@@ -114,6 +114,57 @@ test('history keeps latest elapsed and raw tick per entry without changing the d
   assert.equal(writes, 2);
 });
 
+test('history entry ids stay stable across scope opening and same-entry URL rewrites', () => {
+  let currentHash = '#review?match=k&round=1&floor=1F&floorSchema=2';
+  let state = null;
+  const browser = {
+    location: { get hash() { return currentHash; } },
+    history: {
+      get state() { return state; },
+      replaceState(next) { state = structuredClone(next); },
+    },
+  };
+  const history = createReviewHistory(browser);
+  const id = history.touch(currentHash);
+  assert.ok(id);
+  assert.equal(history.entryId(), id);
+  history.open(currentHash, 'Kanal round 1', { t: 1, tick: null });
+  assert.equal(history.entryId(), id, 'opening a touched entry keeps its id');
+  assert.deepEqual(history.restore(currentHash, 'Kanal round 1'), { t: 1, tick: null },
+    'a touched entry takes the moment it is opened with');
+  history.capture({ t: 9 });
+  currentHash = '#review?match=k&round=1&floor=B1&floorSchema=2&t=12';
+  assert.equal(history.retarget(currentHash), id, 'a replaceState keeps the same history entry id');
+  assert.equal(history.entryId(), id);
+  assert.deepEqual(history.restore(currentHash, 'Kanal round 1'), { t: 9, tick: null },
+    'retargeting keeps the latest captured moment');
+  history.capture({ t: 40 });
+  currentHash = '#review?match=k&round=1&floor=B1&floorSchema=2&t=5';
+  history.retarget(currentHash, { t: 5 });
+  assert.deepEqual(history.restore(currentHash, 'Kanal round 1'), { t: 5, tick: null },
+    'an explicit return time replaces the comparison cursor');
+  state = null;
+  currentHash = '#review?match=k&round=1&floor=1F&floorSchema=2';
+  const next = history.touch(currentHash);
+  assert.ok(next);
+  assert.notEqual(next, id, 'a new history entry gets a new id');
+});
+
+test('legacy Kanal floor links resolve to B1 on open and after Back rewrites, while schema 2 stays 1F', () => {
+  const legacy = parseReviewLink('#review?match=k&round=1&floor=1F');
+  assert.equal(resolveLinkFloor(legacy, 'Kanal'), 'B1');
+  const resolvedBackHref = reviewHref({ matchId:'k', round:1, floor:resolveLinkFloor(legacy, 'Kanal'), eventIndex:12, t:44 });
+  const back = parseReviewLink(resolvedBackHref);
+  assert.deepEqual([back.floor, back.floorSchema], ['B1', 2]);
+  assert.equal(resolveLinkFloor(back, 'Kanal'), 'B1');
+  const current = parseReviewLink('#review?match=k&round=1&floor=1F&floorSchema=2');
+  assert.deepEqual([current.floor, current.floorSchema], ['1F', 2]);
+  assert.equal(resolveLinkFloor(current, 'Kanal'), '1F');
+  const currentBack = parseReviewLink(reviewHref({ matchId:'k', round:1, floor:resolveLinkFloor(current, 'Kanal'), eventIndex:12 }));
+  assert.deepEqual([currentBack.floor, currentBack.floorSchema], ['1F', 2]);
+  assert.equal(resolveLinkFloor(currentBack, 'Kanal'), '1F');
+});
+
 test('unsafe or malformed values are dropped instead of reaching a decode', () => {
   const parsed = parseReviewLink('#review?match=m1&round=0&file=../secret.rec&event=-2&t=NaN&workspace=bogus&map=evil');
   assert.equal(parsed.round, null);

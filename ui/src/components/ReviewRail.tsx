@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { NativeLifeState } from '../lib/nativeTracks';
 import type { NativeRosterRow } from '../lib/nativeRoster';
 import { operatorLabel, sideLabel, sideTone } from '../lib/format';
@@ -71,7 +71,14 @@ export function RailSection({ id, title, kicker, defaultOpen = true, children }:
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
-  return <details id={id} className="rail-section" open={defaultOpen}>
+  const [open, setOpen] = useState(defaultOpen);
+  const [mounted, setMounted] = useState(defaultOpen);
+  return <details id={id} className="rail-section" open={open}
+    onToggle={event => {
+      const next = event.currentTarget.open;
+      setOpen(next);
+      if (next) setMounted(true);
+    }}>
     <summary>
       <span>
         {kicker ? <span className="rail-section__kicker">{kicker}</span> : null}
@@ -79,7 +86,7 @@ export function RailSection({ id, title, kicker, defaultOpen = true, children }:
       </span>
       <ChevronRightIcon className="rail-section__chevron" />
     </summary>
-    <div className="rail-section__body">{children}</div>
+    <div className="rail-section__body">{mounted ? children : null}</div>
   </details>;
 }
 
