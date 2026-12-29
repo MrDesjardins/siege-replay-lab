@@ -120,6 +120,11 @@ test('floor control names bands, maps a site chip and cycles in order', () => {
   assert.equal(siteFloor('2F Master Bedroom, 1F Kitchen', ['B', '1F', '2F']), null);
   assert.equal(siteFloor('B Wine Cellar', ['1F', '2F', 'Roof']), null);
   assert.equal(siteFloor('Bar, Kitchen', ['B', '1F']), null);
+  // Kanal's own floor names (2026-12-17): the decoded site says which band holds the defenders.
+  const kanal = ['B', 'B1', '1F', '2F', 'Roof'];
+  assert.equal(siteFloor('B1 Kayaks, B1 Supply Room', kanal), 'B1');
+  assert.equal(siteFloor('1F Security Room, 1F Map Room', kanal), '1F');
+  assert.equal(siteFloor('2F Server Room, 2F Radar Room', kanal), '2F');
   assert.deepEqual(siteFloorChip('2F', ['1F', '2F']), { site: '2F', floor: '2F' });
   assert.deepEqual(siteFloorChip('2F', ['1F']), { site: '2F', floor: null });
 

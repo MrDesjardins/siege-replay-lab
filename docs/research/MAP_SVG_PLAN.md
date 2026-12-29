@@ -2,6 +2,8 @@
 
 Status: **the vector plan is now the default on all 27 maps** in 2D where plan geometry is available. Nighthaven and Chalet were the original pilot maps. The implementation was checked in the running app on one saved Nighthaven match and has not been checked against in-game footage.
 
+Floor names in the earlier audit tables below follow the geometry when each audit ran. Kanal's sheets 2, 3 and 4 were renamed **B1/1F/2F** on 2026-12-17 ([why](MAP3D.md#kanal-floor-names-2026-12-17)), so older Kanal floor labels in those tables read one level high.
+
 ## What the user sees
 
 | View | Control |

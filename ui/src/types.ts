@@ -985,6 +985,8 @@ export interface NativeGadgetCandidate {
   z: number;
   operator: string;
   label: string;
+  /** `header role` when the operator comes from the header role because the parser's operator label differs. Absent otherwise (and on older payloads). */
+  basis?: string;
 }
 
 /**

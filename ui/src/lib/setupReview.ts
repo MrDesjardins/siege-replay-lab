@@ -52,10 +52,14 @@ export function findSetups(round: NativeRound, event: NativeEvent | null, floors
   if (!floor || floor === 'Outside bands') return unavailable('No supported floor for this event.');
   const choices: Setup[] = [];
   for (const candidate of round.gadgetCandidates ?? []) {
+    const headerRole = candidate?.basis === 'header role';
+    const operatorKnown = Boolean(candidate?.operator) && (headerRole
+      ? round.players.length > 0
+      : round.players.some(p => p.operator === candidate.operator));
     if (!candidate || !gadgetIcon(candidate.label).placement ||
       ![candidate.x, candidate.y, candidate.z, candidate.time].every(Number.isFinite) ||
       candidate.time < 0 || candidate.time >= event.t || floorForZ(candidate.z, floors) !== floor ||
-      !candidate.operator || !round.players.some(p => p.operator === candidate.operator)) continue;
+      !operatorKnown) continue;
     const distance = Math.hypot(point.x - candidate.x, point.y - candidate.y);
     if (distance <= SETUP_RADIUS) choices.push({ event, point, floor, candidate, distance, age: event.t - candidate.time });
   }

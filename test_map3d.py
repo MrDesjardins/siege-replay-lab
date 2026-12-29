@@ -106,6 +106,10 @@ class SchemaTests(unittest.TestCase):
                         self.assertNotEqual(window["a"], window["b"])
                         self.assertTrue(_finite(window["thickness"]) and window["thickness"] > 0)
                     self.assertTrue(all(_point(p) for p in floor["footprint"]))
+                for entry in reg.get("details", {}).get("heldOut") or []:
+                    if isinstance(entry, dict) and isinstance(entry.get("floors"), dict):
+                        self.assertTrue(set(entry["floors"]) <= {f["name"] for f in doc["floors"]},
+                                        f"stale held-out floor keys for {slug}")
                 self.assertIn("zBase", doc["outside"])
                 self.assertTrue(all(isinstance(c, str) for c in doc["caveats"]))
 
@@ -223,7 +227,7 @@ class RegistrationRegressionTests(unittest.TestCase):
             ("nighthaven", 36.7, "2F"),
             ("bank", 1.6, "1F"),    # lobby mezzanine
             ("kanal", -3.2, "B"),   # sparse basement
-            ("kanal", 5.6, "2F"),   # bridge landings
+            ("kanal", 5.6, "1F"),   # bridge landings (the game's 1F is sheet 3)
             ("kanal", 10.5, "Roof"),
             ("oregon", 4.6, "2F"),  # attic split level
             ("oregon", 8.4, None),  # no confirmed 3F walking band
@@ -232,6 +236,48 @@ class RegistrationRegressionTests(unittest.TestCase):
             with self.subTest(map=slug, z=z):
                 floor = map3d.floor_for_z(map3d.load_map(slug), z)
                 self.assertEqual(floor["name"] if floor else None, expected)
+
+
+class KanalFloorNameTests(unittest.TestCase):
+    """Kanal's floors carry the game's names (2026-12-17).
+
+    Observed on one saved match (five rounds, build 10050079): the header site
+    of each round names its floor, and the defenders stand at one height during
+    preparation.  "B1 Kayaks" rounds: median z 0.6 m (rounds 3 and 5).
+    "2F Server Room" rounds: median z 7.4 m (rounds 1, 2 and 4).  The
+    RainbowReplays wall match agrees (its Basement, 1F, 2F are sheets 2, 3, 4).
+    """
+
+    PREP_HEIGHT = {"B1 Kayaks, B1 Supply Room": 0.6, "2F Server Room, 2F Radar Room": 7.4}
+
+    def test_a_decoded_site_floor_holds_the_defenders_height(self):
+        doc = map3d.load_map("kanal")
+        for site, z in self.PREP_HEIGHT.items():
+            prefix = site.split(" ", 1)[0]
+            with self.subTest(site=site):
+                floor = map3d.floor_for_z(doc, z)
+                self.assertIsNotNone(floor)
+                self.assertEqual(floor["name"], prefix)
+
+    def test_names_follow_the_sheets_and_the_published_files_agree(self):
+        expected = [(1, "B"), (2, "B1"), (3, "1F"), (4, "2F"), (5, "Roof")]
+        self.assertEqual(map3d.MAPS["kanal"]["sheets"], expected)
+        doc = map3d.load_map("kanal")
+        self.assertEqual([(f["sheet"], f["name"]) for f in doc["floors"]], expected)
+        stairs = map3d.load_stairs("kanal", doc["floors"])
+        self.assertTrue(stairs)
+        pairs = {tuple(flight["floors"]) for flight in stairs["flights"]}
+        self.assertEqual(pairs, {("B1", "1F"), ("1F", "2F"), ("2F", "Roof")})
+
+    def test_reference_sheet_and_held_out_keys_follow_the_rename(self):
+        doc = map3d.load_map("kanal")
+        registration = doc["registration"]
+        self.assertEqual(registration.get("referenceSheet"), 2)
+        reference = next(f for f in doc["floors"] if f["sheet"] == 2)
+        self.assertEqual(registration["pixelToWorld"], reference["pixelToWorld"])
+        self.assertEqual(registration["metersPerPixel"], reference["metersPerPixel"])
+        for entry in registration["details"]["heldOut"]:
+            self.assertEqual(list(entry["floors"]), ["B", "B1", "1F", "2F", "Roof"])
 
 
 class ClimbRegressionTests(unittest.TestCase):
@@ -596,6 +642,16 @@ class WindowSafetyTests(unittest.TestCase):
             self.assertIn(call, imaging)
         self.assertGreaterEqual(imaging.count("creationflags=CREATE_NO_WINDOW"), 3)
         self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', collect)
+
+
+class LegacyKanalNamesTests(unittest.TestCase):
+    def test_local_copy_with_old_names_is_renamed_by_sheet(self):
+        floors = [{"name": n} for n in ("B", "1F", "2F", "3F", "Roof")]
+        renamed = map3d._current_floor_names("kanal", floors)
+        self.assertEqual([f["name"] for f in floors], ["B", "B1", "1F", "2F", "Roof"])
+        self.assertEqual(renamed["3F"], "2F")
+        self.assertEqual(map3d._current_floor_names("kanal", floors), {})
+        self.assertEqual(map3d._current_floor_names("bank", [{"name": "1F"}]), {})
 
 
 if __name__ == "__main__":

@@ -138,6 +138,27 @@ This does not establish destruction, pickup or drone type. The app therefore hol
 python -m research.native.drone_end_probe --parser out/parser-fix/r6d.exe --every 8
 ```
 
+## Drone terminal timing follow-up
+
+The [945-file drone probe](GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17)
+found a terminal tag on 4,173 of 6,855 moving tracks. The median delay after
+the last position was 2.28 s. An exploratory follow-up by the original
+research worker found a recording-player shot 1.6–2.4 s before 65 of 228 tags
+in 72 defender-view rounds on builds `10050079` and `10079330` (28.5%,
+versus 5.7–9.2% in shifted windows). Those windows were not independently
+rerun. A nearby shot is evidence of timing proximity. It may target another
+object or miss.
+
+The Villa round 1 case was selected because a drone track ended near the
+reported 2:14 HUD reading. The local recording date disagreed with the
+original brief. The worker reported a tag at 92.507 s elapsed about two
+seconds after the volley, and two other drones in the same round also had
+tags about two seconds after their last positions. The player reported
+shooting a drone. Which drone was hit and whether it was destroyed remain
+unknown. The app still holds the marker at its last observed position.
+The [capture checklist](../CUSTOM_MATCH_CAPTURE.md#4-entity-and-world-state-controls-wanted-2026-12-14)
+separates a confirmed destruction, a parked drone and pickup.
+
 ## A still deployable: one labelled claymore death
 
 2026-12-16, build `10079330`, Villa window case, round 1. **Player label:** the recording player (defender) vaulted out a first-floor window and died to an attacker's claymore. The feed has the kill at 1:29, not a headshot. The killer was an attacker on Hibana. The feed has no weapon field. Method: read-only scratch probes built on `extract.process_round` and `scene_probe.snapshot_records`. They list the attacker's own handles, and every positioned handle within 4–5 m of the death spot.

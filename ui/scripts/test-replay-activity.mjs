@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateBasisTitle, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { handReviewedPlan, reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
@@ -125,6 +125,11 @@ test('a throw shows for two seconds on its own floor, then leaves quiet history'
   assert.deepEqual(at(3+CANDIDATE_SECONDS).map(c => [c.index,c.held]),[[0,true]]);
   assert.deepEqual(at(4,'2F'),[]);
   assert.equal(candidateLabel(candidate),'Ace · SELMA?');
+  const headerRole = { ...candidate, basis:'header role' };
+  assert.equal(candidateLabel(headerRole),'Ace · SELMA? *');
+  assert.match(candidateBasisTitle(headerRole) ?? '', /header role/);
+  assert.equal(candidateBasisTitle(candidate), undefined);
+  assert.match(activityHint, /A \* at the end of a gadget label/);
   const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
   assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates.map(c => [c.index,c.held]),[[0,true]]);
 });
@@ -196,6 +201,42 @@ test('marked smoke is scoped to the file revision and visible only during its in
     assert.equal(effectAt(mark,.99),null);
     assert.ok(effectAt(mark,2).size > effectAt(mark,1).size);
     assert.equal(effectAt(mark,6),null);
+  } finally {
+    if (storage) Object.defineProperty(globalThis,'sessionStorage',storage);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test('marked effects migrate legacy Kanal floors once and keep current-schema floors', () => {
+  const map = { map:'kanal', registration:{status:'fitted'}, floors:[
+    {name:'B',zBand:[-5,-1]}, {name:'B1',zBand:[-1,2]}, {name:'1F',zBand:[2,5]},
+    {name:'2F',zBand:[5,9]}, {name:'Roof',zBand:[9,12]},
+  ]};
+  const key = annotationKey('effect','match',1,'kanal','revision');
+  const legacy = [
+    {kind:'smoke',start:1,duration:5,floor:'1F',x:1,y:2},
+    {kind:'gadget',start:2,duration:5,floor:'2F',x:1,y:2},
+    {kind:'smoke',start:3,duration:5,floor:'3F',x:1,y:2},
+  ];
+  const current = [
+    {kind:'smoke',start:1,duration:5,floor:'B1',x:1,y:2,floorSchema:2},
+    {kind:'smoke',start:2,duration:5,floor:'1F',x:1,y:2,floorSchema:2},
+    {kind:'smoke',start:3,duration:5,floor:'2F',x:1,y:2,floorSchema:2},
+  ];
+  const storage = Object.getOwnPropertyDescriptor(globalThis,'sessionStorage');
+  const read = value => {
+    Object.defineProperty(globalThis,'sessionStorage',{configurable:true,value:{
+      getItem:k => k === key ? JSON.stringify(value) : null,
+    }});
+    return readEffects(key,map,10);
+  };
+  try {
+    const migrated = read(legacy);
+    assert.deepEqual(migrated.map(e => e.floor), ['B1','1F','2F']);
+    assert.ok(migrated.every(e => e.floorSchema === 2));
+    assert.deepEqual(read(legacy), migrated, 'reading the same legacy record twice gives the same result');
+    assert.deepEqual(read(JSON.parse(JSON.stringify(migrated))).map(e => e.floor), ['B1','1F','2F']);
+    assert.deepEqual(read(current).map(e => e.floor), ['B1','1F','2F']);
   } finally {
     if (storage) Object.defineProperty(globalThis,'sessionStorage',storage);
     else delete globalThis.sessionStorage;

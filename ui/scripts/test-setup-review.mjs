@@ -23,6 +23,16 @@ test('Villa and Coastline distances use earlier observations on the event floor'
     assert.equal(find({gadgetCandidates:[{...clay,...invalid}]}).count, 0);
 });
 
+test('a header-role placement stays in Rewind the setup without a parser operator slot', () => {
+  const headerRole = { ...clay, operator:'Capitao', basis:'header role' };
+  const players = [{ operator:'Nomad' }, { operator:'Kapkan' }];
+  const result = find({ players, gadgetCandidates:[headerRole] });
+  assert.equal(result.count, 1);
+  assert.equal(result.choices[0].candidate, headerRole);
+  assert.equal(find({ players:[], gadgetCandidates:[headerRole] }).count, 0);
+  assert.equal(find({ gadgetCandidates:[{ ...clay, operator:'Capitao' }] }).count, 0);
+});
+
 test('ties sort by recency then source order and the five metre boundary is inclusive', () => {
   const list = [clay,{...clay,time:86},{...clay,time:86,x:-1.2},{...clay,x:3,y:4}];
   const result = find({gadgetCandidates:list});

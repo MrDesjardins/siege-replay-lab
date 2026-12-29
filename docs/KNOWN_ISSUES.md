@@ -52,6 +52,13 @@ This checkout now runs the launcher via the on-demand Windows task `SiegeReplayL
 
 Earlier direct starts logged serving on 8765 without a stop or exception, and later requests failed. The cause is unknown. [Local recovery](../run_local.py) restarted a deliberately terminated server child after one second. Closing the launcher, logging off or terminating the whole process tree still requires relaunch. Check `out/local-launcher.log` and `out/local-server.log` if it happens again. No installed launcher or update recovery test was performed.
 
+## Gadget probes still do not establish identity, ownership or lifecycle (2026-12-17)
+
+- **Expected:** gadget type, owner and removal/destruction would be named from decoded fields and confirmed against footage.
+- **Observed:** the [type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) found strong agreement between the roster link and nearest recent pawn (19,106/19,314, 98.9%) but only 12.9% with handle order, and 28 unlisted single-role layout leads remain unnamed. Terminal tags occurred on 4,173 of 6,855 moving drone tracks and 20,101 of 36,860 inventory placeholder handles, almost always before round end; only 228 tagged drone tracks had the recording player on the opposing side (all local files) and 87 of those had a recorded shot within 2.5 s before the tag. The lifecycle counts in the report are layout-matched placeholder hits ungated by usable clock, operator/header-role resolution or display eligibility. In the ownership probe, unmatched references are reported as `rawRef` with no link rather than as `many` links.
+- **Impact:** agreement is consistency, not proof; a terminal tag could be destruction, pickup, removal, a stationary tail or cleanup. Labels stay tentative, the dim placement history can remain after removal, and a likely drone stays at its last position through round end. The local-only shot evidence is not published as local-player data. Probe summaries require a complete scan header and retain explicit error rows.
+- **Next check:** a labelled capture of a placement, pickup/removal or drone destruction with known owner and type, and a verified loadout source. Compare before promoting any new layout or using terminal tags in playback.
+
 ## Replay Share 2D reel and merged roster are not browser-checked (2026-12-17)
 
 - **Expected:** the primary **Share 2D reel** toolbar sits above the map on desktop and phone, records, cancels and hands off as before; the single rail roster selects globally, focuses the map separately, shows K/D and expands map details without crowding the phone drawer.
@@ -84,10 +91,6 @@ For new entries, include the expected and observed behavior, scope or reproducti
 ## Small screens put replay controls below the fold (2026-12-17)
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
-
-## Python 3.10 dependency resolution (2026-12-17)
-
-The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
 
 ## Discord paste of a saved reel is not checked live (2026-12-16)
 
@@ -126,12 +129,13 @@ The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` o
 - **Impact:** Lair's hatch symbols may be drawn larger than in game.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
-## Stadium and Kanal floor names look wrong
+## Stadium floor names and stacking look wrong
 
-- **Expected:** a floor name matches the sheet it labels.
-- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F and our 2F (sheet 3) matches its 1F. Swapping them on one saved match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Kanal, our 1F/2F/3F match its Basement/1F/2F, and decoded sites agree ("B1 Kayaks", "2F Server Room").
+- **Expected:** a floor name matches the sheet it labels, and the sheet on a lower elevation band is the lower floor.
+- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F drawing and our 2F (sheet 3) matches its 1F (wall match 0.81 and 0.78 for Alpha, 0.80 and 0.89 for Bravo; the other pairing scores 0.20-0.35). Swapping them on one saved Alpha match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Alpha, sheet 2 sits on the 30.21-35.30 m band and sheet 3 on 35.30-62.51 m, so if RainbowReplays is right the two sheets are stacked the wrong way round. That is a re-fit, not only a rename. Bravo is unregistered (no local replay).
+- **Not available:** no decoded site name for either map. [`floor_names_probe.py`](../research/map3d/floor_names_probe.py) ran on 2026-12-17 against the only local Alpha match (Quick Match, 2026-12-12, five rounds): the four readable rounds had no site, R1 and R5 defenders stood at median z 34.7 m (current 1F band) and R2 and R4 at 38.6 m (current 2F band), and R3 failed in the parser. Without a site name the probe cannot say which band is the game's 1F or 2F. No local Bravo replay exists and the [public collection](research/PUBLIC_REPLAYS.md) has no Stadium file. The only independent evidence is one third-party drawing and one match.
 - **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
-- **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
+- **Next check:** a Stadium Alpha or Bravo round whose header names a site (a standard or Custom bomb round), compared with the defenders' prep height as in [`floor_names_probe.py`](../research/map3d/floor_names_probe.py); or labelled footage. If it agrees, change the sheet order in `map3d.MAPS` for both maps and re-fit Alpha in a separate change. Kanal was fixed on 2026-12-17: [evidence](research/MAP3D.md#kanal-floor-names-2026-12-17). See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
 
 ## Gadget points outside the published plan (2026-12-16)
 
@@ -257,7 +261,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed.** In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks), Kapkan received posthumous kill credit at 0:34 after elimination at 1:19 on the feed. A nearby EDD candidate has an end tag 0.265 s before the kill. The event supplies no weapon, device or trigger field.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
-- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner. The [2026-12-17 type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) added consistency counts and terminal-tag coverage but did not change this.
 
 ## Live Review does not attribute off-roster victims to a team
 

@@ -50,7 +50,8 @@ import { checkMessage, discoveryRetryDelay, isInstalling, shouldPollUpdate, upda
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
-import { isReviewContextLink, parseReviewLink, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
+import { isReviewContextLink, parseReviewLink, resolveLinkFloor, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
+import { FLOOR_SCHEMA } from './lib/floorSchema';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
 import { groupMatches } from './lib/matchLibrary';
@@ -748,7 +749,7 @@ export default function App() {
         if (target.workspace) setReviewMode(WORKSPACE_BY_SLUG[target.workspace]);
         else if (target.recap) setReviewMode('Team Recap');
         else if (target.mapView === 'aim') setReviewMode('3D & Aim');
-        setFloor(target.floor ?? FOLLOW_FLOOR);
+        setFloor(resolveLinkFloor(target, data.map ?? selectedMatch?.mapName) ?? FOLLOW_FLOOR);
         const restored = reviewHistory.restore(requestHash, routeScope(data, index, preferred));
         const tick = restored ? restored.tick : target.tick;
         const elapsed = restored ? restored.t : target.t;
@@ -923,7 +924,7 @@ export default function App() {
       if (nextPlayer) void loadReview(data, nextPlayer);
     }
     setReviewMode(workspace);
-    if (!partial) setFloor(link.floor ?? FOLLOW_FLOOR);
+    if (!partial) setFloor(resolveLinkFloor(link, data.map ?? selectedMatch?.mapName) ?? FOLLOW_FLOOR);
     else if (partial.floor !== undefined) setFloor(partial.floor ?? FOLLOW_FLOOR);
     setRoundIndex(index);
     if (!context || changedPlayer) {
@@ -984,7 +985,7 @@ export default function App() {
     openedReviewLink.current = hash;
     setReviewMode(link.workspace ? WORKSPACE_BY_SLUG[link.workspace]
       : link.recap ? 'Team Recap' : link.mapView === 'aim' ? '3D & Aim' : 'Replay');
-    setFloor(link.floor ?? FOLLOW_FLOOR);
+    setFloor(resolveLinkFloor(link, matches?.find(match => match.id === link.matchId)?.mapName) ?? FOLLOW_FLOOR);
     void handleDecodeRef.current(link);
   }, [decode, hash, historyTraversal, inventoryForHash, matches, matchesError, matchesLoading, resetDecodedState, roundIndex, selectedMatch, selectedMatchId]);
 
@@ -1154,7 +1155,8 @@ export default function App() {
     if (!opened || !decode || !file || !decodeRound?.fileRevision || !nativeRound || reviewMode === 'Custom Inspect' ||
         reviewCursor === null || native?.fileRevisions?.[file] !== decodeRound.fileRevision) return;
     lastReview.current = { matchId: decode.id, file, revision: decodeRound.fileRevision, round: nativeRound.number,
-      t: reviewCursor, floor, player, eventIndex: selectedEvent === null ? null : decodeRound.events?.[selectedEvent]?.event_index ?? null };
+      t: reviewCursor, floor, floorSchema: FLOOR_SCHEMA, player,
+      eventIndex: selectedEvent === null ? null : decodeRound.events?.[selectedEvent]?.event_index ?? null };
   }, [opened, decode, decodeRound, roundIndex, nativeRound, native, reviewMode, reviewCursor, floor, player, selectedEvent]);
   useLayoutEffect(() => {
     if (!opened) return;

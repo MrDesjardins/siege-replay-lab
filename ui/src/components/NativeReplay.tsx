@@ -1,4 +1,5 @@
 import { activityAt, annotationKey, candidateView, readEffects, replayActivity, seekActivity, unsupportedNotice, type Effect } from '../lib/replayActivity';
+import { FLOOR_SCHEMA } from '../lib/floorSchema';
 import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
@@ -400,7 +401,7 @@ export function NativeReplay({
   const effects = useMemo(() => readEffects(effectKey, geometry, duration), [effectKey, geometry, duration, effectRevision]);
   const saveEffects = (next: Effect[]) => {
     try {
-      sessionStorage.setItem(effectKey, JSON.stringify(next));
+      sessionStorage.setItem(effectKey, JSON.stringify(next.map(effect => ({ ...effect, floorSchema: FLOOR_SCHEMA }))));
       setEffectRevision(v => v + 1);
       setStorageError(false);
     } catch { setStorageError(true); }
