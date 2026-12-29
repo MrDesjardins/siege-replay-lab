@@ -469,6 +469,11 @@ export function NativeReplay({
   const setupCueRef = useRef(setupCue);
   setupCueRef.current = setupCue;
   const manualSeekSeen = useRef(manualSeek);
+  /** A choice the viewer made wins over a cue that is still waiting. */
+  const consumePendingCue = () => {
+    const pending = setupCueRef.current;
+    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
+  };
   useEffect(() => {
     setComparison(null);
     setRestore(null);
@@ -479,13 +484,10 @@ export function NativeReplay({
     if (manualSeek === manualSeekSeen.current) return;
     manualSeekSeen.current = manualSeek;
     setComparison(previous => exitSetupComparison(previous));
-    const pending = setupCueRef.current;
-    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
+    consumePendingCue();
   }, [manualSeek]);
   useEffect(() => {
-    if (!playing) return;
-    const pending = setupCueRef.current;
-    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
+    if (playing) consumePendingCue();
   }, [playing]);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
@@ -1635,6 +1637,7 @@ export function NativeReplay({
           canReturn={Boolean(comparison)}
           onSelect={(next, mode) => {
             if (!setupReview) return;
+            consumePendingCue();
             const end = next.event.t;
             const start = mode === 'then' ? next.candidate.time : mode === 'event' ? end : Math.max(0, end - 5);
             const base = comparison ?? { time, floor, view, fit: fitMode,
@@ -1662,6 +1665,7 @@ export function NativeReplay({
           onBack={() => {
             const back = setupComparisonReturn(comparison);
             if (!back) return;
+            consumePendingCue();
             const eventIndex = comparison?.eventIndex ?? setupEvent?.feedIndex ?? null;
             seekActivity(back.time, back.floor, {
               onEventBack: onEventBack ? (value, nextFloor) => onEventBack(value, nextFloor, eventIndex) : undefined,

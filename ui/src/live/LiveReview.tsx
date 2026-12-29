@@ -161,6 +161,7 @@ function LiveSaveLink({ round, source, player, className, children }: {
     }}
     onPointerDown={bind}
     onFocus={bind}
+    onPointerCancel={() => updateGesture({ type: 'pointercancel' })}
     onBlur={() => updateGesture({ type: 'blur' })}>{children}</a>;
 }
 
