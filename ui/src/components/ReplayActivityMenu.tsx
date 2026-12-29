@@ -54,7 +54,7 @@ export function ReplayActivityMenu({ activity, floors, height, enabled, onEnable
                 onJump(candidate, band);
               }}>
                 <GadgetIcon label={candidate.label} size={24} />
-                <span>{candidateLabel(candidate)}</span>
+                <span title={candidate.basis === 'header role' ? 'Operator taken from the header role: the parser\u2019s operator label differs' : undefined}>{candidateLabel(candidate)}{candidate.basis === 'header role' ? ' *' : ''}</span>
                 <span>{band ?? '—'}</span>
                 <strong>{candidate.time.toFixed(1)} s</strong>
               </button>

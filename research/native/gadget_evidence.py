@@ -57,6 +57,136 @@ def normalized(s):
     return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if c.isalnum())
 
 
+# Operator names the rules can match, keyed by their normalised header-role spelling.
+CANONICAL = {normalized(name): name
+             for name in {r[0] for r in RULES.values() if r[0]}.union(*COHORTS.values())}
+HEADER_ROLE = "header role"
+# Bump when marker eligibility or operator resolution changes so offline
+# aggregates and caches know stored markers are stale.
+MARKER_VERSION = 4
+CALIBRATION_VERSION = "header-role-calibration/1"
+CALIBRATION_MIN_LINKS = 5
+
+# Independently enumerated per build and layout from the 945 unique saved rounds
+# (795 public league + 150 local, 0 errors; counts only, no names or paths).
+# Each entry is (differing links, role-only expected matches, parser-only
+# expected matches) for placeholder hits whose parser operator and header role
+# differ after normalisation. "Expected" is the layout's required operator or
+# its observed cohort. The substitution is allowed only when a build/layout has
+# at least CALIBRATION_MIN_LINKS differing links and the header role uniquely
+# matches more often than the parser operator. Everything else keeps the
+# conservative parser rule (a differing role stays a conflict and no operator
+# is invented).
+HEADER_ROLE_CALIBRATION = {
+    (10050079, 'c01f.45.6400'): (15, 10, 0),
+    (10050079, 'c01f.45.6500'): (12, 9, 0),
+    (10050079, 'c01f.45.6600'): (9, 4, 3),
+    (10050079, 'c01f.46.cc00'): (13, 6, 2),
+    (10050079, 'e01f.84.1702'): (3, 3, 0),
+    (10079330, 'c01f.45.6400'): (15, 9, 0),
+    (10079330, 'c01f.45.6500'): (7, 2, 0),
+    (10079330, 'c01f.45.6600'): (5, 3, 0),
+    (10079330, 'c01f.46.cc00'): (6, 4, 0),
+    (10079330, 'e01f.84.1702'): (1, 1, 0),
+    (9598646, 'c01f.45.6400'): (19, 9, 1),
+    (9598646, 'c01f.45.6500'): (5, 3, 0),
+    (9598646, 'c01f.45.6600'): (5, 2, 1),
+    (9625601, 'c01f.45.6400'): (6, 6, 0),
+    (9625601, 'c01f.45.6500'): (4, 3, 0),
+    (9625601, 'c01f.45.6600'): (3, 0, 0),
+    (9625601, 'c01f.46.cc00'): (4, 2, 0),
+    (9714772, 'c01f.45.6400'): (21, 14, 0),
+    (9714772, 'c01f.45.6500'): (6, 6, 0),
+    (9714772, 'c01f.45.6600'): (17, 11, 0),
+    (9714772, 'c01f.46.cc00'): (5, 1, 0),
+    (9714772, 'e01f.84.1702'): (3, 3, 0),
+    (9769907, 'c01f.45.6400'): (9, 7, 0),
+    (9769907, 'c01f.45.6500'): (3, 3, 0),
+    (9769907, 'c01f.45.6600'): (4, 4, 0),
+    (9769907, 'c01f.46.cc00'): (1, 1, 0),
+    (9769907, 'e01f.84.1702'): (1, 1, 0),
+    (9785623, 'c01f.45.6400'): (53, 28, 0),
+    (9785623, 'c01f.45.6500'): (16, 10, 0),
+    (9785623, 'c01f.45.6600'): (40, 30, 0),
+    (9785623, 'c01f.46.cc00'): (23, 22, 0),
+    (9785623, 'e01f.84.1702'): (9, 9, 0),
+    (9867974, 'c01f.45.6400'): (10, 3, 0),
+    (9867974, 'c01f.45.6500'): (9, 9, 0),
+    (9867974, 'c01f.45.6600'): (7, 5, 0),
+    (9867974, 'c01f.46.cc00'): (6, 6, 0),
+    (9867974, 'e01f.84.1702'): (2, 2, 0),
+    (9879602, 'c01f.45.6400'): (19, 12, 1),
+    (9879602, 'c01f.45.6500'): (10, 7, 0),
+    (9879602, 'c01f.45.6600'): (8, 5, 1),
+    (9879602, 'c01f.46.cc00'): (18, 11, 0),
+    (9879602, 'e01f.84.1702'): (2, 2, 0),
+    (9883691, 'c01f.45.6400'): (40, 27, 1),
+    (9883691, 'c01f.45.6500'): (39, 22, 0),
+    (9883691, 'c01f.45.6600'): (20, 17, 0),
+    (9883691, 'c01f.46.cc00'): (10, 8, 0),
+    (9883691, 'e01f.84.1702'): (8, 8, 0),
+    (9901603, 'c01f.45.6400'): (74, 50, 0),
+    (9901603, 'c01f.45.6500'): (51, 30, 0),
+    (9901603, 'c01f.45.6600'): (16, 8, 0),
+    (9901603, 'c01f.46.cc00'): (14, 8, 0),
+    (9901603, 'e01f.84.1702'): (16, 16, 0),
+    (9918362, 'c01f.45.6400'): (18, 12, 0),
+    (9918362, 'c01f.45.6500'): (6, 3, 0),
+    (9918362, 'c01f.45.6600'): (9, 6, 0),
+    (9918362, 'c01f.46.cc00'): (13, 6, 0),
+    (9918362, 'e01f.84.1702'): (6, 6, 0),
+    (9950954, 'c01f.45.6400'): (137, 92, 5),
+    (9950954, 'c01f.45.6500'): (112, 99, 0),
+    (9950954, 'c01f.45.6600'): (101, 74, 1),
+    (9950954, 'c01f.46.cc00'): (66, 25, 0),
+    (9950954, 'e01f.84.1702'): (18, 18, 0),
+}
+
+
+def header_role_allowed(build, layout):
+    """True only where the enumerated build/layout calibration supports the role."""
+    counts = HEADER_ROLE_CALIBRATION.get((build, layout))
+    if not counts:
+        return False
+    differing, role_only, parser_only = counts
+    return differing >= CALIBRATION_MIN_LINKS and role_only > parser_only
+
+
+def canonical_operator(name):
+    """Canonical spelling for a known operator name, or the input unchanged."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return CANONICAL.get(normalized(name), name)
+
+
+def resolved_operator(player, *, build=None, layout=None):
+    """Operator for rule matching, and where it came from.
+
+    Equivalent spellings are canonicalised without a basis. A differing header
+    role substitutes for the parser operator only where ``header_role_allowed``
+    has build/layout calibration coverage, and then carries
+    ``basis="header role"``. Calibration compares two available labels, so an
+    absent parser operator stays missing. Outside the gate a disagreement
+    leaves the operator unresolved. On an allowed layout a differing role that no rule knows
+    yields no operator.
+    """
+    raw_operator = (player.get("operator") or {}).get("name")
+    operator = raw_operator if isinstance(raw_operator, str) and raw_operator.strip() else None
+    raw_role = player.get("roleName")
+    role = raw_role if isinstance(raw_role, str) and raw_role.strip() else None
+    op_key = normalized(operator) if operator else None
+    role_key = normalized(role) if role else None
+    if not role:
+        return (canonical_operator(operator) if operator else raw_operator), None
+    if not operator:
+        return raw_operator, None
+    if op_key == role_key:
+        return CANONICAL.get(op_key, operator), None
+    if not header_role_allowed(build, layout):
+        return None, None
+    return CANONICAL.get(role_key), HEADER_ROLE
+
+
 def matched_layout(hit, build):
     """Match the object bytes independently of roster, role and clock."""
     if not hit["placeholder"] or build not in BUILDS:
@@ -394,16 +524,22 @@ def markers(hits, round_json, fit):
     result = []
     for hit in hits:
         player = round_json["players"][hit["slot"]]
-        operator = (player.get("operator") or {}).get("name")
-        label = candidate_label(hit, operator, round_json.get("codeVersion"))
-        role = player.get("roleName")
-        if not label or (role and normalized(role) != normalized(operator)):
+        build = round_json.get("codeVersion")
+        layout = matched_layout(hit, build)
+        if layout is None:
+            continue
+        operator, basis = resolved_operator(player, build=build, layout=layout)
+        label = candidate_label(hit, operator, build)
+        if not label:
             continue
         tick = hit["tick"]
         t = fit["a"] * tick + fit["b"]
         if t < 0 or not any(start <= tick <= end for start, end in intervals):
             continue
         x, y, z = hit["xyz"]
-        result.append(dict(time=round(t, 6), operator=operator, label=label,
-                           x=round(x, 3), y=round(y, 3), z=round(z, 3)))
+        item = dict(time=round(t, 6), operator=operator, label=label,
+                    x=round(x, 3), y=round(y, 3), z=round(z, 3))
+        if basis:
+            item["basis"] = basis
+        result.append(item)
     return sorted(result, key=lambda item: item["time"])
