@@ -407,6 +407,9 @@ const PINNED = {
   'bank 2F': [1.05, '3:28804524', '-', '12:1a9e5be8', '-'],
   'border 1F': [1.02, '-', '-', '16:d1a86f02', '-'],
   'border 2F': [1.02, '3:8f728767', '-', '5:8131d59d', '-'],
+  'calypso B': [1.01, '-', '-', '9:23817bc9', '-'],
+  'calypso 1F': [1.01, '2:da20703d', '-', '2:ea3e53c6', '-'],
+  'calypso 2F': [1.01, '1:16452a23', '-', '2:1d10a3b2', '-'],
   'chalet B': [1.02, '-', '-', '3:2b7e6764', '-'],
   'chalet 1F': [1.02, '-', '1:4b86a82b', '15:0f7b454a', '-'],
   'chalet 2F': [1.05, '2:4cb6d824', '1:3e26518d', '5:4b8d8684', '-'],
@@ -435,6 +438,8 @@ const PINNED = {
   'oregon 1F': [1.02, '-', '1:7ca0dc24', '11:57640b1c', '1:250f5747'],
   'oregon 2F': [1, '4:601559ea', '-', '4:194e4832', '-'],
   'oregon 3F': [1, '1:9cb8ed8e', '-', '-', '-'],
+  'outback 1F': [1, '-', '-', '-', '-'],
+  'outback 2F': [1.04, '4:2b4ec2b5', '-', '-', '-'],
   'villa B': [1.02, '-', '-', '-', '-'],
   'villa 1F': [1.04, '1:30b62c0a', '-', '-', '-'],
   'villa 2F': [1.02, '1:c080820d', '-', '4:baf01546', '-'],
@@ -626,7 +631,7 @@ test('Anything missing on a synthetic floor leaves the published view', () => {
 
 test('A finished pack stays on the published view until ready.ts lists it', { skip: Boolean(process.env.PACK) }, () => {
   const modules = [...slugs, 'unlisted'].map(slug => `./${slug}/index.ts`);
-  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'border', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'kanal', 'lair', 'nighthaven', 'oregon', 'villa'], 'adding a map is a deliberate change: update this with it');
+  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'border', 'calypso', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'kanal', 'lair', 'nighthaven', 'oregon', 'outback', 'villa'], 'adding a map is a deliberate change: update this with it');
   assert.equal(packOffered('chalet', modules), true);
   assert.equal(packOffered('unlisted', modules), false, 'a folder alone is not enough');
   assert.equal(packOffered('chalet', []), false, 'a listed map without a folder');

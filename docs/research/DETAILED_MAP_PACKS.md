@@ -6,7 +6,7 @@ The contract is [pack.ts](../../ui/src/aim/theater/quality/pack.ts). The rendere
 
 ## Which maps the app offers
 
-A folder under `quality/maps/<slug>/` is not enough. The app offers Detailed for a map only when its slug is also in `READY_PACKS` in [ready.ts](../../ui/src/aim/theater/quality/maps/ready.ts). All twelve packs (Bank, Border, Chalet, Clubhouse, Coastline, Consulate, Kafe, Kanal, Lair, Nighthaven, Oregon, Villa) are listed since 2026-12-29. An unlisted map shows the published view and no Detailed choice.
+A folder under `quality/maps/<slug>/` is not enough. The app offers Detailed for a map only when its slug is also in `READY_PACKS` in [ready.ts](../../ui/src/aim/theater/quality/maps/ready.ts). All fourteen packs (Bank, Border, Calypso, Chalet, Clubhouse, Coastline, Consulate, Kafe, Kanal, Lair, Nighthaven, Oregon, Outback, Villa) are listed since 2026-12-29. An unlisted map shows the published view and no Detailed choice.
 
 Add a slug only after looking at the map in the capture tool below, floor by floor. `previewPack` opens an unlisted pack for captures and tests; the app never calls it.
 
