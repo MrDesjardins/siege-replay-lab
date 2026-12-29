@@ -129,7 +129,7 @@ test('a throw shows for two seconds on its own floor, then leaves quiet history'
   assert.equal(candidateLabel(headerRole),'Ace · SELMA? *');
   assert.match(candidateBasisTitle(headerRole) ?? '', /header role/);
   assert.equal(candidateBasisTitle(candidate), undefined);
-  assert.match(activityHint, /A \* after an operator name/);
+  assert.match(activityHint, /A \* at the end of a gadget label/);
   const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
   assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates.map(c => [c.index,c.held]),[[0,true]]);
 });
