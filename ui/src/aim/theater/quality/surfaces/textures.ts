@@ -336,6 +336,10 @@ function recipe(name: SurfaceName): Recipe {
 
 const cache = new Map<string, Surface>();
 
+export const hasSurface = (name: SurfaceName, size = TEXTURE_SIZE) => cache.has(`${name}:${size}`);
+/** Takes a surface generated elsewhere (see warm.ts). */
+export function adoptSurface(name: SurfaceName, value: Surface, size = TEXTURE_SIZE) { cache.set(`${name}:${size}`, value); }
+
 /** Deterministic for a name and size. The pixel data is cached for the session; GPU textures are not. */
 export function surface(name: SurfaceName, size = TEXTURE_SIZE): Surface {
   const key = `${name}:${size}`;

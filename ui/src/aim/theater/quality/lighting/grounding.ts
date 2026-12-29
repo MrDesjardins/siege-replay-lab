@@ -34,6 +34,9 @@ export function silhouette(solids: THREE.Object3D, floorZ: number, ceiling: numb
 }
 
 type Bounds = readonly [x: number, y: number, width: number, depth: number];
+/** Contact texels per metre: the longer side of the floor gets this many in all. */
+const CONTACT_SIZE = 1024;
+export const contactScale = ([, , width, depth]: Bounds) => CONTACT_SIZE / Math.max(width, depth);
 const drawn = new WeakMap<THREE.Object3D, { key: string; canvas: HTMLCanvasElement }>();
 
 /**

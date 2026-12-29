@@ -54,15 +54,17 @@ Every floor is drawn flat at its published base. Where saved tracks say a room i
 
 ## Register
 
-The [registry](../../ui/src/aim/theater/quality/maps/registry.ts) finds `maps/*/index.ts` itself. Each pack is a separate chunk, loaded when Detailed is chosen on its map, together with the common builders. A pack that throws while loading makes only its own map unavailable. A syntax or type error in any pack still fails the build for all of them.
+The [registry](../../ui/src/aim/theater/quality/maps/registry.ts) finds `maps/*/index.ts` itself. Each pack is a separate chunk. Hovering over or focusing **Detailed** starts the pack, common builders and candidate active-floor sheet in parallel. If the browser saved a Detailed choice, these start as soon as the fitted map is available in 3D Match Review. A pack that throws while loading makes only its own map unavailable. A syntax or type error in any pack still fails the build for all of them.
 
 ## Fail-closed, per floor
 
-A floor is dressed completely or not at all. A wrong sheet, a failed texture, a prop builder that throws, or a finish, stair or plinth that cannot be built leaves the published view, and the chip says so. While the pack or sheet loads, the published view shows.
+A wrong sheet, a failed texture, a prop builder that throws, or a finish, stair or plinth that cannot be built returns the whole floor to the published view. This also applies after a step has already been shown. The chip reports a load after 250 ms, and reports when the floor is unavailable.
 
 One floor is dressed at a time: the isolated one, otherwise the lowest floor on stage that the pack covers. Other floors draw quietly, as above. Tactical is unchanged.
 
-Built floors are kept while the map is open. Leaving Detailed frees their GPU memory and keeps the built scenes, so choosing it again does not rebuild them. The contact shade under the props is drawn once per floor and reused when the camera changes between cutaway and full height.
+The [floor loader](../../ui/src/aim/theater/quality/loader.ts) works in slices with an 8 ms budget between indivisible build operations. Surface pixels are generated in workers where supported. The floor on stage comes first. Slab, wall finishes, lights and stairs arrive together, with any models that stand in for a wall or stair. Large pieces follow, then small pieces and textiles. Records that replace the same published object appear together.
+
+While Detailed is selected, idle slices build the other pack floors, prioritizing floors on stage and then nearby floors. A floor switch can take over an idle build or cancel it. The cache is bounded by the current pack and holds at most one furnished and one bare scene per floor, with a shared sheet and finish set per floor. Offstage floor textures and geometry release their GPU buffers and upload again when shown. When the map closes, the floor cache is disposed. The contact shade for each prop set is reused between cutaway and full-height cameras. When the Detailed rig first appears, the canvas briefly holds its last frame while Three.js compiles the rig's shaders, then returns to demand rendering.
 
 ## Test
 
@@ -73,6 +75,8 @@ npm.cmd --prefix ui test
 While writing one pack, `PACK=<slug> node --experimental-strip-types --test scripts/test-detailed-packs.mjs` (from `ui/`) checks that pack alone and prints the rows to pin. Only the full run counts for a commit.
 
 [test-detailed-packs.mjs](../../ui/scripts/test-detailed-packs.mjs) runs over every pack folder: records are consistent, no solid floor prop crosses a displayed wall at its drawn position, every traced room is painted, every floor builds, props do not take reference rays, and disposal is complete. It also covers a synthetic pack, the `color` fallback and the ready list. A pack may add `ui/scripts/test-pack-<slug>.mjs`; list it in the `test` script in `ui/package.json`.
+
+[test-detailed-loading.mjs](../../ui/scripts/test-detailed-loading.mjs) checks step order, stand-ins, priority, takeover, cancellation, late failure, disposal and equivalence to the one-shot build on a three-floor synthetic pack.
 
 It also checks, for every pack folder:
 
@@ -115,11 +119,17 @@ Captures take turns through `out/render-quality/capture.lock`, so several author
 
 The harness is not the app shell. It does not show the engagement panels, the quality chip or a decoded replay. The full app flow (cuts, rewind, keyboard, fallback) is covered for Chalet only, by [render-quality.cjs](../../ui/scripts/render-quality.cjs). On 2026-12-29 each of the eight maps was also opened in the app on one saved match: every dressed floor was selected, with no page errors. The longest frame gap on first choosing Detailed was 0.7 to 1.1 s, and about 20 ms on coming back. Playing a saved duel with the frame cap off (RTX 5080, headless Edge, 1920 x 1080 page, Siege closed), the interval between drawn frames was 1.8 to 2.0 ms median and 2.1 to 2.5 ms at p95 in Detailed on Chalet B, Clubhouse 1F and Bank 1F, against 1.5 to 1.8 and 1.8 to 2.4 ms in Tactical. That is one machine; it does not cover slower GPUs or playing Siege at the same time.
 
+## Detailed loading measurements
+
+On 2026-12-29, a local Playwright harness opened a saved engagement on Chalet, Clubhouse, Bank and Lair in headless Edge at 1920 × 1080, with an RTX 5080 and Siege closed. The old and new UI bundles were served separately against the same local data service. Each run used a fresh browser and clicked Detailed without hovering over it first. The frame-gap probe sampled `requestAnimationFrame`, the long-task probe used `PerformanceObserver`, and the picture probe required the dressed plinth and a running canvas. Full completion also required the floor's ready chip. The second switch followed a six-second idle period.
+
+The original browser CPU profile sampled roughly 950 ms in shader setup and linking at cold entry, with about 600 ms of main-thread texture synthesis and two placements of the same furniture records. A Node probe separated finish generation, light baking and scene assembly. In the staged renderer, the worker handles finish pixels, the loader places each floor once, and the viewer starts its rig shaders before the first dress draw. Driver work for first use and texture upload can still occupy a frame.
+
 ## Limits
 
 - Every shape and height is a reading of one overhead sheet. No pack has been compared with game footage.
 - Wall fittings stay in place when a breakable wall segment is opened in the viewer.
 - The common builders ignore `color`; the fallback above recolours one material only.
-- In follow mode the first visit to a floor may read as loading while its sheet arrives.
+- A newly selected floor may still show the published view while its Detailed scene is prepared. See the [loading measurements](#detailed-loading-measurements).
 - On an upper floor, a flight arriving from below is drawn from its mined cells and looks jagged over an opening (Bank 2F main stair and lobby stair). Only flights starting on the floor are redrawn.
 - Upper floors have no roof or exterior. Outside the footprint is empty, and only the lowest floor has a solid plinth.

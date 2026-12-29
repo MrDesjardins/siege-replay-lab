@@ -1,7 +1,8 @@
 /**
  * The one eligibility decision for a Detailed floor. It is all or nothing: the pack's
  * sheet at its recorded size, then every model, finish, stair flight and the plinth.
- * Anything missing leaves the published view, lights included.
+ * Anything missing leaves the published view, lights included. A floor can be built in
+ * slices and shown in steps (see loader.ts); a step that fails takes the whole floor back.
  */
 import type * as THREE from 'three';
 import type { Map3D, Map3DFloor, Vec2 } from '../../types';
@@ -10,12 +11,13 @@ import { displayedPlan } from '../displayedPlan.ts';
 import { blueprintStairs, upperStairTreads } from '../mapSurfaces.ts';
 import type { FloorPack } from './pack.ts';
 import { arrangeFloor, sheetWalls } from './placement.ts';
-import { buildProps, packProjector, splitPhantoms, type DetailProps } from './props/build.ts';
+import { buildProps, packProjector, propBuilder, splitPhantoms, type DetailProps } from './props/build.ts';
 import type { Projector } from '../details/projection.ts';
 import { pendant, strayCells } from './quiet.ts';
 import type { Builder } from './props/kit.ts';
 import { buildPlinth } from './surfaces/plinth.ts';
-import { createShading, type Shading } from './surfaces/shading.ts';
+import { createShadingSteps, type Shading } from './surfaces/shading.ts';
+import { propStages } from './stages.ts';
 import { buildStairs, redrawn, uncoveredColumns } from './surfaces/stairs.ts';
 
 export type DetailedStatus = 'off' | 'loading' | 'ready' | 'unavailable';
@@ -45,8 +47,13 @@ export interface DetailedScene {
   /** By blueprintStairs index: cells outside this floor of a flight that does not lead into it. */
   strays: Map<number, (x: number, y: number) => boolean>;
   plinth: ReturnType<typeof buildPlinth>;
+  /** Frees GPU buffers and textures; the scene uploads them again if it is drawn again. */
+  release(): void;
   dispose(): void;
 }
+
+/** A floor build: yields between slices, and yields a scene where one is ready to show. */
+export type SceneSteps = Generator<DetailedScene | undefined, DetailedScene | null, void>;
 
 /** Natural pixel size of a loaded sheet, or null while there is no decoded image. */
 export function sheetSize(texture: THREE.Texture): [number, number] | null {
@@ -99,14 +106,33 @@ export function packVoids(map: Map3D, slug: string, floors: FloorPack[]): (Vec2[
   });
 }
 
+/** The pack floor as drawn, for a sheet of the expected size; null otherwise. */
+export function sheetFloor(map: Map3D, floor: Map3DFloor, source: FloorSource, texture: THREE.Texture) {
+  const size = sheetSize(texture);
+  const project = size ? packProjector(map, floor, source.slug, source.data.source, size) : null;
+  return size && project ? { size, project, data: drawnFloor(floor, source, project, map) } : null;
+}
+
+export type SheetFloor = NonNullable<ReturnType<typeof sheetFloor>>;
+
 /** Finishes for the floor, only for the expected sheet at its traced size. */
 export function prepareShading(map: Map3D, floor: Map3DFloor, source: FloorSource, texture: THREE.Texture,
   anisotropy: number): Shading | null {
-  const size = sheetSize(texture);
-  const project = size ? packProjector(map, floor, source.slug, source.data.source, size) : null;
-  if (!size || !project) return null;
+  const steps = shadingSteps(map, floor, source, texture, anisotropy);
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** `prepareShading` in slices. `drawn` saves placing the floor a second time. */
+export function* shadingSteps(map: Map3D, floor: Map3DFloor, source: FloorSource, texture: THREE.Texture,
+  anisotropy: number, drawn?: SheetFloor | null): Generator<undefined, Shading | null, void> {
   try {
-    return createShading(floor, drawnFloor(floor, source, project, map), anisotropy, size);
+    const own = drawn ?? sheetFloor(map, floor, source, texture);
+    if (!own) return null;
+    yield undefined;
+    return yield* createShadingSteps(floor, own.data, anisotropy, own.size);
   } catch (error) {
     console.warn('Detailed finishes failed; keeping the published view.', error);
     return null;
@@ -116,29 +142,41 @@ export function prepareShading(map: Map3D, floor: Map3DFloor, source: FloorSourc
 /** Everything that stands on the finishes. Null when any part cannot be built. */
 export function buildDetailedScene(map: Map3D, index: number, source: FloorSource, texture: THREE.Texture, shading: Shading,
   interior: boolean, build: typeof buildProps = buildProps): DetailedScene | null {
+  const steps = sceneSteps(map, index, source, texture, shading, interior, { build });
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** Props take the same baked pools as the floor and walls around them. */
+function lightProps(props: DetailProps, shading: Shading) {
+  props.group.traverse(object => {
+    const material = (object as THREE.Mesh).material as THREE.Material & { isMeshStandardMaterial?: boolean } | undefined;
+    if (!material?.isMeshStandardMaterial) return;
+    material.onBeforeCompile = shading.lit;
+    material.customProgramCacheKey = () => 'detail-lit';
+    material.needsUpdate = true;
+  });
+}
+
+/**
+ * `buildDetailedScene` in slices. While `staged` answers true it also yields a scene with the
+ * furnishings of each finished step; those share the flights and plinth, and each is the
+ * caller's to dispose. The returned scene is the same as the one-shot build.
+ */
+export function* sceneSteps(map: Map3D, index: number, source: FloorSource, texture: THREE.Texture, shading: Shading,
+  interior: boolean, options: { drawn?: SheetFloor | null; staged?: () => boolean; build?: typeof buildProps } = {}): SceneSteps {
   const floor = map.floors[index];
   const size = sheetSize(texture);
   const project = floor && size ? packProjector(map, floor, source.slug, source.data.source, size) : null;
   if (!floor || !project) return null;
   const owned: { dispose(): void }[] = [];
   const dispose = () => owned.forEach(item => item.dispose());
+  let builder: ReturnType<typeof propBuilder> | undefined;
+  let done = false;
   try {
-    const data = drawnFloor(floor, source, project, map);
-    let props: DetailProps | null = null;
-    if (interior) {
-      props = build({ ...data, props: data.props.filter(record => !pendant(record)) }, floor.zBase, project, source.builders);
-      if (!props) throw Error('No props were built');
-      owned.push(props);
-      if (props.failed.length) throw Error(`Props incomplete: ${props.failed.join(', ')}`);
-      // Props take the same baked pools as the floor and walls around them.
-      props.group.traverse(object => {
-        const material = (object as THREE.Mesh).material as THREE.Material & { isMeshStandardMaterial?: boolean } | undefined;
-        if (!material?.isMeshStandardMaterial) return;
-        material.onBeforeCompile = shading.lit;
-        material.customProgramCacheKey = () => 'detail-lit';
-        material.needsUpdate = true;
-      });
-    }
+    const data = options.drawn?.data ?? drawnFloor(floor, source, project, map);
     const covered = blueprintStairs(map).flatMap((stair, k) => {
       const well = redrawn(stair, index, data.stairwells);
       return well ? [{ k, well, stair: { ...stair, columns: uncoveredColumns(stair, well) } }] : [];
@@ -150,7 +188,7 @@ export function buildDetailedScene(map: Map3D, index: number, source: FloorSourc
       owned.push(flights.built);
     }
     // Cells a prop draws are hidden only while that prop is on stage.
-    const hidden = [...data.phantomStairs ?? [], ...props ? data.modelledStairs ?? [] : []].map(polygon => polygon.map(project));
+    const hidden = [...data.phantomStairs ?? [], ...interior ? data.modelledStairs ?? [] : []].map(polygon => polygon.map(project));
     const phantomStair = covers(hidden);
     const outlines = [floor.footprint, ...(data.extraFloor ?? []).map(polygon => polygon.map(project))];
     const strays: DetailedScene['strays'] = new Map();
@@ -163,10 +201,53 @@ export function buildDetailedScene(map: Map3D, index: number, source: FloorSourc
     // Anything built below this floor shows through its openings, so only the lowest floor is solid.
     const plinth = buildPlinth(floor.footprint, floor.zBase, !map.floors.some(other => other.zBase < floor.zBase));
     owned.push(plinth);
-    return { index, texture, shading, props, flights, phantomStair, strays, plinth, dispose };
+    yield undefined;
+
+    const scene = (props: DetailProps | null, release: () => void, free: () => void): DetailedScene =>
+      ({ index, texture, shading, props, flights, phantomStair, strays, plinth, release, dispose: free });
+
+    let props: DetailProps | null = null;
+    if (interior) {
+      const records = data.props.filter(record => !pendant(record));
+      const incomplete = (failed: string[]) => Error(`Props incomplete: ${failed.join(', ')}`);
+      if (options.build && options.build !== buildProps) {
+        props = options.build({ ...data, props: records }, floor.zBase, project, source.builders);
+        if (!props) throw Error('No props were built');
+        owned.push(props);
+        if (props.failed.length) throw incomplete(props.failed);
+      } else {
+        builder = propBuilder(data, floor.zBase, project, source.builders);
+        const steps = options.staged ? propStages(data, records, project) : [records];
+        const shown: typeof records = [];
+        for (let step = 0; step < steps.length; step++) {
+          for (const record of steps[step]!) {
+            if (!builder.add(record)) throw incomplete([record.id]);
+            shown.push(record);
+            yield undefined;
+          }
+          // Nothing to show after the last step, or when a later step adds nothing.
+          if (!options.staged?.() || !steps.slice(step + 1).some(list => list.length)) continue;
+          yield undefined;
+          const part = builder.assemble(records.filter(record => shown.includes(record)), false);
+          lightProps(part, shading);
+          yield scene(part, () => part.release(), () => part.dispose());
+        }
+        builder.textiles();
+        yield undefined;
+        props = builder.assemble(records);
+        owned.push(props);
+        if (props.failed.length) throw incomplete(props.failed);
+      }
+      lightProps(props, shading);
+    }
+    done = true;
+    return scene(props, () => { props?.release(); flights?.built.release(); plinth.release(); }, dispose);
   } catch (error) {
-    dispose();
     console.warn('Detailed floor unavailable; keeping the published view.', error);
     return null;
+  } finally {
+    builder?.dispose();
+    // Also when the caller abandons the build half way.
+    if (!done) dispose();
   }
 }

@@ -19,6 +19,11 @@ const CREASE = Math.PI / 5;
 export class Prop {
   parts: Part[] = [];
   instances: Instanced[] = [];
+  private readonly instanceSources: Map<string, THREE.BufferGeometry>;
+
+  constructor(instanceSources = shared) {
+    this.instanceSources = instanceSources;
+  }
 
   add(finish: Finish, color: string, geometry: THREE.BufferGeometry) {
     this.parts.push({ geometry, finish, color });
@@ -71,8 +76,8 @@ export class Prop {
   }
 
   instance(key: string, make: () => THREE.BufferGeometry, finish: Finish, color: string, matrix: THREE.Matrix4) {
-    let geometry = shared.get(key);
-    if (!geometry) shared.set(key, geometry = make());
+    let geometry = this.instanceSources.get(key);
+    if (!geometry) this.instanceSources.set(key, geometry = make());
     this.instances.push({ key, geometry, finish, color, matrix });
   }
 }

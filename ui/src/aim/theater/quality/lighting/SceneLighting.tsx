@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { environmentFor } from './environment';
 
 /** The void around the isolated floor. */
 export const VOID = '#151b25';
@@ -21,13 +21,9 @@ export function SceneLighting({ x, y, z, span, shadowSize }: { x: number; y: num
   // A layout effect, so the first frame already has the environment: set after it, every
   // lit shader on the floor compiled a second time.
   useLayoutEffect(() => {
-    const generator = new THREE.PMREMGenerator(gl);
-    const room = new RoomEnvironment();
-    const environment = generator.fromScene(room, .04);
-    room.dispose();
-    generator.dispose();
+    const environment = environmentFor(gl);
     const previous = { environment: scene.environment, intensity: scene.environmentIntensity, exposure: gl.toneMappingExposure };
-    scene.environment = environment.texture;
+    scene.environment = environment;
     scene.environmentRotation.set(Math.PI / 2, 0, 0);
     scene.environmentIntensity = .16;
     gl.toneMappingExposure = 1.08;
@@ -37,7 +33,6 @@ export function SceneLighting({ x, y, z, span, shadowSize }: { x: number; y: num
       scene.environmentIntensity = previous.intensity;
       scene.environmentRotation.set(0, 0, 0);
       gl.toneMappingExposure = previous.exposure;
-      environment.dispose();
       invalidate();
     };
   }, [gl, scene, invalidate]);
@@ -55,12 +50,16 @@ export function SceneLighting({ x, y, z, span, shadowSize }: { x: number; y: num
     camera.near = 1;
     camera.far = 110;
     camera.updateProjectionMatrix();
+    invalidate();
+  }, [x, y, z, span, target, invalidate]);
+
+  useLayoutEffect(() => {
+    const light = key.current;
+    if (!light) return;
     light.shadow.mapSize.set(shadowSize, shadowSize);
-    light.shadow.map?.dispose();
-    light.shadow.map = null;
     invalidate();
     return () => { light.shadow.map?.dispose(); light.shadow.map = null; };
-  }, [x, y, z, span, shadowSize, target, invalidate]);
+  }, [shadowSize, invalidate]);
 
   return <>
     <hemisphereLight args={['#c4d2ee', '#4d3f34', .42]} />

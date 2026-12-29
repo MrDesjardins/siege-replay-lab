@@ -72,6 +72,10 @@ export function createLightBake(lights: BakedLight[], bounds: Bounds, metresPerT
   let previous = '';
   return {
     data, width, height, bounds,
+    /** Fills the layers `update(spans)` will need, pausing after each light. */
+    *prepare(spans: Span[]) {
+      for (const light of lights) { layer(light, spans); yield undefined; }
+    },
     /** Returns true when the map changed. */
     update(spans: Span[]) {
       const layers = lights.map(light => layer(light, spans));

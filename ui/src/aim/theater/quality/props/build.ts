@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Map3D, Map3DFloor, Vec2 } from '../../../types';
 import { sheetProjector, type Projector } from '../../details/projection.ts';
 import type { FloorPack, PropRecord } from '../pack.ts';
-import { clearShared, Prop, matrix, type Builder, type Finish, type Instanced, type Part } from './kit.ts';
+import { Prop, matrix, type Builder, type Finish, type Instanced, type Part } from './kit.ts';
 import { clipToBox, drape, textileTexture, type TextileKind } from './textiles.ts';
 
 /** Just above the slab; textiles lie here and props stand on the same plane. */
@@ -60,6 +60,8 @@ export interface DetailProps {
   phantoms: { a: Vec2; b: Vec2 }[];
   stats: { triangles: number; meshes: number; perProp: Record<string, number> };
   setClay(on: boolean): void;
+  /** Frees GPU buffers and textures, keeping materials so their shaders stay compiled. */
+  release(): void;
   dispose(): void;
 }
 
@@ -86,7 +88,11 @@ function paint(geometry: THREE.BufferGeometry, color: string) {
   geometry.deleteAttribute('uv');
   geometry.clearGroups();
   if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
-  if (!geometry.getIndex()) geometry.setIndex(Array.from({ length: count }, (_, i) => i));
+  if (!geometry.getIndex()) {
+    const index = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+    for (let i = 0; i < count; i++) index[i] = i;
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  }
   // A part may bake its own gradient.
   if (geometry.getAttribute('color')) return geometry;
   const tone = new THREE.Color(color);
@@ -126,23 +132,33 @@ function recolourBody(prop: Prop, color: string) {
   for (const piece of [...prop.parts, ...prop.instances]) if (piece.color === body) piece.color = color;
 }
 
-/** `floor` is the pack data as drawn (see placement.ts); `z0` the floor's height in world metres. */
-export function buildProps(floor: FloorPack, z0: number, project: Projector, builders: Record<string, Builder>,
-  records: PropRecord[] = floor.props): DetailProps {
-  const z = z0 + FLOOR_LIFT;
-  const group = new THREE.Group();
-  group.name = 'Detailed props';
-  const placed: PlacedProp[] = [], failed: string[] = [], replaced = new Set<string>(floor.suppress);
-  const parts = new Map<Finish, THREE.BufferGeometry[]>();
-  const instances = new Map<string, Instanced[]>();
-  const perProp: Record<string, number> = {};
-  const triangles = (g: THREE.BufferGeometry) => (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
+const triangles = (g: THREE.BufferGeometry) => (g.getIndex()?.count ?? g.getAttribute('position').count) / 3;
 
-  for (const record of records) {
+interface Built {
+  at: PlacedProp;
+  parts: { finish: Finish; geometry: THREE.BufferGeometry }[];
+  instances: Instanced[];
+  triangles: number;
+}
+
+/**
+ * Builds a floor's records one at a time and merges whichever are built, so a floor can be
+ * made in slices and shown in steps. The meshes are the same as `buildProps` makes for the
+ * same records, whatever order they were added in.
+ */
+export function propBuilder(floor: FloorPack, z0: number, project: Projector, builders: Record<string, Builder>) {
+  const z = z0 + FLOOR_LIFT;
+  const made = new Map<PropRecord, Built | null>();
+  const instanceSources = new Map<string, THREE.BufferGeometry>();
+  let cloth: { kind: TextileKind; geometry: THREE.BufferGeometry; texture: THREE.Texture }[] | null = null;
+
+  /** False when the record cannot be built. */
+  function add(record: PropRecord): boolean {
+    made.set(record, null);
     const build = builders[record.kind];
-    if (!build) { failed.push(record.id); continue; }
+    if (!build) return false;
     const at = placeProp(record, project);
-    const prop = new Prop();
+    const prop = new Prop(instanceSources);
     let read = false;
     try {
       build(prop, { L: at.length, W: at.width, H: record.height, variant: record.variant ?? 0,
@@ -150,120 +166,174 @@ export function buildProps(floor: FloorPack, z0: number, project: Projector, bui
     } catch (error) {
       console.warn(`Detailed prop ${record.id} failed; keeping the published shape.`, error);
       prop.parts.forEach(part => part.geometry.dispose());
-      failed.push(record.id);
-      continue;
+      return false;
     }
     if (record.color && !read) recolourBody(prop, record.color);
     const pose = matrix(at.centre[0], at.centre[1], z, at.yaw);
     let count = 0;
-    for (const { geometry, finish, color } of prop.parts as Part[]) {
+    const parts = (prop.parts as Part[]).map(({ geometry, finish, color }) => {
       paint(geometry, color).applyMatrix4(pose);
       count += triangles(geometry);
-      if (!parts.has(finish)) parts.set(finish, []);
-      parts.get(finish)!.push(geometry);
-    }
-    for (const instance of prop.instances) {
-      const key = `${instance.key}|${instance.finish}|${instance.color}`;
+      return { finish, geometry };
+    });
+    const instances = prop.instances.map(instance => {
       count += triangles(instance.geometry);
-      if (!instances.has(key)) instances.set(key, []);
-      instances.get(key)!.push({ ...instance, matrix: pose.clone().multiply(instance.matrix) });
+      return { ...instance, matrix: pose.clone().multiply(instance.matrix) };
+    });
+    made.set(record, { at, parts, instances, triangles: count });
+    return true;
+  }
+
+  /** Floor textiles: one mesh per pattern and colour, clipped to the owning room. */
+  function textiles() {
+    if (cloth) return cloth;
+    const grouped = new Map<string, { kind: TextileKind; color?: string; list: THREE.BufferGeometry[] }>();
+    floor.textiles.forEach((textile, i) => {
+      const room = floor.rooms[textile.room];
+      if (!room) return;
+      const xs = room.map(p => p[0]), ys = room.map(p => p[1]);
+      const polygon = clipToBox(textile.polygon, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]).map(project);
+      if (polygon.length < 3) return;
+      const geometry = drape(polygon, z0 + FLOOR_LIFT - .006 + textile.layer * .004, textile.kind === 'tarp' ? .012 : 0, i + 1);
+      const key = textile.kind + (textile.color ?? '');
+      if (!grouped.has(key)) grouped.set(key, { kind: textile.kind, color: textile.color, list: [] });
+      grouped.get(key)!.list.push(geometry);
+    });
+    return cloth = [...grouped.values()].map(({ kind, color, list }) => {
+      const merged = mergeGeometries(list, false)!;
+      list.forEach(g => g.dispose());
+      return { kind, geometry: merged, texture: textileTexture(kind, color) };
+    });
+  }
+
+  /** Meshes for those of `records` already added, in the order given. */
+  function assemble(records: PropRecord[] = floor.props, finished = true): DetailProps {
+    const group = new THREE.Group();
+    group.name = 'Detailed props';
+    const placed: PlacedProp[] = [], failed: string[] = [], replaced = new Set<string>(floor.suppress);
+    const parts = new Map<Finish, THREE.BufferGeometry[]>();
+    const instances = new Map<string, Instanced[]>();
+    const perProp: Record<string, number> = {};
+    for (const record of records) {
+      const built = made.get(record);
+      if (built === undefined) continue;
+      if (built === null) { failed.push(record.id); continue; }
+      for (const { finish, geometry } of built.parts) {
+        if (!parts.has(finish)) parts.set(finish, []);
+        parts.get(finish)!.push(geometry);
+      }
+      for (const instance of built.instances) {
+        const key = `${instance.key}|${instance.finish}|${instance.color}`;
+        if (!instances.has(key)) instances.set(key, []);
+        instances.get(key)!.push(instance);
+      }
+      perProp[record.id] = Math.round(built.triangles);
+      placed.push(built.at);
+      record.replaces?.forEach(id => replaced.add(id));
     }
-    perProp[record.id] = Math.round(count);
-    placed.push(at);
-    record.replaces?.forEach(id => replaced.add(id));
-  }
 
-  const solids: { mesh: THREE.Mesh; material: THREE.Material }[] = [];
-  const owned: { dispose(): void }[] = [];
-  const stats = { triangles: 0, meshes: 0, perProp };
-  const adopt = (mesh: THREE.Mesh, tris: number) => {
-    // Decoration only: never a pick, sightline, pivot or collision target.
-    mesh.raycast = noRaycast;
-    mesh.userData.recapProp = true;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.renderOrder = 1;
-    group.add(mesh);
-    solids.push({ mesh, material: mesh.material as THREE.Material });
-    owned.push(mesh.geometry, mesh.material as THREE.Material);
-    stats.triangles += tris;
-    stats.meshes++;
-  };
+    const solids: { mesh: THREE.Mesh; material: THREE.Material }[] = [];
+    const materials: THREE.Material[] = [];
+    const buffers: { dispose(): void }[] = [];
+    const stats = { triangles: 0, meshes: 0, perProp };
+    const adopt = (mesh: THREE.Mesh, tris: number) => {
+      // Decoration only: never a pick, sightline, pivot or collision target.
+      mesh.raycast = noRaycast;
+      mesh.userData.recapProp = true;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.renderOrder = 1;
+      group.add(mesh);
+      solids.push({ mesh, material: mesh.material as THREE.Material });
+      buffers.push(mesh.geometry);
+      if (!materials.includes(mesh.material as THREE.Material)) materials.push(mesh.material as THREE.Material);
+      stats.triangles += tris;
+      stats.meshes++;
+    };
 
-  const materials = new Map<Finish, THREE.Material>();
-  const shade = (finish: Finish) => {
-    let out = materials.get(finish);
-    if (!out) materials.set(finish, out = material(finish));
-    return out;
-  };
+    const shades = new Map<Finish, THREE.Material>();
+    const shade = (finish: Finish) => {
+      let out = shades.get(finish);
+      if (!out) shades.set(finish, out = material(finish));
+      return out;
+    };
 
-  for (const [finish, list] of parts) {
-    const merged = mergeGeometries(list, false);
-    list.forEach(g => g.dispose());
-    if (!merged) throw Error(`Could not merge ${finish} parts`);
-    const mesh = new THREE.Mesh(merged, shade(finish));
-    mesh.name = 'Detailed props ' + finish;
-    adopt(mesh, triangles(merged));
-  }
-  for (const [key, list] of instances) {
-    const geometry = paint(list[0].geometry.clone(), list[0].color);
-    const mesh = new THREE.InstancedMesh(geometry, shade(list[0].finish), list.length);
-    list.forEach((entry, i) => mesh.setMatrixAt(i, entry.matrix));
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    mesh.name = 'Detailed props instanced ' + key;
-    adopt(mesh, triangles(geometry) * list.length);
-  }
-  clearShared();
+    for (const [finish, list] of parts) {
+      const merged = mergeGeometries(list, false);
+      if (!merged) throw Error(`Could not merge ${finish} parts`);
+      const mesh = new THREE.Mesh(merged, shade(finish));
+      mesh.name = 'Detailed props ' + finish;
+      adopt(mesh, triangles(merged));
+    }
+    for (const [key, list] of instances) {
+      const geometry = paint(list[0].geometry.clone(), list[0].color);
+      const mesh = new THREE.InstancedMesh(geometry, shade(list[0].finish), list.length);
+      list.forEach((entry, i) => mesh.setMatrixAt(i, entry.matrix));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.name = 'Detailed props instanced ' + key;
+      adopt(mesh, triangles(geometry) * list.length);
+    }
 
-  // Floor textiles: one mesh per pattern and colour, clipped to the owning room.
-  const built = new Set(placed.map(p => p.record.id));
-  const cloth = new Map<string, { kind: TextileKind; color?: string; list: THREE.BufferGeometry[] }>();
-  floor.textiles.forEach((textile, i) => {
-    const room = floor.rooms[textile.room];
-    if (!room) return;
-    const xs = room.map(p => p[0]), ys = room.map(p => p[1]);
-    const polygon = clipToBox(textile.polygon, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]).map(project);
-    if (polygon.length < 3) return;
-    const geometry = drape(polygon, z0 + FLOOR_LIFT - .006 + textile.layer * .004, textile.kind === 'tarp' ? .012 : 0, i + 1);
-    const key = textile.kind + (textile.color ?? '');
-    if (!cloth.has(key)) cloth.set(key, { kind: textile.kind, color: textile.color, list: [] });
-    cloth.get(key)!.list.push(geometry);
-  });
-  for (const { kind, color, list } of cloth.values()) {
-    const merged = mergeGeometries(list, false)!;
-    list.forEach(g => g.dispose());
-    const texture = textileTexture(kind, color);
-    const mat = new THREE.MeshStandardMaterial({ map: texture, roughness: kind === 'tarp' ? .52 : .95, metalness: 0,
-      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    mat.name = 'Detailed prop ' + kind;
-    owned.push(texture);
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.name = 'Detailed textiles ' + kind;
-    mesh.userData.textile = true;
-    adopt(mesh, triangles(merged));
-    mesh.castShadow = false;
-  }
+    for (const { kind, geometry, texture } of finished ? textiles() : []) {
+      const mat = new THREE.MeshStandardMaterial({ map: texture, roughness: kind === 'tarp' ? .52 : .95, metalness: 0,
+        side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      mat.name = 'Detailed prop ' + kind;
+      buffers.push(texture);
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.name = 'Detailed textiles ' + kind;
+      mesh.userData.textile = true;
+      adopt(mesh, triangles(geometry));
+      mesh.castShadow = false;
+    }
 
-  const clay = new THREE.MeshStandardMaterial({ color: '#aaa7a0', roughness: .82, metalness: 0, side: THREE.DoubleSide });
-  clay.name = 'Detailed prop clay';
-  owned.push(clay);
-  const out: DetailProps = {
-    group, placed, failed, replaced,
-    phantoms: floor.phantomWalls.filter(w => built.has(w.prop)).map(w => ({ a: project(w.a), b: project(w.b) })),
-    stats,
-    setClay(on) { solids.forEach(({ mesh, material: finished }) => { mesh.material = on ? clay : finished; }); },
-    dispose() {
+    const clay = new THREE.MeshStandardMaterial({ color: '#aaa7a0', roughness: .82, metalness: 0, side: THREE.DoubleSide });
+    clay.name = 'Detailed prop clay';
+    materials.push(clay);
+    const built = new Set(placed.map(p => p.record.id));
+    const release = () => {
       group.traverse(object => { if (object instanceof THREE.InstancedMesh) object.dispose(); });
       // Children stay attached: a remount re-uploads disposed buffers.
-      owned.forEach(resource => resource.dispose());
-    },
-  };
-  group.userData.detailProps = {
-    ids: placed.map(p => p.record.id), replaced: [...replaced], failed, stats,
-    setClay: out.setClay,
-  };
-  return out;
+      buffers.forEach(resource => resource.dispose());
+    };
+    const out: DetailProps = {
+      group, placed, failed, replaced,
+      phantoms: floor.phantomWalls.filter(w => built.has(w.prop)).map(w => ({ a: project(w.a), b: project(w.b) })),
+      stats,
+      setClay(on) { solids.forEach(({ mesh, material: finished }) => { mesh.material = on ? clay : finished; }); },
+      release,
+      dispose() { release(); materials.forEach(resource => resource.dispose()); },
+    };
+    group.userData.detailProps = {
+      ids: placed.map(p => p.record.id), replaced: [...replaced], failed, stats,
+      setClay: out.setClay,
+    };
+    if (finished) cloth = null; // The returned scene now owns the textiles.
+    return out;
+  }
+
+  function dispose() {
+    for (const built of made.values()) built?.parts.forEach(part => part.geometry.dispose());
+    instanceSources.forEach(geometry => geometry.dispose());
+    cloth?.forEach(({ geometry, texture }) => { geometry.dispose(); texture.dispose(); });
+    made.clear();
+    instanceSources.clear();
+    cloth = null;
+  }
+
+  return { add, textiles, assemble, dispose };
+}
+
+/** `floor` is the pack data as drawn (see placement.ts); `z0` the floor's height in world metres. */
+export function buildProps(floor: FloorPack, z0: number, project: Projector, builders: Record<string, Builder>,
+  records: PropRecord[] = floor.props): DetailProps {
+  const builder = propBuilder(floor, z0, project, builders);
+  try {
+    records.forEach(builder.add);
+    return builder.assemble(records);
+  } finally {
+    builder.dispose();
+  }
 }
 
 const noRaycast = () => undefined;

@@ -1,6 +1,7 @@
 ﻿import type { DetailedCoverage, RenderQuality } from './theater/quality/quality';
 import type { DetailedState } from './theater/quality/useDetailedScene';
 import { hasPack } from './theater/quality/maps/registry';
+import { preloadDetailed } from './theater/quality/preload';
 import { MAP_LABELS } from '../lib/mapLabels';
 import { isTextEntry, modalKeyOwned } from '../lib/modalKeys';
 import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -182,9 +183,32 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
     returnTo={returnTo} source={from ? { id: from, chosen: Boolean(chosen), returnTo } : undefined} />;
 }
 
+/** A load shorter than this says nothing about itself. */
+const CHIP_DELAY_MS = 250;
+const QUALITY_STORAGE_KEY = 'siege-replay-lab:match-review-quality';
+
+function savedRenderQuality(): RenderQuality {
+  try {
+    return window.localStorage.getItem(QUALITY_STORAGE_KEY) === 'detailed' ? 'detailed' : 'tactical';
+  } catch {
+    return 'tactical';
+  }
+}
+
+/** True once `on` has lasted CHIP_DELAY_MS. */
+function useLasting(on: boolean) {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!on) { setLasting(false); return undefined; }
+    const timer = window.setTimeout(() => setLasting(true), CHIP_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [on]);
+  return on && lasting;
+}
+
 /** `floor` names the pack floor the state speaks of, as "Chalet B"; null when the map has none. */
-function detailedChip(coverage: DetailedCoverage, floor: string | null): string {
-  if (coverage === 'loading') return 'Detailed loading…';
+function detailedChip(coverage: DetailedCoverage, floor: string | null, slow: boolean, partial?: boolean): string {
+  if (coverage === 'loading') return !slow ? 'Detailed' : partial ? 'Detailed loading furniture…' : 'Detailed loading…';
   if (coverage === 'unavailable') return 'Detailed unavailable · published view';
   if (!floor) return 'Detailed inactive · no Detailed scene for this map';
   return coverage === 'isolated' ? `Detailed · ${floor}` : coverage === 'partial' ? `Detailed partial · ${floor}`
@@ -244,8 +268,13 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     if (!embedded || !onSharedTime) return undefined;
     return clock.subscribeTime(onSharedTime);
   }, [embedded, onSharedTime, clock]);
-  const [renderQuality, setRenderQuality] = useState<RenderQuality>('tactical');
+  const [renderQuality, setRenderQuality] = useState(savedRenderQuality);
+  const chooseQuality = (quality: RenderQuality) => {
+    setRenderQuality(quality);
+    try { window.localStorage.setItem(QUALITY_STORAGE_KEY, quality); } catch { /* keep the in-memory choice */ }
+  };
   const [detailedState, setDetailedState] = useState<DetailedState>({ coverage: 'inactive', floor: -1 });
+  const detailedSlow = useLasting(detailedState.coverage === 'loading');
   const [showRoomLabels, setShowRoomLabels] = useState(true);
   /** Presentation only: hides stage overlays without touching any analysis setting. */
   const [cleanView, setCleanView] = useState(false);
@@ -445,6 +474,24 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     const event = activeReplayEvent(events, selectedEvent, t);
     return event ? contexts.get(event.id) ?? null : null;
   }, [contexts, events, selectedEvent]);
+  const preload = useCallback(() => {
+    if (!stageMap || !detailedOffered) return;
+    const t = clock.t;
+    let index = 0;
+    if (typeof floorMode === 'number') index = floorMode;
+    else if (floorMode === 'auto') {
+      const context = eventAt(t);
+      const floors = [...detail.actors.filter(actor => actor.role === 'player' || actor.role === 'enemy')
+        .map(actor => encounterActorFloor(detail, actor, stageMap, t).floor), ...context?.ghosts.map(ghost => ghost.floor) ?? []]
+        .filter((floor): floor is number => floor !== null);
+      index = isolateFloor ? encounterFloor(stageMap, detail, t, floorMode, preset === 'enemy', context) ?? 0
+        : floors.length ? Math.min(...floors) : 0;
+    }
+    preloadDetailed(stageMap, [index]);
+  }, [stageMap, detailedOffered, clock, floorMode, eventAt, detail, isolateFloor, preset]);
+  useEffect(() => {
+    if (stageView === '3d' && renderQuality === 'detailed') preload();
+  }, [stageView, renderQuality, preload]);
   const watchHref = (id: number, browseMode = scope) => aimHref({ view: 'engagement', id, browse: browseMode, player: browsePlayer, matchId: e.matchId, round: roundScope,
     returnTo: returnMatch ? returnTo : undefined });
 
@@ -686,7 +733,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               map={stageMap}
               clock={clock}
               preset={preset}
-              renderQuality={renderQuality}
+              renderQuality={detailedOffered ? renderQuality : 'tactical'}
               onDetailedCoverage={setDetailedState}
               showRoomLabels={showRoomLabels}
               cleanView={cleanView}
@@ -960,9 +1007,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
             {cameras}
             {stageView === '3d' && detailedOffered &&
               <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Rendering quality">
-                <button type="button" aria-pressed={renderQuality === 'tactical'} onClick={() => setRenderQuality('tactical')}>Tactical</button>
-                <button type="button" aria-pressed={renderQuality === 'detailed'} onClick={() => setRenderQuality('detailed')}
-                  title="Illustrative materials, furnishings and figures for the floor on stage">Detailed</button>
+                <button type="button" aria-pressed={renderQuality === 'tactical'} onClick={() => chooseQuality('tactical')}>Tactical</button>
+                <button type="button" aria-pressed={renderQuality === 'detailed'} onClick={() => chooseQuality('detailed')}
+                  title="Illustrative materials, furnishings and figures for the floor on stage"
+                  onPointerEnter={preload} onFocus={preload}>Detailed</button>
               </div>}
             {stageView === '3d' && <button type="button" className="btn btn--ghost aim-clean-toggle" aria-pressed={cleanView}
               onClick={() => setCleanView(!cleanView)}
@@ -1044,9 +1092,9 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     <StageNotice clock={clock} detail={detail} map={map} mapStatus={mapStatus} mapUsable={Boolean(mapUsable)}
       stageView={stageView} eventAt={eventAt} onTracks={() => setStageView('tracks')} />
     <div className="aim-stage__chips">
-      {stageView === '3d' && renderQuality === 'detailed' && <span className="aim-stage-chip"
+      {stageView === '3d' && detailedOffered && renderQuality === 'detailed' && <span className="aim-stage-chip" data-state={detailedCoverage}
         title={detailedCoverage === 'unavailable' ? 'The floor sheet or a model could not be prepared, so the published view is shown'
-          : 'Detailed finishes and furnishings are schematic'}>{detailedChip(detailedCoverage, detailedName)}</span>}
+          : 'Detailed finishes and furnishings are schematic'}>{detailedChip(detailedCoverage, detailedName, detailedSlow, detailedState.partial)}</span>}
       {stageView === '3d' && renderQuality === 'detailed' && (detailedCoverage === 'partial' || detailedCoverage === 'inactive') && detailedFloor &&
         <button type="button" className="aim-stage-chip aim-stage-chip--action" title={`Show only floor ${detailedFloor.name}, where the Detailed scene is modelled`}
           onClick={() => { stageRoot.current?.focus({ preventScroll: true }); setFloorMode(detailedState.floor); onFloor?.(detailedFloor.name); }}>Show {detailedName} only</button>}

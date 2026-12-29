@@ -76,23 +76,44 @@ function withWorld(shader: Parameters<Patch>[0]) {
     `#include <fog_vertex>\n${WORLD_VERTEX}`)}`;
 }
 
+const usedFloors = (data: Pick<FloorPack, 'regions'>) =>
+  FLOOR_FINISHES.filter((f, i) => i === 0 || data.regions.some(region => region.finish === f));
+const usedWalls = (data: Pick<FloorPack, 'walls'>) =>
+  WALL_FINISHES.filter((f, i) => i === 0 || f === 'plank' || data.walls.some(wall => wall.finish === f));
+/** Every surface a floor's finishes and stair flights sample. */
+export const shadingSurfaces = (data: Pick<FloorPack, 'regions' | 'walls'>): SurfaceName[] =>
+  [...new Set<SurfaceName>([...usedFloors(data), ...usedWalls(data).map(wallSurface), 'plank', 'concrete'])];
+
 export function createShading(floor: Map3DFloor, data: FloorPack, anisotropy: number, size: [number, number] = data.source.size) {
+  const steps = createShadingSteps(floor, data, anisotropy, size);
+  for (;;) {
+    const next = steps.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** `createShading`, pausing between its expensive parts. */
+export function* createShadingSteps(floor: Map3DFloor, data: FloorPack, anisotropy: number, size: [number, number] = data.source.size) {
   const project = sheetProjector(floor.imageCorners, { width: size[0], height: size[1] });
   if (!project || floor.footprint.length < 3) return null;
   // Only the finishes this floor uses are generated and uploaded; the first of each is the default.
-  const floors = FLOOR_FINISHES.filter((f, i) => i === 0 || data.regions.some(region => region.finish === f));
-  const walls = WALL_FINISHES.filter((f, i) => i === 0 || f === 'plank' || data.walls.some(wall => wall.finish === f));
+  const floors = usedFloors(data);
+  const walls = usedWalls(data);
   const floorNames: SurfaceName[] = [...floors], wallNames = walls.map(wallSurface);
+  for (const name of shadingSurfaces(data)) { surface(name); yield undefined; }
   const mask = floorMask(floor.footprint, project, data, floors);
   const region = maskTexture(mask.data, mask.width, mask.height);
   // Linear so grime has soft edges; the finish and inside flags are fetched unfiltered.
   region.minFilter = region.magFilter = THREE.LinearFilter;
   const tint = mask.tint ? maskTexture(mask.tint, mask.width, mask.height, true) : maskTexture(new Uint8Array(4), 1, 1, true);
+  yield undefined;
   const faces = wallMask(mask.bounds, project, data, walls);
   const sides = maskTexture(faces.data, faces.width, faces.height, true);
+  yield undefined;
   const bake = createLightBake(packLights(data.lights, project), mask.bounds);
   const light = new THREE.DataTexture(bake.data, bake.width, bake.height);
   light.magFilter = light.minFilter = THREE.LinearFilter;
+  yield undefined;
   const floorAlbedo = layers(floorNames, 'albedo', anisotropy), floorNormal = layers(floorNames, 'normal', anisotropy);
   const wallAlbedo = layers(wallNames, 'albedo', anisotropy), wallNormal = layers(wallNames, 'normal', anisotropy);
 
@@ -278,8 +299,11 @@ export function createShading(floor: Map3DFloor, data: FloorPack, anisotropy: nu
       `)}`;
   };
 
+  const textures: THREE.Texture[] = [region, tint, sides, light, floorAlbedo, floorNormal, wallAlbedo, wallNormal];
   return {
     mask, bake, uniforms, slab, wall, lit,
+    /** For uploading ahead of the first draw. */
+    textures,
     /** Re-bake for the walls now standing. */
     relight(spans: { a: Vec2; b: Vec2 }[]) {
       if (bake.update(spans)) light.needsUpdate = true;
@@ -289,7 +313,7 @@ export function createShading(floor: Map3DFloor, data: FloorPack, anisotropy: nu
       uniforms.detailVoid.value = on ? 1 : 0;
     },
     dispose() {
-      for (const texture of [region, tint, sides, light, floorAlbedo, floorNormal, wallAlbedo, wallNormal]) texture.dispose();
+      for (const texture of textures) texture.dispose();
     },
   };
 }

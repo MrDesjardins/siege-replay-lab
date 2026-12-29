@@ -37,5 +37,5 @@ export function buildPlinth(footprint: Vec2[], floorZ: number, solid = true) {
   mesh.raycast = () => undefined;
   mesh.userData.recapProp = true;
   mesh.receiveShadow = true;
-  return { mesh, dispose() { geometry.dispose(); material.dispose(); } };
+  return { mesh, release() { geometry.dispose(); }, dispose() { geometry.dispose(); material.dispose(); } };
 }

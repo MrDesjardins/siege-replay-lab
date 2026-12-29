@@ -96,9 +96,9 @@ export function buildStairs(floorZ: number, wells: Stairwell[], lit: THREE.Mater
   leftovers: { well: Stairwell; stair: BlueprintStair }[] = []) {
   const group = new THREE.Group();
   group.name = 'Detailed stair flights';
-  const owned: { dispose(): void }[] = [];
+  const materials: THREE.Material[] = [];
   const wood = texture('plank'), concrete = texture('concrete');
-  owned.push(wood.map, concrete.map);
+  const buffers: { dispose(): void }[] = [wood.map, concrete.map];
   type Part = 'tread' | 'nosing' | 'frame' | 'step';
   const parts: Record<Part, THREE.BufferGeometry[]> = { tread: [], nosing: [], frame: [], step: [] };
   for (const well of wells) {
@@ -168,7 +168,14 @@ export function buildStairs(floorZ: number, wells: Stairwell[], lit: THREE.Mater
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.renderOrder = 1;
     group.add(mesh);
-    owned.push(merged, material);
+    buffers.push(merged);
+    materials.push(material);
   }
-  return { group, dispose() { owned.forEach(resource => resource.dispose()); } };
+  const release = () => buffers.forEach(resource => resource.dispose());
+  return {
+    group,
+    /** Frees GPU buffers and textures; a remount uploads them again. */
+    release,
+    dispose() { release(); materials.forEach(resource => resource.dispose()); },
+  };
 }

@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Map3DWall, Vec2 } from '../../../types';
 import { bindWallChanges, renderedWallThickness, splitPanels, visibleChanges, type Opening } from '../../../../roundRecap/destruction';
-import { propGrounding } from './grounding';
+import { contactScale, propGrounding } from './grounding';
 
 type ContactInput = {
   /** x, y, width, depth of the floor in world metres. */
@@ -23,8 +23,6 @@ type ContactInput = {
   onSpans?: (spans: Map3DWall[]) => void;
 };
 
-const SIZE = 1024;
-
 /** Rasterize wall bases and prop contacts into the slab shading. The slab clips this
  * at stair and hatch voids, and no contact mesh enters any ray test. */
 export function useFloorContact(input: ContactInput | null) {
@@ -32,7 +30,7 @@ export function useFloorContact(input: ContactInput | null) {
     if (!input) return null;
     const { bounds: [x, y, width, depth], walls, omit, floorName, solids, floorZ, height, timeline, cutaway, onSpans } = input;
     if (!(width > 0 && depth > 0)) return null;
-    const scale = SIZE / Math.max(width, depth);
+    const scale = contactScale(input.bounds);
     const canvas = document.createElement('canvas');
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(depth * scale);

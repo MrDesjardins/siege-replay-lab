@@ -1,6 +1,7 @@
 import { figureArmor, projectedFigureDetail } from '../../three/quality/figure';
 import type { RenderQuality } from './quality/quality';
 import { useDetailedScene, type DetailedState } from './quality/useDetailedScene';
+import { DetailedStage } from './quality/DetailedStage';
 import { SceneLighting, VOID } from './quality/lighting/SceneLighting';
 import { capabilityOf, type Capability } from './quality/lighting/capability';
 import { Occlusion } from './quality/lighting/Occlusion';
@@ -208,16 +209,22 @@ export default function Theater3D(props: TheaterProps) {
     ? floorStates.slice(1).map((_, i) => i + 1)
     : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : [],
   [isolated, props.floorMode, floorStates.length, autoFloors]);
-  const [gpu, setGpu] = useState<(Capability & { anisotropy: number }) | null>(null);
-  // One decision: until the whole floor is built, every part keeps the published view.
-  const detailed = useDetailedScene(usableMap(map) ? map : null, props.renderQuality, props.showInterior ?? true, gpu?.anisotropy,
+  const [gpu, setGpu] = useState<(Capability & { webgl: THREE.WebGLRenderer }) | null>(null);
+  // Lights, slab, walls and stairs of a floor switch in one render; furnishings may follow.
+  const detailed = useDetailedScene(usableMap(map) ? map : null, props.renderQuality, props.showInterior ?? true, gpu?.webgl,
     floorStates, seeThrough, isolated);
   const dressed = detailed.scene?.index ?? -1;
   // A dressed floor keeps its own lighting with other floors drawn quietly over it.
   const detailedLighting = Boolean(detailed.scene);
+  // The canvas keeps its last frame while the rig's shaders compile.
+  const [compiled, setCompiled] = useState(false);
+  if (compiled && !detailedLighting) setCompiled(false);
+  const hold = detailedLighting && !compiled;
+  const coverage = hold && detailed.coverage !== 'unavailable' ? 'loading' : detailed.coverage;
+  const partial = Boolean(detailed.partial) && !hold;
   const { onDetailedCoverage } = props;
-  useLayoutEffect(() => { onDetailedCoverage?.({ coverage: detailed.coverage, floor: detailed.floor }); },
-    [detailed.coverage, detailed.floor, onDetailedCoverage]);
+  useLayoutEffect(() => { onDetailedCoverage?.({ coverage, floor: detailed.floor, partial }); },
+    [coverage, partial, detailed.floor, onDetailedCoverage]);
   const cutaway = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase';
   const sceneRig = useMemo(() => {
     const floor = dressed >= 0 ? map?.floors[dressed] : null;
@@ -231,13 +238,13 @@ export default function Theater3D(props: TheaterProps) {
     <>
       <Canvas
         dpr={[1, 1.5]}
-        frameloop="demand"
+        frameloop={hold ? 'never' : 'demand'}
         shadows={detailedLighting ? { type: THREE.PCFShadowMap } : false}
         gl={{ antialias: true, powerPreference: 'high-performance', stencil: false }}
         camera={{ position: [cx - 30, cy - 40, 40], up: [0, 0, 1], fov: 45, near: 0.025, far: 800 }}
         onCreated={({ gl }) => {
           gl.setClearColor(COLORS.bg);
-          setGpu({ ...capabilityOf(gl.getContext()), anisotropy: gl.capabilities.getMaxAnisotropy() });
+          setGpu({ ...capabilityOf(gl.getContext()), webgl: gl });
           window.setTimeout(() => props.onReady?.(), 400);
         }}
         onPointerMissed={props.onDeselect}
@@ -279,6 +286,8 @@ export default function Theater3D(props: TheaterProps) {
         <Scene {...props} detailedFloor={dressed} lit={detailedLighting} floorStates={floorStates} isolated={isolated} geometry={mapGeometry}
           controlsRef={controls} cameraRef={cameraRef} refit={refit} pivot={pivot} />
         {detailedLighting && gpu?.ambientOcclusion && <Occlusion />}
+        <DetailedStage scene={detailed.scene} hold={hold} offscreen={Boolean(gpu?.ambientOcclusion)}
+          onCompiled={() => setCompiled(true)} sweep={detailed.sweep} />
 
       </Canvas>
       {showNav ? <CameraNavPad actionsRef={navActions} getCompassAngle={getCompassAngle} placement="top-right" label="Aim view" /> : null}

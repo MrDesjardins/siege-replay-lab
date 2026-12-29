@@ -2,7 +2,7 @@ import type { Map3D, Map3DFloor } from '../../types';
 import type { FloorPack } from './pack.ts';
 
 export type RenderQuality = 'tactical' | 'detailed';
-/** `loading` and `unavailable` both show the published view. */
+/** Loading can show either the published view or the finished steps of the Detailed floor. */
 export type DetailedCoverage = 'inactive' | 'partial' | 'isolated' | 'loading' | 'unavailable';
 
 /** A published floor a pack floor was traced for. The loaded sheet's size is checked later. */
