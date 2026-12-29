@@ -56,7 +56,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/35"  # 35: reject conflicting breach layouts within one lifetime; 34: wall charges and Thermite
+EXTRACTOR = "native_tracks/36"  # 36: calibrate header-role operator substitutions per build/layout and mark basis; 35: reject conflicting breach layouts within one lifetime; 34: wall charges and Thermite
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS

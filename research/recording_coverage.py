@@ -17,6 +17,11 @@ SNAPSHOT_HEADER_BYTES = 14
 SNAPSHOT_SIZE_BASE = 12
 RECORD_HEADER = struct.Struct("<III")
 RECORD_MAGIC = re.compile(re.escape(extract.REC_MAGIC))
+HEADER_SIGNATURE = b"dissect\0"
+HEADER_FIELD_COUNT_OFFSET = 35  # observed on build 10050079 and 10079330
+HEADER_MAX_FIELDS = 4096
+HEADER_MAX_TOKEN = 65536
+HEADER_MAX_BYTES = 1 << 20
 
 LIMITS = (
     "Original .rec sizes and native load_stream output sizes describe different byte spaces. "
@@ -97,39 +102,116 @@ def audit_round(path, types, type_bytes):
     return totals
 
 
+def build_label(value):
+    """Canonical build number as text (``"017"`` becomes ``"17"``), else ``unknown``."""
+    if isinstance(value, bool) or (isinstance(value, int) and not 0 <= value < 10 ** 18):
+        return "unknown"
+    text = str(value).strip() if isinstance(value, (int, str)) else ""
+    if not (text.isascii() and text.isdigit() and len(text) <= 18):
+        return "unknown"
+    return str(int(text))
+
+
+def read_build(path):
+    """Return the single numeric ``code`` field in the replay header, else None.
+
+    This reads only the uncompressed dissect header, not r6d metadata. A bad
+    header, missing field, duplicate field or non-numeric value is unknown.
+    """
+    try:
+        with open(path, "rb") as replay:
+            def take(length):
+                if replay.tell() + length > HEADER_MAX_BYTES:
+                    raise ValueError("header too large")
+                value = replay.read(length)
+                if len(value) != length:
+                    raise ValueError("truncated header")
+                return value
+
+            def number(fmt):
+                return struct.unpack(fmt, take(struct.calcsize(fmt)))[0]
+
+            def token():
+                length = number("<Q")
+                if length > HEADER_MAX_TOKEN:
+                    raise ValueError("header token too large")
+                return take(length).decode("utf-8")
+
+            if take(len(HEADER_SIGNATURE)) != HEADER_SIGNATURE:
+                raise ValueError("bad header signature")
+            replay.seek(HEADER_FIELD_COUNT_OFFSET)
+            count = number("<Q")
+            if count > HEADER_MAX_FIELDS:
+                raise ValueError("too many header fields")
+            codes = [value for key, value in ((token(), token()) for _ in range(count)) if key == "code"]
+    except (OSError, ValueError, struct.error, UnicodeDecodeError):
+        return None
+    label = build_label(codes[0]) if len(codes) == 1 else "unknown"
+    return None if label == "unknown" else label
+
+
 def audit(root):
     totals = Counter()
     types = Counter()
     type_bytes = Counter()
+    by_build = {}
     for folder in sorted(root.iterdir()):
         if not folder.is_dir():
             continue
         rounds = sorted(path for path in folder.iterdir() if path.suffix.lower() == ".rec" and path.is_file())
         if not rounds:
             continue
-        totals["matches"] += 1
+        folder_builds = set()
         for path in rounds:
+            build = read_build(path) or "unknown"
+            folder_builds.add(build)
+            entry = by_build.setdefault(build, {
+                "totals": Counter(), "types": Counter(), "type_bytes": Counter(),
+            })
+            round_types, round_type_bytes = Counter(), Counter()
             try:
-                totals.update(audit_round(path, types, type_bytes))
+                round_totals = audit_round(path, round_types, round_type_bytes)
             except extract.NativeDependencyError:
                 raise
             except (OSError, ValueError, struct.error) as exc:
                 raise ValueError(f"Could not audit round file {totals['rounds'] + 1} ({type(exc).__name__})") from exc
+            totals.update(round_totals)
+            types.update(round_types)
+            type_bytes.update(round_type_bytes)
+            entry["totals"].update(round_totals)
+            entry["types"].update(round_types)
+            entry["type_bytes"].update(round_type_bytes)
+        totals["matches"] += 1
+        for build in folder_builds:
+            by_build[build]["totals"]["matches"] += 1
     if not totals["rounds"]:
         raise ValueError("No .rec files found in immediate match subfolders")
-    validate(totals)
-    if sum(types.values()) != totals["candidates"]:
-        raise ValueError("Candidate type counts do not reconcile")
-    if sum(type_bytes.values()) != totals["candidate_bytes"] + totals["overlap_bytes"]:
-        raise ValueError("Candidate type byte totals do not reconcile")
-    return totals, types, type_bytes
+    for label, entry in [("overall", {"totals": totals, "types": types, "type_bytes": type_bytes}),
+                         *by_build.items()]:
+        build_totals = entry["totals"]
+        validate(build_totals)
+        if sum(entry["types"].values()) != build_totals["candidates"]:
+            raise ValueError(f"Candidate type counts do not reconcile for {label}")
+        if sum(entry["type_bytes"].values()) != build_totals["candidate_bytes"] + build_totals["overlap_bytes"]:
+            raise ValueError(f"Candidate type byte totals do not reconcile for {label}")
+    for key, value in totals.items():
+        if key == "matches":
+            continue
+        if sum(entry["totals"].get(key, 0) for entry in by_build.values()) != value:
+            raise ValueError(f"Per-build totals do not reconcile for {key}")
+    return totals, types, type_bytes, by_build
 
 
 def share(value, total):
     return f"{value / total:.2%}" if total else "n/a"
 
 
-def report(totals, types, type_bytes):
+def families(types, type_bytes):
+    return {kind: {"count": count, "envelopeBytesBeforeOverlapRemoval": type_bytes[kind]}
+            for kind, count in types.items()}
+
+
+def print_totals(totals, types, type_bytes):
     print(f"Matches: {totals['matches']:,}; round files: {totals['rounds']:,}; "
           f"without a snapshot chain: {totals['rounds_without_chain']:,} "
           f"(including {totals['empty_streams']:,} empty decompressed streams)")
@@ -160,6 +242,14 @@ def report(totals, types, type_bytes):
         claimed = sum(type_bytes.values())
         print("Top candidate type codes by summed envelope bytes (before overlap removal): "
               + ", ".join(f"{code}={size:,} ({share(size, claimed)})" for code, size in top_bytes))
+
+
+def report(totals, types, type_bytes, by_build):
+    print_totals(totals, types, type_bytes)
+    for build in sorted(by_build, key=lambda item: (item == "unknown", item)):
+        entry = by_build[build]
+        print(f"\nBuild {build}:")
+        print_totals(entry["totals"], entry["types"], entry["type_bytes"])
     print(f"\n{LIMITS}")
 
 
@@ -172,12 +262,22 @@ def main():
         parser.error("Replay root must be a directory")
     try:
         result = audit(args.replay_root)
-    except (OSError, ValueError, extract.NativeDependencyError) as exc:
+    except OSError as exc:
+        parser.error(f"could not read the replay folder ({type(exc).__name__})")
+    except (ValueError, extract.NativeDependencyError) as exc:
         parser.error(str(exc))
     if args.json:
-        totals, types, type_bytes = result
-        print(json.dumps({"totals": totals, "recordFamilies": {kind: {"count": count, "envelopeBytesBeforeOverlapRemoval": type_bytes[kind]}
-                          for kind, count in types.items()}, "limitations": LIMITS}, sort_keys=True))
+        totals, types, type_bytes, by_build = result
+        print(json.dumps({
+            "totals": totals,
+            "recordFamilies": families(types, type_bytes),
+            "builds": {
+                build: {"totals": entry["totals"],
+                        "recordFamilies": families(entry["types"], entry["type_bytes"])}
+                for build, entry in by_build.items()
+            },
+            "limitations": LIMITS,
+        }, sort_keys=True))
     else:
         report(*result)
 

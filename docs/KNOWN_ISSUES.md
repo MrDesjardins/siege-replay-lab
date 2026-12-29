@@ -52,6 +52,13 @@ This checkout now runs the launcher via the on-demand Windows task `SiegeReplayL
 
 Earlier direct starts logged serving on 8765 without a stop or exception, and later requests failed. The cause is unknown. [Local recovery](../run_local.py) restarted a deliberately terminated server child after one second. Closing the launcher, logging off or terminating the whole process tree still requires relaunch. Check `out/local-launcher.log` and `out/local-server.log` if it happens again. No installed launcher or update recovery test was performed.
 
+## Gadget probes still do not establish identity, ownership or lifecycle (2026-12-17)
+
+- **Expected:** gadget type, owner and removal/destruction would be named from decoded fields and confirmed against footage.
+- **Observed:** the [type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) found strong agreement between the roster link and nearest recent pawn (19,106/19,314, 98.9%) but only 12.9% with handle order, and 28 unlisted single-role layout leads remain unnamed. Terminal tags occurred on 4,173 of 6,855 moving drone tracks and 20,101 of 36,860 inventory placeholder handles, almost always before round end; only 228 tagged drone tracks had the recording player on the opposing side (all local files) and 87 of those had a recorded shot within 2.5 s before the tag. The lifecycle counts in the report are layout-matched placeholder hits ungated by usable clock, operator/header-role resolution or display eligibility. In the ownership probe, unmatched references are reported as `rawRef` with no link rather than as `many` links.
+- **Impact:** agreement is consistency, not proof; a terminal tag could be destruction, pickup, removal, a stationary tail or cleanup. Labels stay tentative, the dim placement history can remain after removal, and a likely drone stays at its last position through round end. The local-only shot evidence is not published as local-player data. Probe summaries require a complete scan header and retain explicit error rows.
+- **Next check:** a labelled capture of a placement, pickup/removal or drone destruction with known owner and type, and a verified loadout source. Compare before promoting any new layout or using terminal tags in playback.
+
 ## Replay Share 2D reel and merged roster are not browser-checked (2026-12-17)
 
 - **Expected:** the primary **Share 2D reel** toolbar sits above the map on desktop and phone, records, cancels and hands off as before; the single rail roster selects globally, focuses the map separately, shows K/D and expands map details without crowding the phone drawer.
@@ -254,7 +261,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed.** In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks), Kapkan received posthumous kill credit at 0:34 after elimination at 1:19 on the feed. A nearby EDD candidate has an end tag 0.265 s before the kill. The event supplies no weapon, device or trigger field.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
-- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner. The [2026-12-17 type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) added consistency counts and terminal-tag coverage but did not change this.
 
 ## Live Review does not attribute off-roster victims to a team
 
@@ -340,7 +347,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 ## Native actor and pose coverage is uneven
 
-- **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](RECORDING_COVERAGE.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
+- **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](archive/RECORDING_COVERAGE_2026-12-06.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
 - **Impact:** Do not fill missing angles or bridge unsupported paths. The one exception is [a silence whose two ends match](research/STILL_POSITIONS.md), in 5 Hz tracks only. 3D & Aim still splits a standoff at such silences, which inflates its contact count. An excluded round can still have usable feed evidence.
 - **Next check:** Compare stationary, stair and pitch samples with independent footage; measure what is supported by source and build.
 
@@ -356,7 +363,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 
 ## Camera, gadget and world state are incomplete
 
-- **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](RECORDING_COVERAGE.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
+- **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](archive/RECORDING_COVERAGE_2026-12-06.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
 - In [3D Team Recap](ROUND_RECAP.md#rotations-and-destruction), inspect the automatic estimates on Lair round 2 from Dec 5 at 23:11. Two suggestions appear. Actual destruction should follow the instant and shape of a breach. Estimates can appear late, miss unused openings or cut a misaligned wall. Unstable or truncated landings now leave hatches covered. A confirmed drop cannot establish whether a hatch was originally open. The [solid-wall diagnostic](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks) still found 219 apparent crossings in 138 rounds when testing the same rules against solid labels. Nearby parallel faces may share a count. In the [prep comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation), the same 81 rounds yielded 75 full-rate passages and 78 at 5 Hz, with unequal totals in three rounds. After checking the exit margin and cue radius, both rates agreed on the 12 violet cues and which five were followed by a qualifying crossing. Review the remaining differences against independently timed footage. Unused holes and openings away from eligible panels remain unknown. Compare against independently timed footage and intact controls before using them as evidence of damage.
 
 - **Saved-match check:** [Chalet R6 engagement 2607](WALL_STATE_RESEARCH.md#chalet-r6-engagement-2607) has a strong Azami barrier candidate in the native snapshots. Aim omits the deployed shape, and its state at elimination remains unresolved. The nearby panels have candidate interaction records, with no decoded R6 cutout.
@@ -378,7 +385,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 
 ## Objective attribution and elapsed-time accuracy need controls
 
-- **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](RECORDING_COVERAGE.md#what-the-app-has-and-uses).
+- **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](archive/RECORDING_COVERAGE_2026-12-06.md#what-the-app-has-and-uses).
 - **Impact:** Carrier-specific coaching and exact event placement may be unavailable. Bracketed feed time does not certify the time of the shot.
 - **Next check:** Capture prep/action and plant/defuse clocks with extra anchors, hold one out per usable segment and report residuals and unmatched events.
 
@@ -462,3 +469,10 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
+
+## A third of the audited build 10079330 rounds fail validation
+
+- **Expected:** A saved round passes the track validation gate, so it counts in Aim statistics.
+- **Observed (2026-12-29):** 109 of 163 rounds passed. Failures: a victim's pawn has no stop time, or stops more than 2 s from the feed death (29 rounds), listed pawns not mapped (21), under 80% of eligible headings within 30° (9), roster incomplete (2), kill at 45 m or more (1). A round can fail several. See [recording coverage](RECORDING_COVERAGE.md).
+- **Impact:** Failed rounds are left out of validated Aim statistics.
+- **Next check:** Split the two largest failure groups into decoder gaps and real game cases (downs, departures) on saved rounds.
