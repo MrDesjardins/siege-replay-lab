@@ -70,6 +70,8 @@ Built floors are kept while the map is open. Leaving Detailed frees their GPU me
 npm.cmd --prefix ui test
 ```
 
+While writing one pack, `PACK=<slug> node --experimental-strip-types --test scripts/test-detailed-packs.mjs` (from `ui/`) checks that pack alone and prints the rows to pin. Only the full run counts for a commit.
+
 [test-detailed-packs.mjs](../../ui/scripts/test-detailed-packs.mjs) runs over every pack folder: records are consistent, no solid floor prop crosses a displayed wall at its drawn position, every traced room is painted, every floor builds, props do not take reference rays, and disposal is complete. It also covers a synthetic pack, the `color` fallback and the ready list. A pack may add `ui/scripts/test-pack-<slug>.mjs`; list it in the `test` script in `ui/package.json`.
 
 It also checks, for every pack folder:
@@ -98,6 +100,8 @@ node --experimental-strip-types scripts/render-pack.mjs lair:B,1F,2F,1F+2F
 With no floor list, only single floors are captured; name `1F+2F` to see a pair.
 
 [render-pack.mjs](../../ui/scripts/render-pack.mjs) builds a small [harness page](../../ui/scripts/pack-harness/main.tsx) that mounts the real 3D viewer in Clean view. It writes a clean-view cutaway, a top view, close-ups of the four largest rooms and one shot per void to `out/render-quality/packs/<slug>/`. Figures are players from the saved tracks at the moment with most of them on the floor.
+
+Captures take turns through `out/render-quality/capture.lock`, so several authors can start them at once.
 
 | Variable | Effect |
 | --- | --- |

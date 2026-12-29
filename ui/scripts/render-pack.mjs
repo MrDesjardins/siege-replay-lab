@@ -7,7 +7,7 @@
 // from research/map3d/tracks. RENDER_HARDWARE uses the GPU; RENDER_ROOMS=a,b picks close-ups.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { freemem } from 'node:os';
 import path from 'node:path';
@@ -26,6 +26,10 @@ assert.ok(wanted, 'Name a pack: render-pack.mjs kafe[:3F,2F] [outDir]');
 const [slug, only] = wanted.split(':');
 const destination = path.resolve(outDir || path.join(root, 'out/render-quality/packs', slug));
 
+/** Game map ids the recorder does not name; see docs/research/MAP3D.md. */
+const UNNAMED = { coastline: 'Map(436375283234)', outback: 'Map(441825219764)', oregon: 'Map(434715462383)', villa: 'Map(409325881472)',
+  kanal: 'Map(441408792952)', calypso: 'Map(419965653950)', stadiumalpha: 'Map(447445273533)' };
+
 /** Never start a browser while the game runs or memory is short. */
 function machineCheck() {
   if (process.platform === 'win32') {
@@ -33,6 +37,28 @@ function machineCheck() {
     assert.ok(!/RainbowSix/i.test(tasks), 'The game is running: not launching a browser');
   }
   assert.ok(freemem() > 6 * 1024 ** 3, `Only ${(freemem() / 1024 ** 3).toFixed(1)} GB free: not launching a browser`);
+}
+
+/** One capture at a time on this machine: the harness build and the browser are shared. */
+async function takeTurn() {
+  const lock = path.join(root, 'out/render-quality/capture.lock');
+  mkdirSync(path.dirname(lock), { recursive: true });
+  for (let waited = 0; ; waited++) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    const holder = existsSync(lock) ? Number(readFileSync(lock, 'utf8')) : 0;
+    let alive = !holder;
+    try { alive ||= process.kill(holder, 0); } catch { alive = false; }
+    if (!alive) { rmSync(lock, { force: true }); continue; }
+    if (waited % 30 === 0) console.log(`Waiting for another capture (process ${holder || 'starting'})`);
+    assert.ok(waited < 600, `Capture lock held for ten minutes: ${lock}`);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  process.on('exit', () => rmSync(lock, { force: true }));
 }
 
 /** The moment with the most saved players on these floors (each occupied), and their samples around it. */
@@ -83,9 +109,11 @@ async function main() {
   const directory = path.join(root, 'research/map3d/tracks');
   const matches = readdirSync(directory).filter(name => name.endsWith('.json.gz'))
     .map(name => JSON.parse(zlib.gunzipSync(readFileSync(path.join(directory, name)))))
-    .filter(match => match.slug === slug
+    .filter(match => match.slug === slug || match.map === UNNAMED[slug]
       || String(match.map ?? '').toLowerCase().replace(/[^a-z]/g, '').startsWith(slug));
 
+  await takeTurn();
+  machineCheck();
   execFileSync(process.execPath, [path.join(ui, 'node_modules/vite/bin/vite.js'), 'build', '-c', path.join(ui, 'scripts/pack-harness/vite.config.mjs')],
     { cwd: ui, stdio: 'inherit' });
   await mkdir(destination, { recursive: true });

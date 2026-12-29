@@ -34,7 +34,8 @@ const directory = new URL('research/map3d/tracks/', root);
 const matches = fs.readdirSync(directory).filter(name => name.endsWith('.json.gz'))
   .map(name => JSON.parse(zlib.gunzipSync(fs.readFileSync(new URL(name, directory)))));
 /** Map ids r6-dissect does not name, as identified in docs/research/MAP3D.md. */
-const UNNAMED = { coastline: 'Map(436375283234)' };
+const UNNAMED = { coastline: 'Map(436375283234)', outback: 'Map(441825219764)', oregon: 'Map(434715462383)', villa: 'Map(409325881472)',
+  kanal: 'Map(441408792952)', calypso: 'Map(419965653950)', stadiumalpha: 'Map(447445273533)' };
 /** Older track files carry `slug`; newer ones only the game's map name, such as ChaletY10. */
 const belongs = (match, slug) => match.slug === slug || match.map === UNNAMED[slug]
   || String(match.map ?? '').toLowerCase().replace(/[^a-z]/g, '').startsWith(slug);

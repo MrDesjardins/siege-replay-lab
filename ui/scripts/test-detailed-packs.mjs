@@ -23,7 +23,8 @@ import { FLOOR_FINISHES, WALL_FINISHES } from '../src/aim/theater/quality/surfac
 const at = path => new URL(path, import.meta.url);
 const read = path => JSON.parse(readFileSync(at(path), 'utf8'));
 const PACKS = '../src/aim/theater/quality/maps/';
-const slugs = readdirSync(at(PACKS)).filter(name => existsSync(at(`${PACKS}${name}/index.ts`)));
+// PACK=<slug> checks one pack while it is being written; the full run covers every folder.
+const slugs = readdirSync(at(PACKS)).filter(name => existsSync(at(`${PACKS}${name}/index.ts`)) && (!process.env.PACK || name === process.env.PACK));
 const sheetTexture = ([width, height]) => new THREE.Texture({ width, height });
 
 /** The published map as the app assembles it, taken as fitted. */
@@ -394,14 +395,14 @@ test('Hiding cells of a flight paints exactly the others and tests rays against 
       flights++;
     }
   });
-  assert.ok(flights > 100 && !bad.length, `${flights} flights; wrong: ${bad.slice(0, 6)}`);
+  assert.ok((flights > 100 || process.env.PACK) && !bad.length, `${flights} flights; wrong: ${bad.slice(0, 6)}`);
 });
 
 // What the renderer reads that no placement rule checks, written out. A change to any of these
 // lists is meant: update its row from the traced sheet, with the reason in the placement note.
 // floorScale, then `count:sha256 prefix` of voids, phantomStairs, phantomWalls and modelledStairs.
 const PINNED = {
-'bank B': [1.05, '-', '-', '-', '-'],
+  'bank B': [1.05, '-', '-', '-', '-'],
   'bank 1F': [1.03, '-', '-', '8:3438d647', '-'],
   'bank 2F': [1.05, '3:28804524', '-', '12:1a9e5be8', '-'],
   'chalet B': [1.02, '-', '-', '3:2b7e6764', '-'],
@@ -432,7 +433,8 @@ test('floorScale, openings and phantom lists are the reviewed ones on every floo
     for (const data of pack.floors) found[`${slug} ${data.source.floor}`] =
       [data.floorScale ?? 1, digest(data.voids), digest(data.phantomStairs), digest(data.phantomWalls), digest(data.modelledStairs)];
   }
-  assert.deepEqual(found, PINNED);
+  if (process.env.PACK) console.log(JSON.stringify(found)); // The rows to pin.
+  else assert.deepEqual(found, PINNED);
 });
 
 // Painted as mined columns, a flight would lie over the sheet's own stair or in the open.
@@ -463,7 +465,7 @@ test('Every mined flight leading up from a dressed floor is redrawn or left unpa
       });
     }
   }
-  assert.ok(drawn >= 10 && !bad.length, `${drawn} drawn flights; ${bad.join(', ')}`);
+  assert.ok((drawn >= 10 || process.env.PACK) && !bad.length, `${drawn} drawn flights; ${bad.join(', ')}`);
 });
 
 test('Every authored stairwell stands in for a mined flight the app draws', async () => {
@@ -481,7 +483,7 @@ test('Every authored stairwell stands in for a mined flight the app draws', asyn
       idle.push(...wells.filter(well => !used.has(well)).map(well => `${slug} ${data.source.floor} ${well.id}`));
     }
   }
-  assert.ok(authored >= 6 && !idle.length, `${authored} authored; never drawn: ${idle.join(', ')}`);
+  assert.ok((authored >= 6 || process.env.PACK) && !idle.length, `${authored} authored; never drawn: ${idle.join(', ')}`);
 });
 
 test('Floors beside the dressed one still leave out the cells their pack marks as no stair', () => {
@@ -607,7 +609,7 @@ test('Anything missing on a synthetic floor leaves the published view', () => {
 
 // ---- The readiness gate. registry.ts needs Vite, so test the rule it delegates to. ------
 
-test('A finished pack stays on the published view until ready.ts lists it', () => {
+test('A finished pack stays on the published view until ready.ts lists it', { skip: Boolean(process.env.PACK) }, () => {
   const modules = [...slugs, 'unlisted'].map(slug => `./${slug}/index.ts`);
   assert.deepEqual([...READY_PACKS].sort(), ['bank', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'lair', 'nighthaven'], 'adding a map is a deliberate change: update this with it');
   assert.equal(packOffered('chalet', modules), true);
