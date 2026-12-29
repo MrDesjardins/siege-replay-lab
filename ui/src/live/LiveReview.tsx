@@ -61,17 +61,37 @@ function useLiveReview() {
   return { aim, busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
-function ReviewLink({ href, disabled, className, label, children }: {
+const disabledReportTitle = "The displayed round's source file changed or was removed.";
+
+function ReportLink({ href, disabled, className, label, reason, children }: {
+  href: string;
+  disabled: boolean;
+  className: string;
+  label?: string;
+  reason?: string | null;
+  children: ReactNode;
+}) {
+  // Keep one anchor mounted when invalidated so focus stays on it; without an
+  // href it has no target to follow by click, Enter, middle-click or menu.
+  return <a className={className} href={disabled ? undefined : href} aria-label={label}
+    role={disabled ? 'link' : undefined} tabIndex={disabled ? 0 : undefined}
+    aria-disabled={disabled || undefined}
+    title={disabled ? reason ?? disabledReportTitle : undefined}
+    onClick={event => { if (disabled) event.preventDefault(); }}
+    onAuxClick={event => { if (disabled) event.preventDefault(); }}
+    onKeyDown={event => { if (disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}>
+    {children}
+  </a>;
+}
+
+function ReviewLink(props: {
   href: string;
   disabled: boolean;
   className: string;
   label?: string;
   children: ReactNode;
 }) {
-  if (disabled) {
-    return <button type="button" className={className} disabled aria-label={label} title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={href} aria-label={label}>{children}</a>;
+  return <ReportLink {...props} />;
 }
 
 function LiveSaveLink({ round, source, player, className, children }: {
@@ -83,13 +103,27 @@ function LiveSaveLink({ round, source, player, className, children }: {
 }) {
   const [bound, setBound] = useState<LiveReviewRound | null>(null);
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
-  if (view.disabled) {
-    return <button type="button" className={className} disabled
-      title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={view.href}
-    onPointerDown={() => setBound(round)}
-    onFocus={() => setBound(round)}
+  // A republish of the same file while the link was pressed or focused disables
+  // it, so end the binding on the next pointer release or focus move and offer
+  // the current save again, never in the middle of the press.
+  const republished = view.disabled && bound !== null && !sameLiveSave(bound, round);
+  useEffect(() => {
+    if (!republished) return undefined;
+    const release = () => setBound(null);
+    const events = ['pointerup', 'pointercancel', 'focusin'] as const;
+    for (const name of events) window.addEventListener(name, release, true);
+    return () => { for (const name of events) window.removeEventListener(name, release, true); };
+  }, [republished]);
+  const bind = () => { if (!view.disabled) setBound(round); };
+  return <a className={className} href={view.href ?? undefined}
+    role={view.disabled ? 'link' : undefined} tabIndex={view.disabled ? 0 : undefined}
+    aria-disabled={view.disabled || undefined}
+    title={view.disabled ? disabledReportTitle : undefined}
+    onClick={event => { if (view.disabled) event.preventDefault(); }}
+    onAuxClick={event => { if (view.disabled) event.preventDefault(); }}
+    onKeyDown={event => { if (view.disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
+    onPointerDown={bind}
+    onFocus={bind}
     onPointerCancel={() => setBound(null)}
     onBlur={() => setBound(null)}>{children}</a>;
 }
@@ -229,11 +263,12 @@ function LiveToolbar({ round, player, linksDisabled, aim }: {
   const scrollToDeaths = () => document.getElementById('live-deaths')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return <nav className="live-toolbar" aria-label="Open this round in Match Review">
     <span className="live-toolbar__label">Open this round</span>
-    {targets.map(target => target.disabled
-      ? <button key={target.key} type="button" className="live-toolbar__btn" disabled title={target.reason ?? undefined}>{target.label}</button>
-      : target.scrollTo
-        ? <button key={target.key} type="button" className="live-toolbar__btn" onClick={scrollToDeaths}>{target.label}</button>
-        : <a key={target.key} className="live-toolbar__btn" href={target.href ?? undefined}>{target.label}</a>)}
+    {targets.map(target => target.key === 'deaths'
+      ? <button key={target.key} type="button" className="live-toolbar__btn"
+          aria-disabled={target.disabled || undefined} title={target.reason ?? undefined}
+          onClick={() => { if (!target.disabled) scrollToDeaths(); }}>{target.label}</button>
+      : <ReportLink key={target.key} className="live-toolbar__btn" href={target.href ?? ''}
+          disabled={target.disabled} reason={target.reason}>{target.label}</ReportLink>)}
   </nav>;
 }
 

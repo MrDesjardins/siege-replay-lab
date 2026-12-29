@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, reconcileSetupComparison, setupComparisonReturn, setupProjection } from '../src/lib/setupReview.ts';
+import { activeSetupPair, exitSetupComparison, findSetups, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
   { name:'Outside bands', zMin:-Infinity, zMax:Infinity }];
@@ -118,4 +118,71 @@ test('an event change or hidden Activity keeps the saved return point', () => {
   assert.equal(manualSeekInterruptsPlayback(false, false), false);
   assert.equal(manualSeekInterruptsPlayback(true, false), true);
   assert.equal(manualSeekInterruptsPlayback(false, true), true);
+});
+
+test('a finding starts from the nearest placement, a saved cue only from its exact one', () => {
+  const second = {...clay,time:86,x:-2};
+  const result = find({gadgetCandidates:[second,clay]});
+  assert.equal(result.count,2);
+  assert.equal(pickSetupChoice(result.choices,null), result.choices[0]);
+  assert.equal(pickSetupChoice(result.choices,null).candidate, clay);
+  assert.equal(pickSetupChoice(result.choices,second).candidate, second);
+  assert.equal(pickSetupChoice(result.choices,{...second,x:-2.001}), null);
+  assert.equal(pickSetupChoice(result.choices,{...clay,time:clay.time+1e-3}), null);
+  assert.equal(pickSetupChoice([],null), null);
+  assert.equal(pickSetupChoice([],clay), null);
+});
+
+test('recomputed map choices keep an active comparison and refresh its pair', () => {
+  const [pair] = find().choices;
+  const state = { pair, start: 59.703, end: 59.703, time: 139.272, floor: '1F', view: { k: 1, dx: 0, dy: 0 }, fit: 'floor', active: true };
+  const refreshed = find({ gadgetCandidates: [{ ...clay }] }).choices[0];
+  assert.notEqual(refreshed, pair);
+  assert.equal(sameSetup(refreshed, pair), true);
+  assert.equal(activeSetupPair(state, [refreshed], 59.703, '1F'), refreshed);
+  const reconciled = reconcileSetupComparison(state, [refreshed]);
+  assert.notEqual(reconciled, state);
+  assert.equal(reconciled.active, true);
+  assert.equal(reconciled.pair, refreshed);
+  const changed = find({ gadgetCandidates: [{ ...clay, x: 1.5 }] }).choices[0];
+  assert.equal(activeSetupPair(state, [changed], 59.703, '1F'), null);
+  assert.equal(reconcileSetupComparison(state, [changed]).active, false);
+});
+
+test('only a timed feed kill or death can be the target of a finding rewind', () => {
+  const kill = {...event,feedIndex:3};
+  assert.deepEqual(setupTargetForEvent(kill), { eventIndex:3, eventT:139.272 });
+  assert.deepEqual(setupTargetForEvent({...kill,type:'death',feedIndex:0}), { eventIndex:0, eventT:139.272 });
+  for (const invalid of [null,undefined,{...kill,type:'plant'},{...kill,feedIndex:null},{...kill,feedIndex:undefined},
+    {...kill,feedIndex:-1},{...kill,feedIndex:1.5},{...kill,t:NaN},{...kill,t:-1}])
+    assert.equal(setupTargetForEvent(invalid), null);
+});
+
+test('co-located placements keep label and operator identity; old ambiguous cues are refused', () => {
+  const other = { ...clay, operator: 'Kapkan', label: 'EDD?' };
+  const result = find({ gadgetCandidates: [clay, other] });
+  assert.equal(result.count, 2);
+  assert.deepEqual(result.choices.map(choice => choice.candidate), [clay, other]);
+  const at = { time: clay.time, x: clay.x, y: clay.y, z: clay.z };
+  assert.equal(pickSetupChoice(result.choices, { ...at, label: 'Claymore?', operator: 'Hibana' }).candidate, clay);
+  assert.equal(pickSetupChoice(result.choices, { ...at, label: 'EDD?', operator: 'Kapkan' }).candidate, other);
+  assert.equal(pickSetupChoice(result.choices, { ...at, label: 'EDD?', operator: 'Hibana' }), null);
+  assert.equal(pickSetupChoice(result.choices, at), null, 'an old spatial-only cue cannot choose between co-located placements');
+  const ranked = find({ gadgetCandidates: [{ ...clay, x: .1 }, { ...clay, x: .2 }, clay, other] });
+  assert.equal(ranked.choices.length, 3);
+  assert.equal(pickSetupChoice(ranked.allChoices, at), null);
+  assert.equal(pickSetupChoice(ranked.allChoices, { ...at, label: 'EDD?', operator: 'Kapkan' }).candidate, other);
+  const single = find({ gadgetCandidates: [clay] }).choices;
+  assert.equal(pickSetupChoice(single, at).candidate, clay);
+});
+
+test('a setup-cue seed only matches the route it opened', () => {
+  const seed = { matchId: 'm1', round: 2, eventIndex: 12 };
+  const link = (overrides = {}) => ({ matchId: 'm1', round: 2, workspace: null, eventIndex: 12, ...overrides });
+  assert.equal(setupCueRouteMatches(seed, link()), true);
+  assert.equal(setupCueRouteMatches(seed, link({ workspace: 'replay' })), true);
+  assert.equal(setupCueRouteMatches(seed, null), false);
+  for (const changed of [{ matchId: 'm2' }, { round: 3 }, { workspace: 'team' }, { workspace: 'notes' }, { workspace: 'recap' }, { recap: true }, { mapView: 'aim' }, { eventIndex: 13 }])
+    assert.equal(setupCueRouteMatches(seed, link(changed)), false);
+  assert.equal(setupCueRouteMatches({ ...seed, eventIndex: null }, link({ eventIndex: null })), true);
 });

@@ -4,7 +4,6 @@ import type { NativePayload, NativeRound } from '../types';
 import { NativeReplay } from './NativeReplay';
 import { clipStem, useClipHandoff } from './ClipHandoff';
 import { ShareIcon } from './Icons';
-import { captureRecap } from '../roundRecap/clip';
 import { ENEMY_REEL_SPEED, enemyReelTime, planEnemyReel } from '../lib/enemyReel';
 import { clockLabel, plantTime, teamColor } from '../lib/nativeTracks';
 import { matchMap } from '../lib/matchMap';
@@ -67,6 +66,8 @@ export function EnemyReel({ round, payload, fileRevision, matchId, build, mapLab
       let lastUi = -Infinity;
       const durationMs = plan.videoSeconds * 1000;
       const source = canvas;
+      // Loaded on demand: the MP4 muxer is only needed once a recording starts.
+      const { captureRecap } = await import('../roundRecap/clip');
       const { blob, extension } = await captureRecap({
         canvas: source,
         durationMs,
