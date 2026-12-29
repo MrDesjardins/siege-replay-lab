@@ -11,6 +11,8 @@ from . import extract, scene_probe
 OLD = {9598646, 9625601, 9714772, 9769907, 9785623}
 NEW = {9867974, 9879602, 9883691, 9901603, 9918362, 9950954, 10050079, 10079330}
 BUILDS = OLD | NEW
+# One roster id shared by 56 usernames: a placeholder, never an identity.
+PLACEHOLDER_ROSTER_ID = 6366317606386794496
 
 # Shared records have no exclusive operator. Restrict the display to pairings
 # seen without a role conflict in the audit. The probe retains unseen pairs.
@@ -72,11 +74,13 @@ CALIBRATION_MIN_LINKS = 5
 # Each entry is (differing links, role-only expected matches, parser-only
 # expected matches) for placeholder hits whose parser operator and header role
 # differ after normalisation. "Expected" is the layout's required operator or
-# its observed cohort. The substitution is allowed only when a build/layout has
+# its observed cohort. Candidate links exclude the shared placeholder roster id,
+# the same exclusion as breach ownership. The substitution is allowed only when a build/layout has
 # at least CALIBRATION_MIN_LINKS differing links and the header role uniquely
-# matches more often than the parser operator. Everything else keeps the
-# conservative parser rule (a differing role stays a conflict and no operator
-# is invented).
+# matches more often than the parser operator; a narrow split can qualify and
+# this measures cohort consistency, not per-round correctness. Everything else
+# keeps the conservative parser rule (a differing role stays a conflict and no
+# operator is invented).
 HEADER_ROLE_CALIBRATION = {
     (10050079, 'c01f.45.6400'): (15, 10, 0),
     (10050079, 'c01f.45.6500'): (12, 9, 0),
@@ -245,10 +249,12 @@ def observations(records, players, *, build=None, layout_counts=None):
 
     Player slots and handles are round-local. Never join across a second creation
     tag or a record after a terminal tag. Keep unresolved layouts in the audit.
+    The shared placeholder roster id is never a link.
     """
     counts = Counter(p.get("id") for p in players)
     slots = {p["id"]: i for i, p in enumerate(players)
-             if type(p.get("id")) is int and p["id"] > 0 and counts[p["id"]] == 1}
+             if type(p.get("id")) is int and p["id"] > 0 and counts[p["id"]] == 1
+             and p["id"] != PLACEHOLDER_ROSTER_ID}
     initial, references, ends = {}, defaultdict(list), {}
     created, invalid = set(), set()
     controls = Counter()
@@ -377,8 +383,6 @@ BREACH_LAYOUTS = {
     "c01f.46.e500": "wall-charge",
 }
 BREACH_SCHEMA = "breach-objects/1"
-# One roster id shared by 56 usernames: a placeholder, never an identity.
-PLACEHOLDER_ROSTER_ID = 6366317606386794496
 # Record kinds whose offset-6 XYZ matched the roster-referenced world position
 # on Clubhouse R1-R2 (median 0-3.7 m, max 4.1 m along a SELMA flight). Other
 # kinds on these handles (2001, 4004, c006, a008, ...) carry local or unrelated

@@ -1,9 +1,11 @@
 """Can an object's owner be read from the data? Probe only (B6). No footage, no claims.
 
-For every object handle that carries the inventory placeholder and a positioned
-record, compare the independent candidate owner signals:
+For every non-pawn object handle that has an initial ``c01f``/``e01f``/``f01f``
+record of at least 45 bytes (the inventory layout, without checking its origin
+position) and a later valid ``c003``/``e003``/``c007``/``e007`` position, compare
+the independent candidate owner signals:
 
-* ``link``: the roster ID inside the positioned record (``gadget_evidence`` layout),
+* ``link``: the roster ID inside the positioned record (``gadget_evidence`` layout); may be absent, unmatched or conflicting,
 * ``near``: the player whose last pose (within 0.5 s) is closest to the first
   position, and whether that is unique within 3 m,
 * ``vote``: a roster ID inside a descriptor-sized record of the same handle,

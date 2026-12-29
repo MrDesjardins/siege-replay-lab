@@ -169,6 +169,15 @@ class GadgetEvidenceTests(unittest.TestCase):
         self.assertFalse(ge.header_role_allowed(10079330, "c01f.46.d300"))
         self.assertFalse(ge.header_role_allowed(999, "c01f.46.cc00"))
 
+    def test_placeholder_roster_id_never_links_calibrated_candidates(self):
+        player = dict(PLAYER, id=ge.PLACEHOLDER_ROSTER_ID,
+                      operator={"name": "Nomad"}, roleName="CAPITAO")
+        records = placement(pid=ge.PLACEHOLDER_ROSTER_ID)
+        hits, controls = ge.observations(records, [player], build=10079330)
+        self.assertFalse(hits)
+        self.assertEqual(controls["unmatched"], 1)
+        self.assertFalse(display(records, player))
+
     def test_two_suffix_generations(self):
         player = dict(id=PID, operator=dict(name="Wamai"))
         for old, build in [(True, 9598646), (False, 10050079)]:

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
+import { activityAt, activityHint, activityIndex, activityJump, annotationKey, candidateBasisTitle, candidateCue, candidateInWindow, candidateLabel, candidateView, CANDIDATE_SECONDS, CUE_PIXELS, FLASH_SECONDS, filterCandidates, gadgetLabel, HISTORY_PIXELS, effectAt, placeCue, replayActivity, readEffects, seekActivity, shotFade, unsupportedNotice, shotDirection, shotLength, shotTarget, DEFAULT_SHOT_METRES, FACING_METRES, MUZZLE_HEIGHT, MUZZLE_REACH } from '../src/lib/replayActivity.ts';
 import { eliminationPoint, nativeEventLocation, projectBounds } from '../src/lib/nativeTracks.ts';
 import { handReviewedPlan, reviewedPlan, roomAt } from '../src/aim/theater/reviewedPlan.ts';
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
@@ -125,6 +125,11 @@ test('a throw shows for two seconds on its own floor, then leaves quiet history'
   assert.deepEqual(at(3+CANDIDATE_SECONDS).map(c => [c.index,c.held]),[[0,true]]);
   assert.deepEqual(at(4,'2F'),[]);
   assert.equal(candidateLabel(candidate),'Ace · SELMA?');
+  const headerRole = { ...candidate, basis:'header role' };
+  assert.equal(candidateLabel(headerRole),'Ace · SELMA? *');
+  assert.match(candidateBasisTitle(headerRole) ?? '', /header role/);
+  assert.equal(candidateBasisTitle(candidate), undefined);
+  assert.match(activityHint, /A \* after an operator name/);
   const fractional = replayActivity({...round,gadgetCandidates:[{...candidate,time:2.1}]});
   assert.deepEqual(activityAt(fractional,2.1+CANDIDATE_SECONDS,floors,'1F').candidates.map(c => [c.index,c.held]),[[0,true]]);
 });

@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { floorForZ } from '../lib/nativeTracks';
-import { activityHint, candidateLabel, filterCandidates, type replayActivity } from '../lib/replayActivity';
+import { activityHint, candidateBasisTitle, candidateLabel, filterCandidates, type replayActivity } from '../lib/replayActivity';
 import type { NativeFloor, NativeGadgetCandidate } from '../types';
 import { GadgetIcon } from './GadgetIcon';
 
@@ -54,7 +54,7 @@ export function ReplayActivityMenu({ activity, floors, height, enabled, onEnable
                 onJump(candidate, band);
               }}>
                 <GadgetIcon label={candidate.label} size={24} />
-                <span title={candidate.basis === 'header role' ? 'Operator taken from the header role: the parser\u2019s operator label differs' : undefined}>{candidateLabel(candidate)}{candidate.basis === 'header role' ? ' *' : ''}</span>
+                <span title={candidateBasisTitle(candidate)}>{candidateLabel(candidate)}</span>
                 <span>{band ?? '—'}</span>
                 <strong>{candidate.time.toFixed(1)} s</strong>
               </button>

@@ -6,7 +6,8 @@ moving, descriptor-owned ``e003``/``c001`` track (the app's drone rule) to the e
 of its handle and keeps: the last position, every record after it (kind, length,
 small payload), the terminal-tag time, the end of the round, and, where the build
 decodes ammunition, the recording player's shot times. Rows hold no paths, names or
-handles.
+handles, but ``after`` includes the first 24 bytes of small follow-up record
+payloads as hex (raw replay data); keep outputs local in ignored ``out/``.
 
     python -m research.native.drone_destroy_probe --parser out/gadgets/r6d.exe --jobs 6 \
         --league <league MatchReplay> --local <game MatchReplay> --out out/gadgets/drone-end.jsonl

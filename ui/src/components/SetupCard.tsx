@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { drawGadgetIcon } from '../lib/gadgetIcons';
 import { knownMapName } from '../lib/mapLabels';
+import { candidateLabel } from '../lib/replayActivity';
 import { setupProjection, type Setup } from '../lib/setupReview';
 import { drawPlan, planPalette, type VectorPlan } from '../lib/vectorPlan';
 
@@ -63,7 +64,7 @@ export function SetupCard({ pair, plan }: { pair: Setup; plan: VectorPlan }) {
   const [open,setOpen] = useState(false);
   const [ready,setReady] = useState(false);
   const map = knownMapName(plan.map) ?? plan.map;
-  const summary = `${map} · ${pair.floor} · ${pair.candidate.operator} · ${pair.candidate.label} · ${pair.distance.toFixed(1)} m apart · Observation ${pair.candidate.time.toFixed(1)} s elapsed · Death ${pair.event.t.toFixed(1)} s elapsed · Device status and cause unknown`;
+  const summary = `${map} · ${pair.floor} · ${candidateLabel(pair.candidate)} · ${pair.distance.toFixed(1)} m apart · Observation ${pair.candidate.time.toFixed(1)} s elapsed · Death ${pair.event.t.toFixed(1)} s elapsed · Device status and cause unknown`;
   useEffect(() => {
     if (!open || !canvas.current) return;
     try { setReady(renderCard(canvas.current,pair,plan,caption)); }
