@@ -98,6 +98,17 @@ export function stairBlocks({ columns, cell, rise }: BlueprintStair) {
   return blocks;
 }
 
+/**
+ * What one flight draws when `phantom` marks cells that must not be painted. A block joins
+ * cells and takes the base of its first, so splitting the finished blocks tests only their
+ * centres, and joining the two halves apart moves bases. `ray` is therefore always the whole
+ * flight, and `painted` is joined from the remaining cells; null means paint `ray` itself.
+ */
+export function stairDrawing(stair: BlueprintStair, phantom: ((x: number, y: number) => boolean) | null | undefined) {
+  const columns = phantom ? stair.columns.filter(column => !phantom(column.x, column.y)) : stair.columns;
+  return { ray: stairBlocks(stair), painted: columns.length === stair.columns.length ? null : stairBlocks({ ...stair, columns }) };
+}
+
 function hull(points: Vec2[]): Vec2[] {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (sorted.length < 3) return sorted;

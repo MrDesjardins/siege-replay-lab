@@ -1,4 +1,9 @@
-﻿import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+﻿import type { DetailedCoverage, RenderQuality } from './theater/quality/quality';
+import type { DetailedState } from './theater/quality/useDetailedScene';
+import { hasPack } from './theater/quality/maps/registry';
+import { MAP_LABELS } from '../lib/mapLabels';
+import { isTextEntry, modalKeyOwned } from '../lib/modalKeys';
+import { Component, Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { markerKey } from './markers';
 import { GadgetIcon } from '../components/GadgetIcon';
 import { ActivityIndex3D } from '../components/ActivityIndex3D';
@@ -177,6 +182,15 @@ export function EngagementView({ id, player, browse, matchId, roundScope, from, 
     returnTo={returnTo} source={from ? { id: from, chosen: Boolean(chosen), returnTo } : undefined} />;
 }
 
+/** `floor` names the pack floor the state speaks of, as "Chalet B"; null when the map has none. */
+function detailedChip(coverage: DetailedCoverage, floor: string | null): string {
+  if (coverage === 'loading') return 'Detailed loading…';
+  if (coverage === 'unavailable') return 'Detailed unavailable · published view';
+  if (!floor) return 'Detailed inactive · no Detailed scene for this map';
+  return coverage === 'isolated' ? `Detailed · ${floor}` : coverage === 'partial' ? `Detailed partial · ${floor}`
+    : `Detailed inactive · ${floor} required`;
+}
+
 export function Theater({ detail, match, map, browse, player, roundScope, players, embedded = false, initialEvent = false, source, returnTo, onOpenTeammate, matchUnavailable = false,
   sharedTime = null, onSharedTime, floor: sharedFloor, onFloor, railHost, railInline = true, replay, site: siteProp }: {
   replay?: RecapRound | null;
@@ -230,6 +244,11 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     if (!embedded || !onSharedTime) return undefined;
     return clock.subscribeTime(onSharedTime);
   }, [embedded, onSharedTime, clock]);
+  const [renderQuality, setRenderQuality] = useState<RenderQuality>('tactical');
+  const [detailedState, setDetailedState] = useState<DetailedState>({ coverage: 'inactive', floor: -1 });
+  const [showRoomLabels, setShowRoomLabels] = useState(true);
+  /** Presentation only: hides stage overlays without touching any analysis setting. */
+  const [cleanView, setCleanView] = useState(false);
   const [preset, setPreset] = useState<CameraPreset>('orbit');
   const [presetNonce, setPresetNonce] = useState(0);
   const [floorMode, setFloorMode] = useState<FloorMode>('auto');
@@ -263,12 +282,9 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const frame = requestAnimationFrame(() => dialogRef.current?.focus());
-    const exit = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.preventDefault(); setFocusView(false); } };
-    window.addEventListener('keydown', exit);
     return () => {
       cancelAnimationFrame(frame);
       document.body.style.overflow = previous;
-      window.removeEventListener('keydown', exit);
       // The trigger moves between the rail portal and the inline dock, so its
       // old node is usually detached. Restore the current control instead.
       requestAnimationFrame(() => {
@@ -328,6 +344,29 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     }
   }, [stageView, floorMode, onFloor]);
   const stageRoot = useRef<HTMLDivElement>(null);
+  // Clean view is effective only on the 3D stage; in the track view it is merely remembered.
+  const clean = cleanView && stageView === '3d';
+  /** Leaving clean view unmounts its exit button, so focus moves to the stage first. */
+  const leaveClean = useCallback(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.classList.contains('aim-clean-exit')) {
+      stageRoot.current?.focus({ preventScroll: true });
+    }
+    setCleanView(false);
+  }, []);
+  // One Esc does one thing: clean view first, then focus view. A control that consumed the
+  // key, an open rail drawer (capture phase) or another dialog keeps it.
+  useEffect(() => {
+    if (!clean && !focusView) return undefined;
+    const exit = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || ev.defaultPrevented || !modalKeyOwned(ev, dialogRef.current)) return;
+      if (clean && isTextEntry(ev.target)) return;
+      ev.preventDefault();
+      if (clean) leaveClean(); else setFocusView(false);
+    };
+    window.addEventListener('keydown', exit);
+    return () => window.removeEventListener('keydown', exit);
+  }, [clean, focusView, leaveClean]);
 
   const kind = eventClass(e);
   // The other row of a mutual kill (the same opponent answered within 3 s), from the match list.
@@ -366,6 +405,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
   const mapStatus = map === undefined ? 'loading' : map === null ? 'missing' : map.registration.status;
   const mapUsable = map && (map.registration.status === 'fitted' || map.registration.status === 'approximate') && map.floors.length > 0;
   const stageMap = mapUsable ? map : null;
+  const detailedOffered = Boolean(stageMap && stageMap.registration.status === 'fitted' && hasPack(stageMap.map));
   const interior = useMemo(() => interiorCoverage(stageMap), [stageMap]);
   const [showActivity, setShowActivity] = useState(true);
   const stageFloors = useMemo(() => registeredReplayBands(stageMap), [stageMap]);
@@ -646,6 +686,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               map={stageMap}
               clock={clock}
               preset={preset}
+              renderQuality={renderQuality}
+              onDetailedCoverage={setDetailedState}
+              showRoomLabels={showRoomLabels}
+              cleanView={cleanView}
               presetNonce={presetNonce}
               activityFocus={activityFocus}
               onActivityFocused={() => setActivityFocus(null)}
@@ -914,6 +958,15 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               {!webgl && <span>3D unavailable in this browser</span>}
             </div>
             {cameras}
+            {stageView === '3d' && detailedOffered &&
+              <div className="aim-match-filter aim-stage-modes" role="group" aria-label="Rendering quality">
+                <button type="button" aria-pressed={renderQuality === 'tactical'} onClick={() => setRenderQuality('tactical')}>Tactical</button>
+                <button type="button" aria-pressed={renderQuality === 'detailed'} onClick={() => setRenderQuality('detailed')}
+                  title="Illustrative materials, furnishings and figures for the floor on stage">Detailed</button>
+              </div>}
+            {stageView === '3d' && <button type="button" className="btn btn--ghost aim-clean-toggle" aria-pressed={cleanView}
+              onClick={() => setCleanView(!cleanView)}
+              title="Show only the building and players. Time, camera, floor and analysis settings are kept. Esc returns.">Clean view</button>}
             <label className="aim-toggle aim-isolate-floor" title={!mapUsable ? 'Isolation requires a registered map floor' : 'Hide geometry and overlays outside the active floor'}>
               <input type="checkbox" checked={isolateFloor} disabled={!mapUsable} onChange={(ev) => {
                 if (ev.target.checked && floorMode === 'all') { setFloorMode('auto'); onFloor?.(null); }
@@ -955,6 +1008,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
               <input type="checkbox" checked={showInterior} onChange={ev => setShowInterior(ev.target.checked)} />
               <span>Show blueprint props</span>
             </label>}
+            {stageView === '3d' && stageMap && hasRoomLabels(stageMap.map) && <label className="aim-toggle">
+              <input type="checkbox" checked={showRoomLabels} onChange={ev => setShowRoomLabels(ev.target.checked)} />
+              <span>Show room labels</span>
+            </label>}
             {!compact && <button type="button" className="btn btn--ghost aim-focus-toggle" aria-pressed={focusView} onClick={() => { if (!focusView) setAnalysisView('target'); setFocusView(!focusView); }}
               title="Show the stage, scrubber and analysis side by side on the full screen">{focusView ? 'Exit focus view' : 'Focus view ⤢'}</button>}
           </div>
@@ -976,7 +1033,10 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     </p>
   ) : null;
 
-  const stageBlock = <div ref={stageRoot} className="aim-stage" data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : undefined}
+  const detailedCoverage = detailedState.coverage;
+  const detailedFloor = stageMap?.floors[detailedState.floor];
+  const detailedName = detailedFloor ? `${MAP_LABELS[stageMap!.map] ?? stageMap!.map} ${detailedFloor.name}` : null;
+  const stageBlock = <div ref={stageRoot} className={`aim-stage${clean ? ' aim-stage--clean' : ''}`} data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : -1}
     role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
     title={stageView === '3d' ? 'Drag to orbit and tilt · right-drag, middle-drag or Shift+drag to pan · wheel to zoom toward the pointer · pinch to zoom · double-click to center a map point. Dragging in Your view, Enemy view or Chase switches to free Orbit. The 1–5 camera buttons reset the view.' : undefined}>
     {stageView === '3d' ? scene3d : <EncounterTracks activity={activity} clock={clock} detail={detail} map={stageMap} eventAt={eventAt} stageRoot={stageRoot}
@@ -984,6 +1044,12 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
     <StageNotice clock={clock} detail={detail} map={map} mapStatus={mapStatus} mapUsable={Boolean(mapUsable)}
       stageView={stageView} eventAt={eventAt} onTracks={() => setStageView('tracks')} />
     <div className="aim-stage__chips">
+      {stageView === '3d' && renderQuality === 'detailed' && <span className="aim-stage-chip"
+        title={detailedCoverage === 'unavailable' ? 'The floor sheet or a model could not be prepared, so the published view is shown'
+          : 'Detailed finishes and furnishings are schematic'}>{detailedChip(detailedCoverage, detailedName)}</span>}
+      {stageView === '3d' && renderQuality === 'detailed' && (detailedCoverage === 'partial' || detailedCoverage === 'inactive') && detailedFloor &&
+        <button type="button" className="aim-stage-chip aim-stage-chip--action" title={`Show only floor ${detailedFloor.name}, where the Detailed scene is modelled`}
+          onClick={() => { stageRoot.current?.focus({ preventScroll: true }); setFloorMode(detailedState.floor); onFloor?.(detailedFloor.name); }}>Show {detailedName} only</button>}
       {!mapUsable && mapStatus !== 'loading' ? (
         <span className="aim-stage-chip aim-stage-chip--warn">{mapStatus === 'unregistered' ? 'Map not aligned · track grid' : 'No map geometry · track grid'}</span>
       ) : mapStatus === 'approximate' ? (
@@ -1001,6 +1067,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       </span>}
       {FIXTURE_MODE ? <span className="aim-stage-chip">{sampleHz} Hz demo tracks</span> : null}
     </div>
+    {clean && <button type="button" className="aim-clean-exit" onClick={() => { stageRoot.current?.focus({ preventScroll: true }); setCleanView(false); }}>Exit clean view · Esc</button>}
     {stageView === '3d' && <FollowBanner clock={clock} detail={detail} preset={preset} />}
     {stageView === '3d' && <div className={`aim-stage__foot${compact ? ' aim-stage__foot--compact' : ''}`}>
       <StageReadout clock={clock} detail={detail} playerActor={playerActor} enemyActor={enemyActor} preset={preset} map={stageMap} />
@@ -1040,7 +1107,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
 
   return (
     <div className={`${embedded ? 'aim-theater-embedded' : 'aim-page aim-page--wide'}${focusView ? ' aim-theater--focus' : ''}${compact ? ' aim-theater--compact' : ''}`}
-      ref={focusView ? dialogRef : undefined} onKeyDown={focusView ? onDialogKeyDown : undefined}
+      ref={dialogRef} onKeyDown={focusView ? onDialogKeyDown : undefined}
       tabIndex={focusView ? -1 : undefined}
       role={focusView ? 'dialog' : undefined} aria-modal={focusView || undefined} aria-label={focusView ? 'Encounter focus view' : undefined}>
       {portalRail ? createPortal(railPanels, railHost) : null}

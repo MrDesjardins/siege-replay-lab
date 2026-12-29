@@ -1,3 +1,9 @@
+import { figureArmor, projectedFigureDetail } from '../../three/quality/figure';
+import type { RenderQuality } from './quality/quality';
+import { useDetailedScene, type DetailedState } from './quality/useDetailedScene';
+import { SceneLighting, VOID } from './quality/lighting/SceneLighting';
+import { capabilityOf, type Capability } from './quality/lighting/capability';
+import { Occlusion } from './quality/lighting/Occlusion';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Billboard, CameraControls, Html, Line } from '@react-three/drei';
@@ -49,6 +55,11 @@ export interface TheaterProps {
   map: Map3D | null;
   clock: PlaybackClock;
   preset: CameraPreset;
+  renderQuality?: RenderQuality;
+  showRoomLabels?: boolean;
+  /** Hides guides, badges, labels and markers; players, the building and timed cuts stay. */
+  cleanView?: boolean;
+  onDetailedCoverage?: (state: DetailedState) => void;
   presetNonce: number;
   activityFocus?: { point: [number, number, number]; nonce: number } | null;
   onActivityFocused?: () => void;
@@ -193,41 +204,66 @@ export default function Theater3D(props: TheaterProps) {
   // even when the map's exterior datum is above a playable basement.
   const groundZ = usableMap(map) ? Math.min(map.outside?.zBase ?? Infinity, Math.min(...map.floors.map((f) => f.zBase)) - 0.4)
     : (levels[0] ?? 0) - 0.05;
+  const seeThrough = useMemo(() => isolated !== null ? [] : props.floorMode === 'all'
+    ? floorStates.slice(1).map((_, i) => i + 1)
+    : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : [],
+  [isolated, props.floorMode, floorStates.length, autoFloors]);
+  const [gpu, setGpu] = useState<(Capability & { anisotropy: number }) | null>(null);
+  // One decision: until the whole floor is built, every part keeps the published view.
+  const detailed = useDetailedScene(usableMap(map) ? map : null, props.renderQuality, props.showInterior ?? true, gpu?.anisotropy,
+    floorStates, seeThrough, isolated);
+  const dressed = detailed.scene?.index ?? -1;
+  // A dressed floor keeps its own lighting with other floors drawn quietly over it.
+  const detailedLighting = Boolean(detailed.scene);
+  const { onDetailedCoverage } = props;
+  useLayoutEffect(() => { onDetailedCoverage?.({ coverage: detailed.coverage, floor: detailed.floor }); },
+    [detailed.coverage, detailed.floor, onDetailedCoverage]);
   const cutaway = props.preset === 'pov' || props.preset === 'enemy' || props.preset === 'chase';
+  const sceneRig = useMemo(() => {
+    const floor = dressed >= 0 ? map?.floors[dressed] : null;
+    if (!floor?.footprint.length) return null;
+    const xs = floor.footprint.map(p => p[0]), ys = floor.footprint.map(p => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: floor.zBase, span: Math.hypot(x1 - x0, y1 - y0) / 1.3 };
+  }, [map, dressed]);
 
   return (
     <>
       <Canvas
         dpr={[1, 1.5]}
         frameloop="demand"
+        shadows={detailedLighting ? { type: THREE.PCFShadowMap } : false}
         gl={{ antialias: true, powerPreference: 'high-performance', stencil: false }}
         camera={{ position: [cx - 30, cy - 40, 40], up: [0, 0, 1], fov: 45, near: 0.025, far: 800 }}
         onCreated={({ gl }) => {
           gl.setClearColor(COLORS.bg);
+          setGpu({ ...capabilityOf(gl.getContext()), anisotropy: gl.capabilities.getMaxAnisotropy() });
           window.setTimeout(() => props.onReady?.(), 400);
         }}
         onPointerMissed={props.onDeselect}
       >
-        <color attach="background" args={['#070a0f']} />
-        <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />
+        <color key={String(detailedLighting)} attach="background" args={[detailedLighting ? VOID : '#070a0f']} />
+        {!detailedLighting && <SkyDome radius={span * 4} center={[cx, cy, groundZ]} />}
+        {detailedLighting && sceneRig ? <SceneLighting {...sceneRig} shadowSize={gpu?.shadowSize ?? 1024} /> : <>
         <fog attach="fog" args={['#121e2b', 18, Math.max(110, span * 1.15)]} />
         <hemisphereLight args={['#b8d4ff', '#344759', 1.65]} />
         <directionalLight position={[cx - 18, cy - 25, 36]} color="#effaff" intensity={2.4} />
         <directionalLight position={[cx + 15, cy + 10, 19]} color="#f7caa8" intensity={0.75} />
+        </>}
 
         <mesh position={[cx, cy, groundZ - 0.02]} onDoubleClick={doubleClickPoint}>
           <planeGeometry args={[span * 6, span * 6]} />
-          <meshStandardMaterial color="#101925" roughness={1} />
+          {detailedLighting ? <meshBasicMaterial key="void" color={VOID} toneMapped={false} />
+            : <meshStandardMaterial key="ground" color="#101925" roughness={1} />}
         </mesh>
         <gridHelper args={[span * 4, Math.round(span), '#293b50', '#192736']} rotation={[Math.PI / 2, 0, 0]}
-          position={[cx, cy, groundZ]} />
+          position={[cx, cy, groundZ]} visible={!detailedLighting} />
 
         {usableMap(map) ? (
           <group onDoubleClick={doubleClickPoint}>
             <MapModel map={map} timeline={timeline} floorStates={floorStates} cutaway={cutaway} geometryRef={mapGeometry} showInterior={props.showInterior}
-              site={props.site ?? null}
-              seeThroughFloors={isolated !== null ? undefined : props.floorMode === 'all' ? map.floors.map((_, i) => i).slice(1)
-                : props.floorMode === 'auto' ? autoFloors.indices.slice(1) : undefined} />
+              site={props.site ?? null} detailed={detailed.scene} showRoomLabels={props.showRoomLabels}
+              seeThroughFloors={seeThrough} lit={detailedLighting} clean={props.cleanView} voids={detailed.voids} phantoms={detailed.phantoms} />
           </group>
         ) : (
           <group onDoubleClick={doubleClickPoint}>
@@ -235,11 +271,14 @@ export default function Theater3D(props: TheaterProps) {
           </group>
         )}
 
-        {props.activity && <Activity3D {...props.activity} map={map} floors={registeredReplayBands(map)}
-          visibleFloors={map?.floors.filter((_,i) => floorStates[i] === 'active').map(f => f.name)}
-          cursor={() => ({ time: clock.t, selectedFloor: isolated === null ? null : map?.floors[isolated]?.name ?? null })} />}
-        <Scene {...props} floorStates={floorStates} isolated={isolated} geometry={mapGeometry}
+        <group name="Activity markers" visible={!props.cleanView}>
+          {props.activity && <Activity3D {...props.activity} map={map} floors={registeredReplayBands(map)}
+            visibleFloors={map?.floors.filter((_,i) => floorStates[i] === 'active').map(f => f.name)}
+            cursor={() => ({ time: clock.t, selectedFloor: isolated === null ? null : map?.floors[isolated]?.name ?? null })} />}
+        </group>
+        <Scene {...props} detailedFloor={dressed} lit={detailedLighting} floorStates={floorStates} isolated={isolated} geometry={mapGeometry}
           controlsRef={controls} cameraRef={cameraRef} refit={refit} pivot={pivot} />
+        {detailedLighting && gpu?.ambientOcclusion && <Occlusion />}
 
       </Canvas>
       {showNav ? <CameraNavPad actionsRef={navActions} getCompassAngle={getCompassAngle} placement="top-right" label="Aim view" /> : null}
@@ -285,8 +324,8 @@ interface CameraBridge {
   pivot: { point: [number, number, number]; nonce: number } | null;
 }
 
-function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry, activityFocus, onActivityFocused,
-  controlsRef, cameraRef, refit, pivot }: TheaterProps & MapDisplay & CameraBridge) {
+function Scene({ detail, map, clock, preset, detailedFloor, lit, cleanView = false, presetNonce, floorMode, showOthers, selected, eventAt, onSelect, onPreset, floorStates, isolated, geometry, activityFocus, onActivityFocused,
+  controlsRef, cameraRef, refit, pivot }: TheaterProps & MapDisplay & CameraBridge & { detailedFloor: number; lit: boolean }) {
   const invalidate = useThree((s) => s.invalidate);
   const canvas = useThree((s) => s.gl.domElement);
   const [hovered, setHovered] = useState<string | null>(null);
@@ -323,8 +362,8 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
 
   return (
     <>
-      <EventOverlay clock={clock} eventAt={eventAt} map={map} floorMode={floorMode} floorStates={floorStates} isolated={isolated} occluders={occluders}
-        badgeNames={badgeNames} />
+      {!cleanView && <EventOverlay clock={clock} eventAt={eventAt} map={map} floorMode={floorMode} floorStates={floorStates} isolated={isolated} occluders={occluders}
+        badgeNames={badgeNames} />}
       {detail.actors.map((actor) => {
         if (actor.track.length === 0) return null;
         if (!isMain(actor) && !showOthers) return null;
@@ -343,6 +382,9 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
             selected={selected === actor.name}
             firstPerson={isFirstPerson(actor)}
             tactical={isTactical(actor)}
+            detailedFloor={detailedFloor}
+            lit={lit}
+            clean={cleanView}
             onHover={(on) => setHovered((h) => (on ? actor.name : h === actor.name ? null : h))}
             onSelect={() => onSelect(actor)}
             onFocus={actor.role === 'player' ? () => {
@@ -353,10 +395,10 @@ function Scene({ detail, map, clock, preset, presetNonce, floorMode, showOthers,
         );
       })}
       {player && enemy ? (
-        <>
+        <group name="Aim rays" visible={!cleanView}>
           <AimRig detail={detail} shooter={player} target={enemy} clock={clock} map={map} isolated={isolated} primary={preset !== 'enemy'} pov={preset === 'pov'} tactical={preset === 'orbit' || preset === 'overhead'} />
           <AimRig detail={detail} shooter={enemy} target={player} clock={clock} map={map} isolated={isolated} primary={preset === 'enemy'} pov={preset === 'enemy'} tactical={preset === 'orbit' || preset === 'overhead'} />
-        </>
+        </group>
       ) : null}
       <CameraRig detail={detail} clock={clock} preset={preset} nonce={presetNonce} focus={focus} eventAt={eventAt}
         activityFocus={activityFocus} onActivityFocused={onActivityFocused} controlsRef={controlsRef} cameraRef={cameraRef} refit={refit} pivot={pivot} onPreset={onPreset} geometry={geometry} />
@@ -400,6 +442,9 @@ function Figure({
   selected,
   firstPerson,
   tactical,
+  detailedFloor,
+  lit,
+  clean,
   onHover,
   onSelect,
   onFocus,
@@ -416,6 +461,9 @@ function Figure({
   selected: boolean;
   firstPerson: boolean;
   tactical: boolean;
+  detailedFloor: number;
+  lit: boolean;
+  clean: boolean;
   onHover: (on: boolean) => void;
   onSelect: () => void;
   onFocus?: () => void;
@@ -442,6 +490,7 @@ function Figure({
   const hitCenter = useMemo(() => new THREE.Vector3(), []);
   const hitSize = useMemo(() => new THREE.Vector3(), []);
   const lastTrailTime = useRef<string>();
+  const closeFigure = useRef(false);
   const mat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -468,7 +517,46 @@ function Figure({
   // One shared Aim humanoid for every map. Only the pose changes with candidate stance.
   const humanoid = useMemo(() => createHumanoidFigure({ suit: darkMat, armor: mat, trim: ringMat }), [mat, darkMat, ringMat]);
 
-  useFrame(({ camera }) => {
+  const armor = useMemo(() => detailedFloor >= 0 ? figureArmor(mat) : null, [detailedFloor, mat]);
+  const armorMeshes = useMemo(() => {
+    const meshes: THREE.Mesh[] = [];
+    humanoid.root.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && mesh.material === mat) meshes.push(mesh);
+    });
+    return meshes;
+  }, [humanoid, mat]);
+  const viewPosition = useMemo(() => new THREE.Vector3(), []);
+  // Against the lit Detailed floors a faint see-through figure reads as a smudge. Others stay
+  // a little translucent; Tactical values come back on the way out.
+  useLayoutEffect(() => {
+    if (!lit || main) return undefined;
+    const figure = armor ? [mat, darkMat, armor] : [mat, darkMat];
+    const before = figure.map(({ opacity, emissiveIntensity }) => ({ opacity, emissiveIntensity }));
+    for (const material of figure) material.opacity = .85;
+    mat.emissiveIntensity = .5;
+    if (armor) armor.emissiveIntensity = .45;
+    return () => figure.forEach((material, i) => Object.assign(material, before[i]));
+  }, [lit, main, mat, darkMat, armor]);
+  // Figures cast into the Detailed basement's shadow map only.
+  useLayoutEffect(() => {
+    if (!lit) return undefined;
+    const meshes: THREE.Mesh[] = [];
+    humanoid.root.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) { mesh.castShadow = true; meshes.push(mesh); }
+    });
+    return () => meshes.forEach(mesh => { mesh.castShadow = false; });
+  }, [lit, humanoid]);
+  useLayoutEffect(() => {
+    closeFigure.current = false;
+    return () => {
+      armorMeshes.forEach(mesh => { mesh.material = mat; });
+      armor?.dispose();
+    };
+  }, [armor, armorMeshes, mat]);
+
+  useFrame(({ camera, size }) => {
     const t = clock.t;
     const isDead = deathT !== null && t >= deathT;
     const pose = isDead ? deathPose(actor.track, deathT, gap) : sampleLivePose(actor.track, t, deathT, gap);
@@ -515,6 +603,16 @@ function Figure({
     // Candidate stance changes only the rendered figure: recorded XYZ, heading,
     // floor and death precedence stay authoritative. POV/aim eye height is unchanged.
     humanoid.setPose(displayStance);
+    if (armor) {
+      viewPosition.set(pose.x, pose.y, visualZ + IDENTITY_HEIGHT / 2).applyMatrix4(camera.matrixWorldInverse);
+      const pixels = viewPosition.z < 0
+        ? IDENTITY_HEIGHT * camera.projectionMatrix.elements[5] * size.height / (-2 * viewPosition.z) : 0;
+      const next = floor === detailedFloor && projectedFigureDetail(closeFigure.current, pixels);
+      if (next !== closeFigure.current) {
+        closeFigure.current = next;
+        armorMeshes.forEach(mesh => { mesh.material = next ? armor : mat; });
+      }
+    }
     if (hit.current) {
       const bounds = humanoidHitBounds(displayStance);
       bounds.getCenter(hitCenter);
@@ -583,12 +681,14 @@ function Figure({
 
   return (
     <>
-      <Line ref={trail} points={[[0, 0, 0], [0, 0, 0.01]]} vertexColors={[[0, 0, 0], [0, 0, 0]]} lineWidth={main ? 3 : 1.6}
-        transparent opacity={main ? 0.8 : 0.36} toneMapped={false} depthWrite={false} />
-      <group ref={root}>
+      <group name="Actor trail" visible={!clean}>
+        <Line ref={trail} points={[[0, 0, 0], [0, 0, 0.01]]} vertexColors={[[0, 0, 0], [0, 0, 0]]} lineWidth={main ? 3 : 1.6}
+          transparent opacity={main ? 0.8 : 0.36} toneMapped={false} depthWrite={false} />
+      </group>
+      <group ref={root} userData={{ replayActor: actor.name }}>
         <mesh geometry={shadowPlane} material={softShadow} position={[0, 0, 0.027]} />
-        <mesh geometry={role === 'enemy' || role === 'opponent' ? geo.diamond : geo.ring} material={ringMat} position={[0, 0, 0.033]} />
-          {selected || hovered ? (
+        <mesh name="Actor ring" visible={!clean} geometry={role === 'enemy' || role === 'opponent' ? geo.diamond : geo.ring} material={ringMat} position={[0, 0, 0.033]} />
+          {!clean && (selected || hovered) ? (
             <mesh geometry={geo.ring} position={[0, 0, 0.035]} scale={1.22}>
               <meshBasicMaterial color="#ffffff" toneMapped={false} transparent opacity={0.65} />
             </mesh>
@@ -597,8 +697,9 @@ function Figure({
           <primitive object={humanoid.root} />
           {/* Forgiving invisible hit target that follows the posed body bounds */}
           <mesh ref={hit} geometry={geo.hit} visible={false} />
-          <mesh ref={heading} geometry={geo.wedge} material={ringMat} position={[0.49, 0, 0.07]} />
+          <group visible={!clean}><mesh ref={heading} geometry={geo.wedge} material={ringMat} position={[0.49, 0, 0.07]} /></group>
         </group>
+        {/* The death marker is all that is left of a player, so Clean view keeps it. */}
         <group ref={dead} visible={false}>
           <mesh geometry={geo.cross} rotation={[0, 0, Math.PI / 4]} position={[0, 0, 0.05]}>
             <meshBasicMaterial color={GLOW.kill} toneMapped={false} />
@@ -609,7 +710,7 @@ function Figure({
         </group>
         {/* Do not put a metre-wide billboard above the pawn. The model stays at native
             metres; this badge is a fixed CSS-pixel overlay anchored just above its head. */}
-        {(main || showLabel) && !firstPerson ? (
+        {(main || showLabel) && !firstPerson && !clean ? (
           <group ref={badge}>
             <Html position={[0, 0, 0]} center zIndexRange={[20, 1]} style={{ pointerEvents: 'none' }}>
               <div ref={identity} className={`aim-3d-identity aim-3d-identity--${role}${tactical ? ' aim-3d-identity--tracked' : ''}`} aria-hidden="true">
@@ -795,7 +896,7 @@ function EventOverlay({ clock, eventAt, map, floorMode, floorStates, isolated, o
   const context = useSyncExternalStore(clock.subscribe, () => eventAt(clock.t));
   if (!context?.ghosts.length) return null;
   const ghosts = isolated === null ? context.ghosts : context.ghosts.filter((ghost) => ghost.floor === isolated);
-  return <group key={context.event.id}>
+  return <group name="Event overlay" key={context.event.id}>
     {ghosts.length === 2 && <Line points={ghosts.map(({ position: [x, y, z] }): [number, number, number] => [x, y, z + 0.07])}
       color="#ffd174" dashed dashSize={0.25} gapSize={0.22} lineWidth={2} transparent opacity={0.85} depthWrite={false} />}
     {ghosts.map(({ position: [x, y, z], name, role, floor }) => {

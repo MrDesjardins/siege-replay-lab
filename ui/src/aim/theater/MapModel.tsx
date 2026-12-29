@@ -1,3 +1,8 @@
+import type { DetailedScene } from './quality/scene';
+import type { Shading } from './quality/surfaces/shading';
+import { splitPhantoms } from './quality/props/build';
+import { voidPatch } from './quality/surfaces/voids';
+import { useFloorContact } from './quality/lighting/contact';
 import { bindWallChanges, chargePoint, pendingCharges, openingExtent, openingHeight, renderedWallThickness, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -7,7 +12,7 @@ import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
 import { uncertainWallColor } from './reviewedPlan';
 import { displayedPlan } from './displayedPlan.ts';
-import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
+import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairDrawing, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
 import { furnitureParts, openingFrames, OPENING_HEAD, outlineCenter, propSurface, railParts, WINDOW_SILL } from './details/build.ts';
@@ -19,6 +24,10 @@ type WallTimeline = { changes: Opening[]; frame: RefObject<{ time: number | null
 
 const CAP = new THREE.Color('#6993ac');
 const HAZARD = new THREE.Color('#e8a64f');
+
+function windowBase(span: NonNullable<Map3DFloor['windows']>[number]): Map3DWall {
+  return { ...span, kind: 'solid' };
+}
 
 function useSafeTexture(url: string | null | undefined): THREE.Texture | null {
   const invalidate = useThree((s) => s.invalidate);
@@ -93,6 +102,12 @@ function WallSet({
   kind,
   state,
   cutaway,
+  shading,
+  shadows = false,
+  clean = false,
+  unpainted = false,
+  veil = false,
+  omit,
 }: {
   timeline?: WallTimeline;
   floorName?: string;
@@ -103,14 +118,29 @@ function WallSet({
   kind: 'solid' | 'breakable';
   state: FloorState;
   cutaway: boolean;
+  /** Set on the dressed Detailed floor: textured finish. */
+  shading?: Shading | null;
+  shadows?: boolean;
+  /** Clean view hides the opening guides; the cut itself stays. */
+  clean?: boolean;
+  /** Ray tested like any wall but never drawn: a published span that crosses a modelled prop. */
+  unpainted?: boolean;
+  /** A floor beside the dressed one: the same ray mesh unpainted, plus a quiet grey copy no ray hits. */
+  veil?: boolean;
+  /** Walls left out of the panels. Timed cuts still bind against the whole list. */
+  omit?: ReadonlySet<Map3DWall>;
 }) {
   const body = useRef<THREE.InstancedMesh>(null);
   const cues = useRef<THREE.InstancedMesh>(null);
+  const copy = useRef<THREE.InstancedMesh>(null);
+  const quietFinish = useMemo(() => veil ? wallFinish(false, cutaway) : undefined, [veil, cutaway]);
   const h = state === 'ghost' ? 0.20 : height;
   const ghost = state === 'ghost';
   const below = state === 'below';
   const breakable = kind === 'breakable';
-  const finish = useMemo(() => wallFinish(breakable, cutaway), [breakable, cutaway]);
+  const detailed = Boolean(shading);
+  const finish = useMemo(() => shading ? shading.wall(breakable, cutaway) : wallFinish(breakable, cutaway),
+    [shading, breakable, cutaway]);
   const base = useMemo(() => walls.filter(w => breakable === (w.kind === 'breakable')), [walls, breakable]);
   const changes = useMemo(() => timeline && floorName && breakable
     ? bindWallChanges(timeline.changes, floorName, base) : [], [timeline, floorName, breakable, base]);
@@ -135,10 +165,11 @@ function WallSet({
       previousOverhead = overhead;
       previousPending = pending;
       previous = active;
-      const panels = base.flatMap(wall => splitPanels(wall, h, active, overhead).map(panel => ({ ...panel, original: wall })));
+      const panels = base.filter(wall => !omit?.has(wall))
+        .flatMap(wall => splitPanels(wall, h, active, overhead).map(panel => ({ ...panel, original: wall })));
       if (!breakable) {
         for (const span of windows ?? []) {
-          const wall = { ...span, kind: 'solid' };
+          const wall = windowBase(span);
           panels.push({ wall, original: wall, bottom: 0, top: Math.min(h, WINDOW_SILL) });
           if (h > OPENING_HEAD) panels.push({ wall, original: wall, bottom: OPENING_HEAD, top: h });
         }
@@ -162,6 +193,13 @@ function WallSet({
       });
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
+      const quiet = copy.current;
+      if (quiet) {
+        quiet.count = mesh.count;
+        (quiet.instanceMatrix.array as Float32Array).set(mesh.instanceMatrix.array);
+        quiet.instanceMatrix.needsUpdate = true;
+        quiet.computeBoundingSphere();
+      }
       // A pending charge and its later cut share the same guide pool.
       const guides = cues.current;
       if (guides) {
@@ -210,23 +248,32 @@ function WallSet({
         guides.computeBoundingSphere();
       }
     };
-  }, [base, breakable, camera, changes, cutaway, h, timeline, windows, zBase]);
-  useLayoutEffect(() => draw(true), [draw, state]);
+  }, [base, breakable, camera, changes, cutaway, h, omit, timeline, windows, zBase]);
+  useLayoutEffect(() => draw(true), [draw, state, veil]);
   useFrame(() => { if (changes.length) draw(false); }, -2);
 
   if (capacity === 0 || state === 'hidden') return null;
   return (<>
     <instancedMesh ref={body} args={[undefined, undefined, capacity]} renderOrder={ghost ? 2 : breakable ? 1 : 0}
-      userData={metadata}>
+      userData={metadata} castShadow={shadows} receiveShadow={shadows}>
       <boxGeometry />
-      <meshStandardMaterial key={`${kind}-${cutaway}`} color={breakable ? HAZARD : '#435970'}
-        roughness={0.76} metalness={0.12} transparent={ghost || below || breakable}
-        opacity={ghost ? 0.28 : below ? 0.38 : breakable ? 0.52 : 1}
-        emissive={breakable ? '#4b2707' : '#152a3c'} emissiveIntensity={0.24}
-        depthWrite={!ghost && !below && !breakable} onBeforeCompile={finish}
-        customProgramCacheKey={() => `aim-wall:${kind}:${cutaway}`} />
+      {/* A detailed breakable panel reads solid but stays flagged transparent, so occlusion matches Tactical. */}
+      <meshStandardMaterial key={`${kind}-${cutaway}-${shading?.uniforms.detailLightMap.value.uuid ?? 'plain'}-${unpainted}`}
+        colorWrite={!unpainted && !veil}
+        color={detailed ? '#ffffff' : breakable ? HAZARD : '#435970'}
+        roughness={0.76} metalness={detailed ? 0 : 0.12} transparent={ghost || below || breakable}
+        opacity={ghost ? 0.28 : below ? 0.38 : breakable && !detailed ? 0.52 : 1}
+        emissive={detailed ? '#000000' : breakable ? '#4b2707' : '#152a3c'} emissiveIntensity={0.24}
+        depthWrite={!unpainted && !veil && !ghost && !below && (!breakable || detailed)} onBeforeCompile={finish}
+        customProgramCacheKey={() => `aim-wall:${kind}:${cutaway}:${detailed}`} />
     </instancedMesh>
-    {changes.length > 0 && <instancedMesh ref={cues} name="Opening outlines" args={[undefined, undefined, changes.length * 10]}
+    {veil && <instancedMesh ref={copy} name="Quiet copy" args={[undefined, undefined, capacity]} renderOrder={2} raycast={noReferenceRaycast}>
+      <boxGeometry />
+      {/* Keyed on the camera kind: the shader differs, and a new cache key alone does not recompile. */}
+      <meshStandardMaterial key={String(cutaway)} color={QUIET} roughness={.9} transparent opacity={QUIET_OPACITY} depthWrite={false}
+        onBeforeCompile={quietFinish} customProgramCacheKey={() => `aim-wall:solid:${cutaway}:false`} />
+    </instancedMesh>}
+    {changes.length > 0 && <instancedMesh ref={cues} name="Opening outlines" visible={!clean && !veil} args={[undefined, undefined, changes.length * 10]}
       raycast={noReferenceRaycast} renderOrder={3}>
       <boxGeometry />
       <meshBasicMaterial transparent depthWrite={false} toneMapped={false} />
@@ -266,17 +313,42 @@ function holoTint(shader: { fragmentShader: string }) {
 
 type SlabProps = {
   floor: Map3DFloor; state: FloorState; openings?: Vec2[][]; seeThrough: boolean;
+  /** Ray tested but not painted: a floor above the dressed one. */
+  quiet?: boolean;
   patch?: { image: string; outline: Vec2[] };
   drops?: HatchChange[];
   timeline?: WallTimeline;
   mapSlug?: string;
   site?: string | null;
+  /** Areas to leave open on a published slab drawn above a dressed floor. */
+  voids?: Vec2[][];
+  finish?: {
+    shading: Shading; texture: THREE.Texture; walls: Map3DWall[]; omit: ReadonlySet<Map3DWall>; solids: THREE.Object3D | null;
+    height: number; cutaway: boolean;
+  };
 };
 
-function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, drops, mapSlug, site }: SlabProps) {
+function DetailedSlabMaterial({ floor, texture, finish, timeline }: {
+  floor: Map3DFloor; texture: THREE.Texture; finish: NonNullable<SlabProps['finish']>; timeline?: WallTimeline;
+}) {
+  const request = useMemo(() => {
+    const { shading, walls, omit, solids, height, cutaway } = finish;
+    return { bounds: shading.mask.bounds, walls, omit, floorName: floor.name, solids, floorZ: floor.zBase, height, cutaway, timeline,
+      onSpans: (spans: Map3DWall[]) => shading.relight(spans) };
+  }, [floor, finish, timeline]);
+  const contact = useFloorContact(request);
+  const shader = useMemo(() => finish.shading.slab(contact?.texture ?? null, contact?.bounds ?? null), [finish, contact]);
+  return <meshStandardMaterial key={contact?.texture.uuid ?? texture.uuid} map={texture} side={THREE.DoubleSide}
+    onBeforeCompile={shader}
+    customProgramCacheKey={() => `detail-slab:${Boolean(contact)}`} />;
+}
+
+function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, drops, mapSlug, site, finish, voids, quiet = false }: SlabProps) {
   const imageUrl = useBlueprintGlyphImage(floor.imageCorners ? patch?.image ?? floor.image ?? null : null,
     mapSlug, floor.sheet, site);
-  const texture = useSafeTexture(imageUrl);
+  const own = useSafeTexture(imageUrl);
+  // Detailed samples the sheet it was verified against, so it is there in the same commit.
+  const texture = finish?.texture ?? own;
   const ref = useRef<THREE.Mesh>(null);
   // One triangulation per drop, selected synchronously for seeks and export.
   const variants = useMemo(() => Array.from({ length: (drops?.length ?? 0) + 1 }, (_, count) =>
@@ -284,6 +356,7 @@ function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, dr
     [floor, openings, drops, patch]);
   useEffect(() => () => variants.forEach(g => g?.dispose()), [variants]);
   const geometry = variants[0];
+  const open = useMemo(() => voids?.length ? voidPatch(voids, texture ? holoTint : undefined) : null, [voids, texture]);
   useFrame(() => {
     if (!ref.current || !drops?.length) return;
     const time = timeline?.frame.current?.time;
@@ -296,9 +369,11 @@ function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, dr
     return (
       <mesh ref={ref} geometry={geometry} receiveShadow renderOrder={ghost ? 2 : 0} userData={{ recapRoomSurface: true }}>
         {/* A cut slab mounts before its image arrives. Recompile with USE_MAP once it loads. */}
-        <meshStandardMaterial key={texture?.uuid ?? 'plain'} map={texture} color={texture ? ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6' : '#233246'} roughness={1}
-          transparent={ghost || state === 'below' || seeThrough} opacity={ghost ? 0.12 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough}
-          side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} onBeforeCompile={texture ? holoTint : undefined} />
+        {finish && texture ? <DetailedSlabMaterial floor={floor} texture={texture} finish={finish} timeline={timeline} /> :
+        <meshStandardMaterial key={(texture?.uuid ?? 'plain') + (open?.key ?? '')} map={texture} {...(open ? { customProgramCacheKey: () => open.key } : {})}
+          color={texture ? ghost ? '#7b95af' : state === 'below' ? '#b0b7c1' : '#d2dce6' : '#233246'} roughness={1}
+          transparent={ghost || state === 'below' || seeThrough} opacity={ghost ? 0.12 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough && !quiet}
+          colorWrite={!quiet} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} onBeforeCompile={open?.patch ?? (texture ? holoTint : undefined)} />}
       </mesh>
     );
   }
@@ -312,9 +387,10 @@ function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, dr
       <mesh receiveShadow position={[0, 0, -0.08]} userData={{ recapRoomSurface: true }}>
         <boxGeometry args={[w, d, 0.16]} />
         <meshStandardMaterial color="#121b26" roughness={0.95} transparent={ghost || state === 'below' || seeThrough}
-          opacity={ghost ? 0.08 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough} />
+          opacity={ghost ? 0.08 : seeThrough ? 0.28 : state === 'below' ? 0.5 : 1} depthWrite={!ghost && !seeThrough && !quiet}
+          colorWrite={!quiet} />
       </mesh>
-      {!ghost ? (
+      {!ghost && !quiet ? (
         <gridHelper args={[Math.max(w, d), Math.round(Math.max(w, d) / 2), '#2a4258', '#18273a']} rotation={[Math.PI / 2, 0, 0]}
           position={[0, 0, 0.01]} />
       ) : null}
@@ -323,10 +399,40 @@ function BlueprintSlab({ floor, state, openings, seeThrough, patch, timeline, dr
 }
 
 const STEP_COLORS = [new THREE.Color('#6b7d91'), new THREE.Color('#7f91a4')];
+/** Flights that meet a dressed floor without a redrawn model. */
+const NEUTRAL_STEPS = [new THREE.Color('#8b857b'), new THREE.Color('#999388')];
+/** Everything on the floors beside the dressed one. */
+const QUIET = '#939aa2', QUIET_OPACITY = .16;
+const QUIET_STEPS = [new THREE.Color(QUIET), new THREE.Color(QUIET)];
+/** Published blue, the neutral stair of a dressed floor, or the quiet grey beside it. */
+type StairLook = 'published' | 'neutral' | 'quiet';
 
 /** Preserve the measured footprint without overlapping coplanar tread faces. */
-function StairColumns({ stair, faded }: { stair: BlueprintStair; faded: boolean }) {
-  const blocks = useMemo(() => stairBlocks(stair), [stair]);
+function StairColumns({ stair, faded, unpainted = false, phantom, look = 'published', lit }: {
+  stair: BlueprintStair; faded: boolean; unpainted?: boolean; look?: StairLook;
+  /** The dressed floor's baked light, for the neutral stair. */
+  lit?: THREE.Material['onBeforeCompile'];
+  /** Cells a sheet shows no stair at, or outside a dressed floor: not painted, still ray tested. */
+  phantom?: ((x: number, y: number) => boolean) | null;
+}) {
+  const { ray, painted } = useMemo(() => stairDrawing(stair, unpainted ? null : phantom), [stair, phantom, unpainted]);
+  // A quiet or partly hidden flight keeps its ray mesh unpainted and draws a copy no ray hits.
+  const quiet = look === 'quiet';
+  return <>
+    <StairBlocks stair={stair} blocks={ray} faded={faded} unpainted={unpainted || quiet || painted !== null} look={look} lit={lit} />
+    {!unpainted && (quiet || painted !== null) &&
+      <StairBlocks key={quiet ? 'quiet' : 'drawn'} stair={stair} blocks={painted ?? ray} faded={faded} unpainted={false} look={look} lit={lit} copy />}
+  </>;
+}
+
+type Blocks = ReturnType<typeof stairBlocks>;
+
+function StairBlocks({ stair, blocks, faded, unpainted, look = 'published', lit, copy = false }: {
+  stair: BlueprintStair; blocks: Blocks; faded: boolean; unpainted: boolean; look?: StairLook;
+  lit?: THREE.Material['onBeforeCompile'];
+  /** Paint only: the flight's ray mesh is another. */
+  copy?: boolean;
+}) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   useLayoutEffect(() => {
@@ -337,19 +443,28 @@ function StairColumns({ stair, faded }: { stair: BlueprintStair; faded: boolean 
       const height = Math.max(0.02, top - bottom);
       matrix.makeScale(width, depth, height).setPosition(x, y, bottom + height / 2);
       mesh.setMatrixAt(i, matrix);
-      mesh.setColorAt(i, STEP_COLORS[step % 2]);
+      mesh.setColorAt(i, (look === 'quiet' ? QUIET_STEPS : look === 'neutral' ? NEUTRAL_STEPS : STEP_COLORS)[step % 2]!);
     });
     mesh.count = blocks.length;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     invalidate();
-  }, [blocks, invalidate]);
+  }, [blocks, look, copy, invalidate]);
   if (!blocks.length) return null;
-  return <instancedMesh ref={ref} args={[undefined, undefined, blocks.length]} receiveShadow
-    userData={{ minedStair: { climbs: stair.evidence.climbs, confidence: stair.evidence.confidence } }}>
+  if (copy && look === 'quiet') return <instancedMesh ref={ref} name="Quiet copy" args={[undefined, undefined, blocks.length]} renderOrder={2} raycast={noReferenceRaycast}>
     <boxGeometry args={[1, 1, 1]} />
-    <meshStandardMaterial roughness={0.92} transparent={faded} opacity={faded ? 0.18 : 1} depthWrite={!faded} />
+    <meshStandardMaterial roughness={.92} transparent opacity={QUIET_OPACITY} depthWrite={false} />
+  </instancedMesh>;
+  const neutral = look === 'neutral' && !unpainted ? lit : undefined;
+  return <instancedMesh ref={ref} args={[undefined, undefined, blocks.length]} receiveShadow
+    {...(copy ? { raycast: noReferenceRaycast }
+      : { userData: { minedStair: { climbs: stair.evidence.climbs, confidence: stair.evidence.confidence } } })}>
+    <boxGeometry args={[1, 1, 1]} />
+    {/* Unpainted: the mined cells still ray test while Detailed draws a tidy flight over them. */}
+    <meshStandardMaterial key={String(unpainted) + (neutral ? ':neutral' : '')} roughness={0.92} transparent={faded} opacity={faded ? 0.18 : 1}
+      depthWrite={!faded && !unpainted} colorWrite={!unpainted}
+      {...(neutral ? { onBeforeCompile: neutral, customProgramCacheKey: () => 'detail-lit' } : {})} />
   </instancedMesh>;
 }
 
@@ -393,7 +508,14 @@ function Footprint({ floor, state, hideEdge }: {
 }
 
 // One batch per floor. Decorative trim never intercepts review picks or camera rays.
-function OpeningFrames({ windows, doors, unknown, z, height, state, seeThrough, cutaway }: {
+/** Door and window trim in painted timber and steel instead of the Tactical type colours. */
+const FRAME_TINTS: Record<string, string> = {
+  '#63c5aa': '#4a3a2c', '#88b7c8': '#565b5f', '#b1d2dc': '#7a7d80', '#8acbdd': '#3c4043', '#7fa6d6': '#474c52',
+};
+
+function OpeningFrames({ windows, doors, unknown, z, height, state, seeThrough, cutaway, detailed, shadows }: {
+  detailed: boolean;
+  shadows: boolean;
   windows: Map3DFloor['windows'];
   doors: Pick<Map3DWall, 'a' | 'b'>[];
   unknown: Pick<Map3DWall, 'a' | 'b'>[];
@@ -417,16 +539,16 @@ function OpeningFrames({ windows, doors, unknown, z, height, state, seeThrough, 
       transform.scale.set(...size);
       transform.updateMatrix();
       mesh.setMatrixAt(index, transform.matrix);
-      mesh.setColorAt(index, color.set(tint));
+      mesh.setColorAt(index, color.set(detailed ? FRAME_TINTS[tint] ?? tint : tint));
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [parts, state]);
+  }, [parts, state, detailed]);
   if (!parts.length || state === 'hidden' || state === 'ghost') return null;
   const look = propSurface(state, seeThrough);
   return <instancedMesh ref={ref} args={[undefined, undefined, parts.length]} position={[0, 0, z]}
-    raycast={noReferenceRaycast} userData={{ recapProp: true }} renderOrder={1}>
+    raycast={noReferenceRaycast} userData={{ recapProp: true }} renderOrder={1} castShadow={shadows} receiveShadow={shadows}>
     <boxGeometry />
     <meshStandardMaterial roughness={.57} metalness={.16} transparent={look.transparent}
       opacity={look.opacity} depthWrite={look.depthWrite} onBeforeCompile={finish}
@@ -435,8 +557,10 @@ function OpeningFrames({ windows, doors, unknown, z, height, state, seeThrough, 
 }
 
 const noReferenceRaycast = () => undefined;
+const NO_WALLS: Map3DWall[] = [];
+const NO_OMIT: ReadonlySet<Map3DWall> = new Set();
 
-function ReferenceObject({ reference, state, seeThrough }: { reference: ReturnType<typeof interiorReference>[number]; state: FloorState; seeThrough: boolean }) {
+function ReferenceObject({ reference, state, seeThrough, edges }: { reference: ReturnType<typeof interiorReference>[number]; state: FloorState; seeThrough: boolean; edges: boolean }) {
   const { label, source, confidence, outline, heightM, profile, color = '#8bb1b5' } = reference;
   const [position, shape, support, edge] = useMemo(() => {
     const center = outline.reduce(([a, b], [x, y]) => [a + x / outline.length, b + y / outline.length], [0, 0]);
@@ -459,25 +583,28 @@ function ReferenceObject({ reference, state, seeThrough }: { reference: ReturnTy
       <meshStandardMaterial color={color} roughness={0.78} metalness={0.06}
         transparent={look.transparent} opacity={look.opacity} depthWrite={look.depthWrite} />
     </mesh>}
-    <Line points={edge} raycast={noReferenceRaycast} color={heightM > 0 ? color : '#b7d0cd'} lineWidth={heightM > 0 ? 1.35 : 1}
+    <Line visible={edges} points={edge} raycast={noReferenceRaycast} color={heightM > 0 ? color : '#b7d0cd'} lineWidth={heightM > 0 ? 1.35 : 1}
       dashed={heightM === 0} dashSize={0.18} gapSize={0.11} transparent opacity={look.edgeOpacity} depthWrite={false}
       renderOrder={1} userData={{ recapPropEdge: true }} />
   </group>;
 }
 
-function InteriorReference({ map, floor, state, seeThrough }: { map: string; floor: Map3DFloor; state: FloorState; seeThrough: boolean }) {
-  const references = useMemo(() => interiorReference(map, floor).filter(ref => ref.origin !== 'furniture'), [map, floor]);
+function InteriorReference({ map, floor, state, seeThrough, edges, replaced }: {
+  map: string; floor: Map3DFloor; state: FloorState; seeThrough: boolean; edges: boolean; replaced?: ReadonlySet<string>;
+}) {
+  const references = useMemo(() => interiorReference(map, floor).filter(ref => ref.origin !== 'furniture' && !replaced?.has(ref.id)),
+    [map, floor, replaced]);
   if (!references.length || state === 'ghost' || state === 'hidden') return null;
   // Schematic dressing stays out of camera/event ray tests, but active floors write depth.
   return <group position={[0, 0, floor.zBase + 0.025]}>
-    {references.map(reference => <ReferenceObject key={reference.id} reference={reference} state={state} seeThrough={seeThrough} />)}
+    {references.map(reference => <ReferenceObject key={reference.id} reference={reference} state={state} seeThrough={seeThrough} edges={edges} />)}
   </group>;
 }
 
 type ProjectedFurniture = NonNullable<ReturnType<typeof detailContent>>['furniture'][number];
 
 // Share one draw call across the five caps and all the upright posts.
-function RailRun({ rails, zBase, height, state, seeThrough = false }: { rails: Map3DWall[]; zBase: number; height: number; state: FloorState; seeThrough?: boolean }) {
+function RailRun({ rails, zBase, height, state, seeThrough = false, quiet = false }: { rails: Map3DWall[]; zBase: number; height: number; state: FloorState; seeThrough?: boolean; quiet?: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const parts = useMemo(() => railParts(rails, zBase, height), [rails, zBase, height]);
   useLayoutEffect(() => {
@@ -499,8 +626,8 @@ function RailRun({ rails, zBase, height, state, seeThrough = false }: { rails: M
   const look = propSurface(state, seeThrough);
   return <instancedMesh ref={ref} args={[undefined, undefined, parts.length]} raycast={noReferenceRaycast} renderOrder={1} userData={{ recapProp: true }}>
     <boxGeometry />
-    <meshStandardMaterial color="#cfd9dc" roughness={0.55} metalness={0.15} transparent={look.transparent}
-      opacity={look.opacity} depthWrite={look.depthWrite} />
+    <meshStandardMaterial color={quiet ? QUIET : '#cfd9dc'} roughness={0.55} metalness={0.15} transparent={quiet || look.transparent}
+      opacity={quiet ? QUIET_OPACITY : look.opacity} depthWrite={!quiet && look.depthWrite} />
   </instancedMesh>;
 }
 
@@ -508,7 +635,7 @@ function shade(hex: string, factor: number) {
   return `#${new THREE.Color(hex).multiplyScalar(factor).getHexString()}`;
 }
 
-function FurnitureObject({ item, zBase, state, seeThrough }: { item: ProjectedFurniture; zBase: number; state: FloorState; seeThrough: boolean }) {
+function FurnitureObject({ item, zBase, state, seeThrough, outlined }: { item: ProjectedFurniture; zBase: number; state: FloorState; seeThrough: boolean; outlined: boolean }) {
   const parts = useMemo(() => furnitureParts(item.profile, item.outline, item.heightM, item.fanGrid), [item]);
   const center = useMemo(() => outlineCenter(item.outline), [item]);
   const edges = useMemo(() => {
@@ -540,15 +667,15 @@ function FurnitureObject({ item, zBase, state, seeThrough }: { item: ProjectedFu
         <meshStandardMaterial color={legColor} roughness={0.88} metalness={0.05}
           transparent={look.transparent} opacity={look.opacity} depthWrite={look.depthWrite} />
       </mesh>)}
-    {edges.map((edge, i) => <Line key={i} points={edge} raycast={noReferenceRaycast} color={color} lineWidth={1.35}
+    {edges.map((edge, i) => <Line key={i} visible={outlined} points={edge} raycast={noReferenceRaycast} color={color} lineWidth={1.35}
       transparent opacity={look.edgeOpacity} depthWrite={false} renderOrder={1} userData={{ recapPropEdge: true }} />)}
   </group>;
 }
 
-function FurnitureObjects({ items, zBase, state, seeThrough }: { items: ProjectedFurniture[]; zBase: number; state: FloorState; seeThrough: boolean }) {
+function FurnitureObjects({ items, zBase, state, seeThrough, outlined }: { items: ProjectedFurniture[]; zBase: number; state: FloorState; seeThrough: boolean; outlined: boolean }) {
   if (!items.length || state === 'ghost' || state === 'hidden') return null;
   return <group>
-    {items.map(item => <FurnitureObject key={item.id} item={item} zBase={zBase} state={state} seeThrough={seeThrough} />)}
+    {items.map(item => <FurnitureObject key={item.id} item={item} zBase={zBase} state={state} seeThrough={seeThrough} outlined={outlined} />)}
   </group>;
 }
 
@@ -563,10 +690,21 @@ function insideQuad(quad: Vec2[], x: number, y: number): boolean {
   return true;
 }
 
-export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, seeThroughFloors, timeline, site = null }: {
+export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior = true, showRoomLabels = true, seeThroughFloors, timeline, site = null, detailed = null, lit = false, clean = false, voids, phantoms }: {
+  /** A dressed floor stands alone: baked pools, shadows and the void around it. */
+  lit?: boolean;
+  /** Clean view: draw the building without printed names, guides or markers. */
+  clean?: boolean;
   timeline?: WallTimeline;
   map: Map3D; floorStates: FloorState[]; cutaway: boolean; geometryRef: RefObject<THREE.Group>; showInterior?: boolean;
   seeThroughFloors?: number[];
+  /** Set only when a whole Detailed floor was built (quality/scene.ts). */
+  detailed?: DetailedScene | null;
+  /** Per floor, open areas of the Detailed pack in world metres. */
+  voids?: (Vec2[][] | undefined)[];
+  /** Per floor, the mined cells its pack marks as no stair. */
+  phantoms?: (((x: number, y: number) => boolean) | null)[];
+  showRoomLabels?: boolean;
   /** Decoded round site used to gate printed Nighthaven objective glyphs. */
   site?: string | null;
 }) {
@@ -599,15 +737,58 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
       && (!corners || hole.every(([x, y]) => insideQuad(corners, x, y))));
     return balcony ? [balcony, ...holes] : holes;
   }), [map, stairs, balconies]);
+  const invalidate = useThree(s => s.invalidate);
+  useLayoutEffect(() => {
+    detailed?.shading.setIsolated(lit);
+    invalidate();
+  }, [detailed, lit, invalidate]);
+  // Memoized per plan and prop set: fresh wall arrays would rebind and redraw every wall on each commit.
+  const plans = useMemo(() => map.floors.map((_, i) => {
+    const balcony = balconies[i], shown = display[i];
+    const walls = balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls;
+    const windows = balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows;
+    const phantoms = detailed?.index === i ? detailed.props?.phantoms ?? [] : [];
+    const split = splitPhantoms(walls, phantoms);
+    const dressed = { ...split, omit: new Set(split.hidden), rest: new Set(split.painted) };
+    return { walls, plain: { painted: walls, hidden: NO_WALLS, omit: NO_OMIT, rest: NO_OMIT }, dressed, windows };
+  }), [map, display, balconies, detailed]);
+  const finish = useMemo(() => {
+    if (!detailed) return undefined;
+    const i = detailed.index, floor = map.floors[i];
+    const walls = [...display[i].walls, ...(display[i].windows ?? []).map(windowBase)];
+    return { shading: detailed.shading, texture: detailed.texture,
+      walls, omit: new Set(splitPhantoms(walls, detailed.props?.phantoms ?? []).hidden),
+      height: Math.min(cutaway ? 2.35 : 2.1, Math.max(.2, floor.height - .05)),
+      cutaway, solids: detailed.props?.group ?? null };
+  }, [map, display, cutaway, detailed]);
+  // The dressed floor while it is drawn solid. Everything on the other floors goes quiet.
+  const staged = detailed && floorStates[detailed.index] === 'active' && !seeThroughFloors?.includes(detailed.index) ? detailed : null;
+  // Stable per flight: a fresh predicate would rebuild every stair block on each commit.
+  const hides = useMemo(() => visibleStairs.map((stair, k) => {
+    if (!staged) return null;
+    const meets = stair.from === staged.index || stair.to === staged.index;
+    const phantom = meets ? staged.phantomStair : phantoms?.[stair.from] ?? null;
+    const stray = staged.strays.get(k);
+    return phantom && stray ? (x: number, y: number) => phantom(x, y) || stray(x, y) : phantom ?? stray ?? null;
+  }), [visibleStairs, staged, phantoms]);
   return (
     <group ref={geometryRef}>
       {map.floors.map((floor, i) => {
         const state = floorStates[i] ?? 'active';
         const balcony = balconies[i];
         const seeThrough = Boolean(seeThroughFloors?.includes(i));
+        const dressed = detailed?.index === i && state === 'active' && !seeThrough ? detailed : null;
         const shown = display[i];
-        const walls = balcony ? shown.walls.filter(w => !balcony.belowDeck(w)) : shown.walls;
-        const windows = balcony ? shown.windows?.filter(w => !balcony.belowDeck(w)) : shown.windows;
+        const propSet = dressed?.props ?? null;
+        const shading = dressed?.shading ?? null;
+        const quiet = Boolean(staged) && staged!.index !== i;
+        // A slab above the dressed floor is not painted: its sheet would veil the floor below.
+        const overhead = quiet && floor.zBase > map.floors[staged!.index]!.zBase;
+        // Guides and printed outlines step back once the basement stands alone, and vanish in clean view.
+        const outlines = !clean && !quiet && !(lit && shading);
+        const { painted: walls, hidden: unpainted, omit, rest } = plans[i][dressed ? 'dressed' : 'plain'];
+        const furniture = details[i]?.furniture.filter(item => !propSet?.replaced.has(item.id)) ?? [];
+        const windows = plans[i].windows;
         const { doors, unknown } = framed[i];
         const footprint = details[i]?.footprint;
         const outlined = footprint ? { ...floor, footprint } : floor;
@@ -616,29 +797,40 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
         return (
           <group key={floor.name}>
             <BlueprintSlab floor={floor} state={state} timeline={timeline} drops={drops[i]} openings={openings[i]} seeThrough={seeThrough}
-              mapSlug={map.map} site={site} />
-            {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} mapSlug={map.map} site={site} />}
-            {showInterior && <InteriorReference map={map.map} floor={floor} state={state} seeThrough={seeThrough} />}
-            {showInterior && <FurnitureObjects items={details[i]?.furniture ?? []} zBase={floor.zBase} state={state} seeThrough={seeThrough} />}
-            <WallSet walls={walls} windows={windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} />
-            <WallSet timeline={timeline} floorName={floor.name} walls={walls} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} />
-            {state !== 'hidden' && shown.uncertain.map(({ a, b }, index) => <Line key={`uncertain-${index}`}
+              mapSlug={map.map} site={site} finish={dressed ? finish : undefined} voids={!dressed && detailed ? voids?.[i] : undefined}
+              quiet={overhead} />
+            {balcony && <BlueprintSlab floor={floor} state={state} seeThrough={seeThrough} patch={balcony} mapSlug={map.map} site={site}
+              quiet={overhead} />}
+            {showInterior && !quiet && <InteriorReference map={map.map} floor={floor} state={state} seeThrough={seeThrough} edges={outlines}
+              replaced={propSet?.replaced} />}
+            {showInterior && !quiet && <FurnitureObjects items={furniture} zBase={floor.zBase} state={state} seeThrough={seeThrough} outlined={outlines} />}
+            {lit && dressed && <primitive object={dressed.plinth.mesh} dispose={null} />}
+            {dressed?.flights && <primitive object={dressed.flights.built.group} dispose={null} />}
+            {propSet && <primitive object={propSet.group} dispose={null} />}
+            {!!unpainted.length && <WallSet walls={unpainted} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} unpainted />}
+            {unpainted.some(wall => wall.kind === 'breakable') && <WallSet timeline={timeline} floorName={floor.name} walls={plans[i].walls}
+              omit={rest} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} unpainted clean />}
+            <WallSet walls={walls} windows={windows} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway}
+              shading={shading} shadows={lit && Boolean(shading)} veil={quiet} />
+            <WallSet timeline={timeline} floorName={floor.name} walls={plans[i].walls} omit={omit} zBase={floor.zBase} height={height}
+              kind="breakable" state={state} cutaway={cutaway} shading={shading} shadows={lit && Boolean(shading)} clean={clean} veil={quiet} />
+            {state !== 'hidden' && !clean && !quiet && shown.uncertain.map(({ a, b }, index) => <Line key={`uncertain-${index}`}
               points={[[...a, floor.zBase + .045], [...b, floor.zBase + .045]]}
               color={uncertainWallColor} lineWidth={2} dashed dashSize={.35} gapSize={.22}
               transparent opacity={state === 'ghost' ? .25 : state === 'below' ? .5 : .95}
               depthWrite={false} raycast={noReferenceRaycast} />)}
-            {!!shown.rails.length && <RailRun rails={shown.rails} zBase={floor.zBase} height={.92} state={state} seeThrough={seeThrough} />}
-            {!!shown.sills.length && <WallSet walls={shown.sills} zBase={floor.zBase} height={.82} kind="solid" state={state} cutaway={false} />}
-            {balcony && <RailRun rails={balcony.rails} zBase={floor.zBase} height={0.85} state={state} seeThrough={seeThrough} />}
-            {state !== 'hidden' && shown.hatches.map((hatch, index) => {
+            {!!shown.rails.length && <RailRun rails={shown.rails} zBase={floor.zBase} height={.92} state={state} seeThrough={seeThrough} quiet={quiet} />}
+            {!!shown.sills.length && <WallSet walls={shown.sills} zBase={floor.zBase} height={.82} kind="solid" state={state} cutaway={false} veil={quiet} />}
+            {balcony && <RailRun rails={balcony.rails} zBase={floor.zBase} height={0.85} state={state} seeThrough={seeThrough} quiet={quiet} />}
+            <group name="Hatch markers" visible={!clean && !quiet}>{state !== 'hidden' && shown.hatches.map((hatch, index) => {
               const drop = drops[i].find(c => c.hatch === hatch);
               return <HatchMarker key={index + ':' + Boolean(drop)} hatch={hatch} z={floor.zBase + .03}
                 ghost={state === 'ghost'} timeline={timeline} drop={drop} />;
-            })}
-            {state === 'active' && <FloorLabels map={map} floor={floor} site={site} />}
-            <OpeningFrames windows={windows} doors={doors} unknown={unknown} z={floor.zBase} height={height}
-              state={state} seeThrough={seeThrough} cutaway={cutaway} />
-            <Footprint floor={outlined} state={state} hideEdge={balcony?.belowDeck} />
+            })}</group>
+            {state === 'active' && !clean && <FloorLabels map={map} floor={floor} site={site} showRoomLabels={showRoomLabels} />}
+            {!quiet && <OpeningFrames windows={windows} doors={doors} unknown={unknown} z={floor.zBase} height={height}
+              state={state} seeThrough={seeThrough} cutaway={cutaway} detailed={Boolean(shading)} shadows={lit && Boolean(shading)} />}
+            {outlines && <Footprint floor={outlined} state={state} hideEdge={balcony?.belowDeck} />}
           </group>
         );
       })}
@@ -648,9 +840,15 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
           const from = floorStates[stair.from] ?? 'active', to = floorStates[stair.to] ?? 'active';
           const rank = (state: FloorState) => state === 'hidden' ? 0 : state === 'ghost' ? .18 : 1;
           const [full, landing] = stairDisplayFades(rank(from), rank(to));
+          const covered = Boolean(staged?.index === stair.from && staged.flights?.covered.has(k));
+          const look: StairLook = !staged ? 'published'
+            : stair.from === staged.index || stair.to === staged.index ? 'neutral' : 'quiet';
           return <group key={k} userData={{ stairEndpoints: [stair.from, stair.to] }}>
-            <group visible={full > 0}><StairColumns stair={stair} faded={from === 'ghost'} /></group>
-            <group visible={landing > 0}><StairColumns stair={landings[k]} faded={to === 'ghost'} /></group>
+            <group visible={full > 0}><StairColumns stair={stair} faded={from === 'ghost'} unpainted={covered}
+              phantom={hides[k]} look={look} lit={staged?.shading.lit} /></group>
+            {/* The same hidden cells cover the flight's upper treads. */}
+            <group visible={landing > 0}><StairColumns stair={landings[k]} faded={to === 'ghost'}
+              phantom={hides[k]} look={look} lit={staged?.shading.lit} /></group>
           </group>;
         })}
       </group>

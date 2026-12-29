@@ -1,5 +1,43 @@
 # Decision log
 
+## 2026-12-29 · Detailed map packs
+
+[How to author, register, test and capture a pack](research/DETAILED_MAP_PACKS.md).
+
+- **A pack is offered only when listed.** `READY_PACKS` started with Chalet; the other seven packs were listed on 2026-12-29 after every dressed floor was opened in the app on a saved match. A built and tested folder is not a reviewed map. Add a slug after viewing every floor. Revisit if a review record replaces the hand list.
+- **Floor things move outward by a fitted factor.** Sheets are registered on wall tops, so floor props, textiles, light pools and stains are scaled about the sheet centre and stopped at room outlines and the walls the viewer displays; records stay at drawn pixels. The factors are a [fit to saved tracks](research/FLOOR_SCALE_FIT.md), not footage verified. Tactical is unchanged. Revisit with footage or a corrected registration.
+- **Corrections are Detailed-only fields.** `voids`, `extraFloor`, `phantomStairs`, `modelledStairs`, `phantomWalls` and `suppress` change what is painted, never published geometry, ray tests or analysis. `modelledStairs` hides mined boards only while the prop that replaces them is drawn. Revisit when the map pipeline can carry the same facts.
+- **One floor is dressed at a time,** the isolated one or else the lowest covered floor on stage, to keep cost and lighting to one floor. Revisit if a stacked view must show two dressed floors.
+- **Other floors step back.** While a floor is dressed the Detailed light rig is used and other floors draw as thin grey walls and stairs, after the first captures showed saturated blue walls and a hazy, dark dressed floor. This replaces the 2026-12-28 choice of the Tactical rig for stacked views. Tactical is unchanged. Revisit if reviewers lose the upper floors.
+- **Cutaway clutter is not drawn.** Hung lamp bodies are left out (their light stays), and stair cells that lead nowhere on the dressed floor are not painted outside its outline. Both are visual only. Revisit if a ceiling or exterior is ever modelled.
+- **`unscaled` opts one record out of the floor scale,** instead of a wall mount or offset coordinates, so data stays in sheet pixels and the wall test covers it. Revisit if most of a floor needs it, which would mean the factor is wrong.
+- **Packs load separately.** A pack that throws while loading makes only its own map unavailable; a syntax or type error in any pack still breaks the shared build. Revisit if packs are built apart from the app.
+- **The one visible change of the port to packs** is the Chalet Wine Cellar wall stone, which now takes its intended finish. Every other difference in the comparison shots follows from the 1.02 floor scale.
+- **Built floors are kept while the map is open** (second review). Leaving Detailed frees GPU memory only. The multi-second freeze was a canvas path fault, fixed separately; rebuilding was what remained on re-entry (335 ms on Chalet B and 475 ms on Bank 1F after that fix, about 120 ms with floors kept and the other speed-ups). Revisit if a session holding several dressed floors uses too much memory.
+- **Three Bank records are `unscaled`.** The floor scale pushed a crate into a column and two piles over hatches. Clearance tests now measure drawn positions for Bank and Kafe. Revisit if placement learns to stop at hatches.
+- **No Clubhouse B tunnel stairwell.** Saved movement rises about 1 m there and the sheet draws a few steps, but that is under the share of a storey the app draws a flight for, so the authored well never appeared. Revisit if the app draws partial flights.
+- **Clean view keeps death markers.** The marker is all that is left of a dead player. Escape leaves Clean view from a checkbox or slider, and stays with a text field or list.
+- **Reviewed corrections are pinned by test.** `floorScale`, voids and the phantom and modelled lists change what is painted and no anchor covers them, so a change must update the pin. Revisit if the pins only ever get rubber-stamped.
+
+## 2026-12-28 · Rebuild the Detailed basement scene without changing published geometry
+
+- **Surfaces and light** are shader patches on the published slab and walls plus decoration that ignores rays. Light pools are baked on the floor plane against the standing walls, not runtime point lights, so nothing leaks and a cut can re-light. One shadow key, screen-space occlusion and ACES tone mapping run only for the isolated basement; Tactical keeps its renderer settings. Revisit if a stacked view needs floor-local light, or a weaker GPU shows occlusion artefacts.
+- **Floor choice stays the viewer's.** Selecting Detailed does not switch floors. A partial or inactive view offers **Show Chalet B only**. Revisit if Follow during a basement fight should light it automatically.
+- **Clean view is display only.** It hides overlays, keeps players and cut walls, and changes no setting or time, so hiding an estimated guide never presents the estimate as fact elsewhere. Revisit if reviewers need names in clean stills.
+- **Stairs are redrawn as tidy treads** where a mined flight has a clear run; the stair data and floor openings are unchanged. Treads take the mined heights so saved figures stand on them, and any mined column without a tread stays drawn, even where it looks odd. Revisit with footage of the four flights.
+- **Detailed is all or nothing** (2026-12-28 review). A missing or wrong-sized sheet, or any part that fails to build, keeps the whole published view and says so, rather than showing a partly dressed room. Revisit if a single failed prop should not hide the rest.
+- **The bright bucket in the Wine Cellar is drawn as a hanging lamp** (inferred). It matches the wall lanterns on the sheet and sits in the brightest patch. Revisit with footage. **2026-12-29:** the body is no longer drawn (see Detailed map packs above); its light stays.
+
+## 2026-12-28 / Require furnished geometry before surface tuning
+
+The pilot passed software checks but failed user visual review. The [Chalet basement rebuild](CHALET_BASEMENT_REBUILD.md) prioritizes recognizable silhouettes in three rooms. Resume finish work when the six gray views pass recognition. Revisit specific models if independent references contradict the sheet or the tested build.
+
+## 2026-12-28 · Keep Detailed scoped to the fitted Chalet basement
+
+Apply the new materials and contacts to the registered slab and timed wall panels. Use soft fields around the printed room anchors to suggest finishes without committing to boundaries. Reuse reviewed traces and the existing actor rig. Promote another floor after its captures, picking checks and performance meet the [pilot gates](RENDERING_QUALITY.md#release-scorecard).
+
+Use the Tactical scene light rig, fog and ground grid whenever other floors are stacked with the Detailed basement. Those controls affect every floor. Revisit this if a floor-local lighting treatment can preserve the upper-floor comparison. **Replaced 2026-12-29:** see Detailed map packs above.
+
 ## 2026-12-21 — Second review of the sheet layer: reject by eye, keep the tool honest
 
 [Method, numbers and limits](research/MAP_SVG_PLAN.md#second-review-2026-12-21).

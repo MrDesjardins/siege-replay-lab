@@ -2493,6 +2493,29 @@
   pointer-events: auto;
 }
 
+/* A chip that acts: one click to the storey Detailed is modelled for. */
+.aim-stage-chip--action { color: var(--cyan); border-color: rgba(76, 201, 240, 0.45); cursor: pointer; font-family: inherit; }
+.aim-stage-chip--action:hover { color: var(--text); }
+
+/* Clean view: every stage overlay steps out of sight without changing the stage's size. */
+.aim-stage--clean :is(.aim-stage__chips, .aim-stage__legend, .aim-stage__telemetry, .aim-stage-event, .aim-follow-notice,
+  .camera-nav-pad, .aim-3d-identity, .aim-event-3d-label) { visibility: hidden !important; }
+.aim-clean-exit {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 25;
+  padding: 5px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.aim-clean-exit:hover, .aim-clean-exit:focus-visible { color: var(--text); }
+
 .aim-stage-chip--warn {
   color: var(--warning);
   border-color: rgba(251, 191, 36, 0.35);
