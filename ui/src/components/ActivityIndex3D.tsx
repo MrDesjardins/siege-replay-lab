@@ -59,6 +59,6 @@ export function ActivityIndex3D({ activity, floors, window, enabled, onEnabled, 
           </ul>
         </>}
     {notice && <p className="aim-activity-index__notice" role="status">{notice}</p>}
-    <p className="aim-footnote">Possible uses from decoded gadget records; whether a device is still there is unknown. A jump pauses, seeks within this encounter window and switches to the observation floor. An operator marked * comes from the header role; the parser label differs.</p>
+    <p className="aim-footnote">Possible uses from decoded gadget records; whether a device is still there is unknown. A jump pauses, seeks within this encounter window and switches to the observation floor. A label ending in * takes its operator from the header role; the parser label differs.</p>
   </div>;
 }

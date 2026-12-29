@@ -76,7 +76,7 @@ export function SetupCard({ pair, plan }: { pair: Setup; plan: VectorPlan }) {
     }}>Preview card</button>
     <dialog className="setup-card" ref={dialog} aria-label="Local review card" onClose={() => setOpen(false)}>
       <h2>Review card</h2>
-      <p className="setup-card__summary">{summary}</p>
+      <p className="setup-card__summary" title={pair.candidate.basis === 'header role' ? '* Operator taken from the header role: the parser’s operator label differs' : undefined}>{summary}</p>
       <canvas hidden={!ready} ref={canvas} width={1024} height={624} aria-label={summary} />
       <p>{ready ? 'Only the diagram and your optional caption are included. Check for names before saving.' :
         'Both map views must be available to save a card.'}</p>
