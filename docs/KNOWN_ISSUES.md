@@ -85,10 +85,6 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
 
-## Python 3.10 dependency resolution (2026-12-17)
-
-The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
-
 ## Discord paste of a saved reel is not checked live (2026-12-16)
 
 - **Expected:** after a reel is recorded, Ctrl+V in Discord attaches the video, and Explorer opens with it selected.
@@ -126,12 +122,13 @@ The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` o
 - **Impact:** Lair's hatch symbols may be drawn larger than in game.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
-## Stadium and Kanal floor names look wrong
+## Stadium floor names and stacking look wrong
 
-- **Expected:** a floor name matches the sheet it labels.
-- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F and our 2F (sheet 3) matches its 1F. Swapping them on one saved match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Kanal, our 1F/2F/3F match its Basement/1F/2F, and decoded sites agree ("B1 Kayaks", "2F Server Room").
+- **Expected:** a floor name matches the sheet it labels, and the sheet on a lower elevation band is the lower floor.
+- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F drawing and our 2F (sheet 3) matches its 1F (wall match 0.81 and 0.78 for Alpha, 0.80 and 0.89 for Bravo; the other pairing scores 0.20-0.35). Swapping them on one saved Alpha match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Alpha, sheet 2 sits on the 30.21-35.30 m band and sheet 3 on 35.30-62.51 m, so if RainbowReplays is right the two sheets are stacked the wrong way round. That is a re-fit, not only a rename. Bravo is unregistered (no local replay).
+- **Not available:** no decoded site name for either map. [`floor_names_probe.py`](../research/map3d/floor_names_probe.py) ran on 2026-12-17 against the only local Alpha match (Quick Match, 2026-12-12, five rounds): the four readable rounds had no site, R1 and R5 defenders stood at median z 34.7 m (current 1F band) and R2 and R4 at 38.6 m (current 2F band), and R3 failed in the parser. Without a site name the probe cannot say which band is the game's 1F or 2F. No local Bravo replay exists and the [public collection](research/PUBLIC_REPLAYS.md) has no Stadium file. The only independent evidence is one third-party drawing and one match.
 - **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
-- **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
+- **Next check:** a Stadium Alpha or Bravo round whose header names a site (a standard or Custom bomb round), compared with the defenders' prep height as in [`floor_names_probe.py`](../research/map3d/floor_names_probe.py); or labelled footage. If it agrees, change the sheet order in `map3d.MAPS` for both maps and re-fit Alpha in a separate change. Kanal was fixed on 2026-12-17: [evidence](research/MAP3D.md#kanal-floor-names-2026-12-17). See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
 
 ## Gadget points outside the published plan (2026-12-16)
 

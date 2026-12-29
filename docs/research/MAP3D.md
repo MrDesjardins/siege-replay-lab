@@ -643,6 +643,30 @@ Stairs were mined again for the nine maps, and for Villa and Consulate once thei
 Coastline's included, are in `research/map3d/candidates/<slug>/20261216T2047*` to `T2053*`. Coastline, Stadium Alpha (one
 match) and Calypso (no match) are still not placed by camera. Nothing was compared with footage.
 
+## Kanal floor names (2026-12-17)
+
+Build `10050079`, one saved match (`Match-2026-12-12_21-13-50-72232`, five rounds), plus a third-party drawing. **Observed on a saved match; no footage.**
+
+**Method.** [`floor_names_probe.py`](../../research/map3d/floor_names_probe.py) parses each round with `r6d.exe`, builds the 5 Hz native tracks and takes every recorded defender sample inside the 45 s preparation (added still and held rows are excluded through `native_tracks.recorded_rows`; an unreadable file or extractor failure is reported and skipped per file). It prints the header site and the most common 0.5 m height. The site text names a floor in the game's own words, so it does not depend on our sheet order.
+
+| Round | Header site | Defender prep samples | Median z | Mode (0.5 m bins) | Published band before |
+|---:|---|---:|---:|---|---|
+| 1 | 2F Server Room, 2F Radar Room | 785 | 7.4 m | 7.5 m (742) | 3F |
+| 2 | 2F Server Room, 2F Radar Room | 689 | 7.4 m | 7.5 m (439) | 3F |
+| 3 | B1 Kayaks, B1 Supply Room | 816 | 0.6 m | 0.5 m (728) | 1F |
+| 4 | 2F Server Room, 2F Radar Room | 502 | 7.4 m | 7.5 m (435) | 3F |
+| 5 | B1 Kayaks, B1 Supply Room | 751 | 0.6 m | 0.5 m (518) | 1F |
+
+A round whose site is on the game's 2F therefore stood on our **3F** (sheet 4), and one on the game's B1 stood on our **1F** (sheet 2). This agrees with the wall comparison in [Room names](ROOM_LABELS.md#what-it-says-about-our-walls): RainbowReplays' Basement, 1F and 2F drawings match our sheets 2, 3 and 4 (wall match 0.70, 0.71, 0.56), and its site names carry the same B1, 1F and 2F prefixes. The old names put the round's site chip on the wrong floor: the app opened a "2F Server Room" round on our 2F, one level too low.
+
+**Change.** `map3d.MAPS["kanal"]` and the published `kanal.json` and `stairs/kanal.json` now name sheets 2, 3 and 4 **B1, 1F and 2F** (sheet 5 stays Roof). The bands, walls, matrices and every stair cell are untouched, and the stair sidecar kept its 35 flights. The registration object's name-keyed held-out floors follow the new names (`B`, `B1`, `1F`, `2F`, `Roof`) and records `referenceSheet: 2`; a future `plan_camera.py` refit now preserves that explicit reference sheet instead of selecting a floor by the name `1F`, and `validate_softwalls.py` includes `B1` in its overlays. The UI sheet table and the detail data (`floors.ts`, `rooms.ts`, `furnished.ts`) were renamed by sheet number, not by find-and-replace on names. Room labels and bomb spots are keyed by sheet, so they did not move. The tracked sheet-review crossing keys (`research/map3d/review/crossings.json`, consumed by `sheet_review.py` by floor name) follow the new names so saved lanes still match, and the generated inputs stamp in `sheetReviewData.ts` was refreshed. The [Kanal detail assignments](map-detail/kanal.md) inspection rows were updated to the new names; their historical stair table keeps the old ones. Tests: `test_map3d.KanalFloorNameTests`, a Kanal case in the audited-elevation test, Kanal site chips in `test-review-ux.mjs`, and `test_detail_packets` reads the updated task rows. A rerun of the probe on 2026-12-17 with recorded rows only gave the rows above.
+
+**Sheet 1.** The near-empty L-shaped sheet keeps the name **B**, which is provisional: it matches no game site and no RainbowReplays floor. Its band (-3.73 to -1.6 m) holds 393 of 51,882 samples (0.8%) across the two saved Kanal matches, clustered at -3 to -2 m. What those samples are, and whether the sheet is a floor, is not established.
+
+**Limits.** One match, one build and five rounds, so one B1 and one 2F site. The 1F site was not played. The saved prep heights are medians of the app's own track extraction, and the band edges come from the 2026-12-16 camera fit. Old Aim indexes and coaching caches store z and booleans, not names (not re-checked in a browser); the saved candidate under `research/map3d/candidates/kanal/` keeps the old names. [Stadium](../KNOWN_ISSUES.md#stadium-floor-names-and-stacking-look-wrong) is a different case and stays open: its only local Alpha match has no decoded site on four readable rounds, so the probe cannot name its floors.
+
+Reproduce (read-only, needs the local replay folder and `r6d.exe`): `python research/map3d/floor_names_probe.py Match-2026-12-12_21-13-50-72232 --parser r6d.exe`.
+
 ## Auto-built re-fits held back (2026-12-15)
 
 Importing saved matches in a source checkout let `map_autobuild.py` overwrite the tracked Border,

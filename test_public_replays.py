@@ -59,6 +59,12 @@ class PublicReplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             public.download(item, self.root)
 
+    def test_digest_reads_across_a_chunk_boundary(self):
+        data = b"a" * (1024 * 1024) + b"bc"
+        path = self.root / "chunk.bin"
+        path.write_bytes(data)
+        self.assertEqual(public.digest(path), hashlib.sha256(data).hexdigest())
+
     def test_cases_keep_file_number_separate_from_header(self):
         raw = dict(roundNumber=12, roundsPerMatch=12, site="2\u5c42")
         record = dict(tracks={"one": [[1], [2.51]]}, gadgets=[{}],

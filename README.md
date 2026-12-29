@@ -54,7 +54,7 @@ The placement plot shows where recorded heading pointed at contact and near elim
 
 ## Run the local analysis service
 
-On Windows, install Python 3.10+, Node.js and npm. On a clean clone, [build the local parser](#rebuild-the-parser) first.
+On Windows, install Python 3.10 or newer (3.12 is what CI and the installer build use; `requirements.txt` pins older `zstandard` and Pillow releases on 3.10, [why](docs/DECISIONS.md#2026-12-17---keep-python-310-with-version-marked-pins)), Node.js and npm. On a clean clone, [build the local parser](#rebuild-the-parser) first.
 
 ```powershell
 python -m pip install -r requirements.txt
