@@ -7,6 +7,8 @@ import type {
   AppStatus,
   CoachingFinding,
   CoachingDeath,
+  DeathPattern,
+  DeathPatternRow,
   CoachingResponse,
   DecodeEvent,
   DecodeQueueStatus,
@@ -2050,6 +2052,31 @@ export default function App() {
     }, cue.player);
   };
 
+  /** One death from the cross-match Patterns tab, opened at its own moment so
+   * Rewind the setup is one click away, in this match or another. */
+  const openDeathPattern = (row: DeathPatternRow, _pattern: DeathPattern, href: string) => {
+    const index = decode?.id === row.matchId ? roundIndexFor(row.round) : -1;
+    const entry = index >= 0 ? decode?.rounds[index] : null;
+    const revision = native?.fileRevisions?.[row.file];
+    const current = Boolean(entry && decode?.files?.[index] === row.file && entry.fileRevision === row.revision
+      && (!revision || revision === row.revision) && decode.players.includes(row.player));
+    if (current && navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: row.feedIndex,
+      player: row.player, t: row.t, floor: null, encounter: null, coach: 'patterns' })) {
+      setSelectedFinding(null);
+      requestAnimationFrame(() => focusNativeWorkspace());
+      return;
+    }
+    // Another match, file or revision: the revision-bound link decodes it and
+    // refuses a replay that changed since it was analysed.
+    try {
+      reviewHistory.checkpoint();
+      window.history.pushState(null, '', href);
+      reviewHistory.touch(href);
+      setNativePlaying(false);
+      window.dispatchEvent(new Event('hashchange'));
+    } catch { window.location.href = href; }
+  };
+
   const handleTeamDeath = (number: number, death: CoachingDeath) => {
     if (!native || !Number.isFinite(death.t)) return;
     const index = roundIndexFor(number);
@@ -2509,6 +2536,7 @@ export default function App() {
                                   onSelectFinding={(finding) => handleCoachingJump(finding)}
                                   cueStore={cueStore}
                                   cueContext={cueContext}
+                                  onOpenDeath={openDeathPattern}
                                   floor={floor}
                                   initialTab={activeLink?.coach ?? 'findings'}
                                   onTabChange={handleCoachTab}

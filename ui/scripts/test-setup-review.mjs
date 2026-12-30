@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { activeSetupPair, exitSetupComparison, findSetups, inheritSetupReturnView, isLegacySetupCueFor, setupCueSeedStale, setupReturnStep, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
@@ -272,4 +273,24 @@ test('a second Rewind keeps the view the first one will return to', () => {
   const second = { time:40, floor:'2F', view:view(4), fit:'all', eventIndex:9, active:true };
   assert.deepEqual(inheritSetupReturnView(first, second), { ...second, floor:null, view:view(1), fit:'floor' });
   assert.equal(inheritSetupReturnView(null, second), second);
+});
+
+// The same cases run against the Python port in test_death_patterns.py, which
+// the cross-match death patterns use. Change one side, change both.
+test('the shared eligibility fixture holds for every case', () => {
+  const shared = JSON.parse(readFileSync(new URL('../../fixtures/setup_review_cases.json', import.meta.url), 'utf8'),
+    (_key, value) => value === 'NaN' ? NaN : value === 'Infinity' ? Infinity : value === '-Infinity' ? -Infinity : value);
+  assert.ok(shared.cases.length >= 30);
+  for (const item of shared.cases) {
+    const event = { ...shared.event, ...(item.event ?? {}) };
+    for (const key of item.dropEventKeys ?? []) delete event[key];
+    const subject = { ...shared.round, ...(item.round ?? {}), events: [event] };
+    const result = findSetups(subject, event, shared.floors, 'v1', 'v1');
+    const label = item.name;
+    assert.equal(result.count, item.expect.count, label);
+    if ('reason' in item.expect) assert.equal(result.reason, item.expect.reason, label);
+    if (item.expect.times) assert.deepEqual(result.choices.map(choice => choice.candidate.time), item.expect.times, label);
+    if (item.expect.distances)
+      assert.deepEqual(result.choices.map(choice => Math.round(choice.distance * 1e6) / 1e6), item.expect.distances, label);
+  }
 });

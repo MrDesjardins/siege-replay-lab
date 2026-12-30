@@ -3,6 +3,8 @@ import type {
   AssetStatus,
   BlueprintCalibration,
   CoachingResponse,
+  DeathPatternJob,
+  DeathPatternsResponse,
   DecodeDiagnostics,
   DecodeQueueStatus,
   DecodeResponse,
@@ -224,6 +226,22 @@ export function fetchNative(id: string, round?: number, files?: readonly string[
   scopeParams(query, files);
   const text = query.toString();
   return request<NativePayload>(`/api/matches/${encodeURIComponent(id)}/native${text ? `?${text}` : ''}`);
+}
+
+/** Recurring deaths of one player across every analysed match (docs/DEATH_PATTERNS.md). */
+export function fetchDeathPatterns(
+  player: string,
+  profileId?: string | null,
+  signal?: AbortSignal,
+): Promise<DeathPatternsResponse> {
+  const query = new URLSearchParams({ player });
+  if (profileId) query.set('profile', profileId);
+  return request<DeathPatternsResponse>(`/api/coaching/death-patterns?${query}`, { signal });
+}
+
+/** Start the background walk over matches without a current record. */
+export function startDeathPatterns(signal?: AbortSignal): Promise<DeathPatternJob> {
+  return request<DeathPatternJob>('/api/coaching/death-patterns/analyse', { method: 'POST', signal });
 }
 
 export function fetchCoaching(

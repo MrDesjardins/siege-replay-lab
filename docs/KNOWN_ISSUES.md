@@ -1,5 +1,27 @@
 # Known issues and evidence limits
 
+## 2026-12-29 · Repeated deaths: retry and notice gaps
+
+From the second review of the port; none changes a counted death by itself. Next check: fix with the next change to Patterns.
+
+- **A worse retry can replace a better result.** Expected: analysing again never loses deaths already read. Observed with test fakes: when every file timed out on a second run, the stored deaths dropped to zero until a good run.
+- **A match can stay pending with no reason shown.** A file that becomes unavailable, a parser that cannot start or a missing decoder dependency is only counted; the reason stays in the job errors.
+- **A retry can be promised but not offered.** When another folder already supplied the round, Analyse is hidden while the failed copy still says it will be retried.
+
+## 2026-12-29 · Death patterns: open limits
+
+[Death patterns](DEATH_PATTERNS.md).
+
+- **Setup and room cards are unit-tested only.** Expected: populated cards when deaths repeat near a placement or a printed name. Observed: the saved library (30 folders, one player) filled 13 area cards and no setup or room card. Next: check a larger library or another player, then run `ui/scripts/check-death-patterns.cjs`.
+- **A death opened from another match decodes one round.** The other round tabs stay undecoded, and the rail may need scrolling back to the card, which is closed again. On phone widths the rail also stays over the map until **Collapse** is tapped. Next: decide whether Open should decode the whole match and restore the card.
+- **Room names are label proximity,** within 4 m of a printed point on a `fitted` map, not room membership. Next: compare with footage or reviewed room outlines.
+- **Two accounts with one name and no profile ids cannot be separated.** Next: revisit if a library has such a pair.
+- **The walk slows other requests.** Expected: the tab and match list stay responsive during **Analyse**. Observed: the code reviewer of this change measured p95 `/api/matches` latency at 31 ms idle and 595 ms during a walk (one machine; method and sample size not recorded here, not re-measured). Impact: the UI can feel slow while a walk runs; the walk extracts in the service process on purpose, to stay light beside the game. Next: measure again with a script, then decide between yielding between rounds and one low-priority worker process.
+- **The native payload cache grows without eviction.** Expected: a bounded cache. Observed (reviewer, and `native_tracks.build_payload`): every match id and set of files writes `<cache>/native/<id>-<key>.json`; only full-rate payloads remove older revisions. A walk touches the whole library, and the one-file-at-a-time fallback adds a payload per file. Impact: disk use grows with the library and with each extractor or replay change. Next: measure the size on a large library and remove superseded 5 Hz revisions.
+- **A file that always fails is retried every time.** Expected: a lasting failure settles. Observed by design: parser and decode errors cannot be told apart from passing ones (locked file, timeout), so such a match stays pending and **Analyse** repeats it. Next: revisit if a real library holds such a file.
+- **Other builds are unidentified.** The header reader covers builds `10050079` and `10079330`; on any other build no recording forms a pattern. Next: add the build to the header reader when it is checked.
+- **Not checked:** the installed app (the spec now ships `room_labels.json`; no release build was run), a fully cold walk of a whole library, a replay-folder change or app exit during a real walk, a locked or corrupt real file, a real unidentified recording (the saved library has none), header-role placements on real rows (none occurred), the changed tab in a browser, and footage.
+
 ## 2026-12-29 · Parallel decode: open limits
 
 [Decode performance](research/DECODE_PERFORMANCE.md).

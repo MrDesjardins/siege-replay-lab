@@ -783,6 +783,11 @@ class ParallelDecodeTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, f"timed out waiting for {what}")
             time.sleep(0.02)
 
+    def test_a_worker_collected_by_another_thread_is_not_counted_as_running(self):
+        worker = mock.Mock()
+        worker.is_alive.side_effect = [True, True, False]
+        self.assertEqual(native_tracks._still_alive([worker]), 0)
+
     def test_closing_kills_running_workers_and_refuses_a_second_build(self):
         marks = Path(self.temp.name) / "marks"
         marks.mkdir()

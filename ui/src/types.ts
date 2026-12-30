@@ -947,6 +947,7 @@ export interface NativePlayer {
   team: number | null;
   side: string | null;
   operator: string | null;
+  profileId?: string | null;
 }
 
 export interface NativeEvent {
@@ -1700,4 +1701,98 @@ export interface CoachingResponse {
   responseRules?: Record<string, CoachingResponseRule>;
   storyCriteria?: string;
   activeRound?: number;
+}
+
+/** One placement within 5 m of a death, observation only (docs/DEATH_PATTERNS.md). */
+export interface DeathPatternSetup {
+  label: string;
+  operator: string;
+  distance: number;
+  age: number;
+  time: number;
+  point: [number, number, number];
+  /** `header role` when the operator comes from the header role, as on the candidate. */
+  basis?: string;
+}
+
+export interface DeathPatternRow {
+  matchId: string;
+  matchName: string | null;
+  playedAt: string | null;
+  round: number;
+  file: string;
+  revision: string;
+  eventIndex: number;
+  /** The decoded feed's event index, used by review links; null when the event has none. */
+  feedIndex: number | null;
+  t: number;
+  clock: string | null;
+  phase: string | null;
+  /** The verified display name this player had in that match, for renamed accounts. */
+  player: string;
+  side: string | null;
+  operator: string | null;
+  floor: string;
+  point: [number, number, number];
+  room: string | null;
+  roomDistance: number | null;
+  setupCount: number;
+  setups: DeathPatternSetup[];
+}
+
+export type DeathPatternKind = 'setup' | 'room' | 'area';
+
+export interface DeathPattern {
+  id: string;
+  kind: DeathPatternKind;
+  map: string;
+  mapName: string | null;
+  floor: string;
+  side: string | null;
+  area: string | null;
+  deaths: number;
+  matches: number;
+  nearSetup: number;
+  rows: DeathPatternRow[];
+}
+
+export interface DeathPatternJob {
+  state: 'idle' | 'running' | 'done';
+  done: number;
+  total: number;
+  errorCount?: number;
+  errors: { matchId: string; name: string; reason: string }[];
+}
+
+export interface DeathPatternsIdentity {
+  status: 'profile' | 'name' | 'ambiguous';
+  message?: string | null;
+}
+
+export interface DeathPatternsResponse {
+  schema: string;
+  player: string;
+  identity: DeathPatternsIdentity;
+  job: DeathPatternJob;
+  thresholds: { minDeaths: number; minMatches: number; setupRadiusM: number; roomRadiusM: number };
+  matches: {
+    total: number;
+    analysed: number;
+    pending: number;
+    considered: number;
+    excluded: { matchId: string; name: string | null; reason: string }[];
+  };
+  excludedFiles: { matchId: string; name: string | null; file: string; reason: string }[];
+  /** Files whose header does not give the match and round; never counted toward a pattern. */
+  unidentified: { files: { matchId: string; name: string | null; file: string }[]; pending: number };
+  deaths: {
+    eligible: number;
+    noTimedPosition: number;
+    noSupportedFloor: number;
+    onUnregisteredMaps: number;
+    /** Deaths in unidentified recordings; copies cannot be told apart, so this may count one twice. */
+    unidentified: number;
+    total: number;
+  };
+  patterns: DeathPattern[];
 }

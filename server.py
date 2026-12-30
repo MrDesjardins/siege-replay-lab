@@ -14,6 +14,8 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches/{id}/native?file=R01.rec&file=R02.rec&round=N
     GET  /api/matches/{id}/custom-inspect?round=N
     GET  /api/matches/{id}/coaching?player=NAME&round=N&file=R01.rec
+    GET  /api/coaching/death-patterns?player=NAME&profile=ID   recurring deaths across matches (docs/DEATH_PATTERNS.md)
+    POST /api/coaching/death-patterns/analyse       start the background walk over the library (session token)
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
     POST /api/app/clips             raw video (session token): save, copy, reveal
@@ -97,6 +99,7 @@ import decode_diagnostics  # noqa: E402  (optional per-round evidence, on reques
 import map3d  # noqa: E402  (map slug registry)
 from aim_store import AimStore  # noqa: E402
 from coaching import build_coaching, build_coaching_rounds  # noqa: E402  (deterministic coaching core)
+from death_pattern_service import DeathPatternService  # noqa: E402  (cross-match death patterns)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
     MAX_ENCOUNTER_BYTES,
     EncounterImportError,
@@ -672,6 +675,8 @@ class ReplayLibrary:
         self._queue_progress = {"done": 0, "total": 0}
         self._batch_id = 0
         self._queue_epoch = 0
+        # Cross-match death patterns: background walk plus per-match records.
+        self.death_patterns = DeathPatternService(self, _inspection_revision, ApiError)
 
     # -- root/parser state ------------------------------------------------
 
@@ -737,6 +742,7 @@ class ReplayLibrary:
                 self._queue_thread = None
                 self._queue_active_id = None
                 self._queue_progress = {"done": 0, "total": 0}
+            self.death_patterns.reset()
         return resolved
 
     # -- inventory --------------------------------------------------------
@@ -3365,7 +3371,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD" and status not in (204, 304) and body:
             try:
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass
 
     def _send_json(self, status: int, value) -> None:
@@ -3546,6 +3552,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, self.server.library.live_review())
             elif segments[:2] == ["api", "aim"]:
                 self._api_aim(method, segments, query)
+            elif segments[:2] == ["api", "coaching"]:
+                self._api_coaching(method, segments, query)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
                 self._send_json(200, {
                     "ok": True,
@@ -3563,7 +3571,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method not allowed")
         except ApiError as exc:
             self._error(exc.status, exc.message, exc.extra)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
         except Exception:
             traceback.print_exc()
@@ -3818,6 +3826,28 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, self.server.library.calibration(match_id, parsed, body))
             else:
                 raise ApiError(405, "method not allowed")
+        else:
+            raise ApiError(404, "not found")
+
+    def _api_coaching(self, method: str, segments: list[str], query: str) -> None:
+        """Cross-match coaching views; per-match coaching stays under /api/matches."""
+        service = self.server.library.death_patterns
+        if segments[2:] == ["death-patterns"]:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "method not allowed")
+            parsed = parse_qs(query, keep_blank_values=True)
+            values = parsed.get("player")
+            if not values or not values[0].strip():
+                raise ApiError(400, "query parameter 'player' is required")
+            profile_values = parsed.get("profile")
+            profile = profile_values[0].strip() if profile_values and profile_values[0].strip() else None
+            self._send_json(200, service.results(values[0].strip(), profile))
+        elif segments[2:] == ["death-patterns", "analyse"]:
+            if method != "POST":
+                raise ApiError(405, "method not allowed")
+            self._require_app_token()
+            self._discard_body()
+            self._send_json(202, service.start())
         else:
             raise ApiError(404, "not found")
 
