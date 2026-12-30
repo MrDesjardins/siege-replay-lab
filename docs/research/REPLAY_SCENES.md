@@ -62,7 +62,33 @@ Select a located elimination in **Match Review → Replay** and choose **Rewind 
 - **From Coaching.** In the Replay rail's Coaching panel, a finding whose event is a timed kill or death has **Rewind the setup**. It selects that event and starts the comparison from the nearest earlier placement (a saved cue instead names its exact placement). **Save cue** is the Replay one: same store and validation.
 - **Local card.** **Preview card** draws a 1024×624 PNG from public floor geometry only: no room labels, player names, match keys or PNG text chunks. It shows two anonymous markers, both elapsed times, the tentative label and an optional caption. The dialog repeats these facts as text. **Cancel** writes nothing. **Save PNG** is a browser download; nothing is shared or copied automatically. Check a caption for names before saving it.
 
-Checked on the saved Villa window case. Tests: [`test-setup-review.mjs`](../../ui/scripts/test-setup-review.mjs), [`test-practice-cues.mjs`](../../ui/scripts/test-practice-cues.mjs) and [`test-live-review.mjs`](../../ui/scripts/test-live-review.mjs). The private Edge check is [`check-gadget-review.cjs`](../../ui/scripts/check-gadget-review.cjs) (2D flow, three sizes). The desktop setup-path script `check-setup-paths.cjs` from the review branches was not ported or run on this main branch because its old Coaching-workspace routes and selectors differ; see [Known issues](../KNOWN_ISSUES.md#rewind-the-setup-paths-not-checked-in-a-browser-2026-12-17). The Coastline Kapkan distance is only a synthetic fixture so far.
+Checked on the saved Villa window case. Tests: [`test-setup-review.mjs`](../../ui/scripts/test-setup-review.mjs), [`test-practice-cues.mjs`](../../ui/scripts/test-practice-cues.mjs) and [`test-live-review.mjs`](../../ui/scripts/test-live-review.mjs). The private Edge check is [`check-gadget-review.cjs`](../../ui/scripts/check-gadget-review.cjs) (2D flow, three sizes). The wider desktop paths have their own [browser check](#browser-check-of-the-setup-paths). The Coastline Kapkan distance is only a synthetic fixture so far.
+
+### Browser check of the setup paths
+
+[`check-setup-paths.cjs`](../../ui/scripts/check-setup-paths.cjs) drives the production UI in headless Edge at 1440×900 (the two Team Recap Focus checks at 1440×500, where the compact layout offers **Focus**), with SwiftShader for WebGL 2. It was ported on 2026-12-30 from the unmerged review branches onto the Replay-only workspace.
+
+Needs: a local server over saved matches with `r6d.exe` and the map sheets, `ui/dist` built, installed Edge, UI dependencies and Node 22.18 or newer (the script imports the app's own selectors). The server URL is required and must be loopback; there is no default port. The script decodes matches, so use a separate `--cache-dir` and a copy of the replays. A server may also rewrite positions under `research/map3d/tracks/`; move those into `out/` rather than committing test output.
+
+```powershell
+$env:SRL_DATA_DIR = "$PWD\out\setup-paths\data"
+python server.py --root out\setup-paths\replays --cache-dir out\setup-paths\data --port 18941 --no-browser
+# second terminal
+Set-Location ui; npm.cmd run build; node scripts/check-setup-paths.cjs http://127.0.0.1:18941
+```
+
+`ONLY=<part of a step name>` runs matching steps. No match, player or file is configured: the script takes a death of the recording player that has an earlier placement within 5 m on a map with registered 3D geometry, preferring one with a coaching finding and a second match on the same map and side. Without a second match the cross-match steps print `SKIP`, as do the other steps that lack data; a skip is not a pass, but it does not change the exit status. The exit status is nonzero after a failure or when `ONLY` matches no step. Output names no player, match, file or revision, and no file is written.
+
+It checks:
+
+- **View in 3D** and return by browser Back (explicit floor and **Follow**) or the Replay tab, with time, floor choice, pan, zoom and scale restored; the disabled button and reason without WebGL 2.
+- An event change during a comparison, then **Back to play**; scrubbing during ordinary playback and during **Replay approach**.
+- A saved cue in a second match, **Watch example**, the two refusals (changed revision, missing match), **Open exact cue** from Notes, and no replay of a consumed cue after 3D and Back.
+- Team Recap **Focus** (Tab, Shift+Tab, Escape, focus return) and **Focus** disabled during a reel recording.
+- Live links when the same file is republished: held Enter, pointer press, middle-button press and a report link. The republish is **simulated** by replacing the service response.
+- Reduced motion, **Rewind the setup** from a coaching finding with **Save cue**, and the lazily loaded panels, including Coaching → Patterns and the Setups tab (neither **Analyse** button is pressed).
+
+**Result, 2026-12-30.** 21 of 21 passed, none skipped, in two runs, on copies of 30 saved match folders (all build 10079330; 9 were read before a case was complete). The case was one Border round: placement at 45.3 s on 1F, death at 223.4 s. Temporary builds that dropped the return-view restore, the Live link's binding or the Focus Tab trap each failed the matching checks. This is one machine, one round and one browser. It is not a footage check, a real Live save, a touch test or an independent acceptance.
 
 ## Coastline corridor
 

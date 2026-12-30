@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { activeSetupPair, exitSetupComparison, findSetups, inheritSetupReturnView, isLegacySetupCueFor, setupCueSeedStale, setupReturnStep, manualSeekInterruptsPlayback, onSheet, pickSetupChoice, reconcileSetupComparison, sameSetup, setupComparisonReturn, setupCueRouteMatches, setupProjection, setupTargetForEvent } from '../src/lib/setupReview.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:3 }, { name:'2F', zMin:3, zMax:6 },
@@ -293,4 +295,19 @@ test('the shared eligibility fixture holds for every case', () => {
     if (item.expect.distances)
       assert.deepEqual(result.choices.map(choice => Math.round(choice.distance * 1e6) / 1e6), item.expect.distances, label);
   }
+});
+
+test('the setup paths browser check needs a server address, and launches nothing without one', () => {
+  // Stands in for Playwright, so no browser can start and no server can be reached.
+  const stub = "const Module = require('node:module'); const load = Module._load;"
+    + "Module._load = function (name, ...rest) { return name === 'playwright-core'"
+    + " ? { chromium: { launch: async () => { console.error('LAUNCHED'); process.exit(3); } } }"
+    + " : load.call(this, name, ...rest); };"
+    + "globalThis.fetch = async () => { console.error('REQUESTED'); process.exit(4); };";
+  const script = fileURLToPath(new URL('./check-setup-paths.cjs', import.meta.url));
+  const run = spawnSync(process.execPath, ['-e',
+    `${stub}require(${JSON.stringify(script)})`], { encoding: 'utf8', timeout: 60000 });
+  assert.doesNotMatch(run.stderr, /LAUNCHED|REQUESTED/);
+  assert.match(run.stderr, /Usage: .*check-setup-paths\.cjs <server URL>/);
+  assert.equal(run.status, 2);
 });
