@@ -447,6 +447,17 @@ class ServiceTest(unittest.TestCase):
         stored = next((self.dir / "death-patterns").glob("*.json"))
         self.assertEqual(json.loads(stored.read_text(encoding="utf-8"))["files"]["used"], ["R02.rec"])
 
+    def test_a_decoded_copy_with_nothing_in_it_is_still_the_counted_one(self):
+        """Only Typical setups passes over a decoded copy; patterns count the first one decoded."""
+        match = make_match(self.dir, "a", ["R01.rec", "R01-copy.rec"])
+        service, library = self.service([match], build=lambda *a, **k: payload_for([{}]),
+                                        metadata={("a", "R01-copy.rec"): {"status": "ok", "matchKey": "match-a",
+                                                                          "round": 1}})
+        with mock.patch.object(service, "_extract", return_value={"map": {"slug": None}, "_sources": []}):
+            stored = service.analyse_match(match, set())
+        self.assertEqual((stored["files"]["used"], library.parsed, self.build.call_count),
+                         (["R01.rec"], ["R01.rec"], 1))
+
     def test_a_failed_preferred_perspective_does_not_suppress_a_readable_match_copy(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
         metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},

@@ -19,6 +19,7 @@ import {
 import { OperatorIcon } from './OperatorIcon';
 import { StanceGlyph } from './StanceGlyph';
 import { stanceFromValue, stanceText } from '../lib/stance';
+import { setupsHref } from '../lib/typicalSetups';
 import './BlueprintView.css';
 
 const BlueprintModel = lazy(() => import('./BlueprintModel'));
@@ -40,7 +41,7 @@ export function BlueprintView({ map, site, build, spatial, time, player, frozen 
         {BLUEPRINT_MAPS.map((item) => <option value={item.slug} key={item.slug}>{item.title}</option>)}
       </select></label>
     </header>
-    <p className="blueprint__site"><strong>Round site</strong> {site || 'Unavailable'}{hasOverride ? ' · Reference map overridden' : resolved?.inferred ? ' · Map inferred from replay ID or site' : ''}</p>
+    <p className="blueprint__site"><strong>Round site</strong> {site || 'Unavailable'}{hasOverride ? ' · Reference map overridden' : resolved?.inferred ? ' · Map inferred from replay ID or site' : ''}{entry && <> · <a href={setupsHref(entry.slug)}>Typical setups on this map</a></>}</p>
     {entry ? <BlueprintSheets key={`${entry.slug}:${build}`} entry={entry} build={build} spatial={spatial} time={time}
       player={player} eligible={!hasOverride} site={hasOverride ? null : site} frozen={frozen} /> : <p className="blueprint__empty">
       No matching blueprint. Choose a map above to browse manually. Replay label: {map || 'unknown'}.

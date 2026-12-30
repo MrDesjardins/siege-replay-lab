@@ -16,6 +16,7 @@ import type {
   UpdateStatus,
 } from './types';
 import { needsSrlToken, readSrlToken } from './lib/appToken';
+import type { SetupsJob, SetupsMap, SetupsOverview } from './lib/typicalSetups';
 import type {
   AimMatch,
   AimOverview,
@@ -242,6 +243,19 @@ export function fetchDeathPatterns(
 /** Start the background walk over matches without a current record. */
 export function startDeathPatterns(signal?: AbortSignal): Promise<DeathPatternJob> {
   return request<DeathPatternJob>('/api/coaching/death-patterns/analyse', { method: 'POST', signal });
+}
+
+/** Gadget records per map across the replay library (docs/TYPICAL_SETUPS.md). */
+export function fetchSetupsOverview(): Promise<SetupsOverview> {
+  return request<SetupsOverview>('/api/setups');
+}
+
+export function fetchSetupsMap(slug: string): Promise<SetupsMap> {
+  return request<SetupsMap>(`/api/setups/${encodeURIComponent(slug)}`);
+}
+
+export function startSetups(): Promise<SetupsJob> {
+  return request<SetupsJob>('/api/setups/analyse', { method: 'POST' });
 }
 
 export function fetchCoaching(

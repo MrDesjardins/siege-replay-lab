@@ -14,12 +14,13 @@ export function readSrlToken(doc?: MetaDocument | null): string | null {
   return value || null;
 }
 
-/** The service requires the token on app mutations, on-request diagnostics and the patterns walk. */
+/** The service requires the token on app mutations, on-request diagnostics and the library walks. */
 export function needsSrlToken(path: string, method = 'GET'): boolean {
   const pathname = path.split(/[?#]/, 1)[0];
   return method.toUpperCase() === 'POST'
     && (pathname.startsWith('/api/app/')
       || /^\/api\/matches\/[^/]+\/diagnostics$/.test(pathname)
       || pathname === '/api/matches/decode-queue'
-      || pathname === '/api/coaching/death-patterns/analyse');
+      || pathname === '/api/coaching/death-patterns/analyse'
+      || pathname === '/api/setups/analyse');
 }

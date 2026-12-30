@@ -16,6 +16,8 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches/{id}/coaching?player=NAME&round=N&file=R01.rec
     GET  /api/coaching/death-patterns?player=NAME&profile=ID   recurring deaths across matches (docs/DEATH_PATTERNS.md)
     POST /api/coaching/death-patterns/analyse       start the background walk over the library (session token)
+    GET  /api/setups[/SLUG]         gadget records per map across the library (docs/TYPICAL_SETUPS.md)
+    POST /api/setups/analyse        start the background walk over the library (session token)
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
     POST /api/app/clips             raw video (session token): save, copy, reveal
@@ -100,6 +102,7 @@ import map3d  # noqa: E402  (map slug registry)
 from aim_store import AimStore  # noqa: E402
 from coaching import build_coaching, build_coaching_rounds  # noqa: E402  (deterministic coaching core)
 from death_pattern_service import DeathPatternService  # noqa: E402  (cross-match death patterns)
+from typical_setups import TypicalSetupsService  # noqa: E402  (cross-match gadget records per map)
 from encounter_import import (  # noqa: E402  (versioned encounter import)
     MAX_ENCOUNTER_BYTES,
     EncounterImportError,
@@ -677,6 +680,8 @@ class ReplayLibrary:
         self._queue_epoch = 0
         # Cross-match death patterns: background walk plus per-match records.
         self.death_patterns = DeathPatternService(self, _inspection_revision, ApiError)
+        # The same walk, keeping gadget records per map.
+        self.typical_setups = TypicalSetupsService(self, _inspection_revision, ApiError)
 
     # -- root/parser state ------------------------------------------------
 
@@ -743,6 +748,7 @@ class ReplayLibrary:
                 self._queue_active_id = None
                 self._queue_progress = {"done": 0, "total": 0}
             self.death_patterns.reset()
+            self.typical_setups.reset()
         return resolved
 
     # -- inventory --------------------------------------------------------
@@ -3554,6 +3560,8 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 self._api_aim(method, segments, query)
             elif segments[:2] == ["api", "coaching"]:
                 self._api_coaching(method, segments, query)
+            elif segments[:2] == ["api", "setups"]:
+                self._api_setups(method, segments)
             elif segments == ["api", "health"] and method in ("GET", "HEAD"):
                 self._send_json(200, {
                     "ok": True,
@@ -3850,6 +3858,26 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             self._send_json(202, service.start())
         else:
             raise ApiError(404, "not found")
+
+    def _api_setups(self, method: str, segments: list[str]) -> None:
+        """Gadget records per map across the replay library (docs/TYPICAL_SETUPS.md)."""
+        service = self.server.library.typical_setups
+        if segments == ["api", "setups", "analyse"] and method == "POST":
+            self._require_app_token()
+            self._discard_body()
+            self._send_json(202, service.start())
+            return
+        if method not in ("GET", "HEAD"):
+            raise ApiError(405, "method not allowed")
+        if segments == ["api", "setups"]:
+            self._send_json(200, service.overview())
+            return
+        if len(segments) == 3 and segments[2] in map3d.MAPS:
+            view = service.map_view(segments[2])
+            if view is not None:
+                self._send_json(200, view)
+                return
+        raise ApiError(404, "no analysed rounds for that map")
 
     def _api_aim(self, method: str, segments: list[str], query: str) -> None:
         aim = getattr(self.server, "aim", None)

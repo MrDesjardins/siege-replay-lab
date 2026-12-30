@@ -3204,6 +3204,14 @@ kbd {
   color: var(--accent-contrast);
 }
 
+.mode-switch__short { display: none; }
+
+@media (max-width: 640px) {
+  .mode-switch__long { display: none; }
+  .mode-switch__short { display: inline; }
+  .mode-switch__btn { flex: 1 0 auto; justify-content: center; padding: 0 var(--space-2); }
+}
+
 @media (max-width: 1100px) {
   .brand__text h1 { display: none; }
 }

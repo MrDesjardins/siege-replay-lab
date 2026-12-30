@@ -2,11 +2,14 @@ import type { ReactNode } from 'react';
 import type { MatchSummary } from '../types';
 import { LogoMark, SettingsIcon } from './Icons';
 import { LIVE_HREF } from '../live/poller';
+import { SETUPS_HREF } from '../lib/typicalSetups';
 import clanIcon from '../circus-maximus.webp';
 import './Community.css';
 
-const WORKSPACES = { Review: 'Match Review', Aim: 'Aim', Live: 'Live Review' } as const;
+const WORKSPACES = { Review: 'Match Review', Aim: 'Aim', Setups: 'Setups', Live: 'Live Review' } as const;
 export type AppMode = keyof typeof WORKSPACES;
+/** Phone labels, so all four workspaces stay visible without scrolling. */
+const SHORT: Partial<Record<AppMode, string>> = { Review: 'Review', Live: 'Live' };
 
 export interface AppHeaderProps {
   selectedMatch: MatchSummary | null;
@@ -42,14 +45,14 @@ export function AppHeader({
       </a>
 
       <nav className="mode-switch" aria-label="Workspace">
-        {(['Review', 'Aim', 'Live'] as const).map((item) => (
+        {(['Review', 'Aim', 'Setups', 'Live'] as const).map((item) => (
           <a
             key={item}
-            href={item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : LIVE_HREF}
+            href={item === 'Review' ? reviewHref : item === 'Aim' ? aimHref : item === 'Setups' ? SETUPS_HREF : LIVE_HREF}
             className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
             aria-current={mode === item ? 'page' : undefined}
           >
-            {WORKSPACES[item]}
+            {SHORT[item] ? <><span className="mode-switch__long">{WORKSPACES[item]}</span><span className="mode-switch__short">{SHORT[item]}</span></> : WORKSPACES[item]}
           </a>
         ))}
       </nav>
