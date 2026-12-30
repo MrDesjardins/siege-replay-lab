@@ -280,23 +280,24 @@ class ServiceTest(unittest.TestCase):
                 self.run_job(service)
                 result = service.results("Me")
                 lost = 6 - 3 * len(identified)
-                self.assertEqual(len(result["unidentified"]["files"]), lost)
-                self.assertEqual(result["unidentified"]["pending"], 0)
-                self.assertEqual(result["deaths"]["unidentified"], lost)
-                self.assertEqual(result["matches"]["total"], len(identified))
-                self.assertEqual(result["matches"]["considered"], len(identified))
                 if len(identified) == 2:
                     self.assertEqual([(p["deaths"], p["matches"]) for p in result["patterns"] if p["kind"] == "area"],
                                      [(6, 2)])
                 else:
                     self.assertEqual(result["patterns"], [], "three deaths of one match are not a pattern")
+                self.assertEqual(len(result["unidentified"]["files"]), lost)
+                self.assertEqual(result["unidentified"]["pending"], 0)
+                self.assertEqual(result["deaths"]["unidentified"], lost)
+                self.assertEqual(result["matches"]["total"], len(identified))
+                self.assertEqual(result["matches"]["considered"], len(identified))
                 self.assertNotIn("K-a", json.dumps(result))
 
     def test_a_match_without_a_round_number_is_unidentified(self):
         service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])],
                                   metadata={("a", "R01.rec"): {"matchKey": "K1", "round": None}})
         before = service.results("Me")
-        self.assertEqual((before["matches"]["total"], before["unidentified"]["pending"]), (0, 1))
+        self.assertEqual(before["matches"]["total"], 0)
+        self.assertEqual(before["unidentified"]["pending"], 1)
         self.run_job(service)
         after = service.results("Me")
         self.assertEqual((after["unidentified"]["pending"], after["deaths"]["unidentified"],
