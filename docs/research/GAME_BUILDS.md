@@ -105,6 +105,19 @@ Assists and score are held back on every match type. Kills, deaths and fourth ar
 
 In 26 of 31 rounds with a feed difference, the net kill difference equals the extra deaths less the team kills, which fits kills missing from the feed. 20 of the 23 extra deaths are in rounds where the parser names no winner. Which teammate the game credits is still unexplained, as on `10050079`.
 
+By match type, counter against feed, player rows equal (rows where either side is nonzero in brackets):
+
+| Match type | Rounds | Kills | Deaths | Feed plant / clock reset / disable rounds, each with an attacker change |
+|---|---:|---|---|---|
+| 1 | 5 | 50/50 (24/24) | 50/50 (35/35) | none |
+| 2 | 118 | 1,134/1,174 (516/556) | 1,156/1,174 (795/813) | 18/18, 16/16, 2/2 |
+| 7 | 6 | 58/60 (25/27) | 55/60 (42/47) | none |
+| 22 | 31 | 291/303 (133/145) | 303/303 (217/217) | 5/5, 7/7, 2/2 |
+
+The fourth counter has **no positive example on types 1 and 7**: they stay enabled because kills and deaths agree there and the record layout is the same.
+
+**Rerun on the merged code.** The figures above were measured before the decoder fixes in `native_tracks/38` were merged in (they change the extractor and the chunk loader). The probe was rerun on the merged code the same day: 163 rounds, of which 156 are shared with the first run and gave identical rows. The other 7 (types 2 and 22, no Custom) agree with the parser on every header field, have no kill or death difference in 70 player rows, and 47/47 feed kills inside a timer group match the second. The 6 type 7 rounds had rotated out of the replay folder by then, so type 7 was not remeasured.
+
 Next-round baselines repeat the last value (1,304 links): kills, deaths and assists 1,304/1,304, fourth 1,302/1,304, score 1,303/1,304, with far lower wrong-profile rates. This shows the layout and the join, but it is the same counter, so it was not used to accept assists or score.
 
 ### Build 10079330 stance follow-up, 2026-12-17

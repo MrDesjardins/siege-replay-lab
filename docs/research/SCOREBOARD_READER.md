@@ -23,7 +23,7 @@ gaps = scoreboard.adjacent_gaps(result, raw, next_result, next_raw)
 | Key | Meaning |
 |---|---|
 | `version`, `build`, `evidence` | `2`, the supplied build, always `"candidate"` |
-| `gatedFields`, `gatedReason` | Fields not read here. They are absent from every row, from `unjoinedWrites` and from `coverage.unjoinedWrites`; the baseline block is still read whole. `gatedReason` is `unverified_match_type` when `match_type` is not one checked on the build (on `10079330`: none, 3, 4, 13 and any other but 1, 2, 7, 22), and then all five are listed |
+| `gatedFields`, `gatedReason` | Fields not read here. They are absent from every row, from `unjoinedWrites` and from `coverage.unjoinedWrites`; the baseline block is still read whole. `directWrites`, `chainedWrites` and `uncapturedTagHits` still count the writes of gated fields. `gatedReason` is `unverified_match_type` when `match_type` is not one checked on the build (on `10079330`: none, 3, 4, 13 and any other but 1, 2, 7, 22), and then all five are listed |
 | `status`, `reason` | `ok` (every listed player joined), `partial`, or `rejected` with a reason |
 | `players[]` | One row per listed player: `playerIndex`, `status`, `reason`, `baselineOffset`, `fields` (null when rejected) |
 | `fields.<name>` | `baseline`, `last`, `delta`, `writeCount`, `chainedWrites`, `decreases`, `writes[]` of `{offset, value, chained}` in file order, `writesTruncated` |

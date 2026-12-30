@@ -9,7 +9,9 @@ to ``--out`` (default ``out/build_readers``, ignored by Git). Every run scans th
 replay folder again and adds new files to the manifest, skips rounds already
 measured and tries failed ones again. Cached parser output and rows are kept per
 parser hash, so another parser measures everything again. ``--seconds`` stops
-early so a long library can be done in several calls. The report is aggregate only: no names, IDs, folders or paths.
+early so a long library can be done in several calls. A measured round is not
+measured again after a code change, so use a fresh ``--out`` after editing a
+reader or the extractor. The report is aggregate only: no names, IDs, folders or paths.
 The cached parser output does hold names, so keep ``--out`` out of Git.
 """
 
@@ -189,6 +191,14 @@ def scoreboard_checks(stream, frames, clock, raw, match_key):
         if actor in side_of and side_of[actor] != side_of.get(target):
             team_kills[side_of[actor]] += 1
             own_kills[actor] += 1
+    feed_count = {"kills": Counter(), "deaths": Counter()}
+    for event in raw.get("matchFeedback") or []:
+        kind = (event.get("type") or {}).get("name")
+        if kind == "Kill":
+            feed_count["kills"][event.get("username")] += 1
+            feed_count["deaths"][event.get("target")] += 1
+        elif kind == "Death":
+            feed_count["deaths"][event.get("username")] += 1
     fourth = []
     for row in result["players"]:
         if row["status"] != "ok":
@@ -197,6 +207,8 @@ def scoreboard_checks(stream, frames, clock, raw, match_key):
         player = players[row["playerIndex"]]
         fields, listed = row["fields"], stats.get(player["username"])
         item = {"status": "ok", "parserStats": listed is not None}
+        for key in feed_count:  # counter change and feed count of this player
+            item[key] = [fields[key]["delta"], feed_count[key][player["username"]]]
         if listed is not None:
             item["scoreEqualsParser"] = fields["score"]["last"] == listed.get("score")
             item["assistsEqualsParser"] = fields["assists"]["delta"] == listed.get("assists")
@@ -416,6 +428,23 @@ def report(args):
                   + str(net == extra - team + feed["unrosteredFeedKills"])] += 1
             for key, value in board["deathHealth"].items():
                 count["deathHealth", key] += value
+        count["perType", f"type {kind} rounds"] += 1
+        for player in board["players"]:
+            for key in ("kills", "deaths"):
+                if player["status"] == "ok":
+                    counter, listed = player[key]
+                    count["perType", f"type {kind} {key} rows"] += 1
+                    count["perType", f"type {kind} {key} equal"] += counter == listed
+                    if counter or listed:
+                        count["perType", f"type {kind} {key} nonzero rows"] += 1
+                        count["perType", f"type {kind} {key} nonzero equal"] += counter == listed
+        attacker_change = any(c["role"] == "Attack" for c in board["fourth"])
+        for key, found in (("plant", board["plantFeed"] > 0), ("reset", board["resetSegments"] > 0),
+                           ("disable", board["disableFeed"] > 0)):
+            count["perType", f"type {kind} fourth: {key} rounds"] += found
+            count["perType", f"type {kind} fourth: {key} rounds with an attacker change"] += (
+                found and attacker_change)
+        count["perType", f"type {kind} fourth: rounds with an attacker change"] += attacker_change
         for player in board["players"]:
             if player["status"] != "ok":
                 count["board", "player " + player["status"]] += 1
