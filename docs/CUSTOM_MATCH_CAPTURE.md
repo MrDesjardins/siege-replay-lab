@@ -138,7 +138,7 @@ One short Custom round each on `10079330`, noting the HUD clock at each event. D
 - Stand still for ten seconds, then be killed.
 - Be downed, stay down for several seconds, then be finished.
 - Kill with a gadget and with melee while facing away from the victim.
-- Play Skopos and switch shells several times, including just before dying.
+- Play Skopos and switch shells several times, including just before dying; leave the idle shell where it can be destroyed and have it shot.
 
 ## Map scale check
 

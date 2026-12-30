@@ -26,6 +26,9 @@ export interface NativeCoachingProps {
   time: number;
   onSelectRound: (number: number) => void;
   onJump: (item: CoachingFinding) => void;
+  /** Starts Rewind the setup at this finding's elimination; absent or false means none to offer. */
+  onRewind?: (item: CoachingFinding) => void;
+  canRewind?: (item: CoachingFinding) => boolean;
   onSeekTime: (time: number) => void;
   focusPlayer: string | null;
   onFocusPlayer: (name: string) => void;
@@ -126,11 +129,13 @@ function FindingCard({
 }
 
 function FindingDetail({
-  item, round, onJump, payload, cueStore, cueContext,
+  item, round, onJump, onRewind, canRewind, payload, cueStore, cueContext,
 }: {
   item: CoachingFinding;
   round: CoachingRound;
   onJump: NativeCoachingProps['onJump'];
+  onRewind?: NativeCoachingProps['onRewind'];
+  canRewind?: NativeCoachingProps['canRewind'];
   payload: NativePayload;
   cueStore?: PracticeCuesStore;
   cueContext?: PracticeCueContext;
@@ -181,6 +186,12 @@ function FindingDetail({
         >
           Show on map {item.clock ? `· ${item.clock}` : ''}
         </button>
+        {onRewind && canRewind?.(item) ? (
+          <button type="button" className="btn btn--ghost" onClick={() => onRewind(item)}
+            title="Compare this elimination with earlier placements within 5 m, then save a practice cue">
+            Rewind the setup
+          </button>
+        ) : null}
         {cueStore && cueContext ? (
           <button type="button" className="btn btn--ghost" onClick={saveCue}>
             {existingCue ? 'Refresh practice cue' : 'Save practice cue'}
@@ -532,7 +543,7 @@ function HeatmapPanel({ round, player, settings, onSettings, layer, floor, onFlo
 }
 
 export function NativeCoaching({
-  payload, coaching, round, player, time, onSelectRound, onJump, onSeekTime,
+  payload, coaching, round, player, time, onSelectRound, onJump, onRewind, canRewind, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
   cueStore, cueContext, floor, onFloor, initialTab, onTabChange,
   heatmap = DEFAULT_HEATMAP, onHeatmap, heatmapLayer = null,
@@ -609,7 +620,7 @@ export function NativeCoaching({
           </button>
         </div>
 
-        {selected ? <FindingDetail item={selected} round={round} onJump={onJump} payload={payload}
+        {selected ? <FindingDetail item={selected} round={round} onJump={onJump} onRewind={onRewind} canRewind={canRewind} payload={payload}
           cueStore={cueStore} cueContext={cueContext} /> : (
           <p className="coach-empty">No finding for this player in this decode.</p>
         )}

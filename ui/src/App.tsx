@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react';
 import {
   ApiError, checkForUpdates, decodeMatch, fetchAppStatus, fetchCoaching, fetchDecodeQueue, fetchNative, fetchUpdateStatus,
   importEncounter, installUpdate, listMatches, reviewMatch, shutdownApp, startDecodeQueue,
@@ -39,7 +39,7 @@ import { usePracticeNotes, type PracticeNote } from './lib/practiceNotes';
 import { knownMapName } from './lib/mapLabels';
 import { unsupportedNotice } from './lib/replayActivity';
 import { SetupCue } from './components/SetupCue';
-import { manualSeekInterruptsPlayback, type Setup } from './lib/setupReview';
+import { manualSeekInterruptsPlayback, setupCueRouteMatches, setupCueSeedStale, setupReturnStep, setupTargetForEvent, type Setup, type SetupCueCandidate } from './lib/setupReview';
 import { hasWebGL } from './lib/webgl';
 import { resolveSetupCue, setupCueReminder, usePracticeCues, type PracticeCue } from './lib/practiceCues';
 import { AppHeader, type AppMode } from './components/AppHeader';
@@ -50,29 +50,13 @@ import { checkMessage, discoveryRetryDelay, isInstalling, shouldPollUpdate, upda
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
-import { LiveReview } from './live/LiveReview';
 import { isReviewContextLink, parseReviewLink, resolveLinkFloor, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { FLOOR_SCHEMA } from './lib/floorSchema';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
 import { createReviewHistory, type ReviewMoment } from './live/reviewHistory';
-import { MatchPicker } from './components/MatchPicker';
-import { MatchGallery } from './components/MatchGallery';
-import { DecodeDiagnostics } from './components/DecodeDiagnostics';
 import { groupMatches } from './lib/matchLibrary';
 import { nextFileSelection } from './lib/fileSelection';
-import { EventTimeline } from './components/EventTimeline';
-import { MatchBriefing } from './components/MatchBriefing';
-import { TeamBriefing } from './components/TeamBriefing';
-import { PovWatchlist } from './components/PovWatchlist';
-import { EventDetail, type EventDetailOverride } from './components/EventDetail';
-import { EncounterPanel } from './components/EncounterPanel';
-import { SpatialView } from './components/SpatialView';
-import { BlueprintView } from './components/BlueprintView';
-import { RoundLab } from './components/RoundLab';
-import { RoundPlayback } from './components/RoundPlayback';
-import { NativeReplay } from './components/NativeReplay';
-import { EnemyReel } from './components/EnemyReel';
-import { NativeCoaching } from './components/NativeCoaching';
+import type { EventDetailOverride } from './components/EventDetail';
 import { HeatmapControls } from './components/HeatmapControls';
 import { buildHeatmapLayer, DEFAULT_HEATMAP, type HeatmapSettings } from './lib/heatmapCells';
 import { ReviewHeader, type WorkspaceTab } from './components/ReviewHeader';
@@ -91,12 +75,10 @@ import { boundedCursor, cursorForRound, normalizeCursor } from './lib/sharedCurs
 import { stanceAt, timedStance } from './lib/stance';
 import { decodedReviewIndex, matchesDecodeSnapshot, reviewScope, verifiedReviewDecode } from './lib/roundReadiness';
 import { enqueueReflected, isUncertainEnqueueError, nextInventoryRefreshDelay, nextQueuePollDelay, queueIsActive, shouldRefreshInventory } from './lib/decodeQueue';
-import { PracticeNotebook } from './components/PracticeNotebook';
-import { PracticeCues } from './components/PracticeCues';
 import { EvidenceBadges, NativeEvidenceDisclosure } from './components/EvidenceBadges';
 import { ReplayTransport } from './components/MatchStrip';
-import { NativeTeamComparison } from './components/NativeTeamComparison';
 import { ErrorBanner } from './components/Feedback';
+import { LazyPanel } from './components/LazyPanel';
 import { ChevronRightIcon } from './components/Icons';
 import { getMap3D } from './aim/data';
 import type { Map3D } from './aim/types';
@@ -107,6 +89,28 @@ const AimHub = lazy(() => import('./aim/AimHub'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
 const TeamRecap = lazy(() => import('./roundRecap/TeamRecap'));
 const CustomInspector = lazy(() => import('./custom/CustomInspector'));
+// Route- and tab-level screens load on first use so the initial chunk stays small.
+const LiveReview = lazy(() => import('./live/LiveReview').then(m => ({ default: m.LiveReview })));
+const NativeCoaching = lazy(() => import('./components/NativeCoaching').then(m => ({ default: m.NativeCoaching })));
+const DecodeDiagnostics = lazy(() => import('./components/DecodeDiagnostics').then(m => ({ default: m.DecodeDiagnostics })));
+const BlueprintView = lazy(() => import('./components/BlueprintView').then(m => ({ default: m.BlueprintView })));
+const SpatialView = lazy(() => import('./components/SpatialView').then(m => ({ default: m.SpatialView })));
+const EncounterPanel = lazy(() => import('./components/EncounterPanel').then(m => ({ default: m.EncounterPanel })));
+const EnemyReel = lazy(() => import('./components/EnemyReel').then(m => ({ default: m.EnemyReel })));
+const RoundLab = lazy(() => import('./components/RoundLab').then(m => ({ default: m.RoundLab })));
+const NativeTeamComparison = lazy(() => import('./components/NativeTeamComparison').then(m => ({ default: m.NativeTeamComparison })));
+const MatchBriefing = lazy(() => import('./components/MatchBriefing').then(m => ({ default: m.MatchBriefing })));
+const panelLoading = <p className="inline-status" role="status">Loading…</p>;
+const TeamBriefing = lazy(() => import('./components/TeamBriefing').then(m => ({ default: m.TeamBriefing })));
+const NativeReplay = lazy(() => import('./components/NativeReplay').then(m => ({ default: m.NativeReplay })));
+const MatchPicker = lazy(() => import('./components/MatchPicker').then(m => ({ default: m.MatchPicker })));
+const MatchGallery = lazy(() => import('./components/MatchGallery').then(m => ({ default: m.MatchGallery })));
+const EventTimeline = lazy(() => import('./components/EventTimeline').then(m => ({ default: m.EventTimeline })));
+const EventDetail = lazy(() => import('./components/EventDetail').then(m => ({ default: m.EventDetail })));
+const RoundPlayback = lazy(() => import('./components/RoundPlayback').then(m => ({ default: m.RoundPlayback })));
+const PovWatchlist = lazy(() => import('./components/PovWatchlist').then(m => ({ default: m.PovWatchlist })));
+const PracticeNotebook = lazy(() => import('./components/PracticeNotebook').then(m => ({ default: m.PracticeNotebook })));
+const PracticeCues = lazy(() => import('./components/PracticeCues').then(m => ({ default: m.PracticeCues })));
 
 const EMPTY_EVENTS: DecodeEvent[] = [];
 const EMPTY_PERSONAL: PersonalEvent[] = [];
@@ -226,16 +230,23 @@ export default function App() {
   const [manualSeek, setManualSeek] = useState(0);
   const [setupSeed, setSetupSeed] = useState<{ round: NativeRound; pair: Setup; at: number } | null>(null);
   const [setupReturn, setSetupReturn] = useState<{
-    round: DecodedRound; eventIndex: number | null; time: number; floor: string | null;
+    entry: string; recapEntry: string; player: string | null;
+    matchId: string; round: DecodedRound; eventIndex: number | null; time: number; floor: string | null;
     view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
   } | null>(null);
   const [setupViewSeed, setSetupViewSeed] = useState<{
     key: string; round: DecodedRound; view: { k: number; dx: number; dy: number }; fit: 'floor' | 'all';
   } | null>(null);
   const [setupCueSeed, setSetupCueSeed] = useState<{
-    key: string; matchId: string; round: number; revision: string; eventIndex: number | null;
-    eventT: number; candidate: { time: number; x: number; y: number; z: number };
+    key: string; entry: string; player: string | null; matchId: string; round: number; revision: string;
+    eventIndex: number | null; eventT: number; candidate: SetupCueCandidate | null;
   } | null>(null);
+  const [openedDisclosures, setOpenedDisclosures] = useState<ReadonlySet<string>>(() => new Set());
+  const detailsMounted = (key: string) => openedDisclosures.has(key);
+  const onDisclosureToggle = (key: string) => (event: SyntheticEvent<HTMLDetailsElement>) => {
+    if (!event.currentTarget.open) return;
+    setOpenedDisclosures(previous => previous.has(key) ? previous : new Set(previous).add(key));
+  };
   const [nativeSpeed, setNativeSpeed] = useState(1);
   const [floor, setFloor] = useState<string | null>(FOLLOW_FLOOR);
   const [pendingRound, setPendingRound] = useState<number | null>(null);
@@ -834,10 +845,10 @@ export default function App() {
     });
   }
 
-  const navigateReview = (partial?: Parameters<typeof reviewScopeHref>[0]) => {
-    if (partial && (openedReviewLink.current !== window.location.hash || !parseReviewLink(window.location.hash))) return;
+  const navigateReview = (partial?: Parameters<typeof reviewScopeHref>[0]): string | null => {
+    if (partial && (openedReviewLink.current !== window.location.hash || !parseReviewLink(window.location.hash))) return null;
     const href = reviewScopeHref(partial);
-    if (!href) return;
+    if (!href) return null;
     reviewHistory.checkpoint();
     setNativePlaying(false);
     if (window.location.hash === href) {
@@ -848,7 +859,7 @@ export default function App() {
           setPlaybackRevision(previous => previous + 1);
         }
       }
-      return;
+      return reviewHistory.entryId(href) ?? reviewHistory.touch(href);
     }
     if (partial && ((partial.roundIndex ?? roundIndex) !== roundIndex || (partial.player ?? player) !== player)) {
       setNativeHighlight([]);
@@ -857,11 +868,16 @@ export default function App() {
       setFloor(null);
     }
     const link = parseReviewLink(href);
-    try { window.history.pushState(null, '', href); } catch { window.location.hash = href; return; }
+    try { window.history.pushState(null, '', href); } catch {
+      window.location.hash = href;
+      return reviewHistory.touch(href);
+    }
     if (link && decode) applyReviewRoute(link, decode, partial?.roundIndex ?? roundIndex, href, partial ?? {});
+    const entry = reviewHistory.touch(href);
     // Keep the selected surface mounted during this same-document transition.
     // The native hashchange still handles links and browser traversal.
     window.dispatchEvent(new Event('hashchange'));
+    return entry;
   };
 
   // Focusing a player on the map follows that player, so the header and the
@@ -886,6 +902,7 @@ export default function App() {
     if (!href || href === window.location.hash) return;
     try {
       window.history.replaceState(window.history.state, '', href);
+      reviewHistory.retarget(href) ?? reviewHistory.touch(href);
       openedReviewLink.current = href;
       window.dispatchEvent(new Event('hashchange'));
     } catch {
@@ -1045,6 +1062,7 @@ export default function App() {
     return file && hashes?.[file] ? `file:${hashes[file]}` : undefined;
   };
   const cueRoundRevision = cueRevisionFor(currentRoundNumber);
+  const panelScope = JSON.stringify([decode?.id ?? null, currentRoundNumber, decodeRound?.fileRevision ?? null]);
   const cueContext = useMemo(() => {
     const activePlayer = coaching?.player ?? player ?? '';
     const side = coachingRound?.playerStats[activePlayer]?.side
@@ -1118,6 +1136,7 @@ export default function App() {
     setupComparisonActive.current = active;
   }, []);
   const markManualSeek = useCallback(() => {
+    setSetupCueSeed(null);
     if (manualSeekInterruptsPlayback(approachEnd.current !== null, setupComparisonActive.current)) {
       approachEnd.current = null;
       setNativePlaying(false);
@@ -1527,6 +1546,8 @@ export default function App() {
   };
 
   const handleFloorChange = (value: string | null) => {
+    // A floor the viewer chose wins over a cue that is still waiting.
+    setSetupCueSeed(null);
     setFloor(value);
     if (!decode) return;
     replaceReviewHref(reviewScopeHref({ floor: value }));
@@ -1534,9 +1555,13 @@ export default function App() {
 
   const handleWorkspace = (mode: ReviewMode) => {
     if (mode === reviewMode) return;
-    if (mode === 'Replay' && setupReturn && setupReturn.round === decodeRound) {
+    setSetupCueSeed(null);
+    const currentEntry = reviewHistory.entryId();
+    if (mode === 'Replay' && setupReturn && setupReturn.round === decodeRound &&
+        setupReturn.recapEntry === currentEntry && (setupReturn.player ?? null) === (player ?? null)) {
       const back = setupReturn;
       setSetupReturn(null);
+      setupReturnInRecap.current = false;
       setSetupViewSeed({
         key: `${back.round.fileRevision ?? ''}:${back.time}:${back.view.k}:${back.view.dx}:${back.view.dy}:${back.fit}`,
         round: back.round, view: back.view, fit: back.fit,
@@ -1731,19 +1756,45 @@ export default function App() {
     }
   }, [decode, events, nativeRound, setNativeTime]);
 
+  const setupReturnInRecap = useRef(false);
   useEffect(() => {
-    if (reviewMode !== 'Team Recap') {
-      setSetupSeed(null);
-      setSetupReturn(null);
+    if (!setupReturn) { setupReturnInRecap.current = false; return; }
+    const step = setupReturnStep(setupReturn, {
+      workspace: reviewMode === 'Team Recap' ? 'recap' : reviewMode === 'Replay' ? 'replay' : 'other',
+      leftViaRecap: setupReturnInRecap.current, entryId: reviewHistory.entryId(window.location.hash),
+      player, matchId: decode?.id ?? null, round: decodeRound,
+    });
+    if (step === 'hold') { setupReturnInRecap.current = true; return; }
+    // Browser Back from the 3D cut lands in Replay without going through
+    // handleWorkspace, and the round resolves after the re-decode.
+    if (step === 'wait') return;
+    if (step === 'restore' && decodeRound) {
+      const back = setupReturn;
+      setSetupViewSeed({
+        key: `${decodeRound.fileRevision}:${back.time}:${back.view.k}:${back.view.dx}:${back.view.dy}:${back.fit}`,
+        round: decodeRound, view: back.view, fit: back.fit,
+      });
     }
+    setupReturnInRecap.current = false;
+    setSetupReturn(null);
+  }, [setupReturn, reviewMode, decodeRound, decode?.id, hash, player, reviewHistory]);
+  useEffect(() => {
+    if (reviewMode !== 'Team Recap') setSetupSeed(null);
   }, [reviewMode]);
 
+  // A cue seed belongs to the visit, perspective and revision that opened it.
+  // Back, another round/match/player or a workspace change drops it.
   useEffect(() => {
     if (!setupCueSeed) return;
-    if (decode?.id !== setupCueSeed.matchId || !nativeRound) return;
-    if (nativeRound.number !== setupCueSeed.round || decodeRound?.fileRevision !== setupCueSeed.revision)
-      setSetupCueSeed(null);
-  }, [setupCueSeed, decode?.id, nativeRound, decodeRound?.fileRevision]);
+    const currentHash = window.location.hash;
+    if (setupCueSeedStale(setupCueSeed, parseReviewLink(currentHash), reviewHistory.entryId(currentHash), {
+      matchId: decode?.id ?? null, round: nativeRound?.number ?? null,
+      revision: decodeRound?.fileRevision ?? null, player: player ?? null,
+    })) setSetupCueSeed(null);
+  }, [setupCueSeed, hash, player, decode?.id, nativeRound, decodeRound?.fileRevision, reviewHistory]);
+  useEffect(() => {
+    if (nativePlaying) setSetupCueSeed(null);
+  }, [nativePlaying]);
 
   const setupReview = native && nativeRound && decode && selectedNativeEvent &&
     ['kill', 'death'].includes(selectedNativeEvent.type) ? {
@@ -1762,6 +1813,7 @@ export default function App() {
         const eventIndex = back.eventIndex ?? selectedSourceIndex;
         const returnHref = reviewScopeHref({ workspace: reviewMode, eventIndex,
           t: back.time, floor: back.floor });
+        let returnEntry = reviewHistory.entryId() ?? reviewHistory.touch(window.location.hash);
         if (returnHref && returnHref === window.location.hash) {
           // Same URL: make sure Back restores the original time, not the comparison cursor.
           reviewHistory.capture({ t: back.time });
@@ -1770,16 +1822,20 @@ export default function App() {
           try {
             window.history.replaceState(window.history.state, '', returnHref);
             openedReviewLink.current = returnHref;
+            // The last captured time is the comparison cursor; Back must get the original.
+            returnEntry = reviewHistory.retarget(returnHref, { t: back.time }) ?? reviewHistory.touch(returnHref) ?? returnEntry;
           } catch {
             // Keep the current entry if the address bar refuses the return URL.
           }
         }
+        const recapEntry = navigateReview({ workspace: 'Team Recap', t: at, floor: pair.floor, eventIndex: null });
         setSetupSeed({ round: nativeRound, pair, at });
-        setSetupReturn({ round: decodeRound, eventIndex, time: back.time, floor: back.floor,
-          view: back.view, fit: back.fit });
-        navigateReview({ workspace: 'Team Recap', t: at, floor: pair.floor, eventIndex: null });
+        if (returnEntry && recapEntry) {
+          setSetupReturn({ entry: returnEntry, recapEntry, player, matchId: decode.id, round: decodeRound,
+            eventIndex, time: back.time, floor: back.floor, view: back.view, fit: back.fit });
+        }
       },
-      tools: (pair: Setup) => <SetupCue key={pair.candidate.time} pair={pair} round={nativeRound}
+      tools: (pair: Setup, choices: readonly Setup[]) => <SetupCue key={JSON.stringify([pair.event.feedIndex, pair.event.t, pair.candidate])} pair={pair} choices={choices} round={nativeRound}
         context={{ ...cueContext, revision: decodeRound?.fileRevision ?? cueRoundRevision,
           player: player ?? '', side: nativeRound.players.find(p => p.name === player)?.side ?? null }}
         store={cueStore} />,
@@ -1799,6 +1855,7 @@ export default function App() {
   };
 
   const browseFloorPlans = () => {
+    setOpenedDisclosures(previous => previous.has('plan-reference') ? previous : new Set(previous).add('plan-reference'));
     navigateReview({ workspace: 'Replay' });
     requestAnimationFrame(() => {
       const reference = blueprintReference.current;
@@ -1871,6 +1928,26 @@ export default function App() {
     });
   };
 
+  // A finding about an elimination can start Rewind the setup on the map above
+  // it. The comparison, Save cue and validation are the Replay ones.
+  const coachingRewindTarget = (item: CoachingFinding) => {
+    if (!native || !decode || !decodeRound || (item.jump.round !== null && roundIndexFor(item.jump.round) !== roundIndex)) return null;
+    const event = nativeEventFor(nativeRound, item.jump.eventId);
+    const target = setupTargetForEvent(event);
+    return event && target ? { event, ...target } : null;
+  };
+  const handleCoachingRewind = (item: CoachingFinding) => {
+    const found = coachingRewindTarget(item);
+    const revision = decodeRound?.fileRevision;
+    if (!found || !decode || !nativeRound || !revision) return;
+    const entry = navigateReview({ workspace: 'Replay', eventIndex: found.eventIndex, t: found.eventT, encounter: null });
+    if (!entry) return;
+    setSetupCueSeed({ key: `finding:${item.id}:${found.eventIndex}:${revision}`, entry, player: player ?? null,
+      matchId: decode.id, round: nativeRound.number, revision, eventIndex: found.eventIndex,
+      eventT: found.eventT, candidate: null });
+    requestAnimationFrame(() => focusNativeWorkspace());
+  };
+
   const handleCoachingJump = (item: CoachingFinding, nextPlayer = player) => {
     if (!native) return;
     const number = item.jump.round;
@@ -1918,18 +1995,31 @@ export default function App() {
       const resolved = resolveSetupCue(cue, { matches, decode });
       if (!resolved.ok) return;
       const target = resolved.target;
-      setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, matchId: target.matchId,
-        round: target.round, revision: target.revision, eventIndex: target.eventIndex,
-        eventT: target.eventT, candidate: target.candidate });
       const index = decode?.id === target.matchId ? roundIndexFor(target.round) : -1;
       if (index >= 0) {
-        navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: target.eventIndex,
-          player: cue.player, t: target.candidate.time, floor: null, encounter: null });
+        const targetPlayer = cue.player && decode?.players.includes(cue.player) ? cue.player : player;
+        const entry = navigateReview({ workspace: 'Replay', roundIndex: index, eventIndex: target.eventIndex,
+          player: targetPlayer, t: target.candidate.time, encounter: null });
+        if (!entry) return;
+        setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, entry,
+          player: targetPlayer ?? null, matchId: target.matchId,
+          round: target.round, revision: target.revision, eventIndex: target.eventIndex,
+          eventT: target.eventT, candidate: target.candidate });
       } else {
         const href = reviewHref({ matchId: target.matchId, round: target.round, player: cue.player,
           file: target.file, revision: target.revision, workspace: 'replay',
           eventIndex: target.eventIndex, t: target.candidate.time });
-        try { window.location.hash = href; } catch { window.location.href = href; }
+        try {
+          window.history.pushState(null, '', href);
+          const entry = reviewHistory.touch(href);
+          if (!entry) return;
+          setNativePlaying(false);
+          setSetupCueSeed({ key: `${cue.id}:${cue.updatedAt}:${target.revision}`, entry,
+            player: cue.player || null, matchId: target.matchId,
+            round: target.round, revision: target.revision, eventIndex: target.eventIndex,
+            eventT: target.eventT, candidate: target.candidate });
+          window.dispatchEvent(new Event('hashchange'));
+        } catch { window.location.href = href; }
       }
       return;
     }
@@ -2131,7 +2221,7 @@ export default function App() {
 
 
   const matchPicker = (
-    <MatchPicker
+    <LazyPanel label="Match picker" resetKey={panelScope} fallback={panelLoading}><MatchPicker
       matches={matches}
       loading={matchesLoading}
       error={matchesError}
@@ -2154,7 +2244,7 @@ export default function App() {
       onAllFiles={(selected) => setSelectedFiles(new Set(selected ? (selectedMatch?.files ?? []) : []))}
       onDecode={() => void handleDecode()}
       onIndexed={() => void loadMatches({ silent: true })}
-    />
+    /></LazyPanel>
   );
 
   const saveBeforeFollowingLink = (event: MouseEvent<HTMLDivElement>) => {
@@ -2233,7 +2323,9 @@ export default function App() {
             <span className="topbar__status">Saved replay feed</span>
           </AppHeader>
           {updateNotice}
-          <LiveReview />
+          <LazyPanel label="Live review" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading Live…</div>}>
+            <LiveReview />
+          </LazyPanel>
         </div>
         {folderDialog}
       </>
@@ -2258,9 +2350,9 @@ export default function App() {
           </AppHeader>
           {updateNotice}
           <main className="main main--aim" id="main">
-            <Suspense fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
+            <LazyPanel label="Aim" resetKey={panelScope} fallback={<div className="aim-page"><div className="aim-skel aim-skel--title" /></div>}>
               <AimHub />
-            </Suspense>
+            </LazyPanel>
           </main>
         </div>
         {folderDialog}
@@ -2280,10 +2372,10 @@ export default function App() {
       <div className={`layout layout--workspace${decode && appMode === 'Review' && !decodeRoute ? '' : ' layout--library'}`}>
         <main className="main" id="main">
           {showGallery ? (
-            <MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding}
+            <LazyPanel label="Match library" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading library.</div>}><MatchGallery lastReview={lastReview.current} matches={matches} loading={matchesLoading} pending={decoding}
               error={decodeError ?? matchesError} queue={queueStatus} queueError={queueError} queueOffline={queueOffline}
               queueStarting={queueStarting} onDecodeAll={() => void handleDecodeAllMaps()}
-              onDecodeMatch={(matchId) => void handleQueueMatch(matchId)} />
+              onDecodeMatch={(matchId) => void handleQueueMatch(matchId)} /></LazyPanel>
           ) : decodeRoute || !decode ? (
             <div className="welcome welcome--library">
               <div className="welcome__brand">
@@ -2295,7 +2387,7 @@ export default function App() {
               {matchPicker}
 
               {decodeRoute && appStatus?.diagnosticsEnabled === true && decode && selectedMatch?.id === decode.id
-                ? <DecodeDiagnostics decode={decode} /> : null}
+                ? <LazyPanel label="Decode diagnostics" resetKey={panelScope} fallback={panelLoading}><DecodeDiagnostics decode={decode} /></LazyPanel> : null}
 
               {decoding ? (
                 <div className="welcome__phase" role="status">
@@ -2400,7 +2492,7 @@ export default function App() {
                             : nativeError ? <p className="rail-note" role="alert">Native decode failed: {nativeError}</p>
                               : currentCoaching?.error ? <div className="rail-note" role="alert">Coaching failed: {currentCoaching.error}
                                 <button type="button" className="btn btn--ghost btn--compact" onClick={() => currentCoaching.stale ? redecodeScope() : setCoachingRetry((n) => n + 1)}>Retry coaching</button></div>
-                                : coaching && coachingRound && native ? <NativeCoaching
+                                : coaching && coachingRound && native ? <LazyPanel label="Coaching" resetKey={panelScope} fallback={<p className="rail-note" role="status"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>}><NativeCoaching
                                   payload={native}
                                   coaching={coaching}
                                   round={coachingRound}
@@ -2408,6 +2500,8 @@ export default function App() {
                                   time={nativeTime}
                                   onSelectRound={handleSelectCoachingRound}
                                   onJump={handleCoachingJump}
+                                  onRewind={handleCoachingRewind}
+                                  canRewind={item => coachingRewindTarget(item) !== null}
                                   onSeekTime={handleCoachingSeek}
                                   focusPlayer={nativeFocus ?? player}
                                   onFocusPlayer={handleFocusOnMap}
@@ -2421,7 +2515,7 @@ export default function App() {
                                   heatmap={heatmapSettings}
                                   onHeatmap={handleHeatmapSettings}
                                   heatmapLayer={heatmapLayer}
-                                /> : player && native && !currentCoaching
+                                /></LazyPanel> : player && native && !currentCoaching
                                   ? <p className="rail-note" role="status" data-testid="coaching-loading"><span className="spinner" aria-hidden="true" /> Loading coaching…</p>
                                   : <p className="rail-note">{player ? 'Coaching is unavailable for this round.' : 'Pick a player to load coaching.'}</p>}
                         </RailSection>
@@ -2437,21 +2531,23 @@ export default function App() {
                           ))}</ol> : <p className="rail-note">{reviewLoading ? 'Loading feedback…' : 'No personal feedback was reported for this round.'}</p>}
                         </RailSection>
 
-                        <details className="rail-section" ref={blueprintReference}>
+                        <details className="rail-section" ref={blueprintReference}
+                          onToggle={onDisclosureToggle('plan-reference')}>
                           <summary><span><span className="rail-section__kicker">Reference</span>Plan reference</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
-                            <BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
+                            {detailsMounted('plan-reference') && <LazyPanel label="Plan reference" resetKey={panelScope} fallback={panelLoading}><BlueprintView key={decode.id} map={decodeRound?.map ?? decode.map}
                               site={decodeRound?.site ?? reviewRound?.site} build={decode.build} spatial={annotatedSpatial} time={scrubT}
-                              player={player} frozen={appStatus?.frozen ?? false} />
+                              player={player} frozen={appStatus?.frozen ?? false} /></LazyPanel>}
                           </div>
                         </details>
 
-                        <details className="rail-section">
+                        <details className="rail-section" onToggle={onDisclosureToggle('imported-evidence')}>
                           <summary><span><span className="rail-section__kicker">Imported evidence</span>Data & annotations</span><ChevronRightIcon className="rail-section__chevron" /></summary>
                           <div className="rail-section__body">
-                            {canScrubAnnotation && <RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
-                              time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} />}
-                            <SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
+                            {detailsMounted('imported-evidence') && <>
+                            {canScrubAnnotation && <LazyPanel label="Annotation playback" resetKey={panelScope} fallback={null}><RoundPlayback key={`${selectedEvent}:${roundNumber}:rail`} start={windowStart} end={windowEnd}
+                              time={Math.max(windowStart, Math.min(windowEnd, scrubT ?? windowStart))} onTime={setPlayhead} /></LazyPanel>}
+                            <LazyPanel label="Imported evidence" resetKey={panelScope} fallback={panelLoading}><SpatialView round={decodeRound} reviewRound={reviewRound} coverage={decode.coverage} player={nativeFocus ?? player}
                               roundLabel={`R${roundNumber}`} decodeMap={decode.map ?? null} annotated={annotatedSpatial} scrubT={scrubT} />
                             <EncounterPanel
                               matchId={selectedMatch?.id ?? null}
@@ -2468,12 +2564,13 @@ export default function App() {
                               selected={encounterSelected}
                               onImport={(manifest) => void handleImportEncounter(manifest)}
                               onClear={clearEncounter}
-                            />
+                            /></LazyPanel>
+                            </>}
                           </div>
                         </details>
 
                         <RailSection title="Event detail" kicker={selectedEvent === null ? 'No event selected' : `Feed event ${selectedSourceIndex ?? ''}`} defaultOpen={false}>
-                          <EventDetail
+                          <LazyPanel label="Event detail" resetKey={panelScope} fallback={panelLoading}><EventDetail
                             events={events}
                             roster={roster}
                             selectedIndex={selectedEvent}
@@ -2491,11 +2588,11 @@ export default function App() {
                             onOpenSourceIndex={(sourceIndex) => jumpToEvidence(roundIndex, sourceIndex)}
                             onPrev={handlePrevEvent}
                             onNext={handleNextEvent}
-                          />
+                          /></LazyPanel>
                         </RailSection>
 
                         <RailSection title="POV watchlist" kicker={player ?? 'No player'} defaultOpen={false}>
-                          <PovWatchlist
+                          <LazyPanel label="POV watchlist" resetKey={panelScope} fallback={panelLoading}><PovWatchlist
                             round={reviewRound}
                             player={player}
                             absent={playerAbsentInRound}
@@ -2506,7 +2603,7 @@ export default function App() {
                             eventHealth={healthForEvent}
                             eventStance={stanceForEvent}
                             onSelect={link => { handleSelectPersonal(link); focusRoundEvidence(); }}
-                          />
+                          /></LazyPanel>
                         </RailSection>
                       </>}
 
@@ -2553,10 +2650,10 @@ export default function App() {
                                 ? `: ${reminderResolution.reason}` : ''}</small>}
                             <button type="button" className="link-btn" onClick={() => setDismissedCue(reminder.id)}>Dismiss</button>
                           </aside>}
-                          <EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
-                            fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} />
+                          <LazyPanel label="Enemy reel" resetKey={panelScope} fallback={panelLoading}><EnemyReel key={`${decode.id}:${nativeRound.number}:${native.cacheKey ?? ''}`} round={nativeRound} payload={native}
+                            fileRevision={decodeRound?.fileRevision} matchId={selectedMatch?.id ?? null} build={decode.build} mapLabel={decode.map} /></LazyPanel>
                           <div id="replay-native-map" aria-label="Round replay map" role="region" tabIndex={-1}>
-                            <NativeReplay
+                            <LazyPanel label="Replay map" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading replay map.</div>}><NativeReplay
                               round={nativeRound}
                               payload={native}
                               fileRevision={decodeRound?.fileRevision}
@@ -2581,7 +2678,10 @@ export default function App() {
                               onManualSeek={markManualSeek}
                               setupCue={setupCueSeed && decode?.id === setupCueSeed.matchId &&
                                 nativeRound?.number === setupCueSeed.round &&
-                                decodeRound?.fileRevision === setupCueSeed.revision
+                                decodeRound?.fileRevision === setupCueSeed.revision &&
+                                (setupCueSeed.player ?? null) === (player ?? null) &&
+                                setupCueRouteMatches(setupCueSeed, parseReviewLink(window.location.hash),
+                                  reviewHistory.entryId(window.location.hash))
                                 ? { key: setupCueSeed.key, eventIndex: setupCueSeed.eventIndex,
                                     eventT: setupCueSeed.eventT, candidate: setupCueSeed.candidate,
                                     onApplied: () => setSetupCueSeed(previous =>
@@ -2604,15 +2704,15 @@ export default function App() {
                               heatmapControls={<HeatmapControls settings={heatmapSettings} onChange={handleHeatmapSettings} idPrefix="map-heat" />}
                               transport={<ReplayTransport native={native} round={nativeRound} time={nativeTime} playing={nativePlaying} speed={nativeSpeed}
                                 onTime={handleManualTime} onEvent={handleNativeMarker} onPlaying={setNativePlaying} onSpeed={setNativeSpeed} />}
-                            />
+                            /></LazyPanel>
                           </div>
-                          {decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
+                          <LazyPanel label="Round lab" resetKey={panelScope} fallback={panelLoading}>{decodeRound?.roundLab && <RoundLab key={`${decode.id}:${roundNumber}:${player}`} data={decodeRound.roundLab}
                             selected={nativeFocus ?? player} spatial={annotatedSpatial} time={scrubT} onFocus={handleFocusOnMap} onJump={index => jumpToEvidence(roundIndex, index)}
-                            story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}
+                            story={coachingRound?.story ?? null} onJumpFinding={handleCoachingJump} />}</LazyPanel>
                           <section className="panel review-timeline" aria-labelledby="review-timeline-title">
                             <header className="panel__head"><div><p className="eyebrow">Round</p><h2 id="review-timeline-title">Timeline</h2></div>
                               <span className="count-chip">{events.length}</span></header>
-                            <EventTimeline
+                            <LazyPanel label="Event timeline" resetKey={panelScope} fallback={panelLoading}><EventTimeline
                               key={timelineRevision}
                               events={events}
                               roster={decodeRound?.players}
@@ -2623,7 +2723,7 @@ export default function App() {
                               eventHealth={(name) => healthForEvent(selectedEvent, name)}
                               onSelect={handleSelectEvent}
                               onOpen={index => { handleSelectEvent(index); focusRoundEvidence(); }}
-                            />
+                            /></LazyPanel>
                           </section>
                         </>
                       ) : (
@@ -2642,7 +2742,7 @@ export default function App() {
                     <div className="review-3d" id="replay-workspace">
                       {requestedTime !== null && nativeLoading ? <div className="inline-status" role="status">Checking the linked round time…</div>
                         : indexedRound !== null ? (
-                          <Suspense fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
+                          <LazyPanel label="Encounter review" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading encounter review…</div>}>
                             <Replay3D key={JSON.stringify([decode.id, indexedRound, decode.files?.[roundIndex], decodeRound?.fileRevision, player, playbackRevision])}
                               matchId={decode.id} round={indexedRound} player={player} event={selectedFeedEvent}
                               decoded={decodeRound} nativeRound={nativeRound} mapSlug={floorMapSlug}
@@ -2653,18 +2753,18 @@ export default function App() {
                               railHost={aimRailHost}
                               railCollapsed={railCollapsed}
                               floor={floor} onFloor={handleFloorChange} />
-                          </Suspense>
+                          </LazyPanel>
                         ) : <div className="inline-status">This round has no unique round number in the decode. Choose another round to look up encounters in Aim.</div>}
                     </div>
                   )}
 
                   {reviewMode === 'Custom Inspect' && decodeRound && (
                     decodeRound.inspectionRevision ? (
-                      <Suspense fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
+                      <LazyPanel label="Custom 3D" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading Custom 3D…</div>}>
                         <CustomInspector key={playbackRevision} matchId={decode.id} round={decodeRound.number}
                           revision={decodeRound.inspectionRevision} initialTick={linkedTick?.round === decodeRound ? linkedTick.tick : null}
                           onTick={handleCustomTick} />
-                      </Suspense>
+                      </LazyPanel>
                     ) : <div className="inline-status">Select a Custom round to inspect its raw snapshot ticks.</div>
                   )}
 
@@ -2690,7 +2790,7 @@ export default function App() {
                         : <button type="button" className="btn btn--ghost" onClick={() => void loadNative(decode)}>Load round data</button>}
                     </div>
                   ) : (
-                    <Suspense fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
+                    <LazyPanel label="3D Team Recap" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading 3D Team Recap…</div>}>
                       <TeamRecap key={`${decode.id}:${roundIndex}:${playbackRevision}:${nativeRound ? native?.cacheKey ?? 'native' : 'feed'}`}
                         decoded={decodeRound} round={nativeRound} native={nativeRound ? native : null}
                         mapLabel={decode.map} match={decode.name} matchId={decode.id} recorder={decode.recordingPlayer}
@@ -2703,40 +2803,40 @@ export default function App() {
                         floor={floor} onFloor={handleFloorChange}
                         seekRequest={recapSeek?.round === decodeRound ? recapSeek : null}
                         loading={nativeLoading} error={nativeError} onRetry={retryRoundData} />
-                    </Suspense>
+                    </LazyPanel>
                   ) : <p className="inline-status">Choose a decoded round to open its team recap.</p>)}
 
                   {reviewMode === 'Team' && (
                     <>
                       {review?.teamReview?.schema === 'siege-team-review/1' ? (
-                        <TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
+                        <LazyPanel label="Team analysis" resetKey={panelScope} fallback={<p className="inline-status" role="status">Loading team analysis…</p>}><TeamBriefing key={`${decode.id}:${player}`} review={review.teamReview} coaching={coaching}
                           coachingStatus={coaching ? 'No native trade or spacing measurements match these rounds.'
                             : nativeLoading || (native && !currentCoaching) ? 'Loading native trade and spacing evidence…'
                               : 'Native trade and spacing evidence is unavailable. You can still review opening picks and round results.'}
                           player={player} selectedRound={roundNumber} onSelectRound={handleSelectCoachingRound}
                           onJump={(number, sourceIndex) => jumpToEvidence(roundIndexFor(number), sourceIndex)} onDeath={handleTeamDeath}
-                          onSeekFinding={handleCoachingJump} />
+                          onSeekFinding={handleCoachingJump} /></LazyPanel>
                       ) : (
                         <p className="inline-status" role="status">{reviewLoading ? `Loading team analysis for ${player}…`
                           : !player ? 'Choose a player to compare their team with the opposition.'
                             : 'Team analysis is unavailable for this selection. Use Replay to inspect the decoded rounds.'}</p>
                       )}
-                      {coaching && <NativeTeamComparison coaching={coaching}
-                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Replay'); requestAnimationFrame(() => focusNativeWorkspace()); }} />}
-                      {review?.stats && <details className="team-briefing-archive">
+                      {coaching && <LazyPanel label="Team comparison" resetKey={panelScope} fallback={panelLoading}><NativeTeamComparison coaching={coaching}
+                        onSelectRound={(number) => { handleSelectRound(roundIndexFor(number), 'Replay'); requestAnimationFrame(() => focusNativeWorkspace()); }} /></LazyPanel>}
+                      {review?.stats && <details className="team-briefing-archive" onToggle={onDisclosureToggle('team-stats')}>
                         <summary>Player match statistics and pivotal moments</summary>
-                        <MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} />
+                        {detailsMounted('team-stats') && <LazyPanel label="Match briefing" resetKey={panelScope} fallback={panelLoading}><MatchBriefing stats={review.stats} onJump={(moment) => jumpToEvidence(moment.roundIndex, moment.eventIndex)} /></LazyPanel>}
                       </details>}
                     </>
                   )}
 
                   {reviewMode === 'Notes & evidence' && (
                     <div className="workbench">
-                      <PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
-                        player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} />
-                      <PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
+                      <LazyPanel label="Practice notebook" resetKey={panelScope} fallback={panelLoading}><PracticeNotebook store={notebook} matchId={selectedMatch?.id ?? null} matchName={selectedMatch?.name ?? null}
+                        player={player} currentRound={currentRoundNumber} selectedSourceIndex={selectedSourceIndex} onOpenNote={handleOpenNote} /></LazyPanel>
+                      <LazyPanel label="Practice cues" resetKey={panelScope} fallback={panelLoading}><PracticeCues store={cueStore} currentMatchId={selectedMatch?.id ?? decode?.id ?? null}
                         rounds={coaching?.rounds ?? []} onOpenCue={openPracticeCue} unavailableReason={cueUnavailable}
-                        onOpenFinding={handleCoachingJump} />
+                        onOpenFinding={handleCoachingJump} /></LazyPanel>
                     </div>
                   )}
 

@@ -23,6 +23,10 @@ export function createReviewHistory(browser: Pick<Window, 'history' | 'location'
     return saved?.hash === hash && typeof saved.id === 'string' ? saved : null;
   }
 
+  function newId() {
+    return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`;
+  }
+
   function checkpoint() {
     if (!active || browser.location.hash !== active.hash || read(active.hash)?.id !== active.id) return;
     const saved = read(active.hash)!;
@@ -51,9 +55,34 @@ export function createReviewHistory(browser: Pick<Window, 'history' | 'location'
       if (saved && saved.scope === scope) {
         active = recent.get(saved.id) ?? saved;
       } else {
-        active = { ...moment, id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`, hash, scope };
+        // A touched entry keeps its id but has no moment yet, so take this one.
+        active = { ...moment, id: saved?.scope === '' ? saved.id : newId(), hash, scope };
         write(active);
       }
+    },
+    /** Stable identity for the current history entry, created before its scope is known. */
+    touch(hash: string) {
+      if (browser.location.hash !== hash) return null;
+      const saved = read(hash);
+      if (saved) return saved.id;
+      const entry: Entry = { id: newId(), hash, scope: '', t: null, tick: null };
+      write(entry);
+      return entry.id;
+    },
+    /** Carry this entry to its rewritten URL. `moment` overrides what was last captured. */
+    retarget(hash: string, moment: Partial<ReviewMoment> = {}) {
+      if (browser.location.hash !== hash) return null;
+      const saved = browser.history.state?.[KEY] as Entry | undefined;
+      if (!saved || typeof saved.id !== 'string') return null;
+      const latest = recent.get(saved.id) ?? (active?.id === saved.id ? active : saved);
+      const updated = { ...latest, ...moment, hash };
+      if (active?.id === updated.id) active = updated;
+      if (recent.has(updated.id)) recent.set(updated.id, updated);
+      write(updated);
+      return updated.id;
+    },
+    entryId(hash = browser.location.hash) {
+      return typeof hash === 'string' ? read(hash)?.id ?? null : null;
     },
     capture(moment: Partial<ReviewMoment>) {
       if (!active || browser.location.hash !== active.hash || read(active.hash)?.id !== active.id) return;

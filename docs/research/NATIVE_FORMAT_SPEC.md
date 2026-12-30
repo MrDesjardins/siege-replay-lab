@@ -13,7 +13,8 @@ Python with `zstandard` is available as plain `python` (3.12). Read the `.rec` f
 - Body = many zstd frames (magic `28 B5 2F FD`); each preceded by a small chunk header containing ASCII `200VRPMC`.
   Decompress every frame in file order and concatenate -> the "stream" (~60–80 MB per round).
   `zstandard.ZstdDecompressor().decompressobj().decompress(bytes_from_magic_to_next_magic)` works per frame, except that
-  the magic can occur by chance inside compressed data. A frame not at its end at the next magic takes the following bytes too.
+  the magic can occur by chance inside compressed data. A frame not at its end at the next magic takes the following bytes too,
+  unless that magic has `200VRPMC` 16 bytes before it (every real frame did in 50 files of build 10079330).
 
 ## 2. Two regions in the stream
 A. **Snapshot region** (first ~85–90% of the stream): a chain of **frames**.
@@ -44,7 +45,7 @@ B. **Event region** (after the frames): property-tagged events: clock packets, k
   as `22 ee d4 45 c8 08` + u64, after the profile id. Skopos's shells (`dc03`, `d803`, `d801`, `dc01`) and Iana's hologram
   need their own rules; see [validation failures](VALIDATION_FAILURES.md).
 - **Death record (build 10079330):** a pawn writes `9801` (a Skopos shell `cc01`) from the time its player dies. Its
-  position is the corpse.
+  position is the corpse, at most 0.96 m from the pawn's last recorded pose in 321 deaths.
 - Other entities with owner ids (same last-8-bytes rule) exist, e.g. extra handles owned by the Twitch player in R02 (likely drones).
   Records of type `e0 03` / `c0 01` are small moving entities (likely drones/gadgets) with xyz at the same offset and yaw at f6,f7.
 - Sentinel position `(0,0,-100)` = parked/inactive entity. Ignore |coord|>1000 or NaN.
@@ -70,6 +71,6 @@ B. **Event region** (after the frames): property-tagged events: clock packets, k
 ## 6. Acceptance checks for any extractor
 1. 10 pawn tracks per round, each mapped to a unique username.
 2. Every victim's track ends (or stops moving) within 2 s after their kill tick. A track that stopped earlier (a still
-   player writes nothing) passes only if the pawn's death record is within 2 s of the kill.
+   player writes nothing) passes only if the pawn's death record is within 2 s of the kill and 1 m of that last position.
 3. Killer–victim distance at kill time < 45 m for all kills; killer heading within 30° of the bearing to victim for ≥80% of kills where yaw is valid.
 4. z values cluster into floor bands; defenders start inside the building, attackers outside.

@@ -75,10 +75,11 @@ export function liveSaveLinkView(input: {
   player: string | null;
 }) {
   const target = liveSaveLinkTarget(input.seen, input.bound) ?? input.seen;
+  const disabled = liveDisplayedLinksDisabled(input.source, target, input.published ?? input.seen);
   return {
     target,
-    href: liveRoundHref(target, input.player ?? target.recordingPlayer),
-    disabled: liveDisplayedLinksDisabled(input.source, target, input.published ?? input.seen),
+    href: disabled ? null : liveRoundHref(target, input.player ?? target.recordingPlayer),
+    disabled,
   };
 }
 
