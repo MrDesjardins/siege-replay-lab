@@ -1,6 +1,7 @@
 """Decoder cases behind build 10079330 validation failures, on synthetic data."""
 
 import collections
+import math
 import os
 from pathlib import Path
 import struct
@@ -37,6 +38,17 @@ class SplitFrame(unittest.TestCase):
         cut = compress(os.urandom(4000))[:2000]
         stream, (bounded, _) = self.read(cut + compress(b"after"))
         self.assertTrue(stream.endswith(b"after"))
+        self.assertEqual(bounded, stream)
+
+    @unittest.skipIf(extract.zstandard is None, "zstandard missing")
+    def test_tagged_frame_is_never_joined_onto_a_truncated_one(self):
+        # Without the chunk header rule the truncated block takes the start of
+        # the next frame as its own bytes and the join reaches end of frame.
+        compress = extract.zstandard.ZstdCompressor().compress
+        header = extract.CHUNK_TAG + bytes(8)
+        cut, payload = compress(os.urandom(50000))[:-1000], os.urandom(50000)
+        stream, (bounded, _) = self.read(header + cut + header + compress(payload))
+        self.assertTrue(stream.endswith(payload))
         self.assertEqual(bounded, stream)
 
 
@@ -79,37 +91,116 @@ def samples(start, count, x=0.0):
     return [(start + i, x, 0.0, 0.0, "b803") for i in range(count)]
 
 
-class Bodies(unittest.TestCase):
-    def test_shells_alternate_in_one_track(self):
-        extras = extract.new_extras([7])
-        extras["shell_owners"] = {1: 7, 2: 7}
-        extras["poses"][1] = samples(0, 100) + samples(2000, 100)
-        extras["poses"][2] = samples(1000, 50, x=20.0)
-        extras["yaws"][2] = {1000: (1.0, "b803", "body")}
-        extras["deaths"][2, extract.SHELL_DEATH_TYPE] = 2100
-        poses, yaws = {}, collections.defaultdict(dict)
-        owned = extract.merge_shells(extras, {7: "s"}, poses, yaws, collections.defaultdict(dict))
-        self.assertEqual(owned, {1: "s"})
-        ticks = [row[0] for row in poses[1]]
-        self.assertEqual(ticks, sorted(ticks))
-        self.assertEqual(len(ticks), 250)
-        self.assertIn(1000, yaws[1])
-        self.assertEqual(extras["deaths"][1, extract.SHELL_DEATH_TYPE], 2100)
-        # A switch of shell is a gap: nothing is filled or interpolated across it.
-        track = extract.fill_still(extract.merge_poses(poses[1], extract.PAWN_PREF), 200.0)
-        seconds = [(t / 200.0, x, y, z) for t, x, y, z, *_ in track]
-        self.assertIsNone(extract.interp_pos(seconds, 2.5, max_gap=extract.MAX_GAP_SECONDS))
+def merge(extras):
+    poses, yaws = {}, collections.defaultdict(dict)
+    owned, cuts, unmerged = extract.merge_shells(extras, {7: "s"}, poses, yaws, collections.defaultdict(dict))
+    return owned, cuts, unmerged, poses, yaws
 
-    def test_quick_shell_switch_keeps_a_gap(self):
-        extras = extract.new_extras([7])
-        extras["shell_owners"] = {1: 7, 2: 7}
-        extras["poses"][1] = samples(0, 100)
-        extras["poses"][2] = samples(150, 300, x=12.0)  # 51 ticks later, 12 m away
-        poses = {}
-        owned = extract.merge_shells(extras, {7: "s"}, poses, collections.defaultdict(dict),
-                                     collections.defaultdict(dict), gap_ticks=300)
-        ticks = [row[0] for row in poses[next(iter(owned))]]
-        self.assertEqual(ticks[99:101], [99, 400])
+
+def two_shells(first, second):
+    extras = extract.new_extras([7])
+    extras["shell_owners"] = {1: 7, 2: 7}
+    extras["poses"][1], extras["poses"][2] = first, second
+    extras["bodies"] = {1, 2}
+    return extras
+
+
+class Shells(unittest.TestCase):
+    TPS = 100.0
+
+    def switch_after_one_second(self):
+        # Shell 1 stands for a second facing 0; 1.01 s later shell 2, 12 m away,
+        # moves for half a second facing 90 degrees and then stands.
+        extras = two_shells(samples(0, 100), [(200 + i, 12 + i / 50, 0.0, 0.0, "b803") for i in range(51)])
+        extras["yaws"][1] = {t: (0.0, "b803", "body") for t in (*range(100), 230)}
+        extras["yaws"][2] = {t: (math.pi / 2, "b803", "body") for t in (50, *range(200, 251))}
+        owned, cuts, _, poses, yaws = merge(extras)
+        handle = next(iter(owned))
+        cut_times = [tick / self.TPS for tick in cuts[handle]]
+        track = extract.merge_poses(poses[handle], extract.PAWN_PREF)
+        recorded = [(p[0] / self.TPS, *p[1:4]) for p in track]
+        facing = [(t / self.TPS, *value) for t, value in sorted(yaws[handle].items())]
+        return track, cuts[handle], cut_times, facing, extract.switch_breaks(recorded, cut_times), yaws[handle]
+
+    def seconds(self, rows):
+        return [(row[0] / self.TPS, *row[1:]) for row in rows]
+
+    def check(self, rows, cut):
+        self.assertTrue(all(row[1] == 0 for row in rows if row[0] < cut), "another shell before the switch")
+        self.assertTrue(all(row[1] >= 12 for row in rows if row[0] >= cut), "a position between the two shells")
+        self.assertTrue(all(row[4] in (0, None) for row in rows if row[0] < cut))
+        self.assertTrue(all(row[4] in (90, None) for row in rows if row[0] >= cut))
+
+    def test_yaw_comes_from_the_shell_being_played(self):
+        yaws = self.switch_after_one_second()[5]
+        self.assertNotIn(50, {t for t, value in yaws.items() if value[0]})  # idle shell 2
+        self.assertNotIn(230, {t for t, value in yaws.items() if not value[0]})  # idle shell 1
+
+    def test_full_rate_keeps_both_shells_and_adds_nothing_between(self):
+        track, cuts, cut_times, facing, breaks, _ = self.switch_after_one_second()
+        filled = extract.fill_runs(track, cuts, self.TPS)
+        rows = extract.full_rate_runs(self.seconds(filled), facing, cut_times, {})
+        self.check(rows, cut_times[0])
+        self.assertEqual(sum(row[1] >= 12 for row in rows), 51)
+        self.assertEqual([row for row in rows if 0.99 < row[0] < 2.0], [])
+        self.assertEqual(breaks, [(0.99, 2.0)])
+        self.assertTrue(extract.in_break(breaks, 1.5))
+        self.assertFalse(extract.in_break(breaks, 2.0))
+
+    def test_five_hz_holds_the_old_shell_up_to_the_switch(self):
+        track, cuts, cut_times, facing, _, _ = self.switch_after_one_second()
+        filled = extract.fill_runs(track, cuts, self.TPS, hold_after=extract.MAX_GAP_SECONDS)
+        held = [row for row in filled if 99 < row[0] < 200]
+        self.assertTrue(held)
+        self.assertTrue(all(row[4] == extract.HELD and row[1] == 0 for row in held))
+        flat = extract.hold_until(self.seconds(filled), 8.0)
+        rows = extract.downsample_runs(flat, facing, cut_times, 0.2, True)
+        self.check(rows, cut_times[0])
+        self.assertEqual([row[0] for row in rows], sorted({row[0] for row in rows}))
+        self.assertTrue(any(2.0 <= row[0] <= 2.5 and row[1] > 12 for row in rows))
+        self.assertGreaterEqual(rows[-1][0], 7.8)
+
+    def test_yaw_inside_a_short_switch_is_not_given_a_position(self):
+        poses = [(t, 0.0, 0.0, 0.0) for t in (0, 10, 40, 50)]
+        args = poses, {25: (0.0, "b803", "body")}, {}, lambda tick: tick / self.TPS
+        self.assertIsNone(extract.rotation_only(*args))
+        entry = extract.rotation_only(*args, breaks=[(0.1, 0.4)])
+        self.assertEqual([row[-1] for row in entry["rows"]], ["pose_gap"])
+
+    def test_a_shared_tick_stays_with_the_shell_being_played(self):
+        rows = [(1, (0, 0.0)), (1, (1, 0.0)), (2, (1, 9.0)), (1, (2, 0.0)), (2, (3, 9.0))]
+        kept, runs = extract.shell_switches(rows)
+        self.assertEqual(kept, [(0, 0.0), (1, 0.0), (2, 0.0), (3, 9.0)])
+        self.assertEqual(runs, [(0, 1), (3, 2)])
+
+    def test_only_the_last_played_shell_offers_a_death_record(self):
+        extras = two_shells(samples(0, 300), samples(1000, 50, x=20.0))
+        extras["deaths"][1, extract.SHELL_DEATH_TYPE] = 500, (0.0, 0.0, 0.0)
+        owned = merge(extras)[0]
+        self.assertEqual(owned, {1: "s"})
+        self.assertNotIn((1, extract.SHELL_DEATH_TYPE), extras["deaths"])
+        extras["deaths"][2, extract.SHELL_DEATH_TYPE] = 1100, (20.0, 0.0, 0.0)
+        merge(extras)
+        self.assertEqual(extras["deaths"][1, extract.SHELL_DEATH_TYPE], (1100, (20.0, 0.0, 0.0)))
+
+    def test_records_that_are_not_two_shells_are_left_unmapped(self):
+        no_body = two_shells(samples(0, 100), samples(200, 50))
+        no_body["bodies"] = set()
+        three = two_shells(samples(0, 100), samples(200, 50))
+        three["shell_owners"][3], three["poses"][3] = 7, samples(400, 20)
+        for extras in (no_body, three):
+            owned, _, unmerged, poses, _ = merge(extras)
+            self.assertEqual((owned, unmerged, poses), ({}, {"s"}, {}))
+        players = [{"username": "a"}, {"username": "s"}]
+        votes = {10: collections.Counter({5: 1}), 11: collections.Counter({7: 1})}
+        names = {5: "a", 7: "s"}
+        self.assertEqual(extract.map_bodies([10, 11], votes, names, players, {}, {"s"}), {10: "a"})
+
+
+class Bodies(unittest.TestCase):
+    def test_gadgets_ignore_ids_that_several_players_share(self):
+        players = [{"username": "a", "id": 5}, {"username": "b", "id": 9}, {"username": "c", "id": 9}]
+        self.assertEqual(extract.gadget_player_ids(players, {9}), [(struct.pack("<Q", 5), "a")])
 
     def test_hologram_is_dropped_only_when_the_body_is_clear(self):
         votes = {1: collections.Counter({5: 1}), 2: collections.Counter({5: 1})}
@@ -129,20 +220,36 @@ class Bodies(unittest.TestCase):
 
 
 class DeathStop(unittest.TestCase):
+    RECORD = 100.3, (5.0, 0.0, 0.0)
+
     def test_pawn_that_stops_at_the_death_passes(self):
         self.assertTrue(extract.death_stop_ok(100.5, 100.0))
 
     def test_still_victim_needs_its_own_death_record(self):
         self.assertFalse(extract.death_stop_ok(75.0, 100.0))
-        self.assertTrue(extract.death_stop_ok(75.0, 100.0, 100.3))
+        self.assertTrue(extract.death_stop_ok(75.0, 100.0, self.RECORD, (5.0, 0.3, 0.0)))
+
+    def test_track_with_its_ending_missing_fails(self):
+        # The pawn walks 1 m/s and dies at 30 s; the last 20 s of poses are lost.
+        path = [(float(t), float(t), 0.0, 0.0) for t in range(31)]
+        record, death = (30.2, (30.0, 0.0, 0.0)), 30.0
+        self.assertTrue(extract.death_stop_ok(path[-1][0], death, record, path[-1][1:4]))
+        cut = path[:11]
+        self.assertFalse(extract.death_stop_ok(cut[-1][0], death, record, cut[-1][1:4]))
+        # Just past the distance limit, and without a position to compare.
+        near = 30.0 - extract.DEATH_RECORD_MAX_MOVE_M - 0.01, 0.0, 0.0
+        self.assertFalse(extract.death_stop_ok(10.0, death, record, near))
+        self.assertFalse(extract.death_stop_ok(10.0, death, (30.2, None), (30.0, 0.0, 0.0)))
+        self.assertFalse(extract.death_stop_ok(10.0, death, record, None))
 
     def test_wrong_pawn_still_fails(self):
+        here = (5.0, 0.0, 0.0)
         # A live player's track moves on, whatever death record is offered.
         self.assertFalse(extract.death_stop_ok(130.0, 100.0))
-        self.assertFalse(extract.death_stop_ok(130.0, 100.0, 100.0))
+        self.assertFalse(extract.death_stop_ok(130.0, 100.0, self.RECORD, here))
         # A player who died at another time.
-        self.assertFalse(extract.death_stop_ok(60.0, 100.0, 60.2))
-        self.assertFalse(extract.death_stop_ok(None, 100.0, 100.0))
+        self.assertFalse(extract.death_stop_ok(60.0, 100.0, (60.2, here), here))
+        self.assertFalse(extract.death_stop_ok(None, 100.0, self.RECORD, here))
 
     def test_failed_victim_still_fails_the_round_check(self):
         record = {"events": [{"type": "kill"}],
@@ -166,7 +273,8 @@ class ShellScan(unittest.TestCase):
         poses = extract.scan_records(stream, frames, extras=extras)[0]
         self.assertEqual(extras["shell_owners"], {3: 7})
         self.assertEqual(extras["poses"][3], [(40, 1.0, 2.0, 3.0, "b803")])
-        self.assertIn((3, extract.SHELL_DEATH_TYPE), extras["deaths"])
+        self.assertEqual(extras["deaths"][3, extract.SHELL_DEATH_TYPE], (40, (1.0, 2.0, 3.0)))
+        self.assertEqual(extras["bodies"], {3})
         self.assertFalse(poses)  # corpse and shell records stay out of pawn poses
 
 

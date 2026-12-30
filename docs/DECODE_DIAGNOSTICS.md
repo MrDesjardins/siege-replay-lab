@@ -94,7 +94,7 @@ Synthetic hostile files, each measured in its own process on the development mac
 | Private values found in payloads | 0 | 0 |
 | Rounds with a disable in the feed: one attacker change and one reset, no defender change | 4/4 | 4/4 |
 
-The largest stream was 196 MB and the slowest run 1.5 s (earlier runs 1.3 s). One file has one chunk that does not decompress, which `load_stream` also dropped then; the preceding chunk is cut short, so a chance magic inside compressed bytes is the likely cause. Both loaders now [join such a frame](research/VALIDATION_FAILURES.md#snapshot-chain-cut-short-1-of-50-saved-failing-rounds); these counts were not rerun. The nonzero counter changes and resets repeat the [earlier study](research/REPLAY_FOLLOWUP.md#plant-and-disable-attribution); they are not new evidence of what the counter means.
+The largest stream was 196 MB and the slowest run 1.5 s (earlier runs 1.3 s). One file has one chunk that does not decompress, which `load_stream` also dropped then; the preceding chunk is cut short, so a chance magic inside compressed bytes is the likely cause. Both loaders now [join such a frame](research/VALIDATION_FAILURES.md#snapshot-chain-cut-short-1-of-50-saved-failing-rounds); stopping at a frame with its own chunk header; these counts were not rerun. The nonzero counter changes and resets repeat the [earlier study](research/REPLAY_FOLLOWUP.md#plant-and-disable-attribution); they are not new evidence of what the counter means.
 
 | Case | Observed |
 |---|---|

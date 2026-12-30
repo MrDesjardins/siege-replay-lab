@@ -1,6 +1,11 @@
 # Why saved rounds fail track validation (build 10079330)
 
-**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/37`. The header ids, Skopos shells, Iana rule and death record apply to build `10079330` only; other builds keep the parser's ids and the old death rule. Joining split frames and not using a shared id as a key apply to every build.
+**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/38` (`/37` plus the review corrections: the death record must be near the last pose, shell switches are cuts, no join across a chunk header).
+
+What applies where:
+
+- **Every build:** joining a zstd frame cut by a chance magic; not using an id that several players share as a key, for pawns and for gadget owners; elimination counting every listed player, so it places a pawn only when exactly one player is left (before, a player hidden behind a shared id was not counted).
+- **Build `10079330` only:** header ids, Skopos shells and their switches, the Iana rule and the death record. Other builds keep the parser's ids and the old death rule. No other build's files were decoded.
 
 ## Result
 
@@ -17,7 +22,9 @@ The same 155 rounds, decoded before and after at full rate:
 
 29 rounds went from fail to pass and none from pass to fail. All 1,577 handle-to-player assignments the previous extractor made across the library are unchanged.
 
-The library changes while the game is in use. The first scan had 163 rounds (110 passed) and the second 165 (142 passed, 86.1%). Between them one match of 8 rounds left, another still being recorded gained 5, and one of 5 arrived, so 155 rounds are in both. Previously failing rounds are matched by file path; the passing rounds are the other files of the same matches that existed at the first scan. A later change that keeps a gap at a quick Skopos shell switch was rechecked on the 11 Skopos rounds that failed the first scan, not on other Skopos rounds; their check results did not change.
+The library changes while the game is in use. The first scan had 163 rounds (110 passed) and the second 165 (142 passed, 86.1%). Between them one match of 8 rounds left, another still being recorded gained 5, and one of 5 arrived, so 155 rounds are in both. Previously failing rounds are matched by file path; the passing rounds are the other files of the same matches that existed at the first scan.
+
+For `native_tracks/38` the 50 saved failing rounds were decoded again, and 10 more: the later rounds and the one outside the 155 that passed by death record. No round's failed checks or `deathsByRecord` changed, so the table and the 142 of 165 still hold. The other rounds were not decoded again; their results carry over from `/37`, as does the handle assignment count above.
 
 ## Causes of unmapped pawns (19 rounds)
 
@@ -39,7 +46,15 @@ Each player's block before the first snapshot holds the id their pawn records en
 
 ### Skopos
 
-Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the rounds checked the two shared at most a few ticks. They are merged into one track. When she switches to a shell standing elsewhere in under 1.5 s (1 of 17 switches in 11 rounds, 11.9 m in 1.31 s), the first incoming poses are left out so no path is drawn between the bodies.
+Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the 11 rounds the two shared at most one tick. A player's shells are merged only if there are at most two and one of them has a `dc03` record; otherwise she is left unmapped, and elimination may not give her another pawn. All 20 shells with positions had `dc03` records.
+
+**A change of shell is a cut.** The 11 rounds had 17 switches, 13 after the round clock starts, one of those under 1.5 s (11.9 m in 1.31 s). Both shells' poses are kept. Nothing is filled or interpolated between the last pose of one and the first of the next, and kill, victim and shot positions are null there. Yaw and pitch are taken only from the shell being played. A tick both shells write stays with the one already playing.
+
+- Full rate has no rows in the cut; observed yaw inside it goes to `rotationOnly` as `pose_gap`.
+- 5 Hz keeps the old shell's position as `held` rows up to, but not including, the new shell's first pose. Without them a cut under 1.5 s would look like movement to readers that judge gaps by time.
+- On the 11 rounds at both rates, no full-rate row fell inside a cut and every 5 Hz row inside one was the old shell's position.
+
+Limits: readers that only look at time gaps still join the two bodies across the last step (0.12 s) of a 5 Hz cut, so the replay map's trail draws a line there, and a full-rate cut under 1.5 s is interpolated by them. An ordinary `held` stretch ends the same way.
 
 ### Iana
 
@@ -60,15 +75,29 @@ One of the three downed cases also has an extrapolated feed time: HP reached 0 4
 
 ### Death record
 
-A pawn writes `9801` records (a shell writes `cc01`) from the moment its player dies, for a few seconds, with positions that move by up to a few metres. In the saved failing rounds 269 of 282 feed victims had one and 3 of 122 players not in the feed did (all three in one round's last three seconds). Relative to the feed death the first record came at a median of +0.33 s (2nd to 98th percentile −1.6 to +1.1 s). The four beyond 2 s all had an extrapolated feed time.
+A pawn writes `9801` records (a shell writes `cc01`) from the moment its player dies, for a few seconds, with positions that move by up to a few metres. In the saved failing rounds 269 of 282 feed victims had one and 3 of 122 players not in the feed did (all three in one round's last three seconds; counted before the mapping fixes). Relative to the feed death the first record came at a median of +0.33 s (2nd to 98th percentile −1.6 to +1.1 s). The four beyond 2 s all had an extrapolated feed time.
 
-The check now passes a pawn that stopped more than 2 s before the feed death only when its own death record is within 2 s of it. A pawn still moving more than 2 s after the death fails whatever records it has. The record's position is the corpse and is not added to any track, so a still victim's kill can still have no distance or heading. `validation.deathsByRecord` counts the victims passed this way (20 in the second scan: 19 in compared rounds, all of which failed before, and 1 in a round the first scan did not have).
+The check passes a pawn that stopped more than 2 s before the feed death only when its own first death record is within 2 s of the death **and within 1.0 m of the pawn's last recorded pose**. A pawn still moving more than 2 s after the death fails whatever records it has. The record's position is not added to any track, so a still victim's kill can still have no distance or heading. `validation.deathsByRecord` counts the victims passed this way (20 in the second scan: 19 in compared rounds, all of which failed before, and 1 in a round the first scan did not have).
 
-A wrongly mapped pawn would have to belong to a player who stopped moving before this death and died within 2 s of it. The previous rule had the same ambiguity between near-simultaneous deaths.
+**Why the distance.** Without it, a track that had lost its ending passed: review removed victims' last 30 s of poses and all deaths still passed. Across 321 feed victims with a record in the 50 saved failing rounds, the first record was a median 0.11 m and at most 0.96 m from the last recorded pose (8 `cc01` records: 0.01–0.08 m; the 19 rescued: 0.01–0.84 m). 1.0 m is just above that maximum. On three rounds that pass, removing one moving victim's last 30 s before decoding now fails that death (stopped 30–39 s early).
+
+| Recorded poses removed before the feed death | Victims whose last remaining pose is still within 1.0 m of the record |
+|---|---:|
+| last 5 s | 57 of 321 |
+| last 10 s | 27 of 321 |
+| last 30 s | 13 of 314 |
+
+So the rule catches lost movement, not a lost stretch in which the victim stayed put: that looks the same as standing still.
+
+**Skopos.** Only the record of the shell she played last is used. In 9 rounds with a `cc01` record it was always on that shell; an idle shell never had one. Whether an idle shell can be destroyed, and write one, before she dies is unknown; the rule does not depend on it.
+
+A wrongly mapped pawn would have to belong to a player who stopped moving before this death, within 1 m of where the record lies, and died within 2 s of it.
 
 ## Snapshot chain cut short (1 of 50 saved failing rounds)
 
 The zstd magic occurred by chance inside one compressed frame. `load_stream` split there, kept the first part and dropped the rest, losing about 1.5 s of snapshots and, because the chain stopped at the break, 1,563 later frames. Frames left unfinished at a magic are now fed the following bytes; `decode_diagnostics.load_bounded` does the same and matched byte for byte on that file.
+
+A join stops at a magic that has the container's chunk header, `200VRPMC`, 16 bytes before it, so a truncated frame cannot take the next one as its own bytes (a synthetic case did). Of 6,898 magics in the 50 saved failing rounds, 6,897 had the header there; the one without was this chance magic. Only `10079330` files were checked for the header. Where it is absent, frames are joined as far as the next tagged magic or the end.
 
 ## Still unexplained
 

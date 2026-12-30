@@ -102,7 +102,7 @@ def load_bounded(path, deadline):
                 if cursor >= end:
                     if first is None:
                         first = len(out)
-                    if upto >= len(offsets):
+                    if upto >= len(offsets) or extract.opens_chunk(data, offsets[upto]):
                         break
                     upto += 1  # a chance magic cut the frame; carry on past it
                     end = offsets[upto] if upto < len(offsets) else len(data)
