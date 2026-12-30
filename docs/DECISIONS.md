@@ -8,6 +8,7 @@
 - **Not ported.** The corpus builder and command line, the `research/public_rounds.json` hash manifest (hashes of accepted and rejected public files; no replay licence statement was found in [public replays](research/PUBLIC_REPLAYS.md)), its packaging entries, the research probe scripts and their notes, and the branches' older gadget-evidence changes (header-role calibration is already on main).
 - **Placements first.** Thrown items are opt-in and described by their first recorded position. Labels stay tentative.
 - **Counting.** One real round once, by header identity; unidentified recordings are counted nowhere; only read rounds are denominators.
+- **Header.** With four workspaces, screens up to 640px show **Review** and **Live** as short labels.
 - **Cost.** Recordings on builds the header reader does not cover, including most older public ones, are not counted.
 - **Revisit** if a redistributable, checked corpus is wanted as a second, separately labelled source, if the header reader covers more builds, or if footage shows a label or first position is wrong often enough to mislead.
 

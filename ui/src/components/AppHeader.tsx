@@ -8,6 +8,8 @@ import './Community.css';
 
 const WORKSPACES = { Review: 'Match Review', Aim: 'Aim', Setups: 'Setups', Live: 'Live Review' } as const;
 export type AppMode = keyof typeof WORKSPACES;
+/** Phone labels, so all four workspaces stay visible without scrolling. */
+const SHORT: Partial<Record<AppMode, string>> = { Review: 'Review', Live: 'Live' };
 
 export interface AppHeaderProps {
   selectedMatch: MatchSummary | null;
@@ -50,7 +52,7 @@ export function AppHeader({
             className={`mode-switch__btn${mode === item ? ' is-active' : ''}`}
             aria-current={mode === item ? 'page' : undefined}
           >
-            {WORKSPACES[item]}
+            {SHORT[item] ? <><span className="mode-switch__long">{WORKSPACES[item]}</span><span className="mode-switch__short">{SHORT[item]}</span></> : WORKSPACES[item]}
           </a>
         ))}
       </nav>

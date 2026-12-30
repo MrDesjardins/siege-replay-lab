@@ -124,7 +124,10 @@ export interface Spot {
   /** Distinct real rounds and matches with something in this cell. */
   rounds: number;
   matches: number;
+  /** The label seen in the most rounds here, and that number of rounds. */
   label: string;
+  labelRounds: number;
+  /** Distinct rounds per label; a cell can hold more than one. */
   labels: Record<string, number>;
   operators: Record<string, number>;
   points: SetupPoint[];
@@ -158,7 +161,8 @@ export function spots(points: readonly SetupPoint[], cell = 2): Spot[] {
   const mean = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
   return [...cells].map(([key, list]) => {
     const floor = pointFloor(list[0]);
-    const labels = tally(list.map(p => p.label));
+    const labels = tally([...new Map(list.map(p => [`${p.round}|${p.label}`, p.label])).values()]);
+    const [label, labelRounds] = sortedCounts(labels)[0];
     return {
       key, floor,
       u: floor === null ? null : mean(list.map(p => p.u as number)),
@@ -166,10 +170,19 @@ export function spots(points: readonly SetupPoint[], cell = 2): Spot[] {
       count: list.length,
       rounds: new Set(list.map(p => p.round)).size,
       matches: new Set(list.map(p => p.match)).size,
-      label: sortedCounts(labels)[0][0], labels,
+      label, labelRounds, labels,
       operators: tally(list.map(operatorText)), points: list,
     };
   }).sort((a, b) => b.rounds - a.rounds || b.matches - a.matches || b.count - a.count || a.key.localeCompare(b.key));
+}
+
+export const isMixed = (spot: Pick<Spot, 'labels'>): boolean => Object.keys(spot.labels).length > 1;
+
+/** A spot's count, never crediting one label with another label's rounds. */
+export function spotText(spot: Pick<Spot, 'label' | 'labelRounds' | 'labels' | 'rounds'>, total: number): string {
+  return isMixed(spot)
+    ? `Mixed: ${spot.label} in ${spot.labelRounds}, any record in ${spot.rounds} of ${total} rounds`
+    : `${spot.label} · ${spot.rounds} of ${total} rounds`;
 }
 
 export function labelCounts(points: readonly SetupPoint[], selected: ReadonlySet<string> = new Set()): [string, number][] {

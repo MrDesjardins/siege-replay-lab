@@ -8,13 +8,17 @@ Affects Custom 3D gadget points, breach objects and [Typical setups](TYPICAL_SET
 - **Impact:** those rounds add nothing and are reported as not read.
 - **Next check:** compare the fit per phase with the clock in footage before changing the gate.
 
+## 2026-12-30 · Narrow headers hide workspace links
+
+The workspace bar scrolls sideways with no scrollbar. In headless Edge at 390px, Live Review's own page (with its status chip) shows **Review** and **Aim** only; at 320px **Live** is cut off on the other pages too. The three-tab header measured the same way also clipped links at these widths. Next: move the status chip or wrap the bar.
+
 ## 2026-12-30 · Typical setups: open limits
 
 [Typical setups](TYPICAL_SETUPS.md).
 
 - **Labels and positions are unverified against footage.**
-- **It shares the death-pattern walk's limits** below: a worse retry can replace a better result, a match can stay pending with no reason shown, the walk slows other requests, the native payload cache grows, and a file that always fails is retried each run.
-- **Two walks can run at once** (Patterns and Setups), each with one parser, and each stores its own records; neither was timed together.
+- **It shares the death-pattern walk's limits** below: a worse retry can replace a better result, a match can stay pending with no reason shown after a restart, the walk slows other requests, the native payload cache grows, and a file that always fails is retried each run. The Patterns entry asks for the retry gaps to be fixed with its next change; this change touched the shared service and left them.
+- **Two walks can run at once** (Patterns and Setups), so two parsers can run beside the game, more than the one that the [death-pattern decision](DECISIONS.md) intended. Not timed together. Next: share one walk lock if it is felt in play.
 - **Not checked:** the installed app, a fully cold walk of a large library, and a folder change or app exit during a real walk.
 
 ## 2026-12-29 · Repeated deaths: retry and notice gaps

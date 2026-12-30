@@ -25,6 +25,15 @@ const { chromium } = require('playwright-core');
       await page.goto(base.origin + '/#setups');
       await page.getByRole('heading', { name: 'Typical setups', level: 1 }).waitFor();
       await page.getByTestId('setups-coverage').waitFor();
+      // Every workspace link is visible without scrolling the header.
+      const hidden = () => page.evaluate(() => {
+        const nav = document.querySelector('.mode-switch').getBoundingClientRect();
+        return [...document.querySelectorAll('.mode-switch a')].filter(link => {
+          const box = link.getBoundingClientRect();
+          return box.left < nav.left - 1 || box.right > nav.right + 1;
+        }).map(link => link.textContent);
+      });
+      assert.deepEqual(await hidden(), [], `header links at ${width}`);
       const analyse = page.getByRole('button', { name: 'Analyse' });
       if (await analyse.count()) {
         await shot(page, `before-${width}-${scheme}`);
@@ -42,6 +51,9 @@ const { chromium } = require('playwright-core');
       for (const [slug, title] of width > 1000 && scheme === 'dark' ? maps : maps.slice(0, 1)) {
         await select.selectOption(slug);
         await page.locator(`.setups-plan[aria-label^="${title.split(' · ')[0]}"]`).waitFor();
+        // Widest view first: thrown items and single-round spots.
+        await page.getByLabel(/Include thrown items/).check();
+        await page.getByLabel('Show spots seen in at least').selectOption('1');
         const tabs = page.locator('.setups-plan .floor-tab');
         console.log(`  ${title} · floors ${(await tabs.allInnerTexts()).join(', ').replace(/\s+/g, ' ')}`);
         for (let i = 0; i < await tabs.count(); i += 1) {
@@ -52,7 +64,7 @@ const { chromium } = require('playwright-core');
             const image = document.querySelector('.setups-canvas img');
             return image && image.complete && image.naturalWidth > 0;
           });
-          // Every spot centre sits inside the plan.
+          // Every spot centre sits inside the plan, or the page says how many do not.
           const outside = await page.evaluate(() => {
             const box = document.querySelector('.setups-canvas').getBoundingClientRect();
             return [...document.querySelectorAll('.setups-heat')].filter(circle => {
@@ -61,11 +73,13 @@ const { chromium } = require('playwright-core');
               return x < box.left || x > box.right || y < box.top || y > box.bottom;
             }).length;
           });
-          assert.equal(outside, 0, `${slug} ${name}: spots outside the plan`);
+          const noted = await page.getByTestId('setups-off-frame').count()
+            ? Number.parseInt(await page.getByTestId('setups-off-frame').innerText(), 10) : 0;
+          assert.equal(outside, noted, `${slug} ${name}: spots outside the plan`);
+          if (noted) console.log(`    ${name}: ${noted} outside the drawn area`);
         }
         await tabs.first().click();
         await page.getByRole('button', { name: 'Clear filters' }).click();
-        await page.getByLabel('Show spots seen in at least').selectOption('1').catch(() => {});
         await noSideScroll(page, slug);
         await shot(page, `map-${slug}-${width}-${scheme}`);
       }

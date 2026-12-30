@@ -44,3 +44,4 @@
   .setups-icon { stroke: #5c3700; }
   .setups-spot:hover .setups-heat, .setups-spot:focus-visible .setups-heat, .setups-spot.is-selected .setups-heat { stroke: #101927; }
 }
+.setups-errors ul, .setups-gaps ul { margin: .2rem 0; padding-inline-start: 1.2rem; overflow-wrap: anywhere; }

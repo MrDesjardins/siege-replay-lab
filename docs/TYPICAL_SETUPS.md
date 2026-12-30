@@ -5,7 +5,7 @@ The **Setups** tab (`#setups`) shows, per map, where gadget records were first r
 ## Using it
 
 1. Open **Setups**. Press **Analyse** to read the replay folder in the background. Counts grow as each match folder finishes, and another run reads only what is new, changed or failed.
-2. Choose a map and a floor. Circles group points in the same 2 m cell; their size is the number of distinct real rounds. **Off plan** lists points outside every registered floor band or the map sheet.
+2. Choose a map and a floor. Circles group points in the same 2 m cell; their size is the number of distinct real rounds with any record there. A cell holding several labels reads **Mixed**, and gives the rounds of its top label separately. **Off plan** lists points outside every registered floor band or the map sheet. A note counts spots that fall outside the drawn building; they are still listed.
 3. Filter by tentative kind, side, prep or action, and the parser's bomb-site text. Thrown items are off until **Include thrown items** is ticked, because their first position may be the thrower's hand.
 4. Select a spot to see its rounds, matches, labels, operators, sides and first-read times. `*` marks an operator taken from the header role because the parser's label differs.
 
@@ -16,7 +16,7 @@ The **Setups** tab (`#setups`) shows, per map, where gadget records were first r
 - **Source.** The same native `gadgetCandidates` Custom 3D shows ([gadget discovery](research/GADGET_DISCOVERY.md)). Nothing new is decoded and no rule or calibration changed. Which labels count as placements is `placement` in `ui/src/lib/gadgetIcons.ts`.
 - **One real round once.** Identity is the header match key and round, as for [death patterns](DEATH_PATTERNS.md). Split folders join; copies count once, preferring a copy that could be read.
 - **Read rounds are the denominator.** A round is *read* when its build has gadget rules, its clock passes the gadget gate and its records parse. Read rounds with no point still count. With a site filter, the denominator is that site's read rounds.
-- **Gaps are listed, not zeroed:** matches not analysed, rounds on an unsupported build, unreadable rounds, unrecognised maps, unidentified recordings, folders holding two matches (no known map) and files left out. Failed reads are retried by the next **Analyse**.
+- **Gaps are listed, not zeroed:** matches not analysed, rounds on an unsupported build, unreadable rounds, unrecognised maps, unidentified recordings, folders holding two matches (no known map) and files left out. Failed reads are named with their reason and retried by the next **Analyse**.
 - **Map.** Each round's own header decides it. Points are projected when the page is read, so a map re-fit needs no new walk. An `approximate` registration is flagged.
 
 Both teams are pooled. There are no player names, profile ids or match keys in the responses; match ids, folder names and file names appear only in the gap lists.
@@ -45,7 +45,7 @@ Both teams are pooled. There are no player names, profile ids or match keys in t
 | Chalet | 3 | 17 |
 | Bank | 2 | 8 |
 
-The older files were listed as unidentified and the mixed folder was left out. `ui/scripts/check-typical-setups.cjs` passed in headless Edge at 1440×900 (dark and light) and 390×844: **Analyse**, the running state, every floor tab of the five maps at 1440 (Kanal B, B1, 1F, 2F, Roof), spots inside the plan, spot details, the thrown-item opt-in and no horizontal page scroll. The Plan reference link and **Back to Match Review** were followed once.
+The older files were listed as unidentified and the mixed folder was left out. A truncated copy added afterwards was named with its parser failure and left pending. `ui/scripts/check-typical-setups.cjs` passed in headless Edge at 1440×900 (dark and light) and 390×844: **Analyse**, the running state, every floor tab of the five maps at 1440 (Kanal B, B1, 1F, 2F, Roof) with thrown items and single-round spots shown, spots inside the plan, all four header links visible, spot details and no horizontal page scroll. The Plan reference link and **Back to Match Review** were followed once.
 
 **Not established.** No point, label or spot was compared with in-game footage. The installed app, a fully cold walk of a large library and a replay-folder change or app exit during a real walk were not run.
 

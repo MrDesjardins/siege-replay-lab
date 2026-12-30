@@ -5,8 +5,8 @@ import type { Map3D } from '../aim/types';
 import { blueprintMap } from '../lib/blueprintMaps';
 import { gadgetIcon } from '../lib/gadgetIcons';
 import {
-  NO_FILTERS, UNPLACED, defaultFloor, filterPoints, gapNotes, isPlacement, labelCounts, operatorText,
-  parseSetupsHash, pointFloor, readRounds, sampleText, setupsHref, sortedCounts, spots,
+  NO_FILTERS, UNPLACED, defaultFloor, filterPoints, gapNotes, isMixed, isPlacement, labelCounts, operatorText,
+  parseSetupsHash, pointFloor, readRounds, sampleText, setupsHref, sortedCounts, spotText, spots,
   type SetupFilters, type SetupPhase, type SetupSide, type SetupsMap, type SetupsOverview, type Spot,
 } from '../lib/typicalSetups';
 import { useLightScheme } from '../lib/usePlanArt';
@@ -115,7 +115,11 @@ function Coverage({ overview, starting, onAnalyse }: { overview: SetupsOverview;
     </p>
     {running && <p role="status"><span className="spinner" aria-hidden="true" /> Analysing {count(job.done)} of {count(job.total)} match folders.
       Counts grow as each one finishes.</p>}
-    {!running && failures > 0 && <p role="alert">{count(failures)} match folders had a file that could not be read this time. Analyse tries them again.</p>}
+    {!running && failures > 0 && <div role="alert" className="setups-errors">
+      <p>{count(failures)} read {failures === 1 ? 'failure' : 'failures'} in the last run. Analyse tries again.</p>
+      <ul>{job.errors.map((item, index) => <li key={`${item.matchId}:${index}`}>{item.name}: {item.reason}</li>)}
+        {failures > job.errors.length && <li>and {count(failures - job.errors.length)} more</li>}</ul>
+    </div>}
     {gaps.length > 0 && <details className="setups-gaps">
       <summary data-testid="setups-gaps">Not counted: {gaps.join(' · ')}</summary>
       <ul>
@@ -178,6 +182,10 @@ function MapView({ slug, version }: { slug: string; version: string }) {
   const total = readRounds(data, filters.site);
   const sites = sortedCounts(data.sites);
   const pick = ranked.find(s => s.key === selected) ?? null;
+  // The vector plan frames the building, so a far point can fall outside the drawing.
+  const [left, top, width, height] = plan?.view ?? [0, 0, 1600, 900];
+  const offFrame = floor === UNPLACED ? 0 : ranked.filter(s =>
+    (s.u as number) < left || (s.u as number) > left + width || (s.v as number) < top || (s.v as number) > top + height).length;
   const toggleLabel = (label: string) => setFilters(f => {
     const labels = new Set(f.labels);
     if (!labels.delete(label)) labels.add(label);
@@ -204,18 +212,21 @@ function MapView({ slug, version }: { slug: string; version: string }) {
       </div>
       {floor === UNPLACED ? <p className="setups-empty">These points fall outside every registered floor or the map
         sheet, so they have no place on the plan. They are all listed, whatever the repeat threshold.</p>
+        : !plan && sheet === undefined ? <p className="setups-empty">There is no plan drawing for this floor. Its spots are listed.</p>
         : <div className="setups-canvas">
-          <img src={plan?.src ?? `/blueprints/${slug}-${sheet ?? 1}.jpg`} alt={`${data.title} ${floor} plan`} draggable={false} />
+          <img src={plan?.src ?? `/blueprints/${slug}-${sheet}.jpg`} alt={`${data.title} ${floor} plan`} draggable={false} />
           <svg viewBox={(plan?.view ?? [0, 0, 1600, 900]).join(' ')} preserveAspectRatio="xMidYMid meet" role="group"
             aria-label={`${ranked.length} spots on ${floor}`}>
-            {ranked.map(s => <SpotMark key={s.key} spot={s} selected={s.key === selected}
+            {ranked.map(s => <SpotMark key={s.key} spot={s} total={total} selected={s.key === selected}
               onSelect={() => setSelected(s.key === selected ? null : s.key)} />)}
           </svg>
         </div>}
+      {offFrame > 0 && <p className="setups-note" data-testid="setups-off-frame">
+        {count(offFrame)} {offFrame === 1 ? 'spot' : 'spots'} on this floor {offFrame === 1 ? 'falls' : 'fall'} outside the drawn area. See the list.</p>}
       {floor !== UNPLACED && <div className="setups-legend">
         <label>Show spots seen in at least <select value={minRounds} onChange={e => setMinRounds(Number(e.target.value))}>
           {[1, 2, 3, 5, 8].map(n => <option key={n} value={n}>{n} round{n === 1 ? '' : 's'}</option>)}</select></label>
-        <span>Circle size = rounds with something in the same 2 m cell. Icon = most common label there.</span>
+        <span>Circle size = rounds with any record in the same 2 m cell. Icon = the label seen there in the most rounds.</span>
       </div>}
     </section>
 
@@ -250,8 +261,8 @@ function MapView({ slug, version }: { slug: string; version: string }) {
           {(floor === UNPLACED ? ranked : ranked.slice(0, 40)).map(s => <li key={s.key}>
             <button type="button" aria-pressed={s.key === selected} onClick={() => setSelected(s.key === selected ? null : s.key)}>
               <GadgetGlyph label={s.label} />
-              <span><strong>{s.label}</strong> · {s.floor ?? 'off plan'}
-                <small> {s.rounds} of {total} rounds · {s.matches} match{s.matches === 1 ? '' : 'es'}</small></span>
+              <span><strong>{spotText(s, total)}</strong>
+                <small> {s.floor ?? 'off plan'} · {s.matches} match{s.matches === 1 ? '' : 'es'}</small></span>
             </button>
           </li>)}
         </ol>}
@@ -267,9 +278,9 @@ function GadgetGlyph({ label, size = 16 }: { label: string; size?: number }) {
   </svg>;
 }
 
-function SpotMark({ spot, selected, onSelect }: { spot: Spot; selected: boolean; onSelect: () => void }) {
+function SpotMark({ spot, total, selected, onSelect }: { spot: Spot; total: number; selected: boolean; onSelect: () => void }) {
   if (spot.u === null || spot.v === null) return null;
-  const summary = `${spot.label} · ${spot.rounds} rounds · ${spot.count} points`;
+  const summary = `${spotText(spot, total)} · ${spot.count} points`;
   return <g className={`setups-spot${selected ? ' is-selected' : ''}`} transform={`translate(${spot.u} ${spot.v})`}
     onClick={onSelect} role="button" tabIndex={0} aria-pressed={selected} aria-label={summary}
     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); } }}>
@@ -288,10 +299,10 @@ function SpotDetail({ spot, rounds }: { spot: Spot; rounds: number }) {
   }, {});
   const times = spot.points.map(p => p.t).sort((a, b) => a - b);
   return <div className="setups-detail" role="status">
-    <p><strong>{spot.rounds} of {rounds} rounds</strong> · {spot.matches} match{spot.matches === 1 ? '' : 'es'} · {spot.count} points in one 2 m cell</p>
-    <p>Labels: {list(spot.labels)}</p>
-    <p>Operators: {list(spot.operators)}</p>
-    <p>Side: {list(sides)}</p>
+    <p><strong>{isMixed(spot) ? 'Any record in ' : ''}{spot.rounds} of {rounds} rounds</strong> · {spot.matches} match{spot.matches === 1 ? '' : 'es'} · {spot.count} points in one 2 m cell</p>
+    <p>Rounds per label: {list(spot.labels)}</p>
+    <p>Points per operator: {list(spot.operators)}</p>
+    <p>Points per side: {list(sides)}</p>
     <p>First read {times[0]?.toFixed(0)}–{times[times.length - 1]?.toFixed(0)} s into the round</p>
     {spot.points.some(p => operatorText(p) !== p.operator) &&
       <p className="setups-note">* Operator taken from the header role because the parser’s label differs.</p>}

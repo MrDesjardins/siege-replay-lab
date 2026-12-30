@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   NO_FILTERS, UNPLACED, defaultFloor, filterPoints, gapNotes, isSetupsHash, labelCounts, operatorText,
-  parseSetupsHash, readRounds, sampleText, setupsHref, spots,
+  parseSetupsHash, readRounds, sampleText, setupsHref, spotText, spots,
 } from '../src/lib/typicalSetups.ts';
 
 const point = extra => ({
@@ -36,6 +36,17 @@ test('spots rank by distinct rounds, then matches, and never join floors', () =>
   assert.deepEqual([first.rounds, first.matches, first.count], [2, 2, 2]);
   assert.deepEqual([second.rounds, second.count, second.floor], [1, 2, '1F']);
   assert.equal(third.floor, '2F');
+});
+
+test('a mixed cell never credits one label with the rounds of another', () => {
+  const [spot] = spots([
+    point({ label: 'Banshee?' }), point({ label: 'Banshee?' }), point({ label: 'Banshee?' }),
+    point({ label: 'Jammer?', round: 1 }), point({ label: 'Jammer?', round: 2 }),
+  ]);
+  assert.deepEqual([spot.label, spot.labelRounds, spot.rounds], ['Jammer?', 2, 3]);
+  assert.deepEqual(spot.labels, { 'Banshee?': 1, 'Jammer?': 2 });
+  assert.equal(spotText(spot, 10), 'Mixed: Jammer? in 2, any record in 3 of 10 rounds');
+  assert.equal(spotText(spots([point()])[0], 10), 'Claymore? · 1 of 10 rounds');
 });
 
 test('an off-plan point has no plan position', () => {
