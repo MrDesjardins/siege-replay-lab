@@ -421,6 +421,8 @@ const PINNED = {
   'consulate B': [1.015, '-', '-', '-', '1:c876608a'],
   'consulate 1F': [1.015, '-', '-', '1:1e9745d3', '1:c9228f21'],
   'consulate 2F': [1.01, '-', '2:f88d9882', '-', '-'],
+  'fortress 1F': [1.02, '-', '1:baef426b', '5:9d276f3b', '-'],
+  'fortress 2F': [1.02, '1:5c51b5b0', '3:00eb7a31', '9:39ee3067', '2:2108eefd'],
   'kafe 1F': [1, '-', '-', '-', '-'],
   'kafe 2F': [1.01, '-', '-', '-', '-'],
   'kafe 3F': [1.01, '-', '1:ec268b88', '-', '-'],
@@ -631,7 +633,7 @@ test('Anything missing on a synthetic floor leaves the published view', () => {
 
 test('A finished pack stays on the published view until ready.ts lists it', { skip: Boolean(process.env.PACK) }, () => {
   const modules = [...slugs, 'unlisted'].map(slug => `./${slug}/index.ts`);
-  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'border', 'calypso', 'chalet', 'clubhouse', 'coastline', 'consulate', 'kafe', 'kanal', 'lair', 'nighthaven', 'oregon', 'outback', 'villa'], 'adding a map is a deliberate change: update this with it');
+  assert.deepEqual([...READY_PACKS].sort(), ['bank', 'border', 'calypso', 'chalet', 'clubhouse', 'coastline', 'consulate', 'fortress', 'kafe', 'kanal', 'lair', 'nighthaven', 'oregon', 'outback', 'villa'], 'adding a map is a deliberate change: update this with it');
   assert.equal(packOffered('chalet', modules), true);
   assert.equal(packOffered('unlisted', modules), false, 'a folder alone is not enough');
   assert.equal(packOffered('chalet', []), false, 'a listed map without a folder');

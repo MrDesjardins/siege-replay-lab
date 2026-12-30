@@ -2,7 +2,7 @@
 
 [Map context](../MAP_DETAIL_QUEUE.md#fortress) · [How to read a task](README.md) · [Shared playbook](../MAP_DETAIL_PLAN.md)
 
-**Unregistered registration.** Work in original pixels and standalone views. Defer replay placement and connected stairs until a verified fit is available.
+**Registration.** Fortress has a `fitted` registration and, since 2026-12-29, a [Detailed pack](../maps/FORTRESS_PLACEMENT.md). The notes below date from before the fit.
 
 **Review view.** Look across the clipped corners of the lower chamber and down through the upper polygon. Check that short wall pieces meet without a diagonal wall across the interior.
 

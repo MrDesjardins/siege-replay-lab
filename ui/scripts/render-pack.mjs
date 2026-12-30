@@ -28,7 +28,8 @@ const destination = path.resolve(outDir || path.join(root, 'out/render-quality/p
 
 /** Game map ids the recorder does not name; see docs/research/MAP3D.md. */
 const UNNAMED = { coastline: 'Map(436375283234)', outback: 'Map(441825219764)', oregon: 'Map(434715462383)', villa: 'Map(409325881472)',
-  kanal: 'Map(441408792952)', calypso: 'Map(419965653950)', stadiumalpha: 'Map(447445273533)' };
+  kanal: 'Map(441408792952)', calypso: 'Map(419965653950)', stadiumalpha: 'Map(447445273533)',
+  fortress: 'Map(398899676157)' };
 
 /** Never start a browser while the game runs or memory is short. */
 function machineCheck() {
