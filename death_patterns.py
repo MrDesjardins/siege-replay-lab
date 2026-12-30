@@ -3,8 +3,9 @@
 "Rewind the setup" (``ui/src/lib/setupReview.ts``) lists up to three earlier
 placements within 5 m of one death. This module is the cross-match version: it
 finds the same placements for every eligible death of every player in a decoded
-match, and groups one player's deaths by map, floor, side and nearby printed
-room name. Nothing here says a gadget caused a death: a pattern row means
+match, and groups one player's deaths by map, floor and side, and again by
+nearby printed room name. A group is not a spot: its deaths, and the placements
+beside them, can be far apart. Nothing here says a gadget caused a death: a pattern row means
 "near an earlier placement" or "near a printed room name", never more.
 
 ``find_setups`` mirrors ``findSetups`` and ``observedVictimPoint`` in
@@ -26,7 +27,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import map3d
 
-ALGORITHM = "death-patterns/3"
+ALGORITHM = "death-patterns/4"
 SCHEMA = "death-patterns/1"
 
 # Horizontal distance for "near an earlier placement" (setupReview.SETUP_RADIUS).
@@ -578,7 +579,9 @@ def aggregate(matches: Sequence[Mapping[str, Any]], player: str, *, min_deaths: 
     ``matches`` are ``{"matchId", "name", "playedAt", "record"}`` with a record
     from :func:`extract_match`. A pattern needs ``min_deaths`` deaths across
     ``min_matches`` distinct real matches; the setup rows count only deaths with
-    an earlier placement within 5 m.
+    an earlier placement within 5 m. A row whose private real match is None came
+    from an unidentified recording: it may be a copy of another, so it is only
+    counted in ``deaths.unidentified``.
     """
     entries = list(matches)
     identity = resolve_identity((m["record"] for m in entries), player, profile)
@@ -586,7 +589,7 @@ def aggregate(matches: Sequence[Mapping[str, Any]], player: str, *, min_deaths: 
         return {"player": player, "identity": {"status": "ambiguous", "message": identity["message"]},
                 "matchesConsidered": 0, "excludedMatches": [],
                 "deaths": {"eligible": 0, "noTimedPosition": 0, "noSupportedFloor": 0,
-                           "onUnregisteredMaps": 0, "total": 0},
+                           "onUnregisteredMaps": 0, "unidentified": 0, "total": 0},
                 "patterns": []}
     profiles, name = identity["profiles"], identity["name"] or player
     canonical = canonical_sources(entries)
@@ -604,19 +607,22 @@ def aggregate(matches: Sequence[Mapping[str, Any]], player: str, *, min_deaths: 
             excluded.append({"matchId": match_id, "name": match.get("name"),
                              "reason": REASON_UNTIED_NAME if same_name else REASON_NOT_IN_ROSTER})
             continue
-        real_matches = {source.get("realMatch") for source in record.get("_sources") or []
-                        if isinstance(source, Mapping) and isinstance(source.get("realMatch"), str)}
-        if not real_matches:
-            real_matches = {match.get("_realMatch") or match_id}
-        considered_real.update(real_matches)
+        sources = [source for source in record.get("_sources") or [] if isinstance(source, Mapping)]
+        if sources:
+            considered_real.update(s["realMatch"] for s in sources if isinstance(s.get("realMatch"), str))
+        else:
+            considered_real.add(match.get("_realMatch") or match_id)
         own = [d for d in record["deaths"]
                if _source_allowed(d, match_id, canonical)
                and _is_player({"profileId": d.get("profileId"), "name": d.get("player")}, name, profiles)]
         for item in record.get("skipped") or []:
             if (_source_allowed(item, match_id, canonical)
                     and _is_player({"profileId": item.get("profileId"), "name": item["player"]}, name, profiles)):
-                totals[item["reason"]] += 1
+                totals["unidentified" if _unidentified(item) else item["reason"]] += 1
         for death in own:
+            if _unidentified(death):
+                totals["unidentified"] += 1
+                continue
             rows.append({**death, "matchId": match_id, "matchName": match.get("name"),
                          "playedAt": match.get("playedAt"), "mapSlug": record["map"]["slug"],
                          "registered": record["map"]["registered"], "mapName": record["map"].get("name")})
@@ -629,9 +635,15 @@ def aggregate(matches: Sequence[Mapping[str, Any]], player: str, *, min_deaths: 
             "matchesConsidered": len(considered_real), "excludedMatches": excluded,
             "deaths": {"eligible": len(comparable), "noTimedPosition": totals["noTimedPosition"],
                        "noSupportedFloor": totals["noSupportedFloor"],
-                       "onUnregisteredMaps": skipped_map_deaths,
-                       "total": len(rows) + totals["noTimedPosition"] + totals["noSupportedFloor"]},
+                       "onUnregisteredMaps": skipped_map_deaths, "unidentified": totals["unidentified"],
+                       "total": len(rows) + totals["noTimedPosition"] + totals["noSupportedFloor"]
+                       + totals["unidentified"]},
             "patterns": patterns}
+
+
+def _unidentified(row: Mapping[str, Any]) -> bool:
+    """Extracted with a private key, but the header did not say which match."""
+    return "_realMatch" in row and not row["_realMatch"]
 
 
 def _public(row: Mapping[str, Any]) -> dict[str, Any]:

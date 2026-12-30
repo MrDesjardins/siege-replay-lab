@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import * as wording from '../src/lib/deathPatterns.ts';
 import { deathHref, identityNotice, patternSummary, patternTitle, rowHeading, setupText, sideLabel, verifiedProfileId } from '../src/lib/deathPatterns.ts';
 import { parseReviewLink, REVIEW_COACH_TABS } from '../src/live/reviewLink.ts';
 
@@ -72,6 +74,22 @@ test('ambiguous identities fail closed with clear wording', () => {
   assert.equal(identityNotice({ status: 'name' }), null);
   assert.match(identityNotice({ status: 'ambiguous' }) ?? '', /more than one account/i);
   assert.equal(identityNotice({ status: 'ambiguous', message: 'Pick the decoded player.' }), 'Pick the decoded player.');
+});
+
+test('Analyse stays offered while any identified or unidentified recording is due', () => {
+  assert.equal(wording.pendingNotice(0, 0), null);
+  assert.deepEqual(wording.pendingNotice(1, 0), { text: '1 match is not fully analysed yet.', button: 'Analyse it' });
+  assert.deepEqual(wording.pendingNotice(0, 2),
+    { text: '2 unidentified recordings are not fully analysed yet.', button: 'Analyse them' });
+  assert.equal(wording.pendingNotice(2, 1).text, '2 matches and 1 unidentified recording are not fully analysed yet.');
+});
+
+test('the tab names what is grouped instead of claiming a cluster', () => {
+  const source = readFileSync(new URL('../src/components/DeathPatterns.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /cluster/i);
+  assert.match(source, /Deaths by floor, side and room name/);
+  assert.match(source, /every death on one map, floor and side, however far apart/);
+  assert.match(source, /Grouped by map, floor and side, not by spot/);
 });
 
 test('the patterns tab is a valid coaching deep link', () => {

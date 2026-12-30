@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchDeathPatterns, startDeathPatterns } from '../api';
 import type { DeathPattern, DeathPatternRow, DeathPatternsResponse } from '../types';
-import { deathHref, identityNotice, patternMap, patternSummary, patternTitle, rowHeading, setupText } from '../lib/deathPatterns';
+import { deathHref, identityNotice, patternMap, patternSummary, patternTitle, pendingNotice, rowHeading, setupText } from '../lib/deathPatterns';
 import './DeathPatterns.css';
 
 const POLL_MS = 2500;
@@ -149,6 +149,8 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
   const { matches, deaths, thresholds, job } = response;
   const failureCount = job.errorCount ?? job.errors.length;
   const ambiguous = response.identity?.status === 'ambiguous';
+  const unidentified = response.unidentified;
+  const pending = pendingNotice(matches.pending, unidentified.pending);
   const near = response.patterns.filter(pattern => pattern.kind === 'setup');
   const areas = response.patterns.filter(pattern => pattern.kind !== 'setup');
   const maps = new Set(response.patterns.map(patternMap));
@@ -169,33 +171,44 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
             deaths.onUnregisteredMaps ? `${deaths.onUnregisteredMaps} on maps without registered floors` : '',
           ].filter(Boolean).join(', ')} left out)` : ''}.
       </p>
-      {(matches.pending > 0 || running) && (
+      {unidentified.files.length > 0 && (
+        <p className="coach-note" data-testid="death-patterns-unidentified">
+          {unidentified.files.length} {unidentified.files.length === 1 ? 'recording is' : 'recordings are'} unidentified:
+          the replay header did not give the match and round. {deaths.unidentified} of {response.player}’s deaths in
+          them are left out of every pattern, because copies could not be told apart.
+        </p>
+      )}
+      {(pending || running) && (
         <div className="death-patterns__job" role="status">
           {running
             ? <span><span className="spinner" aria-hidden="true" /> Analysing {job.done} of {job.total} matches. This runs on the local service and keeps results for next time.</span>
-            : <>
-              <span>{matches.pending} {matches.pending === 1 ? 'match has' : 'matches have'} not been analysed yet.</span>
+            : pending && <>
+              <span>{pending.text}</span>
               <button type="button" className="btn btn--ghost btn--compact" disabled={starting} onClick={() => void analyse()}>
-                Analyse {matches.pending === 1 ? 'it' : 'them'}</button>
+                {pending.button}</button>
             </>}
         </div>
       )}
       {shownError && <p className="rail-note" role="alert">Refresh failed: {shownError}</p>}
       {failureCount > 0 && <p className="rail-note" role="alert">
-        {failureCount} {failureCount === 1 ? 'match' : 'matches'} could not be analysed just now and will be retried on the next run.</p>}
+        {failureCount} {failureCount === 1 ? 'match' : 'matches'} could not be fully analysed just now and will be retried on the next run.</p>}
 
       {!ambiguous && <>
       <section aria-labelledby="death-patterns-near">
         <h3 className="coach-section-title" id="death-patterns-near">Near an earlier placement</h3>
+        <p className="coach-note">Grouped by map, floor and side, not by spot: each death had some earlier placement
+          nearby, and neither the deaths nor the placements need be close to each other.</p>
         {near.length ? <ul className="death-patterns__list">{near.map(pattern =>
           <PatternCard key={pattern.id} pattern={pattern} onOpen={open} player={response.player} />)}</ul>
-          : <p className="coach-note">No floor has {thresholds.minDeaths} or more deaths within {thresholds.setupRadiusM} m of an earlier placement across {thresholds.minMatches} or more matches.</p>}
+          : <p className="coach-note">No map, floor and side has {thresholds.minDeaths} or more deaths within {thresholds.setupRadiusM} m of an earlier placement across {thresholds.minMatches} or more matches.</p>}
       </section>
       <section aria-labelledby="death-patterns-areas">
-        <h3 className="coach-section-title" id="death-patterns-areas">Where deaths cluster</h3>
+        <h3 className="coach-section-title" id="death-patterns-areas">Deaths by floor, side and room name</h3>
+        <p className="coach-note">Each card counts every death on one map, floor and side, however far apart, or
+          those on it near one printed room name.</p>
         {areas.length ? <ul className="death-patterns__list">{areas.map(pattern =>
           <PatternCard key={pattern.id} pattern={pattern} onOpen={open} player={response.player} />)}</ul>
-          : <p className="coach-note">No floor, side or printed room name has {thresholds.minDeaths} or more deaths across {thresholds.minMatches} or more matches yet.</p>}
+          : <p className="coach-note">No map, floor and side, or printed room name on one, has {thresholds.minDeaths} or more deaths across {thresholds.minMatches} or more matches yet.</p>}
       </section>
       </>}
 
@@ -209,6 +222,14 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
           <li>A * after a gadget label means its operator comes from the header role because the parser label differs.</li>
         </ul>
       </details>
+      {unidentified.files.length > 0 && (
+        <details className="coach-subsections">
+          <summary>Unidentified recordings ({unidentified.files.length})</summary>
+          <ul className="coach-limits-list">
+            {unidentified.files.map(item => <li key={`${item.matchId}:${item.file}`}>{item.name ?? 'Match'}: {item.file}</li>)}
+          </ul>
+        </details>
+      )}
       {(matches.excluded.length > 0 || response.excludedFiles.length > 0) && (
         <details className="coach-subsections">
           <summary>Left out ({matches.excluded.length} matches, {response.excludedFiles.length} files)</summary>

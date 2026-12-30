@@ -1783,11 +1783,15 @@ export interface DeathPatternsResponse {
     excluded: { matchId: string; name: string | null; reason: string }[];
   };
   excludedFiles: { matchId: string; name: string | null; file: string; reason: string }[];
+  /** Files whose header does not give the match and round; never counted toward a pattern. */
+  unidentified: { files: { matchId: string; name: string | null; file: string }[]; pending: number };
   deaths: {
     eligible: number;
     noTimedPosition: number;
     noSupportedFloor: number;
     onUnregisteredMaps: number;
+    /** Deaths in unidentified recordings; copies cannot be told apart, so this may count one twice. */
+    unidentified: number;
     total: number;
   };
   patterns: DeathPattern[];

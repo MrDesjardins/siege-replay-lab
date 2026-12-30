@@ -50,8 +50,10 @@ class FakeLibrary:
         self.parsed = []
         self.file_meta = {}
         for match in matches:
-            for item in match.files:
-                self.file_meta[str(item.path)] = (metadata or {}).get((match.id, item.name), {})
+            for index, item in enumerate(match.files, 1):
+                # A readable header by default; pass {} for an unidentified file.
+                self.file_meta[str(item.path)] = (metadata or {}).get(
+                    (match.id, item.name), {"matchKey": "match-" + match.id, "round": index})
 
     def _require_root(self):
         pass
@@ -172,14 +174,37 @@ class ServiceTest(unittest.TestCase):
         result = service.results("Me")
         self.assertEqual(result["matches"]["considered"], 1)
         self.assertEqual(result["deaths"]["eligible"], 2)
-        self.assertEqual(result["excludedFiles"], [{"matchId": "a", "name": "Match-a", "file": "R02.rec",
-                                                    "reason": "The replay parser could not read this file."}])
+        self.assertEqual(result["excludedFiles"], [{
+            "matchId": "a", "name": "Match-a", "file": "R02.rec",
+            "reason": "The replay parser could not read this file. It will be retried on the next analysis."}])
+        self.assertEqual(result["matches"]["pending"], 1, "round 2 was not read in any copy")
         self.assertNotIn("secret", json.dumps(result))
 
-    def test_a_match_with_no_readable_file_is_excluded_not_retried(self):
+    def test_a_parser_failure_is_retried_on_the_next_run_not_recorded_for_good(self):
+        locked = [True]
+
         def parse(item):
-            raise FakeError(502, "parser failed")
+            if locked[0]:
+                raise FakeError(502, "parser failed")
+            return {"file": item.name}
         service, library = self.service([make_match(self.dir, "a", ["R01.rec"])], parse)
+        self.run_job(service)
+        result = service.results("Me")
+        self.assertEqual((result["matches"]["pending"], result["matches"]["excluded"]), (1, []))
+        self.assertEqual(library.parsed, ["R01.rec"], "one run tries the file once")
+        self.assertEqual(service.status()["errorCount"], 1)
+        locked[0] = False
+        self.run_job(service)
+        after = service.results("Me")
+        self.assertEqual((after["matches"]["pending"], after["deaths"]["eligible"], after["excludedFiles"]),
+                         (0, 1, []))
+
+    def test_an_unsupported_match_is_excluded_until_the_parser_changes(self):
+        def build(directory, raws, **kwargs):
+            raise native_tracks.UnsupportedRoundClock("bad clock")
+        service, library = self.service([make_match(self.dir, "a", ["R01.rec"])], build=build)
+        library.parser = self.dir / "r6d.exe"
+        library.parser.write_bytes(b"one")
         self.run_job(service)
         result = service.results("Me")
         self.assertEqual(result["matches"]["excluded"], [{"matchId": "a", "name": "Match-a",
@@ -187,13 +212,18 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(result["matches"]["pending"], 0)
         self.run_job(service)
         self.assertEqual(library.parsed, ["R01.rec"])
+        library.parser.write_bytes(b"a newer parser")
+        self.assertEqual(service.results("Me")["matches"]["pending"], 1)
+        self.run_job(service)
+        self.assertEqual(library.parsed, ["R01.rec", "R01.rec"])
 
     def test_a_transient_failure_is_reported_and_left_pending(self):
         def parse(item):
             raise FakeError(504, "parser timed out on R01.rec")
         service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])], parse)
         self.run_job(service)
-        self.assertEqual(service.status()["errors"], [{"matchId": "a", "name": "Match-a", "reason": "parser timed out on R01.rec"}])
+        self.assertEqual(service.status()["errors"], [{
+            "matchId": "a", "name": "Match-a", "reason": "R01.rec: The replay parser timed out on this file."}])
         self.assertEqual(service.results("Me")["matches"]["pending"], 1)
 
     def test_one_unsupported_round_clock_does_not_hide_the_other_files(self):
@@ -208,6 +238,103 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual([item["file"] for item in result["excludedFiles"]], ["R02.rec"])
         stored = next((self.dir / "death-patterns").glob("*.json"))
         self.assertEqual(json.loads(stored.read_text(encoding="utf-8"))["files"]["used"], ["R01.rec"])
+
+    def test_a_round_is_pending_until_that_same_round_is_read(self):
+        matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R02.rec", "R03.rec"])]
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
+                    ("b", "R02.rec"): {"matchKey": "K1", "round": 2},
+                    ("b", "R03.rec"): {"matchKey": "K1", "round": 3}}
+
+        def parse(item):
+            if item.path.parent.name == "b":
+                raise FakeError(504, "parser timed out")
+            return {"file": item.name}
+        service, _ = self.service(matches, parse=parse, metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me")["matches"]
+        self.assertEqual((result["total"], result["analysed"], result["pending"]), (1, 0, 1))
+
+    def test_a_readable_folder_does_not_cover_another_folders_unanalysed_rounds(self):
+        first = make_match(self.dir, "a", ["R01.rec"])
+        second = make_match(self.dir, "b", ["R02.rec"])
+        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
+                    ("b", "R02.rec"): {"matchKey": "K1", "round": 2}}
+        service, library = self.service([first], metadata=metadata)
+        self.run_job(service)
+        library.matches = [first, second]
+        library.file_meta[str(second.files[0].path)] = metadata[("b", "R02.rec")]
+        result = service.results("Me")["matches"]
+        self.assertEqual((result["total"], result["analysed"], result["pending"]), (1, 0, 1))
+
+    def test_unidentified_copies_never_count_as_different_matches(self):
+        for case, identified in (("neither", ()), ("one", ("a",)), ("both", ("a", "b"))):
+            with self.subTest(case):
+                root = self.dir / case
+                names = ["R01.rec", "R02.rec", "R03.rec"]
+                matches = [make_match(root, "a", names), make_match(root, "b", names)]
+                metadata = {(match.id, name): ({"matchKey": "K-" + match.id, "round": number}
+                                               if match.id in identified else {})
+                            for match in matches for number, name in enumerate(names, 1)}
+                service, library = self.service(matches, metadata=metadata)
+                library.cache_dir = root
+                self.run_job(service)
+                result = service.results("Me")
+                lost = 6 - 3 * len(identified)
+                self.assertEqual(len(result["unidentified"]["files"]), lost)
+                self.assertEqual(result["unidentified"]["pending"], 0)
+                self.assertEqual(result["deaths"]["unidentified"], lost)
+                self.assertEqual(result["matches"]["total"], len(identified))
+                self.assertEqual(result["matches"]["considered"], len(identified))
+                if len(identified) == 2:
+                    self.assertEqual([(p["deaths"], p["matches"]) for p in result["patterns"] if p["kind"] == "area"],
+                                     [(6, 2)])
+                else:
+                    self.assertEqual(result["patterns"], [], "three deaths of one match are not a pattern")
+                self.assertNotIn("K-a", json.dumps(result))
+
+    def test_a_match_without_a_round_number_is_unidentified(self):
+        service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])],
+                                  metadata={("a", "R01.rec"): {"matchKey": "K1", "round": None}})
+        before = service.results("Me")
+        self.assertEqual((before["matches"]["total"], before["unidentified"]["pending"]), (0, 1))
+        self.run_job(service)
+        after = service.results("Me")
+        self.assertEqual((after["unidentified"]["pending"], after["deaths"]["unidentified"],
+                          after["deaths"]["eligible"]), (0, 1, 0))
+
+    def test_one_native_decode_error_does_not_hide_the_other_files(self):
+        for error in (ValueError("bad chunk"), KeyError("missing"), native_tracks.NativeDependencyError("gone")):
+            with self.subTest(type(error).__name__):
+                root = self.dir / type(error).__name__
+
+                def build(directory, raws, **kwargs):
+                    if any(raw["file"] == "R02.rec" for raw in raws):
+                        raise error
+                    return self.default_build(directory, raws)
+                service, library = self.service([make_match(root, "a", ["R01.rec", "R02.rec", "R03.rec"])],
+                                                build=build)
+                library.cache_dir = root
+                with mock.patch.object(service_module.traceback, "print_exc"):
+                    self.run_job(service)
+                result = service.results("Me")
+                if isinstance(error, native_tracks.NativeDependencyError):
+                    # A missing dependency is not about one recording: nothing is stored.
+                    self.assertEqual(result["excludedFiles"], [])
+                    self.assertEqual(list((root / "death-patterns").glob("*.json")), [])
+                    continue
+                self.assertEqual(result["deaths"]["eligible"], 2)
+                self.assertEqual([(item["file"], item["reason"]) for item in result["excludedFiles"]], [(
+                    "R02.rec", "This recording could not be decoded. It will be retried on the next analysis.")])
+                self.assertEqual(result["matches"]["pending"], 1)
+
+    def test_closing_during_a_decode_writes_nothing(self):
+        def build(directory, raws, **kwargs):
+            library.closing = True
+            return self.default_build(directory, raws)
+        service, library = self.service([make_match(self.dir, "a", ["R01.rec"])], build=build)
+        service.start()
+        service.wait(10)
+        self.assertEqual(list((self.dir / "death-patterns").glob("*.json")), [])
 
     def test_app_close_stops_the_walk_without_recording_anything(self):
         def parse(item):

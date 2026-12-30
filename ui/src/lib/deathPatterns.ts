@@ -27,6 +27,17 @@ export function patternSummary(pattern: DeathPattern): string {
   return pattern.nearSetup ? `${where}; ${pattern.nearSetup} near an earlier placement` : where;
 }
 
+/** What is still to analyse, or null when nothing is. `matches` are identified
+ * real matches; unidentified recordings cannot be assigned to one. */
+export function pendingNotice(matches: number, unidentified: number): { text: string; button: string } | null {
+  if (matches + unidentified <= 0) return null;
+  const parts = [matches > 0 ? plural(matches, 'match', 'matches') : '',
+    unidentified > 0 ? plural(unidentified, 'unidentified recording') : ''].filter(Boolean);
+  const one = matches + unidentified === 1;
+  return { text: `${parts.join(' and ')} ${one ? 'is' : 'are'} not fully analysed yet.`,
+    button: `Analyse ${one ? 'it' : 'them'}` };
+}
+
 /** The placements listed beside one death, nearest first. */
 export function setupText(row: DeathPatternRow): string {
   if (!row.setups.length) return `No earlier placement within ${SETUP_RADIUS} m`;

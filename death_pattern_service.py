@@ -9,15 +9,19 @@ answers a player's patterns from those records. Design constraints:
   lock across a match: parsing and native extraction run outside it, like the
   Aim import.
 * A record is keyed by the replay root, the file revisions it was built from,
-  the extractor and the algorithm; its map geometry stamp is checked on read.
-  A changed replay, extractor or map re-fit rebuilds that match only.
+  their header identity, the parser binary, the extractor and the algorithm;
+  its map geometry stamp is checked on read. A changed replay, parser,
+  extractor or map re-fit rebuilds what it affects.
 * Real matches and rounds are identified with the library's private match key
   so perspectives and copies are counted once. That key never leaves the
-  server and is stripped from every response row.
-* Each copy fails on its own. A file the parser cannot read or whose clock is
-  unsupported is listed with its reason and another readable copy can still
-  supply the round. Transient failures (timeouts, missing parser/dependency)
-  are reported but not cached, so a retry can succeed.
+  server and is stripped from every response row. A file whose header does not
+  give both the match and the round is *unidentified*: it is never guessed from
+  its folder, and its deaths are left out of patterns.
+* Each copy fails on its own, and another readable copy can still supply the
+  round. Only an unsupported round clock is recorded as a lasting exclusion.
+  Parser and decode failures may be passing (a locked file, a timeout), so the
+  file is kept as "retry" and its match is analysed again on the next run.
+  A missing parser or native dependency is global and records nothing.
 * A replay-root change advances a generation that drops the inventory and job;
   work from an older generation is never published.
 * The walk can run while the game is being played: it parses one file at a time
@@ -42,6 +46,13 @@ import death_patterns as dp
 import native_tracks
 
 ERROR_LIMIT = 20
+
+REASON_PARSER = "The replay parser could not read this file."
+REASON_TIMEOUT = "The replay parser timed out on this file."
+REASON_DECODE = "This recording could not be decoded."
+REASON_CLOCK = "The round clock is not supported for this recording."
+REASON_DUPLICATE = "Possible duplicate recording; counted once."
+RETRY_NOTE = " It will be retried on the next analysis."
 
 
 def duplicate_skips(entries: Sequence[dict]) -> dict[str, set[str]]:
@@ -83,7 +94,7 @@ class DeathPatternService:
         self._skips: dict[str, set[str]] | None = None
         self._inventory: dict[str, dict] = {}
         self._inventory_signature: tuple | None = None
-        self._inventory_real_matches: dict[str, set[str]] = {}
+        self._inventory_identities: dict[str, dict[str, dict]] = {}
         self._job: dict[str, Any] = {"state": "idle", "done": 0, "total": 0, "errors": [], "errorCount": 0,
                                     "startedAt": None, "finishedAt": None}
 
@@ -93,18 +104,31 @@ class DeathPatternService:
     def directory(self) -> Path:
         return Path(self.library.cache_dir) / "death-patterns"
 
-    def _key(self, match, skip: set[str]) -> str:
+    def _parser_identity(self) -> list:
+        """Which parser binary produced a record, without its location."""
+        parser = getattr(self.library, "parser", None)
+        if parser is None:
+            return []
+        try:
+            stat = Path(parser).stat()
+        except OSError:
+            return ["missing"]
+        return [Path(parser).name, stat.st_size, stat.st_mtime_ns]
+
+    def _key(self, match, skip: set[str], identities: Mapping[str, Mapping]) -> str:
         root = getattr(self.library, "root", None)
         parts = [dp.ALGORITHM, native_tracks.EXTRACTOR, str(root) if root is not None else "",
-                 sorted((item.name, self.revision_of(item)) for item in match.files), sorted(skip)]
+                 sorted((item.name, self.revision_of(item)) for item in match.files), sorted(skip),
+                 self._parser_identity(),
+                 sorted((name, value["realMatch"], value["realRound"]) for name, value in identities.items())]
         return hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:20]
 
-    def _path(self, match, skip: set[str]) -> Path:
-        return self.directory / f"{match.id}-{self._key(match, skip)}.json"
+    def _path(self, match, skip: set[str], identities: Mapping[str, Mapping]) -> Path:
+        return self.directory / f"{match.id}-{self._key(match, skip, identities)}.json"
 
-    def _read(self, match, skip: set[str]) -> dict | None:
+    def _read(self, match, skip: set[str], identities: Mapping[str, Mapping]) -> dict | None:
         try:
-            stored = json.loads(self._path(match, skip).read_text(encoding="utf-8"))
+            stored = json.loads(self._path(match, skip, identities).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         if not isinstance(stored, dict) or stored.get("algorithm") != dp.ALGORITHM:
@@ -114,9 +138,9 @@ class DeathPatternService:
             return None
         return stored
 
-    def _write(self, match, skip: set[str], stored: dict) -> None:
+    def _write(self, match, skip: set[str], identities: Mapping[str, Mapping], stored: dict) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        target = self._path(match, skip)
+        target = self._path(match, skip, identities)
         for old in self.directory.glob(f"{match.id}-*.json"):
             if old != target:
                 try:
@@ -146,7 +170,7 @@ class DeathPatternService:
             self._skips = None
             self._inventory = {}
             self._inventory_signature = None
-            self._inventory_real_matches = {}
+            self._inventory_identities = {}
             self._job = {"state": "idle", "done": 0, "total": 0, "errors": [], "errorCount": 0,
                          "startedAt": None, "finishedAt": None}
 
@@ -158,28 +182,32 @@ class DeathPatternService:
         return tuple((match.id, tuple((item.name, self.revision_of(item)) for item in match.files))
                      for match in matches)
 
-    def _identity_for(self, match, item) -> dict[str, str]:
+    def _identity_for(self, match, item) -> dict[str, Any]:
+        """Real match and round from the header, or an unidentified file.
+
+        Without both, ``realMatch`` is None and ``realRound`` names only this
+        file, so it is never merged with, or counted as, another recording.
+        """
         info: Mapping[str, Any] = {}
+        unreadable = False
         getter = getattr(self.library, "_file_metadata", None)
         if callable(getter):
             try:
                 value = getter(item)
             except (OSError, ValueError, KeyError, TypeError):
-                value = None
+                value, unreadable = None, True
             if isinstance(value, Mapping):
                 info = value
         match_key = info.get("matchKey")
-        match_key = match_key if isinstance(match_key, str) and match_key else None
         round_number = info.get("round")
-        if not isinstance(round_number, int) or isinstance(round_number, bool):
-            round_number = None
-        real_match = match_key or f"folder:{match.id}"
-        real_round = (f"{real_match}#r{round_number}" if round_number is not None
-                      else f"{real_match}#f:{item.name}")
-        return {"realMatch": real_match, "realRound": real_round}
+        known = (isinstance(match_key, str) and bool(match_key)
+                 and isinstance(round_number, int) and not isinstance(round_number, bool))
+        return {"realMatch": match_key if known else None,
+                "realRound": f"{match_key}#r{round_number}" if known else f"file:{match.id}/{item.name}",
+                "unreadable": unreadable or info.get("reason") == "unreadable"}
 
-    def _real_matches(self, match) -> set[str]:
-        return {self._identity_for(match, item)["realMatch"] for item in match.files} or {f"folder:{match.id}"}
+    def _identities(self, match) -> dict[str, dict]:
+        return {item.name: self._identity_for(match, item) for item in match.files}
 
     def _current_generation(self) -> int:
         with self._lock:
@@ -191,19 +219,22 @@ class DeathPatternService:
             if (not force and generation == self._generation
                     and self._inventory_signature == signature and self._skips is not None):
                 return {"matches": matches, "skips": self._skips, "inventory": self._inventory,
-                        "real": self._inventory_real_matches, "signature": signature,
+                        "identities": self._inventory_identities, "signature": signature,
                         "generation": generation}
         entries = self.library.list_matches()
         skips = duplicate_skips(entries)
         inventory = {entry["id"]: {"playedAt": entry.get("playedAt")} for entry in entries}
-        real = {match.id: self._real_matches(match) for match in matches}
+        identities = {match.id: self._identities(match) for match in matches}
+        # A header that could not be opened may open next time with the same
+        # size and time, so such a scan is not reused.
+        unreadable = any(value["unreadable"] for found in identities.values() for value in found.values())
         with self._lock:
             if generation == self._generation:
                 self._skips = skips
                 self._inventory = inventory
-                self._inventory_signature = signature
-                self._inventory_real_matches = real
-        return {"matches": matches, "skips": skips, "inventory": inventory, "real": real,
+                self._inventory_signature = None if unreadable else signature
+                self._inventory_identities = identities
+        return {"matches": matches, "skips": skips, "inventory": inventory, "identities": identities,
                 "signature": signature, "generation": generation}
 
     def _inventory_for_results(self) -> dict:
@@ -217,15 +248,17 @@ class DeathPatternService:
 
     # -- analysis -------------------------------------------------------------
 
-    def analyse_match(self, match, skip: set[str]) -> dict:
+    def _stops_the_match(self, exc: BaseException) -> bool:
+        """Failures that are about the app, not about one recording."""
+        return self._app_closing() or (isinstance(exc, self.ApiError) and exc.status == 503)
+
+    def analyse_match(self, match, skip: set[str], identities: Mapping[str, Mapping] | None = None) -> dict:
         """Build the stored record for one match, outside the library lock."""
         library, ApiError = self.library, self.ApiError
-        excluded: dict[str, str] = {}
+        excluded: dict[str, str] = {}  # lasting, kept with the record
+        retry: dict[str, str] = {}  # may pass next time, so the match stays due
 
-        def exclude(file_name: str, reason: str) -> None:
-            excluded.setdefault(file_name, reason)
-
-        identities = {item.name: self._identity_for(match, item) for item in match.files}
+        identities = identities or self._identities(match)
         groups: dict[str, list[tuple[int, Any]]] = {}
         for order, item in enumerate(match.files):
             groups.setdefault(identities[item.name]["realRound"], []).append((order, item))
@@ -245,9 +278,9 @@ class DeathPatternService:
             try:
                 return library._parse_in_slot(item)
             except ApiError as exc:
-                if exc.status != 502:
-                    raise  # a timeout or a missing parser may pass on a retry
-                exclude(item.name, "The replay parser could not read this file.")
+                if exc.status not in (502, 504) or self._app_closing():
+                    raise  # a missing parser or app exit is not about this file
+                retry.setdefault(item.name, REASON_TIMEOUT if exc.status == 504 else REASON_PARSER)
                 return None
 
         chosen_groups = []
@@ -263,55 +296,62 @@ class DeathPatternService:
             if chosen is not None:
                 chosen_groups.append({"realRound": real_round, "candidates": candidates,
                                       "chosen": chosen[0], "raw": chosen[1]})
-        used = [group["chosen"] for group in chosen_groups]
-        raws = [group["raw"] for group in chosen_groups]
-        payload = None
-        if used:
+
+        def decode(items, raws):
+            return self._extract(self._payload(match, items, raws), items,
+                                 [identities[item.name] for item in items])
+
+        used_for_record: list = []
+        record = None
+        if chosen_groups:
+            used = [group["chosen"] for group in chosen_groups]
             try:
-                payload = self._payload(match, used, raws)
-            except native_tracks.UnsupportedRoundClock:
-                payload = None
-        if payload is not None:
-            record = self._extract(payload, used, [identities[item.name] for item in used])
-            used_for_record = used
-            for group in chosen_groups:
-                for _, original in group["candidates"]:
-                    if original.name != group["chosen"].name:
-                        exclude(original.name, "Possible duplicate recording; counted once.")
-        else:
+                record = decode(used, [group["raw"] for group in chosen_groups])
+                used_for_record = used
+            except Exception as exc:  # noqa: BLE001 - retried one file at a time below
+                if self._stops_the_match(exc):
+                    raise
+        if record is None:
             records = []
-            extracted = []
             for group in chosen_groups:
-                group_used = None
                 for _, original in group["candidates"]:
                     item = sealed_by_name[original.name]
-                    if item.name in excluded:
+                    if item.name in excluded or item.name in retry:
                         continue
-                    if item.name == group["chosen"].name:
-                        raw = group["raw"]
-                    else:
-                        raw = raw_for(item)
-                        if raw is None:
-                            continue
+                    raw = group["raw"] if item.name == group["chosen"].name else raw_for(item)
+                    if raw is None:
+                        continue
                     try:
-                        single = self._payload(match, [item], [raw])
+                        single = decode([item], [raw])
                     except native_tracks.UnsupportedRoundClock:
-                        exclude(item.name, "The round clock is not supported for this recording.")
+                        excluded[item.name] = REASON_CLOCK
                         continue
-                    records.append(self._extract(single, [item], [identities[item.name]]))
-                    extracted.append(item)
-                    group_used = item
+                    except Exception as exc:  # noqa: BLE001 - one recording must not hide the rest
+                        if self._stops_the_match(exc):
+                            raise
+                        traceback.print_exc()
+                        retry[item.name] = REASON_DECODE
+                        continue
+                    records.append(single)
+                    used_for_record.append(item)
                     break
-                if group_used is not None:
-                    for _, original in group["candidates"]:
-                        if original.name != group_used.name and original.name not in excluded:
-                            exclude(original.name, "Possible duplicate recording; counted once.")
             record = self._merge(records)
-            used_for_record = extracted if record else []
+
+        # A round another copy supplied needs no retry; other copies of it count once.
+        supplied = {identities[item.name]["realRound"] for item in used_for_record}
+        used_names = {item.name for item in used_for_record}
+        for real_round in supplied:
+            for _, original in groups[real_round]:
+                if original.name in retry:
+                    excluded[original.name] = retry.pop(original.name)
+                elif original.name not in used_names:
+                    excluded.setdefault(original.name, REASON_DUPLICATE)
+
         slug = ((record or {}).get("map") or {}).get("slug")
-        return {"algorithm": dp.ALGORITHM, "files": {"used": [item.name for item in used_for_record],
-                                                   "excluded": [{"file": name, "reason": reason}
-                                                                for name, reason in excluded.items()]},
+        listed = lambda found: [{"file": name, "reason": reason} for name, reason in found.items()]  # noqa: E731
+        return {"algorithm": dp.ALGORITHM,
+                "files": {"used": [item.name for item in used_for_record],
+                          "excluded": listed(excluded), "retry": listed(retry)},
                 "geometry": dp.geometry_stamp(slug) if record else None, "record": record}
 
     def _payload(self, match, items, raws) -> dict:
@@ -367,7 +407,7 @@ class DeathPatternService:
     # -- job ------------------------------------------------------------------
 
     def start(self) -> dict:
-        """Analyse every match without a current record, one at a time."""
+        """Analyse every match without a complete record, one at a time."""
         self.library._require_parser()
         if self._app_closing():
             raise self.ApiError(503, "Siege Replay Lab is closing")
@@ -381,8 +421,10 @@ class DeathPatternService:
         pending = []
         for match in matches:
             skip = set(skips.get(match.id, ()))
-            if self._read(match, skip) is None:
-                pending.append((match, skip))
+            identities = snapshot["identities"][match.id]
+            stored = self._read(match, skip, identities)
+            if stored is None or stored["files"]["retry"]:
+                pending.append((match, skip, identities))
         with self._lock:
             if snapshot["generation"] != self._generation:
                 return self.status()
@@ -404,8 +446,14 @@ class DeathPatternService:
                 self._thread_generation = None
             return self.status()
 
+    def _add_error(self, match, reason: str) -> None:
+        """Count a match that is still due after this run. Call with the lock held."""
+        self._job["errorCount"] += 1
+        if len(self._job["errors"]) < ERROR_LIMIT:
+            self._job["errors"].append({"matchId": match.id, "name": match.name, "reason": reason})
+
     def _run(self, pending: Sequence, generation: int) -> None:
-        for match, skip in pending:
+        for match, skip, identities in pending:
             with self._lock:
                 if generation != self._generation:
                     return
@@ -413,11 +461,15 @@ class DeathPatternService:
                 return
             try:
                 with native_tracks.sequential_decode():
-                    stored = self.analyse_match(match, skip)
+                    stored = self.analyse_match(match, skip, identities)
                 with self._lock:
-                    if generation != self._generation:
+                    # Closing may have begun while this match was decoding.
+                    if generation != self._generation or self._app_closing():
                         return
-                    self._write(match, skip, stored)
+                    self._write(match, skip, identities, stored)
+                    if stored["files"]["retry"]:
+                        first = stored["files"]["retry"][0]
+                        self._add_error(match, f"{first['file']}: {first['reason']}")
             except Exception as exc:  # noqa: BLE001 - one match must not stop the walk
                 if self._app_closing():
                     return  # stopped by app exit: nothing to record against the replay
@@ -427,9 +479,7 @@ class DeathPatternService:
                 with self._lock:
                     if generation != self._generation:
                         return
-                    self._job["errorCount"] += 1
-                    if len(self._job["errors"]) < ERROR_LIMIT:
-                        self._job["errors"].append({"matchId": match.id, "name": match.name, "reason": reason})
+                    self._add_error(match, reason)
             with self._lock:
                 if generation != self._generation:
                     return
@@ -459,17 +509,18 @@ class DeathPatternService:
         matches = snapshot["matches"]
         skips = snapshot["skips"]
         inventory = snapshot["inventory"]
-        real_map = snapshot["real"]
-        entries, pending_ids, excluded_files, folder_records = [], set(), [], {}
+        identities = snapshot["identities"]
+        entries, excluded_files, folder_records = [], [], {}
         for match in matches:
             skip = set(skips.get(match.id, ()))
-            stored = self._read(match, skip)
+            stored = self._read(match, skip, identities[match.id])
             folder_records[match.id] = stored
             if stored is None:
-                pending_ids.add(match.id)
                 continue
-            for item in stored["files"]["excluded"]:
-                excluded_files.append({"matchId": match.id, "name": match.name, **item})
+            for note, items in (("", stored["files"]["excluded"]), (RETRY_NOTE, stored["files"]["retry"])):
+                for item in items:
+                    excluded_files.append({"matchId": match.id, "name": match.name, "file": item["file"],
+                                           "reason": item["reason"] + note})
             if stored["record"] is None:
                 continue
             entries.append({"matchId": match.id, "name": match.name,
@@ -484,36 +535,43 @@ class DeathPatternService:
                         and real_round in canonical
                         and canonical[real_round] != (entry["matchId"], file_name)):
                     excluded_files.append({"matchId": entry["matchId"], "name": entry["name"],
-                                           "file": file_name,
-                                           "reason": "Possible duplicate recording; counted once."})
+                                           "file": file_name, "reason": REASON_DUPLICATE})
+        # Coverage is per real round: a round counts as read only when that same
+        # round was read in some copy. Unidentified files are listed separately.
+        read_rounds: set[str] = set()
+        read_matches: set[str] = set()
+        for entry in entries:
+            for source in entry["record"].get("_sources") or []:
+                if source.get("realMatch"):
+                    read_rounds.add(source["realRound"])
+                    read_matches.add(source["realMatch"])
         all_real: set[str] = set()
         pending_real: set[str] = set()
-        readable_real: set[str] = set()
+        unidentified: list[dict] = []
+        unidentified_pending = 0
         for match in matches:
-            real = set(real_map.get(match.id) or {f"folder:{match.id}"})
-            all_real |= real
-            if match.id in pending_ids:
-                pending_real |= real
-            stored = folder_records.get(match.id)
-            if stored is not None and stored.get("record") is not None:
-                sources = stored["record"].get("_sources") or []
-                readable_real.update(source["realMatch"] for source in sources if source.get("realMatch"))
-                if not sources:
-                    readable_real |= real
-        pending_real -= readable_real
+            stored = folder_records[match.id]
+            retried = {item["file"] for item in stored["files"]["retry"]} if stored else set()
+            for name, identity in identities[match.id].items():
+                due = stored is None or name in retried
+                if identity["realMatch"] is None:
+                    unidentified.append({"matchId": match.id, "name": match.name, "file": name})
+                    unidentified_pending += due
+                    continue
+                all_real.add(identity["realMatch"])
+                if due and identity["realRound"] not in read_rounds:
+                    pending_real.add(identity["realMatch"])
         excluded_matches = []
         excluded_real_seen: set[frozenset[str]] = set()
         for match in matches:
             stored = folder_records.get(match.id)
-            if stored is None or stored.get("record") is not None:
+            if stored is None or stored.get("record") is not None or stored["files"]["retry"]:
                 continue
-            real = set(real_map.get(match.id) or {f"folder:{match.id}"})
-            if real & readable_real or real & pending_real:
-                continue
-            key = frozenset(real)
-            if key in excluded_real_seen:
-                continue
-            excluded_real_seen.add(key)
+            real = frozenset(value["realMatch"] for value in identities[match.id].values() if value["realMatch"])
+            if real:
+                if real & read_matches or real & pending_real or real in excluded_real_seen:
+                    continue
+                excluded_real_seen.add(real)
             excluded_matches.append({"matchId": match.id, "name": match.name,
                                      "reason": "No round in this match could be analysed."})
         result["excludedMatches"] = excluded_matches + result["excludedMatches"]
@@ -526,6 +584,7 @@ class DeathPatternService:
                         "pending": len(pending_real),
                         "considered": result["matchesConsidered"], "excluded": result["excludedMatches"]},
             "excludedFiles": excluded_files,
+            "unidentified": {"files": unidentified, "pending": unidentified_pending},
             "deaths": result["deaths"],
             "patterns": result["patterns"],
         }

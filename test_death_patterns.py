@@ -231,14 +231,14 @@ class AggregateTest(unittest.TestCase):
         result = dp.aggregate(entries, "Me")
         self.assertEqual(result["patterns"], [])
         self.assertEqual(result["deaths"], {"eligible": 0, "noTimedPosition": 0, "noSupportedFloor": 0,
-                                            "onUnregisteredMaps": 4, "total": 4})
+                                            "onUnregisteredMaps": 4, "unidentified": 0, "total": 4})
 
     def test_death_counts_report_what_was_left_out(self):
         skipped = [{"player": "Me", "profileId": "p-Me", "reason": "noTimedPosition"},
                    {"player": "Other", "profileId": "p-Other", "reason": "noSupportedFloor"}]
         result = dp.aggregate([match_entry("m1", [death("m1")], roster=("Me", "Other"), skipped=skipped)], "Me")
         self.assertEqual(result["deaths"], {"eligible": 1, "noTimedPosition": 1, "noSupportedFloor": 0,
-                                            "onUnregisteredMaps": 0, "total": 2})
+                                            "onUnregisteredMaps": 0, "unidentified": 0, "total": 2})
 
     def test_ambiguous_same_name_profiles_fail_closed_and_a_verified_profile_narrows(self):
         first = match_entry("m1", [death("m1")])
