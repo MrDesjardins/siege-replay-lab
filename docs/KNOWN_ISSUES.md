@@ -1,5 +1,12 @@
 # Known issues and evidence limits
 
+## 2026-12-30 · Bombs are missing from the 3D views
+
+- **Expected:** a site's bombs stand in the scene, since players use them as cover. **Observed:** the user reported being shown exposed while behind the Nighthaven Command Center bomb.
+- **Done:** that one bomb is drawn in Detailed, in rounds played on Command Center / Servers. Its place was pointed out by the user on their own screenshot; its size (1.0 × 0.6 × 1.1 m) is an estimate, not checked against footage. The sheet's objective diamond sits about 2.7 m west of it, so diamonds are not used as positions.
+- **Impact:** every other bomb on every map, and all bombs in Tactical, are still absent, so cover can look missing. Sightlines and coaching do not use the drawn bomb.
+- **Next check:** a pointed-out position for each further bomb (`ui/src/aim/theater/objectiveBombs.ts`).
+
 ## 2026-12-30 · Gadget records: the clock gate refuses whole rounds
 
 Affects Custom 3D gadget points, breach objects and [Typical setups](TYPICAL_SETUPS.md). The gate (`usable_fit`) predates that page and was not changed.

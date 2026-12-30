@@ -16,6 +16,7 @@ import { OPENINGS_2F } from '../src/aim/theater/quality/maps/nighthaven/f2.ts';
 import pack from '../src/aim/theater/quality/maps/nighthaven/index.ts';
 import { arrangeFloor, overhang, sheetWalls } from '../src/aim/theater/quality/placement.ts';
 import { sheetBytes, skipAbsent } from './sheets.mjs';
+import { objectiveBombs } from '../src/aim/theater/objectiveBombs.ts';
 
 const root = new URL('../../', import.meta.url);
 const json = path => JSON.parse(readFileSync(new URL(path, root), 'utf8'));
@@ -453,4 +454,11 @@ test('the 2F openings are unfloored, unwalked and clear of the stair holes', () 
     const off = Math.min(...balcony.map((a, k) => toSegment(centre(rail), a, balcony[(k + 1) % balcony.length])));
     assert.ok(off < 3, `${rail.id} stands ${off.toFixed(1)} px off the opening`);
   }
+});
+
+test('the Command Center bomb stands only in rounds played on its site', () => {
+  const bombs = objectiveBombs('nighthaven', '2F', '2F Command Center, 2F Servers');
+  assert.deepEqual(bombs.map(bomb => bomb.id), ['2F Command Center']);
+  for (const [map, floor, site] of [['nighthaven', '2F', 'B Assembly, B Tank'], ['nighthaven', '1F', '2F Command Center, 2F Servers'],
+    ['nighthaven', '2F', null], ['chalet', '2F', '2F Command Center, 2F Servers']]) assert.deepEqual(objectiveBombs(map, floor, site), []);
 });

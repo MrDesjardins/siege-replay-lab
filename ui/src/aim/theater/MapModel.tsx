@@ -19,6 +19,7 @@ import { detailContent } from './details/registry.ts';
 import { furnitureParts, openingFrames, OPENING_HEAD, outlineCenter, propSurface, railParts, WINDOW_SILL } from './details/build.ts';
 import { FloorLabels } from './FloorLabels';
 import { useBlueprintGlyphImage } from '../../lib/useBlueprintGlyphImage';
+import { BombMarkers } from './BombMarkers';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 type WallTimeline = { changes: Opening[]; frame: RefObject<{ time: number | null }> };
@@ -808,6 +809,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
             {lit && dressed && <primitive object={dressed.plinth.mesh} dispose={null} />}
             {dressed?.flights && <primitive object={dressed.flights.built.group} dispose={null} />}
             {propSet && <primitive object={propSet.group} dispose={null} />}
+            {dressed && <BombMarkers map={map.map} floor={floor} site={site} />}
             {!!unpainted.length && <WallSet walls={unpainted} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} unpainted />}
             {unpainted.some(wall => wall.kind === 'breakable') && <WallSet timeline={timeline} floorName={floor.name} walls={plans[i].walls}
               omit={rest} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} unpainted clean />}
