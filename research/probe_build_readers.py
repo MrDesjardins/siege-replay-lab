@@ -1,13 +1,15 @@
 """Check the header, candidate clock and candidate scoreboard readers on one game build.
 
     python -m research.probe_build_readers --parser r6d.exe --build 10079330
-    python -m research.probe_build_readers --report-only
+    python -m research.probe_build_readers --parser r6d.exe --report-only
 
 One round at a time in one process. The reader gates are opened in memory only, so
 the probe shows what a build would give before (or after) it is accepted. Rows go
-to ``--out`` (default ``out/build_readers``, ignored by Git) and a rerun skips
-rounds already there. ``--seconds`` stops early so a long library can be done in
-several calls. The report is aggregate only: no names, IDs, folders or paths.
+to ``--out`` (default ``out/build_readers``, ignored by Git). Every run scans the
+replay folder again and adds new files to the manifest, skips rounds already
+measured and tries failed ones again. Cached parser output and rows are kept per
+parser hash, so another parser measures everything again. ``--seconds`` stops
+early so a long library can be done in several calls. The report is aggregate only: no names, IDs, folders or paths.
 The cached parser output does hold names, so keep ``--out`` out of Git.
 """
 
@@ -39,6 +41,8 @@ def open_gates(build):
     """Accept ``build`` for every reader and match type in this process. Nothing is written."""
     builds.READERS = {name: found | {build} for name, found in builds.READERS.items()}
     builds.CLOCK_MATCH_TYPES = {key: found for key, found in builds.CLOCK_MATCH_TYPES.items() if key != build}
+    builds.SCOREBOARD_MATCH_TYPES = {key: found for key, found in builds.SCOREBOARD_MATCH_TYPES.items()
+                                     if key != build}
 
 
 def health_for_deaths(stream, frames, raw, differences):
@@ -210,6 +214,7 @@ def scoreboard_checks(stream, frames, clock, raw, match_key):
                            "isFeedPlanter": player["username"] in planters})
     gains = [t.get("score") for t in teams if t.get("score", 0) > t.get("startingScore", 0)]
     team_writes = [w["value"] for w in result["unjoinedWrites"] if w["field"] == "score" and w["value"]]
+    out["teamGain"] = len(gains) == 1
     out["teamScoreWrites"] = len(team_writes)
     out["teamScoreWritesEqualGain"] = sum(gains == [value] for value in team_writes)
     out["fourth"] = fourth
@@ -232,6 +237,46 @@ def scoreboard_checks(stream, frames, clock, raw, match_key):
 
 
 # ---------------------------------------------------------------- run
+
+
+def parser_key(parser):
+    """Part of every cache name, so output of one parser is never read for another."""
+    try:
+        return hashlib.sha256(Path(parser).read_bytes()).hexdigest()[:12]
+    except OSError:
+        raise SystemExit("No parser available. Pass --parser.") from None
+
+
+def rows_path(args, key):
+    return args.out / f"rounds-{args.build}-{key}.jsonl"
+
+
+def scan(root, manifest, now=None):
+    """Merge the settled files under ``root`` into the manifest and return all of it."""
+    now = time.time() if now is None else now
+    known = set(json.loads(manifest.read_text(encoding="utf-8"))) if manifest.exists() else set()
+    for path in root.rglob("*.rec"):
+        try:
+            if now - path.stat().st_mtime > SETTLE_S:
+                known.add(str(path))
+        except OSError:
+            continue  # rotated out while scanning
+    manifest.write_text(json.dumps(sorted(known)), encoding="utf-8")
+    return [Path(p) for p in sorted(known)]
+
+
+def read_rows(path):
+    """The latest row of each round; a retried round replaces its failed one."""
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as lines:
+        return {row["file"]: row for row in map(json.loads, lines)}
+
+
+def pending(paths, rows):
+    """Files still on disk with no row, or whose parser failed last time."""
+    done = {name for name, row in rows.items() if row["parser"] == "ok"}
+    return [p for p in paths if p.is_file() and digest(p.parent.name, p.name) not in done]
 
 
 def measure(path, parser, cache, build):
@@ -260,25 +305,19 @@ def measure(path, parser, cache, build):
 
 
 def run(args):
-    args.out.mkdir(parents=True, exist_ok=True)
-    cache = args.out / "parser"
-    cache.mkdir(exist_ok=True)
+    key = parser_key(args.parser)
+    cache = args.out / "parser" / key
+    cache.mkdir(parents=True, exist_ok=True)
     root, _ = app_paths.resolve_replay_root(args.root)
     if root is None or not root.is_dir():
         raise SystemExit("No replay folder available. Pass --root.")
-    manifest = args.out / "manifest.json"
-    if manifest.exists():
-        paths = [Path(p) for p in json.loads(manifest.read_text(encoding="utf-8"))]
-    else:
-        paths = [p for p in sorted(root.rglob("*.rec")) if time.time() - p.stat().st_mtime > SETTLE_S]
-        manifest.write_text(json.dumps([str(p) for p in paths]), encoding="utf-8")
-    rows_path = args.out / f"rounds-{args.build}.jsonl"
-    done = {json.loads(line)["file"] for line in rows_path.open(encoding="utf-8")} if rows_path.exists() else set()
-    todo = [p for p in paths if digest(p.parent.name, p.name) not in done]
+    paths = scan(root, args.out / "manifest.json")
+    measured = rows_path(args, key)
+    todo = pending(paths, read_rows(measured))
     if args.sample:
         todo = todo[::max(1, len(todo) // args.sample)][:args.sample]
     started = time.monotonic()
-    with rows_path.open("a", encoding="utf-8") as sink:
+    with measured.open("a", encoding="utf-8") as sink:
         for count, path in enumerate(todo):
             if args.seconds and time.monotonic() - started > args.seconds:
                 print(f"stopped after {count} rounds; {len(todo) - count} left")
@@ -304,7 +343,7 @@ def stats_ms(values):
 
 
 def report(args):
-    rows = [json.loads(line) for line in (args.out / f"rounds-{args.build}.jsonl").open(encoding="utf-8")]
+    rows = list(read_rows(rows_path(args, parser_key(args.parser))).values())
     count = Counter()
     errors, spans = defaultdict(list), defaultdict(list)
     rounds = {}
@@ -393,6 +432,8 @@ def report(args):
             count["stats", "parser assists nonzero"] += bool(player.get("parserAssists"))
         count["board", "teamScoreWrites"] += board["teamScoreWrites"]
         count["board", "teamScoreWritesEqualGain"] += board["teamScoreWritesEqualGain"]
+        count["board", "rounds with one gaining team"] += board["teamGain"]
+        count["board", "of those, with a team write equal to the gain"] += bool(board["teamScoreWritesEqualGain"])
 
         planted, disabled = board["plantFeed"] > 0, board["disableFeed"] > 0
         attack = [c for c in board["fourth"] if c["role"] == "Attack"]

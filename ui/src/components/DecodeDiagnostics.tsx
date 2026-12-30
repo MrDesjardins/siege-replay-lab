@@ -3,7 +3,7 @@ import { fetchDiagnostics } from '../api';
 import type { DecodeDiagnostics as Payload, DecodeResponse } from '../types';
 import {
   SCOREBOARD_COLUMNS, diagnosticsKey, diagnosticsTarget, groupText, nextResetText, parserNotes,
-  playerText, readableDiagnostics, reasonText, resetText, writeText,
+  playerText, scoreboardCell, readableDiagnostics, reasonText, resetText, writeText,
 } from '../lib/diagnostics';
 import './DecodeDiagnostics.css';
 
@@ -99,7 +99,7 @@ function Report({ data }: { data: Payload }) {
         <p className="panel__muted">
           Start → last value written. None has been checked against a visible scoreboard. “fourth” is an
           unnamed counter. No write seen does not prove a value stayed the same.
-          {scoreboard.gatedFields.length > 0 && ` Not read on this game build: ${scoreboard.gatedFields.join(', ')}.`}
+          {scoreboard.gatedFields.length > 0 && ` Not read for this game build and match type: ${scoreboard.gatedFields.join(', ')}.`}
           {scoreboard.uncapturedTagHits ? ' Some scoreboard bytes did not fit a known record, so writes may be missing.' : ''}
         </p>
         <div className="decode-diagnostics__scroll">
@@ -110,11 +110,7 @@ function Report({ data }: { data: Payload }) {
                 <tr key={row.playerIndex}>
                   <th scope="row">{playerText(row)}</th>
                   {row.fields
-                    ? SCOREBOARD_COLUMNS.map(name => {
-                      const field = row.fields![name];
-                      if (!field) return <td key={name}>not read</td>;
-                      return <td key={name}>{field.writeCount ? `${field.baseline} → ${field.last}` : `${field.baseline} (no write)`}</td>;
-                    })
+                    ? SCOREBOARD_COLUMNS.map(name => <td key={name}>{scoreboardCell(row.fields!, name)}</td>)
                     : <td colSpan={SCOREBOARD_COLUMNS.length}>{reasonText(row.reason)}</td>}
                 </tr>
               ))}

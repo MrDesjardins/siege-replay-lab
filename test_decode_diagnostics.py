@@ -116,6 +116,29 @@ class EvidenceTests(Fixture):
         mixed = self.build(parsed(codeVersion="10079330"))
         self.assertEqual(mixed["stream"]["reason"], "build_mismatch")
 
+    def test_new_build_reads_no_counter_on_unchecked_match_types(self):
+        for match_type, comparison in ((3, "unverified_match_type"), (13, "match_type_13")):
+            pairs = [("code", "10079330"), ("matchtype", str(match_type)),
+                     *(pair for pair in ticks.PAIRS[1:] if pair[0] != "matchtype")]
+            body = self.build(parsed(codeVersion="10079330", matchType={"id": match_type}),
+                              recording(header_pairs=pairs))
+            board_part = body["scoreboard"]
+            self.assertEqual((board_part["status"], board_part["gatedFields"]), ("ok", list(board.NAMES)))
+            self.assertEqual([row["fields"] for row in board_part["players"]], [{}, {}])
+            self.assertEqual(board_part["unjoinedWrites"], {})
+            self.assertEqual((body["feedComparison"]["status"], body["feedComparison"]["reason"]),
+                             ("suppressed", comparison))
+            counter = body["objective"]["counter"]
+            self.assertEqual((counter["status"], counter["reason"], counter["changes"]),
+                             ("unavailable", "unverified_match_type", []))
+            self.assertEqual(body["clock"]["reason"], "unverified_match_type")
+            self.assertPrivate(body)
+        # A header and parser that name different match types name neither.
+        pairs = [("code", "10079330"), *ticks.PAIRS[1:]]
+        mixed = self.build(parsed(codeVersion="10079330", matchType={"id": 3}), recording(header_pairs=pairs))
+        self.assertEqual(mixed["scoreboard"]["gatedFields"], list(board.NAMES))
+        self.assertEqual(mixed["feedComparison"]["reason"], "match_type_conflict")
+
     def test_reset_without_a_counter_change_and_unchanged_reemits(self):
         second = dict(ref=SECOND_REF)
         body = self.build(data=recording(tail(ticks.PREP, ticks.ACTION, fourth(0), fourth(2, **second),

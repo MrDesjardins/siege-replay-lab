@@ -2,7 +2,7 @@
 
 2026-12-14 · handoff assignment F · builds `10050079` and `10079330`. An optional panel that shows, for one decoded round, the [scoreboard candidates](research/SCOREBOARD_READER.md), the [candidate clock](research/TICK_CLOCK.md) and the [parser's partial reasons](research/PARSER_RELIABILITY.md#contract-for-consumers-f). Nothing in it has been compared with a visible scoreboard or footage.
 
-On `10079330` the scoreboard shows kills, deaths and the fourth counter; assists and score read **not read**. The clock is built only for match types 1, 2, 7 and 22 ([check](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29)). Checked 2026-12-29 with the shipped gates on 162 saved rounds: 161 scoreboards `ok` and 1 `partial`, 159 clocks `ok`, 2 `unverified_match_type`, 1 `no_timer_groups`, 26 fourth-counter changes, no private value in a payload, slowest run 1.6 s. The panel was not opened in a browser for this change.
+On `10079330` the scoreboard shows kills, deaths and the fourth counter; assists and score read **not read**. On any match type but 1, 2, 7 and 22, or when the header and parser name different types, all five read **not read**, the feed comparison is suppressed and the counter changes are unavailable. The clock is built only for those four match types ([check](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29)). Checked 2026-12-29 with the shipped gates on 162 saved rounds: 161 scoreboards `ok` and 1 `partial`, 159 clocks `ok`, 2 `unverified_match_type`, 1 `no_timer_groups`, 26 fourth-counter changes, no private value in a payload, slowest run 1.6 s. The match-type limit on counters came later the same day and was checked on the two type 13 rounds, one round each of types 1, 2 and 22, and synthetic tests; types 7, 3 and 4 by synthetic tests only. The panel was not opened in a browser for this change.
 
 ## Use it
 
@@ -45,7 +45,7 @@ A 200 payload has `version` 2, `evidence` `"candidate"`, `round`, `fileRevision`
 |---|---|
 | `parser` | `partialReported`, `partial` (known codes, `unrecognized` otherwise, `offRosterNames`), `winnerFlags`, `winConditions` |
 | `stream` | `status` `ok`/`partial`/`unavailable`/`not_read`, `reason`, `skippedChunks` |
-| `scoreboard` | `status`, `reason`, `players[]` (`playerIndex`, `name`, `side`, `status`, `reason`, `fields.<name>` with `baseline`, `last`, `delta`, `writeCount`, `decreases`, `chainedWrites`), `gatedFields` (counters not read on this build), `rosterPlayers`, `joinedPlayers`, `unjoinedWrites`, `uncapturedTagHits` |
+| `scoreboard` | `status`, `reason`, `players[]` (`playerIndex`, `name`, `side`, `status`, `reason`, `fields.<name>` with `baseline`, `last`, `delta`, `writeCount`, `decreases`, `chainedWrites`), `gatedFields` (counters not read for this build and match type), `rosterPlayers`, `joinedPlayers`, `unjoinedWrites`, `uncapturedTagHits` |
 | `feedComparison` | `status` `compared`/`suppressed`/`unavailable`, `reason`, player counts, `unrosteredFeedKills`, `differences[]` |
 | `clock` | `status`, `reason`, `segments[]`, `coverage` |
 | `objective.counter` | `status`, `reason`, `changes[]`, `changesTotal`, `rejectedPlayers`, `unjoined[]` (nonzero writes of no listed player), `unjoinedTotal` |

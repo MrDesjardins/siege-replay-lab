@@ -3,7 +3,7 @@ import test from 'node:test';
 import { needsSrlToken } from '../src/lib/appToken.ts';
 import {
   diagnosticsKey, diagnosticsTarget, groupText, nextResetText, parserNotes, playerText,
-  readableDiagnostics, reasonText, writeText,
+  readableDiagnostics, reasonText, scoreboardCell, writeText,
 } from '../src/lib/diagnostics.ts';
 
 const decode = { id: 'm', files: ['a.rec', 'b.rec'], rounds: [{ number: 1, fileRevision: 'r1' }, { number: 2, fileRevision: 'r2' }] };
@@ -61,4 +61,13 @@ test('the session token is sent for diagnostics and app mutations only', () => {
   assert.equal(needsSrlToken('/api/app/shutdown', 'post'), true);
   assert.equal(needsSrlToken('/api/matches/abc/decode', 'POST'), false);
   assert.equal(needsSrlToken('/api/matches/abc/diagnostics'), false);
+});
+
+test('a counter that was left out reads "not read", never zero', () => {
+  const fields = { kills: { baseline: 1, last: 3, writeCount: 2 }, deaths: { baseline: 0, last: 0, writeCount: 0 } };
+  assert.equal(scoreboardCell(fields, 'kills'), '1 → 3');
+  assert.equal(scoreboardCell(fields, 'deaths'), '0 (no write)');
+  for (const name of ['assists', 'fourth', 'score']) assert.equal(scoreboardCell(fields, name), 'not read');
+  assert.equal(scoreboardCell({}, 'kills'), 'not read');
+  assert.match(reasonText('unverified_match_type'), /match type/);
 });

@@ -271,6 +271,8 @@ def _comparison(result, sanitized, match_type, conflict):
     # Counters and the feed disagree widely on type 13, for reasons not known.
     if conflict:
         return _empty_comparison("suppressed", "match_type_conflict")
+    if result["gatedReason"] and match_type != 13:
+        return _empty_comparison("suppressed", result["gatedReason"])
     if match_type is None:
         return _empty_comparison("suppressed", "match_type_unknown")
     if match_type == 13:
@@ -360,7 +362,7 @@ def _objective(result, sanitized, clock):
     if result is not None and result["status"] == "rejected":
         reason = result["reason"]
     elif result is not None and "fourth" in result["gatedFields"]:
-        reason = "unverified_on_build"
+        reason = result["gatedReason"] or "unverified_on_build"
     elif result is not None:
         found = []
         for row in result["players"]:
@@ -432,7 +434,11 @@ def build(path, raw, *, time_budget=TIME_BUDGET_S):
         _check(deadline)
 
         try:  # the clock does not depend on parser JSON, so it still runs
-            result = scoreboard.read_scoreboard(stream, sanitized["players"], build=code, frames=frames)
+            # Two different match types name none, so a gated build reads no counter.
+            types = {header_type, parsed_type} - {None}
+            result = scoreboard.read_scoreboard(
+                stream, sanitized["players"], build=code, frames=frames,
+                match_type=types.pop() if len(types) == 1 else None)
         except Exception as error:  # noqa: BLE001
             scoreboard_failure = _reason(error)
         _check(deadline)

@@ -45,12 +45,12 @@ def block(index, numbers=(0, 0, 0, 0, 0), *, hp_ref=None, ref=None):
     return identity(hp_ref or 0x100 + index, PROFILES[index]) + baseline(ref or 0x200 + index, numbers)
 
 
-def decode(prefix, tail=b"", players=None, build="10050079"):
+def decode(prefix, tail=b"", players=None, build="10050079", match_type=2):
     stream = prefix + SNAPSHOT + tail
     # One stand-in frame whose end is the start of the tail.
     frames = [(len(prefix), 0, len(SNAPSHOT) - 12)]
     return sb.read_scoreboard(stream, roster() if players is None else players,
-                              build=build, frames=frames)
+                              build=build, match_type=match_type, frames=frames)
 
 
 class ScoreboardReaderTests(unittest.TestCase):
@@ -140,6 +140,28 @@ class ScoreboardReaderTests(unittest.TestCase):
         first = {"matchID": "m", "roundNumber": 1, "players": roster()}
         gaps = sb.adjacent_gaps(result, first, older, {**first, "roundNumber": 2})
         self.assertEqual({g["field"] for g in gaps["gaps"]}, {"kills", "deaths", "fourth"})
+
+    def test_new_build_reads_counters_only_on_checked_match_types(self):
+        tail = record(0x200, ("kills", 2)) + record(0x999, ("score", 3)) + record(0x999, ("kills", 1))
+        for match_type in (1, 2, 7, 22):
+            result = decode(block(0) + block(1), tail, build="10079330", match_type=match_type)
+            self.assertEqual((result["gatedFields"], result["gatedReason"]), (["assists", "score"], None))
+            # Gated counters leave no write count either.
+            self.assertEqual(result["coverage"]["unjoinedWrites"], {"kills": 1})
+        for match_type in (None, 3, 4, 13):
+            result = decode(block(0) + block(1), tail, build="10079330", match_type=match_type)
+            self.assertEqual((result["status"], result["gatedReason"]), ("ok", "unverified_match_type"))
+            self.assertEqual(result["gatedFields"], list(NAMES))
+            self.assertEqual([row["fields"] for row in result["players"]], [{}, {}])
+            self.assertEqual((result["unjoinedWrites"], result["coverage"]["unjoinedWrites"]), ([], {}))
+            self.assertFalse(result["coverage"]["unjoinedWritesTruncated"])
+            raw = {"players": roster(), "matchFeedback": [
+                {"type": {"name": "Kill"}, "username": "fixture-0", "target": "fixture-1"}]}
+            self.assertEqual(sb.feed_differences(result, raw)["differences"], [])
+        # The older build reads every counter on any match type.
+        older = decode(block(0) + block(1), tail, match_type=13)
+        self.assertEqual((older["gatedFields"], older["gatedReason"]), ([], None))
+        self.assertEqual(older["coverage"]["unjoinedWrites"], {"kills": 1, "score": 1})
 
     def test_new_build_rejects_damaged_input(self):
         cut = baseline(0x200)[:-1]

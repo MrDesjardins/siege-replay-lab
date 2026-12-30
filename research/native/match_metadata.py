@@ -39,7 +39,8 @@ CUSTOM_MATCH_TYPES = tick_clock.CUSTOM_MATCH_TYPES
 # machine's local time when the match was created, not a UTC instant.
 FOLDER_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})")
 HEADER_TIME = "%Y-%m-%d-%H-%M-%S"
-# The first saved round began 23-73 s after the folder time on all 30 folders.
+# The first saved round began 23-73 s after the folder time on 30 folders of
+# 10050079 and 52-110 s on 30 folders of 10079330, so 10 s of margin remain.
 # A larger gap is a renamed, copied or mismatched folder time, never a timezone.
 TIME_TOLERANCE_S = 120
 HASH_BYTES = 1024 * 1024

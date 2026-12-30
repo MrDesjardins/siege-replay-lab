@@ -179,6 +179,21 @@ class NewBuildTests(unittest.TestCase):
             self.assertEqual((info["status"], info["build"], info["metadata"]["matchType"]),
                              ("ok", "10079330", 2))
 
+    def test_values_without_a_check_are_withheld(self):
+        extra = [("gmsetting", "9"), ("matchresult", "1"), ("maxnbplayersperteam", "5")]
+        for reader in (tick_clock.read_header, tick_clock.read_metadata):
+            new = self.read(header(self.NEW + extra, [0, .05]), reader)
+            old = self.read(header(PAIRS + extra, [0, .05]), reader)
+            for name in ("gmSettings", "matchResult", "maxPlayersPerTeam"):
+                self.assertIsNone(new["metadata"][name], name)
+            self.assertEqual([key for key, _ in new["fields"]],
+                             [key for key, _ in self.NEW if key in tick_clock.METADATA_KEYS])
+            self.assertEqual((old["metadata"]["gmSettings"], old["metadata"]["matchResult"],
+                              old["metadata"]["maxPlayersPerTeam"]), (["9"], 1, 5))
+        # A damaged value that is not read is not reported either.
+        bad = self.read(header(self.NEW + [("matchresult", "x")], [0, .05]))
+        self.assertEqual((bad["status"], bad["metadata"]["invalid"]), ("ok", []))
+
     def test_malformed_headers_are_still_rejected(self):
         good = header(self.NEW, [0, .05])
         cases = {

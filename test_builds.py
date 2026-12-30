@@ -20,7 +20,8 @@ class BuildTests(unittest.TestCase):
     def test_reader_gates_are_separate(self):
         for reader in ("header", "clock", "kills", "deaths", "fourth"):
             self.assertTrue(builds.reads(reader, 10079330), reader)
-        for reader in ("assists", "score", "gmSettings"):
+        self.assertEqual(builds.SCOREBOARD_MATCH_TYPES, {"10079330": frozenset({1, 2, 7, 22})})
+        for reader in ("assists", "score", "gmSettings", "matchResult", "maxPlayersPerTeam"):
             self.assertTrue(builds.reads(reader, "10050079"), reader)
             self.assertFalse(builds.reads(reader, "10079330"), reader)
         for reader in builds.READERS:

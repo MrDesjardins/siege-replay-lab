@@ -167,6 +167,7 @@ def _parse_header(replay, size, info, *, with_table=True):
         raise _Rejected("unsupported_build")
     info["fields"] = [[key, value] for key, value in pairs if key in METADATA_KEYS]
     info["metadata"] = _metadata(pairs)
+    _withhold(info)
 
     take(8)
     rows = number("<I")
@@ -188,6 +189,22 @@ def _parse_header(replay, size, info, *, with_table=True):
     if table[0] != 0:
         raise _Rejected("table_bounds")
     return table
+
+
+# Metadata name and header key of each value with its own gate in ``builds.READERS``.
+_GATED_METADATA = {"gmSettings": "gmsetting", "matchResult": "matchresult",
+                   "maxPlayersPerTeam": "maxnbplayersperteam"}
+
+
+def _withhold(info):
+    """Null each value that is not read on this build, and drop its raw pairs."""
+    hidden = {key for name, key in _GATED_METADATA.items() if not gates.reads(name, info["build"])}
+    for name, key in _GATED_METADATA.items():
+        if key in hidden:
+            info["metadata"][name] = None
+    info["fields"] = [pair for pair in info["fields"] if pair[0] not in hidden]
+    for found in ("conflicts", "invalid"):
+        info["metadata"][found] = [key for key in info["metadata"][found] if key not in hidden]
 
 
 def _metadata(pairs):

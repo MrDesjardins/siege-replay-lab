@@ -108,12 +108,12 @@ People should see the stage and playback controls when opening a review. On save
 - **Impact:** stance reads unknown.
 - **Next check:** [labelled stance recordings](CUSTOM_MATCH_CAPTURE.md#stance-on-build-10079330) on `10079330`.
 
-## Build 10079330: assists, score, gmSettings and Custom clocks are not read
+## Build 10079330: some counters, header values and clocks are not read
 
 - **Expected:** the same values as on `10050079`.
-- **Observed (2026-12-29):** the parser reports 0 for every player's assists and score (1,597 players, 162 rounds) and lists no `gmSettings` (the header holds 484 tokens), so these have nothing to be compared with. No Custom round is saved on this build.
-- **Impact:** Decode diagnostics shows **not read** for two counters and no clock on a Custom round. The parser's own `stats` assists and score are wrong on this build; do not use them.
-- **Next check:** a Custom round with the scoreboard visible before and after a known assist; then rerun `research.probe_build_readers`.
+- **Observed (2026-12-29):** the parser reports 0 for every player's assists and score (1,597 players, 162 rounds) lists no `gmSettings` (the header holds 484 tokens) and outputs no `matchResult` or `maxPlayersPerTeam`, so these have nothing to be compared with. No Custom round is saved on this build, and on the two type 13 rounds the counters disagree with the feed on 19 of 20 rows.
+- **Impact:** Decode diagnostics shows **not read** for assists and score, and for every counter, with no clock, on any match type but 1, 2, 7 and 22. The parser's own `stats` assists and score are wrong on this build; do not use them.
+- **Next check:** assists and score need a visible scoreboard before and after a known assist and kill. A Custom round recorded that way would also check its counters and clock; rerun `research.probe_build_readers` on it.
 
 ## Build 10079330: some death counters have no kill-feed death
 

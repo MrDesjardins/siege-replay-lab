@@ -21,13 +21,19 @@ _BOTH = frozenset({"10050079", "10079330"})
 _OLD = frozenset({"10050079"})
 READERS = {
     "header": _BOTH, "clock": _BOTH, "kills": _BOTH, "deaths": _BOTH, "fourth": _BOTH,
-    # 10079330: the parser reports 0 for every player's score and assists and lists
-    # no gmSettings, so there is nothing independent to compare these values with.
-    "assists": _OLD, "score": _OLD, "gmSettings": _OLD,
+    # 10079330: the parser reports 0 for every player's score and assists, lists no
+    # gmSettings and outputs no matchResult or maxPlayersPerTeam, so there is
+    # nothing independent to compare these values with.
+    "assists": _OLD, "score": _OLD, "gmSettings": _OLD, "matchResult": _OLD,
+    "maxPlayersPerTeam": _OLD,
 }
 # A build listed here builds a candidate clock only for these header match types.
 # 10079330 has no saved Custom round, whose countdown differs; 13 never calibrates.
 CLOCK_MATCH_TYPES = {"10079330": frozenset({1, 2, 7, 22})}
+# A build listed here reads scoreboard counters only for these header match types.
+# On 10079330 type 13 disagrees with the kill feed (19 of 20 rows) and no Custom
+# round is saved.
+SCOREBOARD_MATCH_TYPES = {"10079330": frozenset({1, 2, 7, 22})}
 # Match types whose candidate round elapsed was checked, per build (TICK_CLOCK.md).
 ROUND_ELAPSED_MATCH_TYPES = {"10050079": frozenset({1, 2, 7, 22}), "10079330": frozenset({1, 2, 7, 22})}
 

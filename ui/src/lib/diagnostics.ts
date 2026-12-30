@@ -10,7 +10,7 @@ export const SCOREBOARD_COLUMNS = ['kills', 'deaths', 'assists', 'fourth', 'scor
 const REASONS: Record<string, string> = {
   unsupported_build: 'This game build is not supported.',
   unverified_on_build: 'This counter is not read on this game build.',
-  unverified_match_type: 'The candidate clock has not been checked on this match type for this game build.',
+  unverified_match_type: 'Not checked on this match type for this game build.',
   build_mismatch: 'The replay header and the parser disagree about the game build.',
   unreadable: 'The replay file could not be read.',
   zstandard_missing: 'The decompression library is not installed.',
@@ -57,6 +57,15 @@ const REASONS: Record<string, string> = {
 export function reasonText(code: string | null | undefined): string {
   if (!code) return '';
   return REASONS[code] ?? `Reason: ${code}`;
+}
+
+type ScoreboardFields = NonNullable<DecodeDiagnostics['scoreboard']['players'][number]['fields']>;
+
+/** One counter cell. A counter that was left out reads "not read", never zero. */
+export function scoreboardCell(fields: ScoreboardFields, name: typeof SCOREBOARD_COLUMNS[number]): string {
+  const field = fields[name];
+  if (!field) return 'not read';
+  return field.writeCount ? `${field.baseline} → ${field.last}` : `${field.baseline} (no write)`;
 }
 
 export interface DiagnosticsTarget {

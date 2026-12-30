@@ -1,7 +1,8 @@
 """Read candidate scoreboard counters from one saved round.
 
-Each field is read only on the builds ``builds.READERS`` lists for it; a field
-left out on a build is named in ``gatedFields`` and never appears in a row.
+Each field is read only on the builds ``builds.READERS`` lists for it, and on the
+header match types ``builds.SCOREBOARD_MATCH_TYPES`` lists for that build. A field
+left out is named in ``gatedFields`` and never appears in a row or a write count.
 
 Pure functions over bytes and parser JSON: no files, no parser calls, no app state.
 Every result is JSON-serialisable. Profile IDs, usernames and entity references
@@ -101,28 +102,35 @@ def _records(stream, start):
             position = more.end()
 
 
-def read_scoreboard(stream, players, *, build, frames=None):
+def read_scoreboard(stream, players, *, build, match_type=None, frames=None):
     """Decode one decompressed round.
 
     stream  -- extract.load_stream(path)
     players -- the parser's players list for the same file (may be partial)
     build   -- the parser's codeVersion; a build with no accepted field is rejected
+    match_type -- header match type. On a build in builds.SCOREBOARD_MATCH_TYPES any
+              other type, or none, reads no field: players are joined but every
+              field is gated and ``gatedReason`` is ``unverified_match_type``
     frames  -- optional extract.find_frames(stream), to avoid finding them twice
 
     status is "ok" (every listed player joined), "partial" or "rejected". A
     round-level rejection has no player rows, except "no_joined_players".
     """
-    enabled = [field for field in TAGS if gates.reads(field, build)]
+    accepted = [field for field in TAGS if gates.reads(field, build)]
+    checked = gates.SCOREBOARD_MATCH_TYPES.get(str(build))
+    wrong_type = bool(accepted) and checked is not None and match_type not in checked
+    enabled = [] if wrong_type else accepted
     result = {"version": VERSION, "build": str(build), "evidence": "candidate",
               "status": "rejected", "reason": None, "players": [],
-              "gatedFields": [field for field in TAGS if enabled and field not in enabled],
+              "gatedFields": [field for field in TAGS if accepted and field not in enabled],
+              "gatedReason": "unverified_match_type" if wrong_type else None,
               "unjoinedWrites": [], "coverage": {}}
 
     def reject(reason):
         result["reason"] = reason
         return result
 
-    if not enabled:
+    if not accepted:
         return reject("unsupported_build")
     if len(stream) > MAX_STREAM_BYTES:
         return reject("stream_too_large")
@@ -182,7 +190,7 @@ def read_scoreboard(stream, players, *, build, frames=None):
         "rosterPlayers": len(players), "joinedPlayers": len(rows),
         "baselineBlocks": baseline_blocks, "unjoinedBaselineBlocks": baseline_blocks - len(rows),
         "directWrites": direct, "chainedWrites": chained_total,
-        "unjoinedWrites": dict(unjoined),
+        "unjoinedWrites": {field: n for field, n in unjoined.items() if field in enabled},
         "unjoinedWritesTruncated": sum(n for field, n in unjoined.items() if field in enabled)
                                    > len(result["unjoinedWrites"]),
         # Tail tag bytes that no record shape above accounts for: a lost-write signal.
