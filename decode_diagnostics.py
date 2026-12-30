@@ -71,8 +71,9 @@ def _check(deadline):
 def load_bounded(path, deadline):
     """``extract.load_stream`` with a byte budget. Returns (bytes, skipped chunks).
 
-    The split at every zstd magic and the skipping of a chunk that fails to
-    decompress are the same, so byte offsets match the other native readers.
+    The split at every zstd magic, the joining of a frame a chance magic cut
+    and the skipping of a chunk that fails to decompress are the same, so byte
+    offsets match the other native readers.
     """
     if extract.zstandard is None:
         raise Unavailable("zstandard_missing")
@@ -87,21 +88,42 @@ def load_bounded(path, deadline):
     view = memoryview(data)
     out = bytearray()
     skipped = 0  # a chance magic inside compressed bytes, or damage
-    for position, start in enumerate(offsets):
-        end = offsets[position + 1] if position + 1 < len(offsets) else len(data)
+    position = 0
+    while position < len(offsets):
+        start = offsets[position]
+        following = position + 1
         kept = len(out)
         try:
             frame = decompressor.decompressobj()
-            for cursor in range(start, end, _PIECE):
-                out += frame.decompress(view[cursor:min(cursor + _PIECE, end)])
+            cursor, upto = start, following
+            end = offsets[upto] if upto < len(offsets) else len(data)
+            first = None  # output length after the frame's own chunk
+            while not frame.eof:  # trailing container bytes are not part of the frame
+                if cursor >= end:
+                    if first is None:
+                        first = len(out)
+                    if upto >= len(offsets) or extract.opens_chunk(data, offsets[upto]):
+                        break
+                    upto += 1  # a chance magic cut the frame; carry on past it
+                    end = offsets[upto] if upto < len(offsets) else len(data)
+                try:
+                    out += frame.decompress(view[cursor:min(cursor + _PIECE, end)])
+                except extract.zstandard.ZstdError:
+                    if first is None:
+                        raise
+                    break
+                cursor = min(cursor + _PIECE, end)
                 if len(out) > MAX_STREAM_BYTES:
                     raise Unavailable("stream_too_large")
-                if frame.eof:  # trailing container bytes are not part of the frame
-                    break
                 _check(deadline)
+            if frame.eof:
+                following = upto
+            elif first is not None:
+                del out[first:]
         except extract.zstandard.ZstdError:
             del out[kept:]
             skipped += 1
+        position = following
         _check(deadline)
     view.release()
     del data  # do not hold the input while the output is copied

@@ -56,7 +56,7 @@ from research.native import extract as _extract  # noqa: E402
 from round_outcome import previous_score_round, round_winner  # noqa: E402
 
 SCHEMA = "native/1"
-EXTRACTOR = "native_tracks/36"  # 36: calibrate header-role operator substitutions per build/layout and mark basis; 35: reject conflicting breach layouts within one lifetime; 34: wall charges and Thermite
+EXTRACTOR = "native_tracks/39"  # 39: round shellSwitches, unmerged shell player pawns dropped, no plant position between shells; 38: death record must sit near the last pose, shell switches are cuts, no join across a chunk header, shared ids not used for gadgets; 37: join split zstd frames, header player ids, Skopos shells, Iana body, death records; 36: calibrate header-role operator substitutions per build/layout and mark basis; 35: reject conflicting breach layouts within one lifetime; 34: wall charges and Thermite
 RATES = ("5hz", "full")
 PREP_SECONDS = _extract.PREP_SECONDS
 ROUND_SECONDS = _extract.ROUND_SECONDS

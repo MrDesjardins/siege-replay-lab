@@ -117,6 +117,15 @@ For the [operator cross-check](research/GADGET_DISCOVERY.md), capture the final 
 
 Wall, hatch and barricade state still use [section 1](#1-wall-control-and-action--do-this-first), with an untouched reference panel. Other game builds need the same pairs recorded on that build.
 
+## Validation controls (wanted 2026-12-29)
+
+One short Custom round each on `10079330`, noting the HUD clock at each event. Details: [validation failures](research/VALIDATION_FAILURES.md).
+
+- Stand still for ten seconds, then be killed.
+- Be downed, stay down for several seconds, then be finished.
+- Kill with a gadget and with melee while facing away from the victim.
+- Play Skopos and switch shells several times, including just before dying; leave the idle shell where it can be destroyed and have it shot.
+
 ## Map scale check
 
 One Custom round on **Nighthaven** (or Lair), recorded with video. Stand at one edge of a floor hatch, walk straight across it to the other edge, then walk the length of one long straight wall from corner to corner. Note which hatch and wall. The saved positions give both lengths in metres, to compare with the [sheet hatch and fitted scale](research/MAP_SVG_PLAN.md#scale-audit-phase-0).

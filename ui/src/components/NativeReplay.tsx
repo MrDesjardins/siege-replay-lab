@@ -1024,7 +1024,8 @@ export function NativeReplay({
     for (const player of display === 'Blueprint' && registeredShown ? [] : round.players) {
       const samples = cleanedTracks[player.name];
       if (!samples || !isAlive(player.name, time, deaths)) continue;
-      const segments = trailSegments(samples, time, floors, effectiveFloor, display === 'Tracks' ? 12 : 5);
+      const segments = trailSegments(samples, time, floors, effectiveFloor, display === 'Tracks' ? 12 : 5,
+        round.shellSwitches?.[player.name]);
       if (segments.length === 0) continue;
       const emphasized = highlight.includes(player.name) || player.name === focus;
       ctx.save();
@@ -1403,7 +1404,7 @@ export function NativeReplay({
       rendered: poseRendered(point, alive, effectiveFloor),
       headingAgeS: point?.headingAgeS ?? null,
       headingKnown: point?.heading !== null && point?.heading !== undefined,
-      speed: alive ? speedAt(cleanedTracks[player.name], time) : null,
+      speed: alive ? speedAt(cleanedTracks[player.name], time, round.shellSwitches?.[player.name]) : null,
       mate,
       offFloor: Boolean(point && point.floor !== effectiveFloor),
     };

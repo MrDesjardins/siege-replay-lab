@@ -32,9 +32,12 @@ or qualified rather than inferred.
 - `tracks{name: [[t, x, y, z, heading|null], ...]}`: metres, seconds since
   preparation started, 5 Hz. `heading` exists only where the verified yaw
   quaternion exists.
+- `shellSwitches{name: [t, ...]}` (only when a player changes body, as Skopos
+  does): the time of the first row from each new body. No distance, speed,
+  floor change or position is derived from a step into one.
 - `events[]`: `t`, HUD `clock`, `phase`, `type` (`kill`/`plant`/`other`),
   killer/victim, positions at the event and, for kills, the killer heading error.
-- `validation`: `pawnsMapped`, `deathsWithin2s`, `killsUnder45m`,
+- `validation`: `pawnsMapped`, `deathsWithin2s`, `deathsByRecord`, `killsUnder45m`,
   `headingWithin30Pct`.
 - Match level: `bounds` (x/y extent and clustered floor bands), `footprint`
   (2 m defender-preparation cells across all rounds), `validation.status`

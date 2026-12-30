@@ -472,9 +472,9 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
 
-## A third of the audited build 10079330 rounds fail validation
+## Some build 10079330 rounds still fail validation
 
 - **Expected:** A saved round passes the track validation gate, so it counts in Aim statistics.
-- **Observed (2026-12-29):** 109 of 163 rounds passed. Failures: a victim's pawn has no stop time, or stops more than 2 s from the feed death (29 rounds), listed pawns not mapped (21), under 80% of eligible headings within 30° (9), roster incomplete (2), kill at 45 m or more (1). A round can fail several. See [recording coverage](RECORDING_COVERAGE.md).
-- **Impact:** Failed rounds are left out of validated Aim statistics.
-- **Next check:** Split the two largest failure groups into decoder gaps and real game cases (downs, departures) on saved rounds.
+- **Observed (2026-12-29, `native_tracks/39`; counts measured on `/38`):** 142 of 165 rounds pass. On the 155 rounds also decoded before the fix, passes rose from 105 to 134. The death-stop failures that remain are feed times extrapolated past the clock anchors (4), downed players finished or credited later (3), one unexplained silent pawn and two respawn-mode rounds. Unmapped pawns: the two respawn-mode rounds, one 1.77 s recording and two idle players. Heading (7 rounds) is unexplained. See [validation failures](research/VALIDATION_FAILURES.md).
+- **Impact:** Failed rounds are left out of validated Aim statistics. A still victim's kill can pass validation and still have no distance or heading, because no position was observed at the death. A track missing a stretch in which its victim did not move more than 1 m still passes the death check. At a Skopos shell switch, coaching and the replay map's trail and speed use the round's `shellSwitches` to measure nothing across it; the player marker, the Aim engine and the recap's highlight reel still judge gaps by time only, and the reel can interpolate across a cut shorter than 1.5 s ([cuts](research/VALIDATION_FAILURES.md#skopos)).
+- **Next check:** Time feed events past the last clock anchor, using the death record as a comparison; then look for a down state, and record a labelled gadget or melee kill and a down-and-finish.

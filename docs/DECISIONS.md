@@ -1,5 +1,15 @@
 # Decision log
 
+## 2026-12-29 — A pawn that stopped early passes the death check only on its own death record
+
+[Evidence](research/VALIDATION_FAILURES.md#death-record).
+
+- **Why.** A still player writes no positions, so "stops within 2 s of the death" failed correct tracks (16 of 27 death-stop failures). The entity's first `9801` record (`cc01` for a Skopos shell) marks its death: 269 of 282 feed victims had one against 3 of 122 others, at a median of +0.33 s.
+- **Rule.** It only rescues an early stop, only within 2 s of the feed death, and only when the record is within 1.0 m of the last recorded pose (at most 0.96 m over 321 deaths; time alone passed tracks that had lost their ending). A pawn moving more than 2 s after the death still fails. No existing threshold changed, and the record's position never enters a track. Build 10079330 only.
+- **Skopos shell switches.** Every change of shell is a cut, not a dropped or interpolated stretch; 5 Hz holds the old shell up to the new one's first pose, as it holds any silent pawn. The round lists the times (`shellSwitches`) because a time gap alone cannot show them to readers.
+- **Not changed.** The heading and 45 m checks, although some failures may be gadget kills or a real long shot.
+- **Would change if.** Labelled footage shows the record starting at something other than death (a down, for example), or a build is checked where it differs.
+
 ## 2026-12-29 - Port exact setup cues, route-bound seeds and inert Live links
 
 - **Choice.** A saved setup cue names the event, observation time, position, inferred label and linked operator, so co-located candidates stay distinct. Older cues with only time and position open only when they match one eligible choice; a co-located ambiguity is refused rather than guessed. The chooser still shows three, while saved-cue resolution and an active comparison search all eligible placements and match by value when registered floor bands recompute. A cue seed is tied to the history entry, perspective and file revision that opened it and consumed once when applied or refused; a manual seek, floor choice, setup choice or playback cancels it, so Back, a remount, a player change or a route change cannot replay it. While another match or an undecoded round is still loading, only the URL can cancel it. The saved 3D-cut view is bound to the Replay entry, the recap visit and the Review-as player, and is held while browser Back changes the URL and re-decodes. A cue-started comparison captures the original Follow or explicit floor, pan, zoom and fit for **Back to play**, **View in 3D** and browser Back; a Coaching finding whose event is a timed kill or death offers **Rewind the setup** from the nearest earlier placement. Invalid Live report and save links keep the same anchor mounted without an `href`, are inert to click, auxiliary click, Enter and Space, do not rebind while invalid, and follow the republished save only after the press that saw it change has had its click blocked (or ended without one). A press that begins while the link is inert is blocked the same way, and repeated Enter is always ignored.

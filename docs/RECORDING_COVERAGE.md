@@ -10,7 +10,7 @@ The current library holds only build `10079330` (30 matches, 163 rounds). Percen
 |---|---:|---:|---|
 | Roster slots listed | 99.51% | 0.49% | 1,623 / 1,631 expected slots |
 | Roster slots with a movement track | 95.46% | 4.54% | 1,557 / 1,631 expected slots |
-| Rounds passing validation | 66.87% | 33.13% | 109 / 163 rounds |
+| Rounds passing validation | 66.87% | 33.13% | 109 / 163 rounds (before `native_tracks/37`; see below) |
 | Position directly observed | 67.12% | 32.88% | 3,382,415 / 5,039,391 rows. Every row has a position; the rest is standing-still fill (28.25%) or interpolated (4.63%) |
 | Yaw | 66.97% | 33.03% | 3,374,836 / 5,039,391 rows; 16.15% of these are steady fill |
 | Pitch | 34.71% | 65.29% | 1,749,284 / 5,039,391 rows |
@@ -27,7 +27,11 @@ The current library holds only build `10079330` (30 matches, 163 rounds). Percen
 | Native replay header details | 0% | 100% | 0 / 163 rounds. r6d still reads core match metadata |
 | Candidate scoreboard and dense-clock readers | 0% | 100% | 0 / 163 rounds. Parser and objective-feed diagnostics still work |
 
-Failed validation checks, by number of rounds (a round can fail several): a victim's pawn has no stop time, or stops more than 2 s before or after the feed death (29); not every listed pawn is mapped (21); under 80% of eligible fresh headings are within 30° (9); roster incomplete (2); kill at 45 m or more (1). Failed rounds are left out of validated Aim statistics. The [archived `10050079` audit](archive/RECORDING_COVERAGE_2026-12-06.md) passed 72 of 86 rounds (83.72%) on different matches and an older extractor, so the two rates are not a controlled comparison.
+Failed validation checks, by number of rounds (a round can fail several): a victim's pawn has no stop time, or stops more than 2 s before or after the feed death (29); not every listed pawn is mapped (21); under 80% of eligible fresh headings are within 30° (9); roster incomplete (2); kill at 45 m or more (1). Failed rounds are left out of validated Aim statistics.
+
+**Update, `native_tracks/37` to `/39`:** the causes and fixes are in [validation failures](research/VALIDATION_FAILURES.md). On 155 rounds decoded before and after, passes rose from 105 (67.7%) to 134 (86.5%); the library as it stood afterwards passed 142 of 165. The other counts on this page are from the earlier audit and were not re-measured.
+
+The [archived `10050079` audit](archive/RECORDING_COVERAGE_2026-12-06.md) passed 72 of 86 rounds (83.72%) on different matches and an older extractor, so the two rates are not a controlled comparison.
 
 ### Present in some rounds (no known total)
 
@@ -64,7 +68,7 @@ Two unmerged branches contain extra work that this audit did not port or measure
 
 ## Next work, in order
 
-1. **Find out why rounds fail validation on `10079330`.** Start with the death-stop and pawn-mapping failures above; both can be investigated from saved files.
+1. **Work through the [remaining validation failures](research/VALIDATION_FAILURES.md#still-unexplained).** Start with feed times extrapolated past the clock anchors.
 2. **Extend the `10050079`-only header and diagnostics readers to `10079330`.** The native header reader and the candidate scoreboard and dense-clock readers currently reject every round in the current library; add build-checked layouts and bump `EXTRACTOR`/versions where output changes.
 3. **Use controlled recordings for pose and time accuracy.** Capture fixed-yaw and pitch sweeps, stance and ADS changes, single shots/reloads, and plant/defuse controls on `10079330`; compare before/after the same pawn and validate on a second match. This is needed before enabling stance on the current build or calibrating candidate boundaries.
 4. **Build the semantic byte ledger and event catalog.** Track container spans and decompressed field spans separately, linked by zstd frame, with build-specific evidence. Start with the largest remaining snapshot families (`b803`, `b001`, `3006`, `b801`, `4004`, `3001`) and classify tail records by clock, feed and other properties. Structural envelope coverage is not semantic decoding and yields no overall "percent decoded".
