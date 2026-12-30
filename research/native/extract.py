@@ -132,9 +132,9 @@ class UnsupportedRoundClock(ValueError):
 # ---------------------------------------------------------------- container
 
 
-def find_all(hay, needle):
+def find_all(hay, needle, start=0):
     out = []
-    i = hay.find(needle)
+    i = hay.find(needle, start)
     while i != -1:
         out.append(i)
         i = hay.find(needle, i + 1)
@@ -169,17 +169,18 @@ def load_stream(path):
     offs = find_all(data, ZSTD_MAGIC)
     ends = [*offs[1:], len(data)]
     dec = zstandard.ZstdDecompressor()
-    out = bytearray()
+    view = memoryview(data)  # chunk slices without copying the file again
+    parts = []
     k = 0
     while k < len(offs):
-        chunk = data[offs[k]:ends[k]]
+        chunk = view[offs[k]:ends[k]]
         following = k + 1
         try:
             obj = dec.decompressobj()
             part = obj.decompress(chunk)
         except Exception:
             try:
-                out += dec.decompress(chunk)
+                parts.append(dec.decompress(chunk))
             except Exception:
                 pass
         else:
@@ -187,17 +188,17 @@ def load_stream(path):
             j = following
             try:
                 while not obj.eof and j < len(offs) and not opens_chunk(data, offs[j]):
-                    joined.append(obj.decompress(data[offs[j]:ends[j]]))
+                    joined.append(obj.decompress(view[offs[j]:ends[j]]))
                     j += 1
             except Exception:
                 pass
             if obj.eof:
-                out += b"".join(joined)
+                parts.extend(joined)
                 following = j
             else:
-                out += part
+                parts.append(part)
         k = following
-    return bytes(out)
+    return b"".join(parts)
 
 
 def _snapshot_chain(stream, start, check=None):
@@ -292,16 +293,19 @@ def frame_end(stream, frames):
 
 def parse_anchors(stream):
     """Clock packets + tick anchors: [(offset, tick, displayed_seconds), ...]."""
-    occ = find_all(stream, ANCHOR_MAGIC)
     out = []
     for off in find_all(stream, CLOCK_MAGIC):
         if off + 9 > len(stream):
             continue
-        k = bisect.bisect_right(occ, off) - 1
-        if k >= 0 and off - occ[k] == 64:
-            tick = struct.unpack_from("<I", stream, occ[k] + 21)[0]
-            secs = struct.unpack_from("<I", stream, off + 5)[0]
-            out.append((off, tick, secs))
+        # The nearest anchor magic at or before the clock packet must be exactly
+        # 64 bytes back; looking there avoids a second pass over the stream.
+        anchor = off - 64
+        if (anchor < 0 or not stream.startswith(ANCHOR_MAGIC, anchor)
+                or stream.find(ANCHOR_MAGIC, anchor + 1, off + len(ANCHOR_MAGIC)) != -1):
+            continue
+        tick = struct.unpack_from("<I", stream, anchor + 21)[0]
+        secs = struct.unpack_from("<I", stream, off + 5)[0]
+        out.append((off, tick, secs))
     return out
 
 
@@ -429,33 +433,48 @@ def fmt_clock(secs):
 # ---------------------------------------------------------------- records
 
 
-def pawn_heading(payload, typ):
-    """Return (yaw in radians, field); only call on a known pawn handle."""
+def _body_heading_at(stream, start, end, typ):
+    """Body yaw of the record payload ``stream[start:end]``, read in place."""
     off = PAWN_YAW_OFFSETS.get(typ)
-    if off is not None and off + 16 <= len(payload):
-        x, y, z, w = struct.unpack_from("<4f", payload, off)
+    if off is not None and start + off + 16 <= end:
+        x, y, z, w = struct.unpack_from("<4f", stream, start + off)
         if x == y == 0 and abs(math.hypot(z, w) - 1.0) <= 0.01:
             return 2.0 * math.atan2(z, w) + math.pi / 2.0, "body"
+    return None
+
+
+def _tagged_view_at(stream, start, end):
+    """``tagged_view`` of the record payload ``stream[start:end]``, read in place."""
+    tag = stream.rfind(VIEW_TAG, start, end)
+    if tag < 0 or tag + 33 > end or not stream[tag + 13] & 2:
+        return None
+    q = struct.unpack_from("<4f", stream, tag + 17)
+    if abs(math.hypot(*q) - 1.0) <= 0.01:
+        return q, stream[tag + 13:tag + 17]
+    return None
+
+
+def _view_heading(view):
+    (x, y, z, w), _ = view
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) + math.pi / 2.0, "view"
+
+
+def pawn_heading(payload, typ):
+    """Return (yaw in radians, field); only call on a known pawn handle."""
+    found = _body_heading_at(payload, 0, len(payload), typ)
+    if found is not None:
+        return found
 
     # b801 and the 38xx variants can omit the body rotation but carry the
     # tagged view quaternion. Its first mask byte has bit 1 set when present.
     if typ != "b801" and typ not in PAWN_YAW_OFFSETS and not typ.startswith("38"):
         return None
     view = tagged_view(payload)
-    if view is not None:
-        (x, y, z, w), _ = view
-        return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) + math.pi / 2.0, "view"
-    return None
+    return None if view is None else _view_heading(view)
 
 
 def tagged_view(payload):
-    tag = payload.rfind(VIEW_TAG)
-    if tag < 0 or tag + 33 > len(payload) or not payload[tag + 13] & 2:
-        return None
-    q = struct.unpack_from("<4f", payload, tag + 17)
-    if abs(math.hypot(*q) - 1.0) <= 0.01:
-        return q, payload[tag + 13:tag + 17]
-    return None
+    return _tagged_view_at(payload, 0, len(payload))
 
 
 def pawn_pitch(payload):
@@ -464,7 +483,10 @@ def pawn_pitch(payload):
     The plain rotation mask has independent facing evidence. Do not compose or
     carry forward values from unverified extended/delta layouts or body yaw.
     """
-    view = tagged_view(payload)
+    return _pitch_from_view(tagged_view(payload))
+
+
+def _pitch_from_view(view):
     if view is None or view[1] != PITCH_VIEW_MASK:
         return None
     q, _ = view
@@ -867,6 +889,27 @@ def with_header_ids(stream, frames, round_json):
             "players": [{**p, "id": ids.get(p["username"], p.get("id"))} for p in players]}
 
 
+_REC_MAGIC_PATTERN = re.compile(re.escape(REC_MAGIC))
+_XYZ = struct.Struct("<3f")
+_U64 = struct.Struct("<Q")
+# Two record-type bytes read as a little-endian integer -> the hex name used as key.
+_TYPE_HEX = [f"{value & 255:02x}{value >> 8:02x}" for value in range(65536)]
+
+
+def _type_id(typ):
+    """Little-endian integer for a two-byte record type written as hex."""
+    return int(typ[0:2], 16) | int(typ[2:4], 16) << 8
+
+
+_PAWN_POS_IDS = frozenset(_type_id(typ) for typ in PAWN_POS_TYPES)
+_GADGET_IDS = frozenset(_type_id(typ) for typ in GADGET_TYPES)
+_DESC_IDS = frozenset(_type_id(typ) for typ in DESC_TYPES)
+_STANCE_IDS = frozenset(_type_id(typ) for typ in STANCE_RECORD_TYPES)
+# Types whose payload may carry a heading: body yaw layouts, b801 and every 38xx.
+_YAW_IDS = (frozenset(_type_id(typ) for typ in (*PAWN_YAW_OFFSETS, "b801"))
+            | frozenset(0x38 | second << 8 for second in range(256)))
+
+
 def scan_records(stream, frames, *, pitch=False, stance=False, extras=None):
     """Collect poses, ids and descriptor payloads in one pass.
 
@@ -882,32 +925,42 @@ def scan_records(stream, frames, *, pitch=False, stance=False, extras=None):
     id_votes = collections.defaultdict(collections.Counter)
     descriptors = collections.defaultdict(list)
 
+    magic = _REC_MAGIC_PATTERN
+    unpack_header = RECORD_HEADER.unpack_from
+    unpack_xyz = _XYZ.unpack_from
+    unpack_id = _U64.unpack_from
+    isfinite = math.isfinite
+
     for off, tick, sz in frames:
-        seg = stream[off + 14:off + 12 + sz]
-        for m in re.finditer(re.escape(REC_MAGIC), seg):
+        # Search the frame body in place; offsets are absolute in the stream. The
+        # declared end is clamped so a truncated frame behaves like a slice did.
+        base, end = off + 14, min(off + 12 + sz, len(stream))
+        for m in magic.finditer(stream, base, end):
             i = m.start()
-            if i < 12:
+            if i - base < 12:
                 continue
-            h, z, ln = struct.unpack_from("<III", seg, i - 12)
-            if z != 0 or ln < 18 or i + ln > len(seg):
+            h, z, ln = unpack_header(stream, i - 12)
+            if z != 0 or ln < 18 or i + ln > end:
                 continue
-            typ = seg[i + 4:i + 6].hex()
+            ti = stream[i + 4] | stream[i + 5] << 8
+            typ = _TYPE_HEX[ti]
             type_counts[h][typ] += 1
             if ln >= 200:
-                pid = struct.unpack_from("<Q", seg, i + ln - 8)[0]
+                pid = unpack_id(stream, i + ln - 8)[0]
                 id_votes[h][pid] += 1
-            if typ in DESC_TYPES and 150 <= ln <= 400:
+            if ti in _DESC_IDS and 150 <= ln <= 400:
                 if len(descriptors[h]) < 2:
-                    descriptors[h].append(seg[i:i + ln])
+                    descriptors[h].append(stream[i:i + ln])
             if extras is not None:
-                _scan_extra(extras, h, typ, seg, i, ln, tick, pitch)
-            if typ in PAWN_POS_TYPES or typ in GADGET_TYPES:
-                xyz = struct.unpack_from("<3f", seg, i + 6)
-                if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
-                    samples = gadget_samples if typ in GADGET_TYPES else pawn_samples
-                    samples[h].append((tick, *xyz, typ))
-            if stance and typ in STANCE_RECORD_TYPES:
-                payload = seg[i + 6:i + ln]
+                _scan_extra(extras, h, typ, stream, i, ln, tick, pitch)
+            if ti in _PAWN_POS_IDS or ti in _GADGET_IDS:
+                x, y, zz = unpack_xyz(stream, i + 6)
+                if (isfinite(x) and isfinite(y) and isfinite(zz)
+                        and abs(x) < 1000 and abs(y) < 1000 and abs(zz) < 1000):
+                    samples = gadget_samples if ti in _GADGET_IDS else pawn_samples
+                    samples[h].append((tick, x, y, zz, typ))
+            if stance and ti in _STANCE_IDS:
+                payload = stream[i + 6:i + ln]
                 value = pawn_stance(payload, typ)
                 if value is not None:
                     _merge_stance(pawn_stances[h], tick, value)
@@ -915,16 +968,28 @@ def scan_records(stream, frames, *, pitch=False, stance=False, extras=None):
                     # Structurally a stance record but not an observed layout:
                     # keep an explicit unknown boundary rather than a guess.
                     _merge_stance(pawn_stances[h], tick, None)
-            if typ in PAWN_YAW_OFFSETS or typ == "b801" or typ.startswith("38"):
-                payload = seg[i + 6:i + ln]
+            if ti in _YAW_IDS:
+                # One tagged-view lookup serves both the heading and the pitch.
+                start, stop = i + 6, i + ln
                 old = pawn_yaws.get(h, {}).get(tick)
+                view = None
+                view_done = False
                 if old is None or old[2] != "body":
-                    found = pawn_heading(payload, typ)
+                    found = _body_heading_at(stream, start, stop, typ)
+                    if found is None:
+                        view = _tagged_view_at(stream, start, stop)
+                        view_done = True
+                        if view is not None:
+                            found = _view_heading(view)
                     if found is not None:
                         angle, field = found
                         pawn_yaws[h][tick] = angle, typ, field
-                if pitch and (value := pawn_pitch(payload)) is not None:
-                    pawn_pitches[h][tick] = value
+                if pitch:
+                    if not view_done:
+                        view = _tagged_view_at(stream, start, stop)
+                    value = _pitch_from_view(view)
+                    if value is not None:
+                        pawn_pitches[h][tick] = value
 
     return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances
 
@@ -1338,9 +1403,11 @@ def fill_facing(yaw, hole_times=(), hold=False):
     for left, right in zip(yaw, yaw[1:]):
         out.append(left)
         gap = right[0] - left[0]
+        if gap <= STILL_MIN_GAP_SECONDS:
+            continue
         steady = (ang_diff_deg(left[1], right[1]) <= HELD_FACING_MAX_DEG
                   and not _has_hole(holes, left[0], right[0]))
-        if gap <= STILL_MIN_GAP_SECONDS or not (steady or hold):
+        if not (steady or hold):
             continue
         count = math.ceil(gap / STILL_STEP_SECONDS - 1e-9) - 1
         out.extend((left[0] + i * STILL_STEP_SECONDS, left[1], STEADY if steady else HELD, None)
@@ -1353,11 +1420,17 @@ def row_tag(track, times, t):
     """``STILL``/``HELD`` when ``t`` falls on or next to an added row, else None."""
     k = bisect.bisect_right(times, t)
     if k and times[k - 1] == t:
-        near = track[k - 1:k]
-    else:
-        near = track[max(0, k - 1):k + 1]
-    tags = {row[4] for row in near if len(row) > 4}
-    return HELD if HELD in tags else STILL if tags else None
+        row = track[k - 1]
+        if len(row) <= 4:
+            return None
+        return HELD if row[4] == HELD else STILL
+    left = track[k - 1] if k > 0 else None
+    right = track[k] if k < len(track) else None
+    left_tagged = left is not None and len(left) > 4
+    right_tagged = right is not None and len(right) > 4
+    if (left_tagged and left[4] == HELD) or (right_tagged and right[4] == HELD):
+        return HELD
+    return STILL if left_tagged or right_tagged else None
 
 
 def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
@@ -1380,15 +1453,17 @@ def interp_pos(track, t, times=None, *, max_gap=None, max_edge=None):
             a[3] + (b[3] - a[3]) * f)
 
 
-def heading_at(yaw, t, max_age=0.5, future_age=0.25):
+def heading_at(yaw, t, max_age=0.5, future_age=0.25, times=None):
     """Use the last yaw at or before t; only fall back a little forward.
 
     Kill-feed packets can trail the shot by a fraction of a second, and b803
     records have gaps on some entities, so a short lookahead is tolerated.
+    ``times`` is the precomputed ``[p[0] for p in yaw]``; pass it when calling
+    in a loop so the list is not rebuilt per call.
     """
     if not yaw:
         return None
-    ts = [p[0] for p in yaw]
+    ts = times if times is not None else [p[0] for p in yaw]
     k = bisect.bisect_right(ts, t) - 1
     cand = None
     if k >= 0 and t - ts[k] <= max_age:
@@ -1445,6 +1520,7 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None, cuts=None):
     """
     pitches = pitches or {}
     pitch_times = {owner: [row[0] for row in series] for owner, series in pitches.items()}
+    yaw_times = {}
     out = []
     times = {}
     for weapon in ammo["weapons"]:
@@ -1470,7 +1546,11 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None, cuts=None):
             if pos is not None:
                 x, y, z = (round(v, 3) for v in pos)
                 cut = (cuts or {}).get(owner)
-                facing = heading_at(same_shell(yaws.get(owner) or [], cut, t), t, max_age=.25, future_age=.1)
+                rows = same_shell(yaws.get(owner) or [], cut, t)
+                if not cut and owner not in yaw_times:
+                    yaw_times[owner] = [row[0] for row in rows]
+                facing = heading_at(rows, t, max_age=.25, future_age=.1,
+                                    times=None if cut else yaw_times[owner])
                 series = same_shell(pitches.get(owner) or [], cut, t)
                 out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
                             "heading": signed_deg(facing, 1) if facing is not None else None,
@@ -1495,6 +1575,7 @@ def downsample(track, yaw, step, heading_check):
         return [[round(max(0.0, track[0][0]), 2), round(track[0][1], 2),
                  round(track[0][2], 2), round(track[0][3], 2), None]]
     times = [p[0] for p in track]
+    yaw_times = [p[0] for p in yaw] if yaw else None
     recorded = [p[0] for p in track if len(p) < 5]
     out = []
     n = int(math.floor((t1 - t0) / step))
@@ -1505,8 +1586,8 @@ def downsample(track, yaw, step, heading_check):
         right = times[min(right_index, len(times) - 1)]
         if right - left > MAX_GAP_SECONDS and left < t < right:
             continue
-        p = interp_pos(track, t)
-        head = heading_at(yaw, t, max_age=2.0) if heading_check else None
+        p = interp_pos(track, t, times)
+        head = heading_at(yaw, t, max_age=2.0, times=yaw_times) if heading_check else None
         hd = None
         if head is not None:
             hd = signed_deg(head, 1)
@@ -1695,16 +1776,18 @@ def death_feed(feedback, feed):
 # ---------------------------------------------------------------- feed
 
 
+_FEED_MAGIC_PATTERN = re.compile(re.escape(FEED_MAGIC))
+_FEED_NAME_PATTERN = re.compile(rb'([\x20-\x7e]{3,})"')
+
+
 def parse_feed(stream, frames, player_names):
     names = set(player_names)
     end = frame_end(stream, frames)
     packets = []
-    for m in re.finditer(re.escape(FEED_MAGIC), stream):
+    for m in _FEED_MAGIC_PATTERN.finditer(stream, end):
         off = m.start()
-        if off < end:
-            continue
         raw = stream[off:off + 160]
-        found = [t.decode("latin1") for t in re.findall(rb'([\x20-\x7e]{3,})\"', raw)]
+        found = [t.decode("latin1") for t in _FEED_NAME_PATTERN.findall(raw)]
         found = [q for q in found if q in names]
         if len(found) >= 2:
             packets.append((off, found[0], found[1]))
@@ -2353,16 +2436,19 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                 runs = {}
             if runs:
                 result["possibleProne"] = runs
-        health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec)
+        # Health and ammo read the same properties and timer groups; scan once.
+        shared = {}
+        health = player_health.tracks(stream, frames, round_json, time_for_tick=to_sec,
+                                      shared=shared)
         if health:
             result["health"] = health
         ammo = weapon_ammo.tracks(stream, frames, round_json, time_for_tick=to_sec,
-                                  anchors=anchors)
+                                  anchors=anchors, shared=shared)
         if ammo["weapons"]:
             indices = {event.get("feedIndex") for event in kill_events
                        if event.get("feedIndex") is not None}
             times = weapon_ammo.packet_elimination_times(
-                stream, round_json, indices, anchors=anchors, frames=frames, fit=fit)
+                stream, round_json, indices, anchors=anchors, frames=frames, fit=fit, feed=feed)
             ammo["kills"] = weapon_ammo.kill_summaries(
                 [{"feedIndex": event.get("feedIndex"), "killer": event.get("killer"),
                   "victim": event.get("victim"),
