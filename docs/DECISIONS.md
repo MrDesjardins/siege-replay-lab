@@ -5,7 +5,7 @@
 [What it covers](research/REPLAY_SCENES.md#browser-check-of-the-setup-paths).
 
 - **Choice.** Do not configure a match. The script reads the server's matches, applies the app's own selectors to find a death with an earlier placement, and confirms it in the page before using it. The server URL has no default.
-- **Why.** The old script was tied to one saved Villa match and its times; that match is no longer in the replay folder, and match keys do not belong in a public repository. A default port could point the script at the server in daily use.
+- **Why.** The old script was tied to one saved Villa match and its times. The game rotates its replay folder, so a fixed match does not stay available, and match keys do not belong in a public repository. A default port could point the script at the server in daily use.
 - **Cost.** Runs on different libraries test different rounds, and a selector fault that hides every candidate fails at discovery instead of in a named step.
 - **Revisit** if a redistributable replay fixture becomes available.
 

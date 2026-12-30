@@ -68,15 +68,16 @@ Checked on the saved Villa window case. Tests: [`test-setup-review.mjs`](../../u
 
 [`check-setup-paths.cjs`](../../ui/scripts/check-setup-paths.cjs) drives the production UI in headless Edge at 1440×900 (the two Team Recap Focus checks at 1440×500, where the compact layout offers **Focus**), with SwiftShader for WebGL 2. It was ported on 2026-12-30 from the unmerged review branches onto the Replay-only workspace.
 
-Needs: a local server over saved matches, `ui/dist` built, installed Edge, UI dependencies and Node 22.18 or newer (the script imports the app's own selectors). The server URL is required and must be loopback; there is no default port. The script decodes matches, so use a separate `--cache-dir` and a copy of the replays. A server may also rewrite positions under `research/map3d/tracks/`; move those into `out/` rather than committing test output.
+Needs: a local server over saved matches with `r6d.exe` and the map sheets, `ui/dist` built, installed Edge, UI dependencies and Node 22.18 or newer (the script imports the app's own selectors). The server URL is required and must be loopback; there is no default port. The script decodes matches, so use a separate `--cache-dir` and a copy of the replays. A server may also rewrite positions under `research/map3d/tracks/`; move those into `out/` rather than committing test output.
 
 ```powershell
+$env:SRL_DATA_DIR = "$PWD\out\setup-paths\data"
 python server.py --root out\setup-paths\replays --cache-dir out\setup-paths\data --port 18941 --no-browser
 # second terminal
 Set-Location ui; npm.cmd run build; node scripts/check-setup-paths.cjs http://127.0.0.1:18941
 ```
 
-`ONLY=<part of a step name>` runs matching steps. No match, player or file is configured: the script takes a death of the recording player that has an earlier placement within 5 m on a map with registered 3D geometry, preferring one with a coaching finding and a second match on the same map and side. Without a second match the cross-match steps print `SKIP`, as do the other steps that lack data; a skip is not a pass. Output names no player, match, file or revision, and no file is written.
+`ONLY=<part of a step name>` runs matching steps. No match, player or file is configured: the script takes a death of the recording player that has an earlier placement within 5 m on a map with registered 3D geometry, preferring one with a coaching finding and a second match on the same map and side. Without a second match the cross-match steps print `SKIP`, as do the other steps that lack data; a skip is not a pass, but it does not change the exit status. The exit status is nonzero after a failure or when `ONLY` matches no step. Output names no player, match, file or revision, and no file is written.
 
 It checks:
 

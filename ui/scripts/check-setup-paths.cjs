@@ -723,11 +723,17 @@ async function main() {
     }));
   } finally {
     await browser.close();
+    // In the finally block so that an early return still reports and fails.
+    summarize();
   }
+}
+
+function summarize() {
   const count = state => results.filter(r => r.state === state);
   console.log(`\n${count('PASS').length} passed, ${count('FAIL').length} failed, ${count('SKIP').length} skipped of ${results.length}`);
   for (const state of ['FAIL', 'SKIP']) if (count(state).length) console.log(`${state}: ${count(state).map(r => r.name).join(' ; ')}`);
-  if (count('FAIL').length) process.exitCode = 1;
+  if (!results.length) console.log('No check ran: ONLY matched no step name.');
+  if (count('FAIL').length || !results.length) process.exitCode = 1;
 }
 
 main().catch(error => {
