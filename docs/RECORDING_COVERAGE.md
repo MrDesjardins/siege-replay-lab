@@ -30,7 +30,7 @@ The current library holds only build `10079330` (30 matches, 163 rounds). Percen
 
 Failed validation checks, by number of rounds (a round can fail several): a victim's pawn has no stop time, or stops more than 2 s before or after the feed death (29); not every listed pawn is mapped (21); under 80% of eligible fresh headings are within 30° (9); roster incomplete (2); kill at 45 m or more (1). Failed rounds are left out of validated Aim statistics.
 
-**Update, `native_tracks/37` and `/38`:** the causes and fixes are in [validation failures](research/VALIDATION_FAILURES.md). On 155 rounds decoded before and after, passes rose from 105 (67.7%) to 134 (86.5%); the library as it stood afterwards passed 142 of 165. The other counts on this page are from the earlier audit and were not re-measured.
+**Update, `native_tracks/37` to `/39`:** the causes and fixes are in [validation failures](research/VALIDATION_FAILURES.md). On 155 rounds decoded before and after, passes rose from 105 (67.7%) to 134 (86.5%); the library as it stood afterwards passed 142 of 165. The other counts on this page are from the earlier audit and were not re-measured.
 
 The [archived `10050079` audit](archive/RECORDING_COVERAGE_2026-12-06.md) passed 72 of 86 rounds (83.72%) on different matches and an older extractor, so the two rates are not a controlled comparison.
 

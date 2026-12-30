@@ -1,10 +1,10 @@
 # Why saved rounds fail track validation (build 10079330)
 
-**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/38` (`/37` plus the review corrections: the death record must be near the last pose, shell switches are cuts, no join across a chunk header).
+**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/39`: `/37` plus two rounds of review corrections (`/38`: the death record must be near the last pose, shell switches are cuts, no join across a chunk header; `/39`: switch times in the round payload, and two further cases below that do not affect validation).
 
 What applies where:
 
-- **Every build:** joining a zstd frame cut by a chance magic; not using an id that several players share as a key, for pawns and for gadget owners; elimination counting every listed player, so it places a pawn only when exactly one player is left (before, a player hidden behind a shared id was not counted).
+- **Every build:** joining a zstd frame cut by a chance magic; not using an id that several players share as a key, in the round decoder (pawns and gadget owners) and in the pose inspector (`research/native/pose_probe.py`; other probes under `research/native/` were not audited); elimination counting every listed player, so it places a pawn only when exactly one player is left (before, a player hidden behind a shared id was not counted).
 - **Build `10079330` only:** header ids, Skopos shells and their switches, the Iana rule and the death record. Other builds keep the parser's ids and the old death rule. No other build's files were decoded.
 
 ## Result
@@ -24,7 +24,7 @@ The same 155 rounds, decoded before and after at full rate:
 
 The library changes while the game is in use. The first scan had 163 rounds (110 passed) and the second 165 (142 passed, 86.1%). Between them one match of 8 rounds left, another still being recorded gained 5, and one of 5 arrived, so 155 rounds are in both. Previously failing rounds are matched by file path; the passing rounds are the other files of the same matches that existed at the first scan.
 
-For `native_tracks/38` the 50 saved failing rounds were decoded again, and 10 more: the later rounds and the one outside the 155 that passed by death record. No round's failed checks or `deathsByRecord` changed, so the table and the 142 of 165 still hold. The other rounds were not decoded again; their results carry over from `/37`, as does the handle assignment count above.
+For `native_tracks/38` the 50 saved failing rounds were decoded again, and 10 more: the later rounds and the one outside the 155 that passed by death record. No round's failed checks or `deathsByRecord` changed, so the table and the 142 of 165 still hold. The other rounds were not decoded again; their results carry over from `/37`, as does the handle assignment count above. The 11 Skopos rounds were decoded again with `/39`, with identical failed checks, counts and `deathsByRecord`. `/39` changes no validation input when every player's shells merge, so the other rounds' results carry over.
 
 ## Causes of unmapped pawns (19 rounds)
 
@@ -46,15 +46,17 @@ Each player's block before the first snapshot holds the id their pawn records en
 
 ### Skopos
 
-Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the 11 rounds the two shared at most one tick. A player's shells are merged only if there are at most two and one of them has a `dc03` record. Otherwise, including when no shell of hers was found, she is left unmapped on this build: neither an id vote nor elimination may give her an ordinary pawn. All 20 shells with positions had `dc03` records.
+Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the 11 rounds the two shared at most one tick. A player's shells are merged only if there are at most two and one of them has a `dc03` record. Otherwise, including when no shell of hers was found, she is left unmapped on this build: neither an id vote nor elimination may give her an ordinary pawn, and a pawn whose winning vote is hers is not given to anyone else. All 20 shells with positions had `dc03` records.
 
-**A change of shell is a cut.** The 11 rounds had 17 switches, 13 after the round clock starts, one of those under 1.5 s (11.9 m in 1.31 s). Both shells' poses are kept. Nothing is filled or interpolated between the last pose of one and the first of the next, kill and victim positions are null there and shot positions are left out. Yaw and pitch, including a shot's and a kill's heading, are taken only from the shell being played. A tick both shells write stays with the one already playing.
+**A change of shell is a cut.** The 11 rounds had 17 switches, 13 after the round clock starts, one of those under 1.5 s (11.9 m in 1.31 s). Both shells' poses are kept. Nothing is filled or interpolated between the last pose of one and the first of the next, kill, victim and plant positions are null there and shot positions are left out. Yaw and pitch, including a shot's and a kill's heading, are taken only from the shell being played. A tick both shells write stays with the one already playing.
 
 - Full rate has no rows in the cut; observed yaw inside it goes to `rotationOnly` as `pose_gap`.
 - 5 Hz keeps the old shell's position as `held` rows up to, but not including, the new shell's first pose. Without them a cut under 1.5 s would look like movement to readers that judge gaps by time.
 - On the 11 rounds at both rates, no full-rate row fell inside a cut and every 5 Hz row inside one was the old shell's position.
 
-Limits: readers that only look at time gaps still join the two bodies across the last step of a 5 Hz cut (at most 0.30 s on the 11 rounds), so the replay map's trail draws a line there, and a full-rate cut under 1.5 s is interpolated by them. An ordinary `held` stretch ends the same way.
+The 5 Hz payload still has a short step from the old shell's held row to the new shell's first row: at most 0.30 s on these rounds (one is 16.76 m in 0.07 s). The round carries `shellSwitches`, the time of each incoming shell's first row per player, and readers must not treat a step into one as movement. Coaching leaves such steps out of distance, speed, floor changes and floor time and gives no position inside one; the replay map's trail and speed do the same. Coaching's distance totals on these rounds did not change, because it already drops `held` rows and the steps left were all longer than the 1 s it measures across.
+
+Limits: the replay map's player marker, the Aim engine and the recap's highlight reel judge gaps by time only. The marker shows the held old shell through the step. The Aim engine breaks after 0.5 s, shorter than every cut seen. The reel drops `held` rows and interpolates across a cut shorter than 1.5 s (one of the 13).
 
 ### Iana
 

@@ -8,10 +8,12 @@ import struct
 import tempfile
 import time
 import unittest
+from unittest import mock
 
+import coaching
 import decode_diagnostics
 import native_tracks
-from research.native import extract
+from research.native import extract, pose_probe
 
 
 class SplitFrame(unittest.TestCase):
@@ -211,6 +213,94 @@ class Shells(unittest.TestCase):
         self.assertEqual(extract.map_bodies([10, 11], votes, names, players, {}, {"s"}), {10: "a"})
 
 
+    def test_an_unmerged_players_own_pawn_is_not_handed_to_another(self):
+        players = [{"username": name} for name in ("a", "b", "s")]
+        names = {5: "a", 7: "s"}  # b's id was never read
+        votes = {10: collections.Counter({5: 2}), 11: collections.Counter({7: 2, 5: 1})}
+        self.assertEqual(extract.map_bodies([10, 11], votes, names, players, {}, {"s"}), {10: "a"})
+        # A pawn that names nobody can still be placed by elimination.
+        votes[11] = collections.Counter()
+        self.assertEqual(extract.map_bodies([10, 11], votes, names, players, {}, {"s"}), {10: "a", 11: "b"})
+
+    def test_no_position_is_given_between_two_shells(self):
+        track, breaks = [(1.0, 0.0, 0.0, 0.0), (2.0, 10.0, 0.0, 0.0)], [(1.0, 2.0)]
+        self.assertEqual(extract.position_at(track, [], 1.5), (5.0, 0.0, 0.0))
+        self.assertIsNone(extract.position_at(track, breaks, 1.5))
+        self.assertEqual(extract.position_at(track, breaks, 2.0), (10.0, 0.0, 0.0))
+
+
+class SwitchInRoundPayload(unittest.TestCase):
+    """A decoded round with two shells, read by coaching."""
+
+    TPS = 250.0
+
+    def record(self, handle, typ, payload):
+        body = extract.REC_MAGIC + bytes.fromhex(typ) + payload
+        return struct.pack("<III", handle, 0, len(body)) + body
+
+    def decode(self, full):
+        parts, frames, offset = [], [], 0
+        owner = bytes(150) + struct.pack("<Q", 7)
+        # Shell 1 stands at x=0 for 2 s; 0.08 s later shell 2 stands 16 m away.
+        for index, tick in enumerate(range(0, 1001, 20)):
+            handle, x = (1, 0.0) if tick <= 500 else (2, 16.0)
+            body = self.record(handle, "dc03", struct.pack("<3f", x, 1.0, 2.0) + bytes(40))
+            if index == 0:
+                body = self.record(1, "1e01", owner) + self.record(2, "1e01", owner) + body
+            segment = bytes(14) + body
+            frames.append((offset, tick, len(segment) - 12))
+            parts.append(segment)
+            offset += len(segment)
+        anchors = [(0, 0, 45), (0, 11250, 0), (0, 11500, 179), (0, 30000, 105)]
+        clock = {"a": 1 / self.TPS, "b": 0.0, "tps": self.TPS, "anchors": anchors,
+                 "phase": ["prep", "prep", "action", "action"], "reset": None}
+        raw = {"players": [{"id": 7, "username": "s", "teamIndex": 0, "operator": {"name": "Skopos"}}],
+               "teams": [{}, {}], "codeVersion": 10079330, "matchFeedback": []}
+        with (mock.patch.object(extract, "load_stream", return_value=b"".join(parts)),
+              mock.patch.object(extract, "find_frames", return_value=frames),
+              mock.patch.object(extract, "clock_fit", return_value=clock)):
+            return extract.process_round(None, raw, 1, [], full=full)
+
+    def test_payload_names_the_switch_and_coaching_measures_no_step_across_it(self):
+        for full, at in ((False, 2.08), (True, 2.08)):
+            with self.subTest(full=full):
+                out = self.decode(full)
+                self.assertEqual(out["shellSwitches"], {"s": [at]})
+                rows = out["tracks"]["s"]
+                self.assertIn(16.0, [row[1] for row in rows if row[0] == at])
+                track = coaching.player_track(out, "s")
+                self.assertEqual([p["t"] for p in track if p.get("newShell")], [at])
+                metrics = coaching.track_metrics(track, [], None, 4.0)
+                self.assertEqual(metrics["distanceM"], 0.0)
+                self.assertGreater(coaching.track_metrics(rows, [], None, 4.0)["distanceM"], 15.9)
+
+
+class CoachingAcrossASwitch(unittest.TestCase):
+    FLOORS = [{"name": "1F", "zMin": 0, "zMax": 4}, {"name": "2F", "zMin": 4, "zMax": 8}]
+    # One body walks on 1F until 1.0 s; the other is on 2F, 16 m away, from 1.07 s.
+    RECORD = {"tracks": {"s": [[0.8, 0.0, 0.0, 2.0, 0.0], [1.0, 1.0, 0.0, 2.0, 0.0],
+                               [1.07, 17.0, 0.0, 6.0, 0.0], [1.27, 18.0, 0.0, 6.0, 0.0]]},
+              "shellSwitches": {"s": [1.07]}}
+
+    def test_distance_speed_and_floor_changes_skip_the_switch(self):
+        track = coaching.player_track(self.RECORD, "s")
+        metrics = coaching.track_metrics(track, self.FLOORS, None, 2.0)
+        self.assertEqual((metrics["distanceM"], metrics["coveredSeconds"]), (2.0, 0.4))
+        self.assertEqual(metrics["floorTransitions"], [])
+        self.assertEqual([run["floor"] for run in metrics["floorTimeline"]], ["1F", "2F"])
+        self.assertIsNone(coaching.speed_at(track, 1.03))
+        self.assertIsNotNone(coaching.speed_at(track, 0.9))
+        unmarked = coaching.clean_track(self.RECORD["tracks"]["s"])
+        self.assertEqual(len(coaching.floor_transitions(unmarked, self.FLOORS)), 1)
+        self.assertEqual(coaching.track_metrics(unmarked, self.FLOORS, None, 2.0)["distanceM"], 18.49)
+
+    def test_no_position_inside_the_switch(self):
+        track = coaching.player_track(self.RECORD, "s")
+        for read in (coaching.interp, coaching.interp_clamped):
+            self.assertIsNone(read(track, 1.03, self.FLOORS))
+            self.assertEqual(read(track, 1.07, self.FLOORS)["x"], 17.0)
+
+
 class Bodies(unittest.TestCase):
     def test_gadgets_ignore_ids_that_several_players_share(self):
         players = [{"username": "a", "id": 5}, {"username": "b", "id": 9}, {"username": "c", "id": 9}]
@@ -276,6 +366,16 @@ class ShellScan(unittest.TestCase):
     def record(self, handle, typ, payload):
         body = extract.REC_MAGIC + bytes.fromhex(typ) + payload
         return struct.pack("<III", handle, 0, len(body)) + body
+
+    def test_pose_inspector_names_nobody_from_a_shared_id(self):
+        players = [{"id": 5, "username": "a"}, {"id": 9, "username": "b"}, {"id": 9, "username": "c"}]
+        votes = {1: collections.Counter({9: 1}), 2: collections.Counter({5: 1})}
+        rows = {1: samples(0, 3), 2: samples(0, 3)}
+        scanned = [(0, 0, 0)], rows, {}, {}, {}, votes, {}, {}
+        with (mock.patch.object(pose_probe, "_scan_poses", return_value=scanned),
+              mock.patch.object(extract, "pawn_handles", return_value={1, 2})):
+            actors = pose_probe.inspect(b"", build=None, players=players)["actors"]
+        self.assertEqual([actor.get("name") for actor in actors], [None, "a"])
 
     def test_shell_poses_and_short_id_records_are_collected(self):
         pose = self.record(3, "dc03", struct.pack("<3f", 1.0, 2.0, 3.0) + bytes(40))

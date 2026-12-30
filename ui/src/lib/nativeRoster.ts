@@ -128,7 +128,7 @@ export function buildNativeRosterRows({
       rendered: poseRendered(point, alive, effectiveFloor),
       headingAgeS: point?.headingAgeS ?? null,
       headingKnown: point?.heading !== null && point?.heading !== undefined,
-      speed: alive ? speedAt(tracks[player.name], time) : null,
+      speed: alive ? speedAt(tracks[player.name], time, round.shellSwitches?.[player.name]) : null,
       mate,
       offFloor: Boolean(point && point.floor !== effectiveFloor),
     };

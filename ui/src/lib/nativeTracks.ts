@@ -465,7 +465,14 @@ export function sampleAtHeld(
     : null;
 }
 
-export function speedAt(track: NativeSample[] | undefined, t: number): number | null {
+/** Whether a step from `from` to `to` crosses a change of body (`shellSwitches`). */
+function crossesSwitch(switches: readonly number[] | undefined, from: number, to: number): boolean {
+  return Boolean(switches?.some((at) => from < at - 1e-9 && to >= at - 1e-9));
+}
+
+export function speedAt(
+  track: NativeSample[] | undefined, t: number, switches?: readonly number[],
+): number | null {
   const samples = sampleTrack(track);
   if (samples.length < 2) return null;
   // Outside the observed range there is no interval to measure against, so the
@@ -481,7 +488,7 @@ export function speedAt(track: NativeSample[] | undefined, t: number): number | 
   const left = samples[Math.max(0, lo - 1)];
   const right = samples[lo];
   const dt = right[0] - left[0];
-  if (dt <= 0 || dt > 1.2) return null;
+  if (dt <= 0 || dt > 1.2 || crossesSwitch(switches, left[0], right[0])) return null;
   return Math.hypot(right[1] - left[1], right[2] - left[2]) / dt;
 }
 
@@ -491,17 +498,19 @@ export function trailPoints(
   floors: NativeFloor[],
   floor: string | null,
   seconds = 5,
+  switches?: readonly number[],
 ): NativePoint[] {
-  return trailSegments(track, t, floors, floor, seconds).flat();
+  return trailSegments(track, t, floors, floor, seconds, switches).flat();
 }
 
-/** Trail split at real gaps and floor changes, so nothing is drawn across a gap. */
+/** Trail split at real gaps, floor changes and shell switches, so nothing is drawn across them. */
 export function trailSegments(
   track: NativeSample[] | undefined,
   t: number,
   floors: NativeFloor[],
   floor: string | null,
   seconds = 5,
+  switches?: readonly number[],
 ): NativePoint[][] {
   const samples = sampleTrack(track);
   const segments: NativePoint[][] = [];
@@ -518,7 +527,7 @@ export function trailSegments(
       lastT = sample[0];
       continue;
     }
-    if (lastT !== null && sample[0] - lastT > MAX_GAP_SECONDS) {
+    if (lastT !== null && (sample[0] - lastT > MAX_GAP_SECONDS || crossesSwitch(switches, lastT, sample[0]))) {
       if (current.length > 1) segments.push(current);
       current = [];
     }
