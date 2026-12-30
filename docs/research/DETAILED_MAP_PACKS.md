@@ -134,7 +134,18 @@ Medians of three runs, milliseconds. "Picture" is the first frame with furnishin
 | Lair | 2608 / 1031 | 2610 / 1725 | 1131 / 335 | 681 / 155 |
 | Chalet | not comparable / 871 | not comparable / 1284 | not comparable / 221 | not comparable / 183 |
 
-Chalet's saved engagement opens on an upper floor, which the old build did not dress. The target of no gap over 100 ms is not met: the freeze is 0.22 to 0.34 s and most switches 0.15 to 0.18 s. The finished pictures of Clubhouse, Bank and Lair match the old build (SSIM above 0.9997). In a separate single run of each map, choosing **All** floors still paused for up to 0.8 s the first time.
+Chalet's saved engagement opens on an upper floor, which the old build did not dress. Typical cold-entry gaps were 0.22 to 0.34 s and most switch gaps were 0.15 to 0.18 s, above the 100 ms target. Finished Clubhouse, Bank and Lair pictures scored above 0.9997 SSIM against the old build. In a separate single run of each map, choosing **All** floors still paused for up to 0.8 s the first time.
+
+A second probe explicitly selected the same entry floor in both builds and waited for the canvas to resume before counting the first dressed frame. These medians are in milliseconds. The entry sample was three runs per build, except for two staged Lair runs. The basement-to-upper-floor switches on Chalet are staged-only measurements because the old build did not dress the upper floors.
+
+| Map and entry floor | Longest entry frame gap | Longest entry task | First dressed frame | Complete | First switch to dressed frame | After-idle switch to dressed frame |
+| --- | --- | --- | --- | --- | --- | --- |
+| Chalet B | 837 → 199 | 835 → 193 | 1851 → 688 | 1853 → 1121 | 202 staged only | 127 staged only |
+| Clubhouse 1F | 968 → 196 | 961 → 195 | 2237 → 876 | 2237 → 1295 | 479 → 72 | 679 → 106 |
+| Bank 1F | 1210 → 185 | 1201 → 184 | 2531 → 922 | 2533 → 1612 | 872 → 97 | 657 → 165 |
+| Lair 1F | 1092 → 320 | 1087 → 318 | 2281 → 1153 | 2282 → 1704 | 832 → 138 | 788 → 117 |
+
+In this probe, the longest staged entry task was 331 ms. The Chalet cold-entry profile sampled WebGL program first use (`getProgramInfoLog` during uniform lookup), light-bake preparation and prop/contact work. A Bank floor-switch profile also sampled texture uploads. In the matched Chalet B canvas captures, 233 of 1,101,338 pixels differed and the mean absolute RGB channel error was 0.0023 on a 0–255 scale. The capture artifacts and timing logs are local under `out/render-quality/`.
 
 ## Limits
 
