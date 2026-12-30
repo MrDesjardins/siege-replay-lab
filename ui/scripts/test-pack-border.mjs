@@ -148,6 +148,17 @@ test('landmark props leave adjacent sheet lanes clear at their drawn positions',
   }
 });
 
+test('Security leaves both saved east-side paths clear', () => {
+  const { data, floor, project } = floors.find(row => row.floor.name === '2F');
+  const paths = [[[719, 611], [733, 621]], [[731, 605], [721, 598]]];
+  for (const record of drawnFloor(floor, { data }, project, map).props) {
+    if (record.mount !== 'floor' || record.height < .45) continue;
+    for (const [a, b] of paths) {
+      assert.ok(!crossesPassage(placeProp(record, project), { a: project(a), b: project(b) }), record.id);
+    }
+  }
+});
+
 test('each floor builds its registered prop kinds within the triangle budget', t => {
   const builders = { ...COMMON_BUILDERS, ...pack.builders };
   for (const kind of Object.keys(pack.builders)) assert.ok(!Object.hasOwn(COMMON_BUILDERS, kind), kind);

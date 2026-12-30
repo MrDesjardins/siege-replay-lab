@@ -63,6 +63,13 @@ const each = run => {
   for (const kind of KINDS) SPECS[kind].variants.forEach((name, variant) => run(kind, variant, name));
 };
 
+test('archive shelving has carton lids, handholds and steel shelf lips within budget', () => {
+  const prop = build('openShelving', SPECS.openShelving.typical, 2);
+  const colors = new Set(meshes(prop).map(part => part.color.toLowerCase()));
+  for (const color of ['#a48d68', '#51483b', '#56616b']) assert.ok(colors.has(color), color);
+  assert.ok(triangles(prop) < 30000, `archive rack has ${triangles(prop)} triangles`);
+});
+
 test('every CommonKind has a builder, a spec and 2 to 4 named variants', () => {
   assert.ok(KINDS.length >= 60, `parsed ${KINDS.length} kinds`);
   assert.deepEqual(Object.keys(COMMON_BUILDERS).sort(), [...KINDS].sort());

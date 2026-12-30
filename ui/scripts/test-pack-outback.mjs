@@ -117,6 +117,11 @@ test('floor props stand clear of displayed walls, doors, hatches and stair fligh
       // The shark hangs from above, over the stair.
       if (record.mount !== 'floor' || record.kind === 'shark') continue;
       const footprint = shrunk(at, .12);
+      if (floor.name === '2F') {
+        for (const pixel of [[922, 267], [1019, 507]]) {
+          assert.ok(!inside(to(pixel), footprint), record.id + ' covers a saved approach');
+        }
+      }
       for (const wall of shown.walls) assert.ok(!touches(footprint, wall.a, wall.b),
         `${scene.source.floor} ${record.id} crosses a wall ${wall.a} ${wall.b}`);
       for (const door of shown.passages) assert.ok(!touches(footprint, door.a, door.b),

@@ -1,5 +1,22 @@
 # Known issues and evidence limits
 
+## 2026-12-30 · Detailed opening and bomb coverage
+
+Only Nighthaven 2F Command Center has a registered bomb case. Missing cases can make players look exposed. Verify each site against player annotations or footage before placing more. Printed objective labels alone are insufficient.
+
+The [opening review](research/WINDOW_REVIEW.md) added nine inferred window frames across six of the 17 floors that lacked classified windows and removed seven of 18 flagged props. Eleven floors still have no classified frames and eleven proximity flags remain unresolved. Missing frames can make a window look like a doorway. Compare the remaining gaps and the single-crossing Kafe 3F inference with labelled footage. Detailed now warns about absent bomb cases. Only the Command Center case has an annotated position.
+
+## 2026-12-30 · Fixed: Shift + drag sometimes did not pan
+
+Reported by the user. Reproduced in headless Edge on the 3D & Aim stage: after a rotate drag, the next Shift + drag moved nothing. camera-controls skips drag moves until it has updated since the last drag ended, and the canvas draws only on request. Every press now requests a frame. Verified there in Orbit, Tactical and Chase; the same one-line change in Team Recap and the Custom scene is not separately browser-checked.
+
+## 2026-12-30 · Bombs are missing from the 3D views
+
+- **Expected:** a site's bombs stand in the scene, since players use them as cover. **Observed:** the user reported being shown exposed while behind the Nighthaven Command Center bomb.
+- **Done:** that one bomb is drawn in Detailed, in rounds played on Command Center / Servers. Its place was pointed out by the user on their own screenshot; its size (1.0 × 0.6 × 1.1 m) is an estimate, not checked against footage. The sheet's objective diamond sits about 2.7 m west of it, so diamonds are not used as positions.
+- **Impact:** every other bomb on every map, and all bombs in Tactical, are still absent, so cover can look missing. Sightlines and coaching do not use the drawn bomb.
+- **Next check:** a pointed-out position for each further bomb (`ui/src/aim/theater/objectiveBombs.ts`).
+
 ## 2026-12-30 · Gadget records: the clock gate refuses whole rounds
 
 Affects Custom 3D gadget points, breach objects and [Typical setups](TYPICAL_SETUPS.md). The gate (`usable_fit`) predates that page and was not changed.

@@ -12,13 +12,14 @@ import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
 import { uncertainWallColor } from './reviewedPlan';
-import { displayedPlan } from './displayedPlan.ts';
+import { displayedPlan, withWindowFrames } from './displayedPlan.ts';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairDrawing, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
 import { furnitureParts, openingFrames, OPENING_HEAD, outlineCenter, propSurface, railParts, WINDOW_SILL } from './details/build.ts';
 import { FloorLabels } from './FloorLabels';
 import { useBlueprintGlyphImage } from '../../lib/useBlueprintGlyphImage';
+import { BombMarkers } from './BombMarkers';
 
 export type FloorState = 'active' | 'below' | 'ghost' | 'hidden';
 type WallTimeline = { changes: Opening[]; frame: RefObject<{ time: number | null }> };
@@ -715,7 +716,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   const details = useMemo(() => map.floors.map(floor => detailContent(map.map, floor)), [map]);
   const display = useMemo(() => map.floors.map((floor, i) =>
-    displayedPlan(map, floor, details[i]?.suppress.map(item => item.outline) ?? [], true).shown), [map, details]);
+    withWindowFrames(map, floor, displayedPlan(map, floor, details[i]?.suppress.map(item => item.outline) ?? [], true).shown)), [map, details]);
   // Stable per floor, so the door trim is only rebuilt when the plan changes.
   const framed = useMemo(() => display.map((shown, i) => {
     const keep = (span: Pick<Map3DWall, 'a' | 'b'>) => !balconies[i]?.belowDeck(span);
@@ -808,6 +809,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
             {lit && dressed && <primitive object={dressed.plinth.mesh} dispose={null} />}
             {dressed?.flights && <primitive object={dressed.flights.built.group} dispose={null} />}
             {propSet && <primitive object={propSet.group} dispose={null} />}
+            {dressed && <BombMarkers map={map.map} floor={floor} site={site} />}
             {!!unpainted.length && <WallSet walls={unpainted} zBase={floor.zBase} height={height} kind="solid" state={state} cutaway={cutaway} unpainted />}
             {unpainted.some(wall => wall.kind === 'breakable') && <WallSet timeline={timeline} floorName={floor.name} walls={plans[i].walls}
               omit={rest} zBase={floor.zBase} height={height} kind="breakable" state={state} cutaway={cutaway} unpainted clean />}

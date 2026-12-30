@@ -140,7 +140,6 @@ export const floor2: FloorPack = {
     item('terrace-table', 'terrace', 'table', 'Low slatted table', facing(872, 288, 890, 308, 'S'), .65, 'inferred'),
     item('terrace-cooler', 'terrace', 'crate', 'Blue lidded box', facing(874.5, 311, 889, 324, 'S'), .5, 'traced',
       { color: '#3c67a8', variant: 2 }),
-    item('terrace-unit', 'terrace', 'cabinet', 'Small unit on the east wall', facing(914, 267.5, 923, 281, 'W'), 1, 'inferred'),
     item('terrace-pots', 'terrace', 'plant', 'Pots in the south east corner', facing(911, 317, 924, 331, 'W'), 1, 'low', { variant: 0 }),
     item('terrace-drum', 'terrace', 'barrel', 'Blue drum', facing(913, 334, 923, 345, 'W'), .8, 'low', { variant: 0 }),
 
@@ -187,8 +186,6 @@ export const floor2: FloorPack = {
     item('office-cabinet-north', 'office', 'filingCabinet', 'Dark filing cabinets', facing(897, 483, 910, 497, 'E'), 1.3, 'inferred', { variant: 0, color: '#2e3034' }),
     item('office-cabinet-south', 'office', 'filingCabinet', 'Dark filing cabinets', facing(897, 527, 910, 545, 'E'), 1.3, 'inferred',
       { variant: 0, color: '#2e3034', replaces: ['dark-box'] }),
-    item('office-shelf', 'office', 'bookshelf', 'Shelves and pinboard on the east wall', facing(1006.5, 484, 1014.5, 525, 'W'), 1.9,
-      'traced', { variant: 3 }),
     item('office-desk-east', 'office', 'desk', 'Desk in the south east corner', facing(991, 533, 1013, 545.5, 'N'), 1.2, 'traced'),
     item('office-return', 'office', 'cabinet', 'Return of the corner desk', facing(1011, 527.5, 1021, 544, 'W'), .76, 'inferred'),
 

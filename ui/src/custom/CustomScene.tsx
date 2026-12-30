@@ -174,10 +174,14 @@ function ViewControls({ view, reset, disabled, actionsRef, cameraRef, followPoin
     const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(true); };
     const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') apply(false); };
     const blur = () => apply(false);
+    // A frame per press: CameraControls ignores drag moves until it has updated.
+    const press = () => invalidate();
+    canvas.addEventListener('pointerdown', press, { capture: true, passive: true });
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', blur);
     return () => {
+      canvas.removeEventListener('pointerdown', press, true);
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', blur);

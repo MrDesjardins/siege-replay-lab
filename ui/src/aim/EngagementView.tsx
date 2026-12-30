@@ -12,6 +12,7 @@ import { ICON_SIZE } from '../lib/gadgetIcons';
 import { activityAt, activityHint, activityJump, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, readEffects, replayActivity, type Effect } from '../lib/replayActivity';
 import { registeredReplayBands } from '../lib/replayFloorPlan';
 import { aimBlueprintSite } from '../lib/blueprintGlyphs';
+import { bombCoverageLabel } from './theater/objectiveBombs';
 import { useBlueprintGlyphImage } from '../lib/useBlueprintGlyphImage';
 import { RoomLabelCredit } from '../components/RoomLabelCredit';
 import { hasRoomLabels, roomLabels, type RoomLabel } from '../lib/roomLabels';
@@ -1083,6 +1084,9 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
 
   const detailedCoverage = detailedState.coverage;
   const detailedFloor = stageMap?.floors[detailedState.floor];
+  const bombNote = stageView === '3d' && renderQuality === 'detailed' && stageMap && detailedFloor
+    && (detailedCoverage === 'isolated' || detailedCoverage === 'partial')
+    ? bombCoverageLabel(stageMap.map, detailedFloor.name, roundSite) : null;
   const detailedName = detailedFloor ? `${MAP_LABELS[stageMap!.map] ?? stageMap!.map} ${detailedFloor.name}` : null;
   const stageBlock = <div ref={stageRoot} className={`aim-stage${clean ? ' aim-stage--clean' : ''}`} data-ready={ready || stageView === 'tracks' ? 'true' : 'false'} tabIndex={embedded ? 0 : -1}
     role={embedded ? 'region' : undefined} aria-label={embedded ? 'Encounter replay stage and keyboard shortcuts' : undefined}
@@ -1095,6 +1099,7 @@ export function Theater({ detail, match, map, browse, player, roundScope, player
       {stageView === '3d' && detailedOffered && renderQuality === 'detailed' && <span className="aim-stage-chip" data-state={detailedCoverage}
         title={detailedCoverage === 'unavailable' ? 'The floor sheet or a model could not be prepared, so the published view is shown'
           : 'Detailed finishes and furnishings are schematic'}>{detailedChip(detailedCoverage, detailedName, detailedSlow, detailedState.partial)}</span>}
+      {bombNote && <span className="aim-stage-chip" title="Only documented bomb cases on the detailed floor are drawn. A player who looks exposed may be behind a missing case.">{bombNote}</span>}
       {stageView === '3d' && renderQuality === 'detailed' && (detailedCoverage === 'partial' || detailedCoverage === 'inactive') && detailedFloor &&
         <button type="button" className="aim-stage-chip aim-stage-chip--action" title={`Show only floor ${detailedFloor.name}, where the Detailed scene is modelled`}
           onClick={() => { stageRoot.current?.focus({ preventScroll: true }); setFloorMode(detailedState.floor); onFloor?.(detailedFloor.name); }}>Show {detailedName} only</button>}

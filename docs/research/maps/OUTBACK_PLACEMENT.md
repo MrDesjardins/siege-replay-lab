@@ -62,7 +62,7 @@ on the sheets or in the labels could be identified as a convenience store.
 | 2F | Party room | DJ deck, lit dance floor, two couches |
 | 2F | Piano room | upright piano, sofa, cabinet, round rug |
 | 2F | Games | green-felt card table, dartboard, armchair, game machine, shelf, case |
-| 2F | Office and supplies | long table, grey table, filing cabinets, shelves, desk; racking |
+| 2F | Office and supplies | long table, grey table, filing cabinets, desk; racking |
 | 2F | Lounge | settee corner, long bench, two screens, chair, rail |
 | 2F | Dorms | bunk frame, cot, two locker rows, rug |
 | 2F | Laundry and showers | sorting island, basket, pipes and shelves; shower stalls |
@@ -143,3 +143,5 @@ On 2026-12-29, from `ui/`:
   `out/render-quality/packs/outback/`.
 
 Not run: the full UI suite, a build, and any check in the app or against game footage.
+
+The 2026-12-30 follow-up omitted the 2F Office shelf and Terrace unit. The sheet trace did not justify their drawn volumes across repeated floor-level routes. The pack test checks both approaches. See the [opening review](../WINDOW_REVIEW.md).
