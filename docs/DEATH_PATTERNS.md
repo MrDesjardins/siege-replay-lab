@@ -19,17 +19,26 @@ grouped.
 - **Coverage line.** How many distinct real matches are analysed, how many
   include the player, how many eligible deaths have a timed position on a
   registered floor, and what was left out (`noTimedPosition`,
-  `noSupportedFloor`, `onUnregisteredMaps`). Pending matches offer **Analyse**;
-  a running walk shows progress and keeps results for next time. **Left out**
-  lists excluded matches and files. Transient analysis failures are counted
-  separately and leave their matches pending. An unresolved profile can still
-  start analysis; pattern results require a verified identity.
+  `noSupportedFloor`, `onUnregisteredMaps`). A real match is pending while any
+  of its rounds has not been read in some copy. Pending matches and pending
+  unidentified recordings offer **Analyse**; a running walk shows progress and
+  keeps results for next time. **Left out** lists excluded matches and files.
+  Failures that may pass are counted separately and retried. An unresolved
+  profile can still start analysis; pattern results require a verified identity.
+- **Unidentified recordings.** A file whose header does not give both the match
+  and the round is listed by name, with the number of the player's deaths in
+  such files. Those deaths are in no pattern, and the files count toward neither
+  the match totals nor the two-match threshold. The header reader knows builds
+  `10050079` and `10079330` only, so recordings from another build land here.
 - **Near an earlier placement.** Deaths grouped by map, floor and side where
   at least three deaths in at least two distinct real matches each had an
   earlier stationary placement within 5 m horizontally on the same floor.
-- **Where deaths cluster.** Area patterns (map, floor, side) and room patterns
-  (within 4 m of a printed room label's centre). Each shows deaths, matches and
-  how many deaths were also near an earlier placement.
+- **Deaths by floor, side and room name.** Area patterns (map, floor, side) and
+  room patterns (within 4 m of a printed room label's centre). Each shows
+  deaths, matches and how many deaths were also near an earlier placement.
+- A group is not a spot. In the area and placement groups the deaths, and the
+  placements beside them, can be tens of metres apart (the reviewer of this
+  change measured up to 60 m); the tab says so.
 - Each card expands to the individual deaths with date, round, HUD clock,
   operator, the nearest earlier placement and its distance and age. A `*` after
   a gadget label means the same as in Rewind the setup: its operator comes from
@@ -97,17 +106,19 @@ implementations are tested against the same shared fixture,
   where the name appears without that account is left out with its own reason,
   not reported as a match without the player.
 - One stored record per match folder is keyed by the replay root,
-  `death-patterns/3`, the current `native_tracks.EXTRACTOR`, every file's
-  revision fingerprint and the duplicate preference set. The record also
-  stores a geometry stamp of the map and room labels; a map re-fit or changed
-  room labels rebuilds it. A changed replay file, extractor or replay root
-  invalidates only the affected records.
+  `death-patterns/4`, the current `native_tracks.EXTRACTOR`, every file's
+  revision fingerprint and header identity, the duplicate preference set and
+  the parser binary's name, size and modification time. The record also stores
+  a geometry stamp of the map and room labels; a map re-fit or changed room
+  labels rebuilds it. A changed replay file, extractor or replay root
+  invalidates only the affected records; a replaced `r6d.exe` invalidates all.
 - Each death row carries `matchId`, `file`, `revision`, `round`, `eventIndex`,
   `feedIndex` (when present), `t` and the verified `player` display name. Deep
   links bind match, round, player, file, revision, feed event and time through
   [`reviewLink.ts`](../ui/src/live/reviewLink.ts).
 - Real match and round identity comes from the library's private header
-  `matchKey` on the server. Replay perspectives and duplicate copies of one
+  `matchKey` and round number on the server; the folder is never used in their
+  place. Replay perspectives and duplicate copies of one
   real match/round are counted once; pattern `matches`, considered matches and
   service totals count distinct real matches. A readable match counts even
   when another recording of it is pending. Pattern results omit private match
@@ -124,15 +135,17 @@ implementations are tested against the same shared fixture,
   in the [decode workers](research/DECODE_PERFORMANCE.md), reuses rounds the
   app already holds, and when the app closes it stops without recording
   anything against the unfinished match.
-- Files the parser cannot read and rounds whose clock the extractor does not
-  support are listed with a reason. Other files or copies of the same real
-  match still count; a real match with no readable file is excluded and not
-  retried. Parser failures (exit error/invalid JSON) are deterministic and
-  cached as exclusions; transient failures (parser timeout, missing parser or
-  native dependency, unexpected native failure) are not cached. Per-match
-  transient failures appear in the job's `errors` and leave the match pending
-  for a later run; a missing parser makes `POST .../analyse` fail with `503`
-  before a job starts.
+- Each file fails on its own, and other files or copies of the same real round
+  still count. Only an unsupported round clock is a lasting exclusion; a real
+  match with no readable file for that reason is excluded and not retried until
+  the parser, extractor or file changes. A parser exit error, invalid output,
+  parser timeout or native decode error may pass, so the file is stored under
+  `files.retry`: it is listed with its reason, its round stays pending unless
+  another copy supplied it, the job's `errors` counts the match, and the next
+  **Analyse** tries the whole folder again. A run tries each file once. A
+  missing parser or native dependency records nothing; a missing parser makes
+  `POST .../analyse` fail with `503` before a job starts.
+- Nothing is written once the app has started closing.
 - A replay-root change advances the service generation: cached inventory and
   job state reset, and a running walk from the old generation stops without
   publishing records. Slow inventory scans and per-match analysis run outside
@@ -143,8 +156,9 @@ implementations are tested against the same shared fixture,
 - `GET /api/coaching/death-patterns?player=NAME[&profile=ID]` returns `schema`,
   `player`, `identity` (`profile`, `name` or `ambiguous`, with a message when
   ambiguous), `job`, `thresholds`, `matches` (total, analysed, pending,
-  considered, excluded), `excludedFiles`, `deaths` (eligible, noTimedPosition,
-  noSupportedFloor, onUnregisteredMaps, total) and `patterns`. Pattern rows
+  considered, excluded), `excludedFiles`, `unidentified` (`files` and the
+  `pending` count), `deaths` (eligible, noTimedPosition, noSupportedFloor,
+  onUnregisteredMaps, unidentified, total) and `patterns`. Pattern rows
   contain the observation fields above, including the verified display
   `player`; no profile ids, private match keys or raw data are included.
 - `POST /api/coaching/death-patterns/analyse` requires the local session token
@@ -182,6 +196,14 @@ and a second local service in headless Edge:
   listed, no cause wording, no sideways scroll, and **Open** reached a moment in
   the same match and in another with the Patterns tab still selected.
 
+After the coverage, identity and retry fixes (`death-patterns/4`, same day), a
+service built from the fixed code walked the same library (30 folders, 167
+files) read-only into an empty record cache: 30 of 30 folders in 136 s, no job
+errors, no unidentified or excluded file, 29 of 29 matches, 111 deaths, 97
+eligible, 14 without a timed position, 13 area patterns and no setup or room
+pattern. Those counts equal the run above. The per-death panel comparison and
+the browser check were not repeated.
+
 To repeat it on Windows PowerShell, after **Analyse** has finished:
 
 ```powershell
@@ -211,8 +233,12 @@ death records and positions have changed since.
   stay undecoded until the match is opened again. The rail may need scrolling
   back to the card, which is closed again. On phone widths the rail stays over
   the map until **Collapse** is tapped.
-- Parser failures and unsupported round clocks remain excluded with their
-  reasons; the walk does not invent records for them.
+- A file that always fails to parse or decode keeps its match pending, and
+  **Analyse** tries it again each time. Unsupported round clocks stay excluded.
+- Deaths in unidentified recordings cannot form patterns, and their count may
+  include the same death twice when the files are copies.
+- While the walk runs, other requests to the local service are slower; see
+  [known issues](KNOWN_ISSUES.md#2026-12-29--death-patterns-open-limits).
 - Ambiguous same-name accounts with profile ids fail closed until a verified
   profile narrows the query. Without any profile ids, only the exact display
   name matches; two such accounts cannot be separated.
@@ -223,5 +249,5 @@ death records and positions have changed since.
   of new duplicate copies per list, as elsewhere in the app. Revisit pagination
   or an index only if a measured large library makes these calls slow.
 - If a file disappears during inventory verification, its folder may need a
-  retry. Header metadata that becomes readable without a file revision change
-  can retain an older grouping until the inventory refreshes.
+  retry. A header that could not be opened is read again on the next request;
+  other header results are kept until the file revision changes.
