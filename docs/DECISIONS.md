@@ -6,6 +6,7 @@
 
 - **Choice.** Keep the decoder in Python and decode a match's rounds on a spawn pool of up to four workers; run up to four `r6d.exe` for whole-match decodes under one process-wide limit. Automatic Aim imports and the background decode queue stay sequential, because they can run while the game is being played; the queue also reports per file.
 - **Identical output is the gate.** No `EXTRACTOR` bump: a bump would rebuild every cache and mark every Aim match for re-import. Any speed change must pass `bench_decode check` against a reference from the code it replaces.
+- **App exit kills instead of draining.** The update installer waits only on the instance mutex, so parsers are killed at once and decode workers after 5 s; both only compute results that the closing app would discard. The gates are permanent for the process.
 - **No idle shutdown of the pool.** Idle workers held 50-56 MB each; keeping them spares the next decode the process start-up.
 - **Revisit** if decoding disturbs the game, memory reports come from smaller PCs, a frozen build cannot run the pool, or the [Rust gate](DECODE_SPEED.md) is met.
 

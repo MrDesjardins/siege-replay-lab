@@ -9,16 +9,20 @@ output (`out/perf/` or `SRL_BENCH_OUT`); treat that folder as private.
 
 Ported from the 2026-12-17 work onto the current decoder (`native_tracks/39`).
 `EXTRACTOR` and the cache format are unchanged, so no cache is rebuilt.
+The [shutdown](#shutdown) changes came after the timings and memory figures
+below, which were not measured again.
 
 - **Rounds of one match decode in parallel.** A spawn process pool, used for the
   default decoder with more than one round and at least 4 MiB of replay data.
   `SRL_DECODE_WORKERS` sets the size (default `min(4, logical_cpus // 2)`, `1`
   turns it off). Results keep file order and the earliest failing round keeps its
-  error. If the pool cannot start or breaks, the rounds decode in-process.
-  `build_payload(stats=...)` reports which path ran. Workers exit when their
-  parent process is gone (without that watcher, both workers of a test pool
-  stayed alive after their parent was killed), and the app stops them before it
-  releases the mutex the update installer waits on.
+  error. If the pool cannot start or breaks, the rounds decode in-process and
+  one `native decode: process pool unavailable (...)` line goes to stderr (the
+  log file in the installed app). `build_payload(stats=...)` reports which path
+  ran. Workers exit when their parent process is gone (without that watcher,
+  both workers of a test pool stayed alive after their parent was killed).
+- **Nothing is left running when the app releases the mutex** the update
+  installer waits on; see [shutdown](#shutdown).
 - **`r6d.exe` runs up to `SRL_PARSER_THREADS` at once** (same default) for
   whole-match decodes and manual Aim imports, under one process-wide limit. Live
   Review never waits on that limit. Automatic Aim imports, which can run during
@@ -60,14 +64,15 @@ The reference rounds include (5 Hz units): 7 with Skopos shell switches, 13 with
 Skopos, 7 with Iana, 22 with a planted defuser, 7 with `possibleProne`, 198 with
 breach objects, 166 with health and ammo, and 1 with a split zstd frame.
 
-Results on 2026-12-29:
+Results on 2026-12-29, both `check` runs on the final code (`d239611`):
 
 - `check`: 530 of 530 units identical; 30 of 30 match payloads identical again
   when reloaded from the cache.
-- `check --units match --decode-workers 2`: 30 of 30 identical; the pool ran for
+- `check --units match --decode-workers 4`: 30 of 30 identical; the pool ran for
   27 of 27 eligible matches (164 of 164 rounds, no fallback). The other three
-  are single-round matches. Run with two workers because the game was open.
-- Native cache files of four sample matches at 5 Hz and full rate: same names and
+  are single-round matches.
+- Native cache files of four sample matches at 5 Hz and full rate (before the
+  shutdown changes): same names and
   same bytes as `dc5b1ea` apart from `builtAt` (8 of 8, 66 MB).
 
 Randomized comparisons with the `dc5b1ea` functions also matched for
@@ -89,6 +94,38 @@ contain, so it was checked separately:
 
 Not covered: no saved round raises the extended-clock error (the synthetic clock
 tests cover it), and most public files are not in the reference.
+
+## Shutdown
+
+The update installer waits only on the app's mutex, then replaces the folder
+holding the Python runtime and `r6d.exe`. Before releasing it, `main()`:
+
+1. Closes both gates, so no parser, pool or pool job starts after this point.
+2. Cancels queued parses and kills running parsers (up to 5 s to be gone).
+3. Cancels queued rounds, gives running ones 5 s, then kills their workers.
+
+A decode stopped this way answers 503 or fails with "closing"; it does not fall
+back to decoding in-process, and a stopped Aim import records no error against
+the match. A process that survives the waits is logged.
+
+Review found two gaps in the first version of this branch: queued parses still
+started after the release, and a build arriving during shutdown created a new
+pool. Checked on 2026-12-29 after the fix:
+
+- Tests with work in flight: `main()` returns with two slow fake parsers running,
+  three files queued and two busy spawn workers, and none is alive at the mutex
+  release; a second build during shutdown is refused. Each fix was also removed
+  in turn (10 cases), and a test failed every time.
+- Source checkout, real `r6d.exe` and saved matches, leaving `main()` at four
+  points of a decode. Just before exit, one run had four parsers running, one had
+  four workers and two had neither; no run had both. None was alive at the
+  release and no parser started after it. The mutex is frozen-build only, so its
+  release was observed at the call.
+
+Not covered: a frozen build, the installer and an update. The app's other child
+processes are not stopped here: the clip clipboard helper (system PowerShell, at
+most 15 s) and Explorer, neither run from the app folder, and the update
+installer itself. Map auto-build is off in the installed app.
 
 ## Timings
 

@@ -232,7 +232,9 @@ PyInstaller.
 **Single-instance mutex and update handoff.** A frozen Windows build creates
 the named mutex `SiegeReplayLabMutex` at startup
 (`app_paths.acquire_instance_mutex()`, called from `server.main()`), keeps it
-for the process lifetime. The updater's shutdown path deliberately does not
+for the process lifetime. The installer replaces files once it is gone, so
+`main()` first refuses new parsers and decode jobs and stops the running ones
+([shutdown](research/DECODE_PERFORMANCE.md#shutdown)). The updater's shutdown path deliberately does not
 close it early: `main()` releases it as its last step, after the server socket
 and log are closed and just before the process exits (Windows also frees it at
 exit), so a waiting installer proceeds only as the old process ends. It is a no-op in a source checkout and on
