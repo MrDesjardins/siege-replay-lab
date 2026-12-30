@@ -1,5 +1,9 @@
 # Known issues and evidence limits
 
+## 2026-12-30 · Fixed: Shift + drag sometimes did not pan
+
+Reported by the user. Reproduced in headless Edge on the 3D & Aim stage: after a rotate drag, the next Shift + drag moved nothing. camera-controls skips drag moves until it has updated since the last drag ended, and the canvas draws only on request. Every press now requests a frame. Verified there in Orbit, Tactical and Chase; the same one-line change in Team Recap and the Custom scene is not separately browser-checked.
+
 ## 2026-12-30 · Bombs are missing from the 3D views
 
 - **Expected:** a site's bombs stand in the scene, since players use them as cover. **Observed:** the user reported being shown exposed while behind the Nighthaven Command Center bomb.

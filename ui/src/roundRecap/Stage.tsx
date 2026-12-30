@@ -267,7 +267,8 @@ function Scene({ effects, showActivity, model, map, floors, frame, changes, mark
     // rewrite the left action; it is read on every drag move.
     let shift = false;
     const applyShift = () => { c.mouseButtons.left = shift ? ACTION.TRUCK : ACTION.ROTATE; };
-    const down = (event: PointerEvent) => { shift = event.shiftKey; applyShift(); };
+    // A frame per press: CameraControls ignores drag moves until it has updated.
+    const down = (event: PointerEvent) => { shift = event.shiftKey; applyShift(); kick(); };
     const keydown = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = true; applyShift(); } };
     const keyup = (event: KeyboardEvent) => { if (event.key === 'Shift') { shift = false; applyShift(); } };
     const blur = () => { shift = false; applyShift(); };

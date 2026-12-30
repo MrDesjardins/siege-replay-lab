@@ -1158,7 +1158,9 @@ function CameraRig({
     // Pan or orbit is decided by the press itself and held until release. Key
     // events can be missed (focus elsewhere) or arrive mid-drag, which left the
     // drag with neither the truck action nor the pivot orbit below.
-    const down = (event: PointerEvent) => { panDrag.current = event.shiftKey; applyButtons(); };
+    // CameraControls ignores drag moves until it has updated since the last drag
+    // ended, and a demand canvas updates only when asked to draw: ask on each press.
+    const down = (event: PointerEvent) => { panDrag.current = event.shiftKey; applyButtons(); invalidate(); };
     const release = () => { if (handoffDrag.current) { handoffDrag.current = false; applyButtons(); } };
     canvas.addEventListener('pointerdown', down, { capture: true, passive: true });
     window.addEventListener('pointerup', release);
