@@ -92,9 +92,19 @@ tests cover it), and most public files are not in the reference.
 
 ## Timings
 
-Not measured yet for this code: Siege was running on the benchmark PC. A first
-baseline run overlapped the game and was discarded. The 2026-12-17 figures
-describe an older decoder and do not carry over.
+2026-12-29, game closed, one run of `bench_decode match` per tree on the same files
+(`dc5b1ea` against this code). Cold decode of a whole match, in seconds:
+
+| Match (rounds, size) | 5 Hz old | 5 Hz new, 1 process | 5 Hz new, 4 workers | Full old | Full new, 1 process | Full new, 4 workers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local (1, 21 MB) | 2.25 | 1.19 | - | 2.33 | 1.18 | - |
+| Local (6, 47 MB) | 7.38 | 3.27 | 1.55 | 6.36 | 4.05 | 2.05 |
+| Local (9, 70 MB) | 11.14 | 5.09 | 1.83 | 9.46 | 6.02 | 2.40 |
+| Public (9, 70 MB) | 10.77 | 3.87 | 1.42 | 7.50 | 4.79 | 1.91 |
+
+The 4-worker times include starting the pool. `r6d` parsing is separate and unchanged in one
+process (about 2.1 s for 9 rounds); running it in threads takes about 0.7 s. One run each, so treat
+small differences as noise.
 
 ## Memory
 
