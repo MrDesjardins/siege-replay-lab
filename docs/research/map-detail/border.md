@@ -44,6 +44,8 @@ The user reported from the viewer that two Detailed shelves did not exist (one s
 
 Support: the user report, plus two saved Border matches (build `BorderY10`) whose tracks stand on top of that line at about 2.35 m above the floor and pass west of it, with no floor-level crossing east of x 821. The official sheet hides this area under its stripes. Automated tests and a headless render were checked; it is not compared with in-game footage. The published wall data is unchanged, so Tactical and coaching do not include the stack.
 
+Same day, second report: the north shelving covered the exterior window. The sheet draws it at x 837–858 and two saved tracks cross the wall at x 841–842. The shelving now stops either side and a window model marks it in Detailed. The published floor lists no window there, so Tactical still shows a plain wall.
+
 ## Return to the reviewer
 
 Use `border/<task>` as the key. Record the cue and competing explanation, matching record IDs, anything left flat, and a before/after check from the review view. For an edge, identify both ends and the gap to keep open. For a furnishing, include its support and surrounding clearance. Continue with the [whole-floor sweep](../MAP_DETAIL_PLAN.md#repeatable-task-for-a-small-agent) after the two starter areas.

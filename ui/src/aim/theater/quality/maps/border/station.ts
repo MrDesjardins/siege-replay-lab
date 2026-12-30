@@ -120,3 +120,12 @@ export const hoseCoil: Builder = (prop, { L, W, H }) => {
   const geometry = new THREE.TorusGeometry(r * .45, thick * .8, 6, 18).translate(0, 0, thick);
   prop.add('rubber', '#62676b', geometry);
 };
+
+/** An exterior window on a wall face: daylit panes in a timber frame, sill about waist high. */
+export const wallWindow: Builder = (prop, { L, W, H }) => {
+  const sill = .9, mid = (sill + H) / 2, tall = H - sill;
+  prop.box('glow', '#b9d2dc', [-L * .2, 0, mid], [L * .3, W - .1, tall - .1], .004);
+  for (const y of [-W / 2 + .035, 0, W / 2 - .035]) prop.box('wood', '#4a3422', [0, y, mid], [L * .8, .07, tall], .008);
+  for (const z of [sill + .035, H - .035]) prop.box('wood', '#4a3422', [0, 0, z], [L * .8, W, .07], .008);
+  prop.box('wood', '#6b4a2c', [L * .2, 0, sill], [L, W + .12, .05], .008);
+};

@@ -60,7 +60,7 @@ const landmarks = {
   },
   '2F': {
     'armory-lockers-west-a': { kind: 'locker', centre: [528, 212], face: 'E', size: [2.6, 3.3, .4, .7] },
-    'archive-shelf-nw': { kind: 'openShelving', centre: [826, 134], face: 'S', size: [2.6, 3.4, .5, .9] },
+    'archive-shelf-nw': { kind: 'openShelving', centre: [817.5, 132.5], face: 'S', size: [1.9, 2.4, .5, .9] },
     'security-console': { kind: 'securityConsole', centre: [607, 600], face: 'E', size: [4.4, 5.3, 4.4, 5.3] },
   },
 };

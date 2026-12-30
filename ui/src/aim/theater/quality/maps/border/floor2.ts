@@ -127,8 +127,10 @@ export const floor2: FloorPack = {
     item('armory-pass-shelf', 'armoryPass', 'openShelving', 'Shelf of small items', facing(749, 323, 781, 331, 'S'), 1.1, 'traced', { variant: 1 }),
 
     // Archives: shelving along the drawn north and east edges, cabinets and the stack that splits the room.
-    item('archive-shelf-nw', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(800, 127, 849, 138, 'S'), 2.1, 'traced', { variant: 2 }),
-    item('archive-shelf-ne', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(852, 127, 901, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    item('archive-shelf-nw', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(800, 127, 835, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    item('archive-shelf-ne', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(860, 127, 901, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    // The sheet's exterior window; saved tracks leave through it, so nothing stands in front.
+    item('archive-window', 'archives', 'wallWindow', 'Window in the north wall', facing(837, 125.5, 858, 127.5, 'S'), 2.2, 'traced', onWall),
     item('archive-shelf-east-a', 'archives', 'bookshelf', 'Dark files on the east wall', facing(904, 147, 913, 180, 'W'), 2, 'traced', { variant: 3 }),
     item('archive-cabinets', 'archives', 'filingCabinet', 'Filing cabinets beside the hatch', facing(829, 230, 840, 255, 'E'), 1.4, 'inferred', { variant: 2 }),
     // The tall double-sided stack that splits the room. The sheet's stripes hide it; saved tracks stand on
