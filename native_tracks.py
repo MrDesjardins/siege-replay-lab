@@ -668,7 +668,19 @@ def shutdown_pool(timeout: float = SHUTDOWN_WAIT_SECONDS) -> int:
                 pass
     for worker in workers:
         worker.join(SHUTDOWN_WAIT_SECONDS)
-    return sum(worker.is_alive() for worker in workers)
+    return _still_alive(workers)
+
+
+def _still_alive(workers, settle: float = SHUTDOWN_WAIT_SECONDS) -> int:
+    """How many ``workers`` still run, allowing for a late exit status.
+
+    The executor's own thread may collect a killed worker at the same moment,
+    and on POSIX that worker reads as alive until the thread records its exit.
+    """
+    deadline = time.monotonic() + settle
+    while (alive := sum(worker.is_alive() for worker in workers)) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return alive
 
 
 def _discard_pool(pool) -> None:
