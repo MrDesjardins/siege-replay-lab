@@ -52,6 +52,7 @@ REASON_TIMEOUT = "The replay parser timed out on this file."
 REASON_DECODE = "This recording could not be decoded."
 REASON_CLOCK = "The round clock is not supported for this recording."
 REASON_DUPLICATE = "Possible duplicate recording; counted once."
+REASON_MIXED = "This folder holds more than one match, so its map is not known."
 RETRY_NOTE = " It will be retried on the next analysis."
 
 
@@ -261,6 +262,12 @@ class DeathPatternService:
         retry: dict[str, str] = {}  # may pass next time, so the match stays due
 
         identities = identities or self._identities(match)
+        # One map is read per folder, so a second match would be placed on the wrong one.
+        if len({identity["realMatch"] for identity in identities.values()} - {None}) > 1:
+            return {"algorithm": dp.ALGORITHM,
+                    "files": {"used": [], "retry": [],
+                              "excluded": [{"file": item.name, "reason": REASON_MIXED} for item in match.files]},
+                    "geometry": None, "record": None}
         groups: dict[str, list[tuple[int, Any]]] = {}
         for order, item in enumerate(match.files):
             groups.setdefault(identities[item.name]["realRound"], []).append((order, item))

@@ -8,6 +8,7 @@ from unittest import mock
 
 import death_pattern_service as service_module
 import death_patterns as dp
+import death_pattern_service
 import native_tracks
 from death_pattern_service import DeathPatternService, duplicate_skips
 from test_death_patterns import native_round
@@ -265,6 +266,18 @@ class ServiceTest(unittest.TestCase):
         library.file_meta[str(second.files[0].path)] = metadata[("b", "R02.rec")]
         result = service.results("Me")["matches"]
         self.assertEqual((result["total"], result["analysed"], result["pending"]), (1, 0, 1))
+
+    def test_a_folder_holding_two_matches_is_left_out(self):
+        match = make_match(self.dir, "a", ["R01.rec", "R02.rec"])
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1},
+                    ("a", "R02.rec"): {"status": "ok", "matchKey": "K2", "round": 1}}
+        service, _ = self.service([match], metadata=metadata)
+        self.run_job(service)
+        result = service.results("Me")
+        self.build.assert_not_called()
+        self.assertEqual({item["reason"] for item in result["excludedFiles"]},
+                         {death_pattern_service.REASON_MIXED})
+        self.assertEqual(result["matches"]["pending"], 0)
 
     def test_unidentified_copies_never_count_as_different_matches(self):
         for case, identified in (("neither", ()), ("one", ("a",)), ("both", ("a", "b"))):

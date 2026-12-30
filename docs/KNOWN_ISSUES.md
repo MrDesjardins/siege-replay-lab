@@ -1,5 +1,13 @@
 # Known issues and evidence limits
 
+## 2026-12-29 · Repeated deaths: retry and notice gaps
+
+From the second review of the port; none changes a counted death by itself. Next check: fix with the next change to Patterns.
+
+- **A worse retry can replace a better result.** Expected: analysing again never loses deaths already read. Observed with test fakes: when every file timed out on a second run, the stored deaths dropped to zero until a good run.
+- **A match can stay pending with no reason shown.** A file that becomes unavailable, a parser that cannot start or a missing decoder dependency is only counted; the reason stays in the job errors.
+- **A retry can be promised but not offered.** When another folder already supplied the round, Analyse is hidden while the failed copy still says it will be retried.
+
 ## 2026-12-29 · Death patterns: open limits
 
 [Death patterns](DEATH_PATTERNS.md).
