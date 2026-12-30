@@ -990,8 +990,14 @@ def map_bodies(handles, id_votes, name_by_id, players, shells, unmerged):
     """``map_handles`` for the ordinary pawns, then add the merged shells.
 
     A player whose shells were not merged stays unmapped: neither an id vote nor
-    elimination may hand them another body.
+    elimination may hand them another body, and a pawn whose winning vote is
+    theirs is dropped so that elimination cannot give it to someone else.
     """
+    def voted(handle):
+        named = [(n, name_by_id[pid]) for pid, n in id_votes.get(handle, {}).items() if pid in name_by_id]
+        return max(named, key=lambda item: item[0])[1] if named else None
+
+    handles = [h for h in handles if voted(h) not in unmerged]
     h2n = map_handles(handles, id_votes, {pid: name for pid, name in name_by_id.items() if name not in unmerged},
                       names=[p["username"] for p in players
                              if p["username"] not in shells.values() and p["username"] not in unmerged])
@@ -1046,6 +1052,17 @@ def split_rows(rows, cuts):
     return [rows[a:b] for a, b in zip(edges, edges[1:])]
 
 
+def switch_times(cut_times, tracks, digits):
+    """``{name: [t]}``: the output time of each incoming shell's first row.
+
+    Readers must not measure movement across one; ``digits`` matches the rounding
+    of the rows.
+    """
+    found = {name: [round(t, digits) for t in cuts if t > 0]
+             for name, cuts in cut_times.items() if name in tracks}
+    return {name: times for name, times in found.items() if times}
+
+
 def same_shell(rows, cuts, t):
     """The time-sorted ``rows`` of whichever shell was being played at ``t``."""
     return split_rows(rows, cuts)[bisect.bisect_right(cuts, t)] if cuts else rows
@@ -1065,6 +1082,11 @@ def switch_breaks(track, cuts):
 def in_break(breaks, t):
     """Whether ``t`` falls between two shells, where no position is known."""
     return any(a + 1e-9 < t < b - 1e-9 for a, b in breaks)
+
+
+def position_at(track, breaks, t, **limits):
+    """``interp_pos``, but None when ``t`` falls between two shells."""
+    return None if in_break(breaks, t) else interp_pos(track, t, **limits)
 
 
 def fill_runs(track, cuts, tps, gap_ticks=(), hold_after=None):
@@ -2020,7 +2042,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         t = plant_t
         phase = "postplant"
         planter = e.get("username")
-        pp = interp_pos(tracks.get(planter), t) if t is not None else None
+        pp = position_at(tracks.get(planter), breaks.get(planter, ()), t) if t is not None else None
         plant_events.append({
             "t": round(t, 2) if t is not None else None,
             "clock": fmt_clock(DEFUSE_SECONDS) if t is not None else e.get("time"),
@@ -2126,12 +2148,11 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         if anchor is None:
             continue
         def pose(name, at):
-            if in_break(breaks.get(name, ()), at):
-                return None
-            return interp_pos(tracks.get(name), at, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
+            return position_at(tracks.get(name), breaks.get(name, ()), at,
+                               max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
         kp = pose(killer, anchor)
-        vp = (None if in_break(breaks.get(victim, ()), anchor) else
-              interp_pos(tracks.get(victim), anchor, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0))
+        vp = position_at(tracks.get(victim), breaks.get(victim, ()), anchor,
+                         max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0)
         ev["killerPos"] = [round(v, 2) for v in kp] if kp else None
         ev["victimPos"] = [round(v, 2) for v in vp] if vp else None
         if vp is not None:
@@ -2274,6 +2295,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "build": str(build) if build is not None else None,
         "unsupportedFields": builds.unsupported_fields(build),
     }
+    switched = switch_times(cut_times, out_tracks, 3 if full else 2)
+    if switched:
+        result["shellSwitches"] = switched
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported

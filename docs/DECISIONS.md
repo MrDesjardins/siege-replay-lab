@@ -6,7 +6,7 @@
 
 - **Why.** A still player writes no positions, so "stops within 2 s of the death" failed correct tracks (16 of 27 death-stop failures). The entity's first `9801` record (`cc01` for a Skopos shell) marks its death: 269 of 282 feed victims had one against 3 of 122 others, at a median of +0.33 s.
 - **Rule.** It only rescues an early stop, only within 2 s of the feed death, and only when the record is within 1.0 m of the last recorded pose (at most 0.96 m over 321 deaths; time alone passed tracks that had lost their ending). A pawn moving more than 2 s after the death still fails. No existing threshold changed, and the record's position never enters a track. Build 10079330 only.
-- **Skopos shell switches.** Every change of shell is a cut, not a dropped or interpolated stretch; 5 Hz holds the old shell up to the new one's first pose, as it holds any silent pawn.
+- **Skopos shell switches.** Every change of shell is a cut, not a dropped or interpolated stretch; 5 Hz holds the old shell up to the new one's first pose, as it holds any silent pawn. The round lists the times (`shellSwitches`) because a time gap alone cannot show them to readers.
 - **Not changed.** The heading and 45 m checks, although some failures may be gadget kills or a real long shot.
 - **Would change if.** Labelled footage shows the record starting at something other than death (a down, for example), or a build is checked where it differs.
 

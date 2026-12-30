@@ -252,6 +252,19 @@ test('a floor excursion breaks the trail even when it returns inside 1.5 s', () 
   assert.ok(segments.every((segment) => segment.every((point) => point.floor === '1F')));
 });
 
+test('a shell switch is not a trail segment or a speed', () => {
+  // The old body is held up to 1.0 s; the new one, 16 m away, starts at 1.07 s.
+  const track = [[0.6, 0, 0, 2, 0], [0.8, 1, 0, 2, 0], [1, 1, 0, 2, 0, 'held'], [1.07, 17, 0, 2, 0], [1.27, 18, 0, 2, 0]];
+  const switches = [1.07];
+  assert.equal(trailSegments(track, 2, floors, null, 5).length, 1);
+  const segments = trailSegments(track, 2, floors, null, 5, switches);
+  assert.deepEqual(segments.map((segment) => segment.map((point) => point.x)), [[0, 1, 1], [17, 18]]);
+  assert.ok(speedAt(track, 1.03) > 200);
+  assert.equal(speedAt(track, 1.03, switches), null);
+  assert.equal(speedAt(track, 1.07, switches), null);
+  assert.ok(speedAt(track, 1.2, switches) > 0);
+});
+
 test('the R4 1:39 arrow points along the projected killer-to-victim bearing', () => {
   const projection = projectBounds({ x: [0, 60], y: [0, 60] }, 400, 300, 10);
   const killer = { x: 35.66, y: 38.23 };

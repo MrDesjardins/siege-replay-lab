@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 from . import builds, extract
@@ -35,10 +36,13 @@ def inspect(stream, *, build, players=None, recorder_id=None):
     row_count = 0
     gaps = extract._frame_gap_ticks([frame[1] for frame in frames])
     pawns = set(extract.pawn_handles(types))
-    identities = {p["id"]: p for p in players or [] if p.get("id") is not None and p.get("username")}
+    named = [p for p in players or [] if p.get("username")]
+    # An id several players share names none of them.
+    counts = Counter(p.get("id") for p in named)
+    identities = {p["id"]: p for p in named if p.get("id") is not None and counts[p["id"]] == 1}
     names_by_id = {pid: p["username"] for pid, p in identities.items()}
     ids_by_name = {name: pid for pid, name in names_by_id.items()}
-    mapped = extract.map_handles(pawns, id_votes, names_by_id)
+    mapped = extract.map_handles(pawns, id_votes, names_by_id, names=[p["username"] for p in named])
 
     def add_actor(kind, handle, rows, pitch_by_tick, preference, stance_by_tick=None):
         nonlocal row_count

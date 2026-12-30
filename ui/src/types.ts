@@ -1033,6 +1033,8 @@ export interface NativeRound {
   possibleProne?: Record<string, [number, number][]>;
   players: NativePlayer[];
   tracks: Record<string, NativeSample[]>;
+  /** Times a player takes over another body; no step into one is movement. */
+  shellSwitches?: Record<string, number[]>;
   stance?: Record<string, NativeStanceTrack>;
   health?: HealthTracks;
   ammo?: NativeAmmo;

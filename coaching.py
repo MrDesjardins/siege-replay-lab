@@ -277,8 +277,11 @@ def _sample(sample: Any) -> dict[str, Any] | None:
         if any(value is None for value in values):
             return None
         heading = _num(sample.get("heading"))
-        return {"t": values[0], "x": values[1], "y": values[2], "z": values[3],
+        copy = {"t": values[0], "x": values[1], "y": values[2], "z": values[3],
                 "heading": heading}
+        if sample.get("newShell"):
+            copy["newShell"] = True
+        return copy
     if not isinstance(sample, Sequence) or isinstance(sample, (str, bytes)) or len(sample) < 4:
         return None
     values = [_num(sample[index]) for index in range(4)]
@@ -288,12 +291,16 @@ def _sample(sample: Any) -> dict[str, Any] | None:
     return {"t": values[0], "x": values[1], "y": values[2], "z": values[3], "heading": heading}
 
 
-def clean_track(track: Iterable[Any] | None) -> list[dict[str, Any]]:
+def clean_track(track: Iterable[Any] | None, switches: Sequence[float] = ()) -> list[dict[str, Any]]:
     """Valid, finite, time-ordered samples.  Non-increasing time is dropped.
 
     A merely held position is for drawing: counting it would turn missing data
-    into standing still, so those rows stay a gap here.
+    into standing still, so those rows stay a gap here. ``switches`` are the
+    times a player takes over another body (``shellSwitches``): the first sample
+    from each is marked ``newShell``, and no step into it is movement.
     """
+    pending = sorted(switches or ())
+    switched = 0
     out: list[dict[str, Any]] = []
     last_t = -math.inf
     for raw in track or []:
@@ -302,9 +309,23 @@ def clean_track(track: Iterable[Any] | None) -> list[dict[str, Any]]:
         sample = _sample(raw)
         if sample is None or sample["t"] <= last_t:
             continue
+        if switched < len(pending) and sample["t"] >= pending[switched] - 1e-9:
+            sample["newShell"] = True
+            switched = bisect.bisect_right(pending, sample["t"] + 1e-9)
         out.append(sample)
         last_t = sample["t"]
     return out
+
+
+def player_track(round_record: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
+    """``clean_track`` of one player in a decoded round, shell switches marked."""
+    return clean_track((round_record.get("tracks") or {}).get(name),
+                       (round_record.get("shellSwitches") or {}).get(name) or ())
+
+
+def between_shells(left: Mapping[str, Any], right: Mapping[str, Any], t: float) -> bool:
+    """Whether ``t`` is strictly inside the step from one body to the next."""
+    return bool(right.get("newShell")) and left["t"] + 1e-9 < t < right["t"] - 1e-9
 
 
 def _heading_near(track: Sequence[Mapping[str, Any]], index: int) -> float | None:
@@ -348,6 +369,8 @@ def interp_clamped(track: Sequence[Mapping[str, Any]], t: float | None,
         times = [sample["t"] for sample in track]
         index = bisect.bisect_right(times, t)
         left = track[max(0, index - 1)]
+        if index < len(track) and between_shells(left, track[index], t):
+            return None
         if t - left["t"] <= tolerance:
             point = _interp_inside(track, left["t"], floors)
             if point is not None:
@@ -371,7 +394,7 @@ def _interp_inside(track: Sequence[Mapping[str, Any]], t: float,
         index = 1
     left, right = track[index - 1], track[index] if index < len(track) else track[-1]
     span = right["t"] - left["t"]
-    if (span > MAX_GAP_SECONDS and left["t"] + 1e-9 < t < right["t"] - 1e-9):
+    if between_shells(left, right, t) or (span > MAX_GAP_SECONDS and left["t"] + 1e-9 < t < right["t"] - 1e-9):
         return None
     fraction = 0.0 if span <= 1e-9 else (t - left["t"]) / span
     x = left["x"] + (right["x"] - left["x"]) * fraction
@@ -441,7 +464,7 @@ def floor_timeline(track: Sequence[Mapping[str, Any]],
     last_t: float | None = None
     for sample in track:
         floor = floor_for_z(sample["z"], floors)
-        if last_t is not None and sample["t"] - last_t > 1.5:
+        if last_t is not None and (sample["t"] - last_t > 1.5 or sample.get("newShell")):
             close()
         if floor is None:
             close()
@@ -466,7 +489,8 @@ def floor_transitions(track: Sequence[Mapping[str, Any]],
     out: list[dict[str, Any]] = []
     for previous, current in zip(track, track[1:]):
         a, b = (floor_for_z(p["z"], floors) for p in (previous, current))
-        if a is None or b is None or a == b or not 0 < current["t"] - previous["t"] <= 1.0:
+        if (current.get("newShell") or a is None or b is None or a == b
+                or not 0 < current["t"] - previous["t"] <= 1.0):
             continue
         out.append({
             "from": a,
@@ -487,7 +511,8 @@ def heatmap(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, An
     cells: dict[tuple[str, int, int], dict[str, Any]] = {}
     bounds = next(((start, stop) for name, start, stop in phase_bounds(plant_t, track[-1]["t"]) if name == phase), None) if track and phase else None
     for index, sample in enumerate(track):
-        dt = covered_interval(track[index - 1]["t"], sample["t"], bounds) if index else 0.0
+        dt = (covered_interval(track[index - 1]["t"], sample["t"], bounds)
+              if index and not sample.get("newShell") else 0.0)
         if phase is not None and (bounds is None or (not dt and phase_at(sample["t"], plant_t) != phase)):
             continue
         floor = floor_for_z(sample["z"], floors) or "Outside bands"
@@ -511,8 +536,9 @@ def covered_interval(a: float, b: float, bounds: tuple[float, float] | None = No
 
 
 def track_metrics(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[str, Any]],
-                  plant_t: float | None, duration: float) -> dict[str, Any]:
-    samples = clean_track(track)
+                  plant_t: float | None, duration: float,
+                  switches: Sequence[float] = ()) -> dict[str, Any]:
+    samples = clean_track(track, switches)
     if not samples:
         return {
             "samples": 0, "firstT": None, "lastT": None,
@@ -529,7 +555,7 @@ def track_metrics(track: Sequence[Mapping[str, Any]], floors: Sequence[Mapping[s
     phase_time = {name: 0.0 for name, _s, _e in phase_bounds(plant_t, duration)}
     for left, right in zip(samples, samples[1:]):
         dt = right["t"] - left["t"]
-        if dt <= 0 or dt > 1.0:
+        if dt <= 0 or dt > 1.0 or right.get("newShell"):
             continue
         covered_seconds += dt
         step = distance_3d(left, right)
@@ -580,7 +606,7 @@ def speed_at(track: Sequence[Mapping[str, Any]], t: float | None, window: float 
     left_sample = track[left]
     right_sample = track[right]
     dt = right_sample["t"] - left_sample["t"]
-    if dt <= 0 or dt > window * 3:
+    if dt <= 0 or dt > window * 3 or right_sample.get("newShell"):
         return None
     return round(horizontal_distance(left_sample, right_sample) / dt, 2)
 
@@ -826,7 +852,7 @@ def caught_together(round_record: Mapping[str, Any], floors: Sequence[Mapping[st
     Both thresholds are named heuristics. The HP loss is measured from the
     previous recorded reading, because the health track only samples changes.
     """
-    tracks = {name: clean_track(round_record.get("tracks", {}).get(name)) for name in roster}
+    tracks = {name: player_track(round_record, name) for name in roster}
     death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items()
                                      if t is not None}
     for kill in kills:
@@ -1226,7 +1252,7 @@ def spacing_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str
                    roster: Mapping[str, Mapping[str, Any]],
                    kills: Sequence[Mapping[str, Any]], step: float = 1.0) -> list[dict[str, Any]]:
     tracks = {
-        name: clean_track(round_record.get("tracks", {}).get(name))
+        name: player_track(round_record, name)
         for name in roster
     }
     starts = [track[0]["t"] for track in tracks.values() if track]
@@ -1385,7 +1411,7 @@ def occupancy_breakdown(round_record: Mapping[str, Any], floors: Sequence[Mappin
     tracked for the whole phase. It is not an expected-position model.
     """
     deaths = roster_deaths(round_record, roster)
-    tracks = {name: [row for row in clean_track(round_record.get("tracks", {}).get(name))
+    tracks = {name: [row for row in player_track(round_record, name)
                      if deaths.get(name) is None or row["t"] <= deaths[name]] for name in roster}
     bounds = phase_bounds(plant_t, duration)
     team_denominator = {
@@ -1410,7 +1436,8 @@ def occupancy_breakdown(round_record: Mapping[str, Any], floors: Sequence[Mappin
             previous: Mapping[str, Any] | None = None
             for sample in tracks[name]:
                 if previous is not None:
-                    dt = covered_interval(previous["t"], sample["t"], (start, stop))
+                    dt = (0.0 if sample.get("newShell")
+                          else covered_interval(previous["t"], sample["t"], (start, stop)))
                     if dt > 0:
                         floor = floor_for_z(sample["z"], floors)
                         buckets["trackedSeconds"] += dt
@@ -1514,7 +1541,7 @@ def route_series(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
     deaths = roster_deaths(round_record, roster)
     for name, player in roster.items():
         death = deaths.get(name)
-        track = [row for row in clean_track(round_record.get("tracks", {}).get(name)) if death is None or row["t"] <= death]
+        track = [row for row in player_track(round_record, name) if death is None or row["t"] <= death]
         if not track:
             continue
         bins = []
@@ -1666,7 +1693,7 @@ def deaths_with_spacing(round_record: Mapping[str, Any], floors: Sequence[Mappin
     missing victim position is ``unknown``, never ``isolated``.  Event-anchored
     poses are preferred; a held pose exposes its age.
     """
-    tracks = {name: clean_track(round_record.get("tracks", {}).get(name)) for name in roster}
+    tracks = {name: player_track(round_record, name) for name in roster}
     death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items() if t is not None}
     for kill in kills:
         death_times.setdefault(kill["victim"], kill["t"])
@@ -1786,7 +1813,7 @@ def defender_prep(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
     for player in roster.values():
         if player["side"] != "Defense":
             continue
-        for sample in clean_track(round_record.get("tracks", {}).get(player["name"])):
+        for sample in player_track(round_record, player["name"]):
             if sample["t"] > PREP_SECONDS:
                 continue
             floor = floor_for_z(sample["z"], floors)
@@ -1898,7 +1925,7 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
     attackers = [player for player in roster.values() if player["side"] == "Attack"]
     attacker_samples = 0
     for player in attackers:
-        for sample in clean_track(round_record.get("tracks", {}).get(player["name"])):
+        for sample in player_track(round_record, player["name"]):
             if sample["t"] >= PREP_SECONDS:
                 attacker_samples += 1
     out: dict[str, Any] = {
@@ -1938,7 +1965,7 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
     unclassified_through_checkpoint = False
     for player in attackers:
         samples = [
-            sample for sample in clean_track(round_record.get("tracks", {}).get(player["name"]))
+            sample for sample in player_track(round_record, player["name"])
             if PREP_SECONDS <= sample["t"] <= checkpoint
         ]
         if any(floor_for_z(sample["z"], floors) is None for sample in samples):
@@ -1969,7 +1996,7 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
         return out
 
     for player in attackers:
-        for sample in clean_track(round_record.get("tracks", {}).get(player["name"])):
+        for sample in player_track(round_record, player["name"]):
             if sample["t"] < PREP_SECONDS or (plant_t is not None and sample["t"] >= plant_t):
                 continue
             floor = floor_for_z(sample["z"], floors)
@@ -1984,7 +2011,7 @@ def tempo_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str,
 
     if objective is not None:
         for player in attackers:
-            for sample in clean_track(round_record.get("tracks", {}).get(player["name"])):
+            for sample in player_track(round_record, player["name"]):
                 if sample["t"] < PREP_SECONDS or (plant_t is not None and sample["t"] >= plant_t):
                     continue
                 if distance_3d(sample, objective) <= OBJECTIVE_RADIUS:
@@ -2051,7 +2078,7 @@ def roam_metrics(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, 
     }
     if objective is None:
         return out
-    tracks = {player["name"]: clean_track(round_record.get("tracks", {}).get(player["name"]))
+    tracks = {player["name"]: player_track(round_record, player["name"])
               for player in defenders}
     death_times: dict[str, float] = {name: t for name, t in roster_deaths(round_record, roster).items() if t is not None}
     for kill in kills:
@@ -2729,7 +2756,7 @@ def build_round(round_record: Mapping[str, Any], floors: Sequence[Mapping[str, A
     roster = roster_of(round_record)
     number = round_record.get("number")
     duration = _num(round_record.get("durationSeconds")) or ROUND_SECONDS
-    tracks = {name: clean_track(round_record.get("tracks", {}).get(name)) for name in roster}
+    tracks = {name: player_track(round_record, name) for name in roster}
     kills = kill_list(round_record, roster)
     plant_events = [event for event in round_record.get("events") or []
                     if event.get("type") in ("plant", "other")
