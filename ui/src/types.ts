@@ -1711,6 +1711,8 @@ export interface DeathPatternSetup {
   age: number;
   time: number;
   point: [number, number, number];
+  /** `header role` when the operator comes from the header role, as on the candidate. */
+  basis?: string;
 }
 
 export interface DeathPatternRow {

@@ -1,5 +1,15 @@
 # Known issues and evidence limits
 
+## 2026-12-29 · Death patterns: open limits
+
+[Death patterns](DEATH_PATTERNS.md).
+
+- **Setup and room cards are unit-tested only.** Expected: populated cards when deaths repeat near a placement or a printed name. Observed: the saved library (30 folders, one player) filled 13 area cards and no setup or room card. Next: check a larger library or another player, then run `ui/scripts/check-death-patterns.cjs`.
+- **A death opened from another match decodes one round.** The other round tabs stay undecoded, and the rail may need scrolling back to the card, which is closed again. On phone widths the rail also stays over the map until **Collapse** is tapped. Next: decide whether Open should decode the whole match and restore the card.
+- **Room names are label proximity,** within 4 m of a printed point on a `fitted` map, not room membership. Next: compare with footage or reviewed room outlines.
+- **Two accounts with one name and no profile ids cannot be separated.** Next: revisit if a library has such a pair.
+- **Not checked:** the installed app (the spec now ships `room_labels.json`; no release build was run), the cold-cache walk time, a replay-folder change or app exit during a real walk, and footage.
+
 ## 2026-12-29 · Parallel decode: open limits
 
 [Decode performance](research/DECODE_PERFORMANCE.md).

@@ -29,7 +29,7 @@ function PatternCard({ pattern, onOpen, player }: { pattern: DeathPattern; onOpe
         </summary>
         <ol className="death-pattern__rows">
           {pattern.rows.map(row => (
-            <li key={`${row.matchId}:${row.file}:${row.eventIndex}`}>
+            <li key={`${row.matchId}:${row.file}:${row.eventIndex}`} data-match={row.matchId}>
               <div>
                 <span>{rowHeading(row)}</span>
                 <small>{setupText(row)}{row.room ? ` · near the printed name “${row.room}”` : ''}</small>
@@ -206,6 +206,7 @@ export function DeathPatterns({ player, profileId = null, active, onOpen }: Deat
           <li>“Near an earlier placement” means a tentative gadget placement within {thresholds.setupRadiusM} m horizontally, on the same floor, observed before the death. It says nothing about what killed anyone.</li>
           <li>“Near a printed room name” means within {thresholds.roomRadiusM} m of a label’s centre. Labels are points, not room outlines.</li>
           <li>Only deaths with a timed, observed position count; held or stale poses are left out, as in Rewind the setup.</li>
+          <li>A * after a gadget label means its operator comes from the header role because the parser label differs.</li>
         </ul>
       </details>
       {(matches.excluded.length > 0 || response.excludedFiles.length > 0) && (

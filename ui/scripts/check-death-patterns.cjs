@@ -12,10 +12,9 @@ async function check(browser, base, match, player, shots, width, height) {
   page.setDefaultTimeout(60000);
   let errors = 0;
   page.on('pageerror', () => errors++);
-  const link = base.origin + '/#review?match=' + encodeURIComponent(match) + '&round=1&workspace=coaching&coach=patterns&player=' + encodeURIComponent(player);
+  const link = base.origin + '/#review?match=' + encodeURIComponent(match) + '&round=1&coach=patterns&player=' + encodeURIComponent(player);
   await page.goto(link);
-  // Phone widths stack the rail under the map behind a Details toggle.
-  if (width <= 900) await page.getByText('Details', { exact: true }).first().click();
+  // A coach= link opens the rail itself, on phones too.
   const coverage = page.getByTestId('death-patterns-coverage');
   await coverage.waitFor();
   const summary = (await coverage.textContent()).replace(/\s+/g, ' ');
@@ -34,18 +33,42 @@ async function check(browser, base, match, player, shots, width, height) {
   assert.ok(Number(claimed[1]) >= 3 && Number(claimed[2]) >= 2, 'the thresholds hold');
   assert.doesNotMatch(await page.locator('.death-patterns').innerText(), /killed by|caused by/i);
   if (shots) await page.screenshot({ path: path.join(shots, `death-patterns-${width}.png`) });
-  const opened = first.locator('.death-pattern__rows li').first();
-  const label = await opened.locator('button').getAttribute('aria-label');
-  await opened.locator('button').click();
-  await page.waitForFunction(() => /[#&?]event=\d+|[#&?]t=/.test(location.hash) && !/coach=patterns/.test(location.hash) || document.querySelector('.native-canvas-wrap canvas'));
-  await page.locator('.native-canvas-wrap canvas').first().waitFor();
-  const hash = await page.evaluate(() => location.hash);
-  assert.match(hash, /round=\d+/, 'a round is open');
-  assert.match(hash, /t=[\d.]+/, 'a moment is open');
+  // Open a death from another match, then one from the match that is now decoded.
+  const opened = [];
+  for (let step = 0; step < 2; step++) {
+    const expand = page.getByRole('button', { name: 'Expand review rail' });
+    if (await expand.count()) await expand.click();
+    await coverage.waitFor();
+    const card = page.locator('.death-pattern').first();
+    if (!await card.locator('details').evaluate(node => node.open)) await card.locator('summary').click();
+    const before = await page.evaluate(() => location.hash);
+    const current = new URLSearchParams(before.slice(8)).get('match');
+    // The second step prefers a death from the match that is now decoded.
+    const own = card.locator(`.death-pattern__rows li[data-match="${current}"] button`);
+    const buttons = step && await own.count() > 1 ? own : card.locator('.death-pattern__rows button');
+    let chosen = null;
+    for (let index = 0; index < await buttons.count() && chosen === null; index++) {
+      await buttons.nth(index).click();
+      await page.waitForFunction(previous => location.hash !== previous, before, { timeout: 2000 }).catch(() => {});
+      const hash = await page.evaluate(() => location.hash);
+      if (hash !== before) chosen = { index, hash };
+    }
+    assert.ok(chosen, 'an Open button changes the moment');
+    const target = new URLSearchParams(chosen.hash.slice(8));
+    assert.match(chosen.hash, /round=\d+/, 'a round is open');
+    assert.match(chosen.hash, /t=[\d.]+/, 'a moment is open');
+    assert.equal(target.get('coach'), 'patterns', 'the list stays selected');
+    await page.locator('.setup-review').first().waitFor();
+    await page.waitForTimeout(2500);
+    if (shots) await page.screenshot({ path: path.join(shots, `death-step${step + 1}-${width}.png`) });
+    const open = await page.getByRole('button', { name: 'Collapse review rail' }).count() > 0;
+    if (open) assert.equal(await page.locator('#coach-tab-patterns').getAttribute('aria-selected'), 'true');
+    opened.push((target.get('match') === current ? 'same match' : 'another match') + (open ? ', rail open' : ', rail closed'));
+  }
   if (shots) await page.screenshot({ path: path.join(shots, `death-opened-${width}.png`) });
   assert.equal(errors, 0, 'page errors');
   await page.close();
-  return { width, patterns: count, setupPatterns: near, firstPatternDeaths: listed, summary, openedRow: label };
+  return { width, patterns: count, setupPatterns: near, firstPatternDeaths: listed, summary, opened };
 }
 
 (async () => {

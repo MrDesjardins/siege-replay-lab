@@ -452,6 +452,7 @@ def extract_match(payload: Mapping[str, Any], rounds: Sequence[Mapping[str, Any]
                     # Exact payload values: the viewer matches a placement by them.
                     "time": item["candidate"]["time"],
                     "point": [item["candidate"]["x"], item["candidate"]["y"], item["candidate"]["z"]],
+                    **({"basis": item["candidate"]["basis"]} if item["candidate"].get("basis") else {}),
                 } for item in result["choices"]],
                 **({"_realMatch": key.get("realMatch"), "_realRound": key.get("realRound")}
                    if key is not None else {}),

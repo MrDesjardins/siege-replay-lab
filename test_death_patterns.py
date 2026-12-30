@@ -331,6 +331,15 @@ class IdentityReasonTest(unittest.TestCase):
         self.assertEqual(dp.resolve_identity(taken, "Me", "p-9")["status"], "ambiguous")
 
 
+class BasisTest(unittest.TestCase):
+    def test_a_stored_placement_keeps_its_header_role_marker(self):
+        round_record = native_round(1, "Me", "Defense", setups=(1.0,))
+        round_record["gadgetCandidates"][0]["basis"] = "header role"
+        record = dp.extract_match({}, [round_record], [("R01.rec", "rev")], [{"name": "Z", "zMin": 0, "zMax": 3}],
+                                  slug=None, registered=False)
+        self.assertEqual(record["deaths"][0]["setups"][0]["basis"], "header role")
+
+
 class RoomResolverTest(unittest.TestCase):
     def test_a_fitted_map_names_the_nearest_printed_room_within_the_radius(self):
         resolver = dp.RoomResolver("coastline")

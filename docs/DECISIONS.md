@@ -1,5 +1,15 @@
 # Decision log
 
+## 2026-12-29 — Cross-match death patterns: one design, observations only
+
+[How it works and what was checked](DEATH_PATTERNS.md).
+
+- **Choice.** Ship the hardened version of the two unmerged takes (`t3/deduplicate-death-matches`), which already names printed rooms and opens each death. From the other (`team/patterns`) take only the test that room-label positions agree with the UI's sheet projection; its identity (a shared name unions accounts), duplicate handling and unguarded analyse POST are dropped.
+- **Rules.** At least 3 deaths in at least 2 distinct real matches; one death per victim and round; grouping by map, floor and side, plus printed room name and earlier placement within 5 m. Placement eligibility stays a Python mirror of Rewind the setup with a shared fixture. Never causal wording.
+- **Background work stays light.** One parser at a time and in-process extraction, because it can run while the game is being played; nothing is recorded once the app is closing.
+- **Open decodes one round** for a death outside the current decode, using the existing revision-bound link, so one unreadable file elsewhere in that match cannot block it.
+- **Revisit** if labelled captures establish gadget trigger or removal records, the thresholds or the 4 m radius miss or invent recurring situations, a large library makes the full scan slow, or decoding one round on Open proves confusing.
+
 ## 2026-12-29 — Parallel native decode, sequential for background imports
 
 [Measurements and checks](research/DECODE_PERFORMANCE.md).
