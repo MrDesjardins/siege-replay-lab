@@ -281,8 +281,15 @@ def read_rows(path):
     """The latest row of each round; a retried round replaces its failed one."""
     if not path.exists():
         return {}
+    rows = {}
     with path.open(encoding="utf-8") as lines:
-        return {row["file"]: row for row in map(json.loads, lines)}
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue  # cut off by an interrupted run; that round is measured again
+            rows[row["file"]] = row
+    return rows
 
 
 def pending(paths, rows):
@@ -298,7 +305,9 @@ def measure(path, parser, cache, build):
         done = subprocess.run([str(parser), str(path)], capture_output=True, timeout=120)
         if done.returncode:
             return {"file": name, "parser": "failed"}
-        stored.write_bytes(done.stdout)
+        partial = stored.with_suffix(".tmp")
+        partial.write_bytes(done.stdout)
+        partial.replace(stored)
     raw = json.loads(stored.read_bytes())
     row = {"file": name, "parser": "ok", "build": str(raw.get("codeVersion")),
            "match": digest(path.parent.name)}
@@ -329,14 +338,18 @@ def run(args):
     if args.sample:
         todo = todo[::max(1, len(todo) // args.sample)][:args.sample]
     started = time.monotonic()
+    earlier = measured.read_bytes() if measured.exists() else b""
+    cut_off = bool(earlier) and not earlier.endswith(b"\n")
     with measured.open("a", encoding="utf-8") as sink:
+        if cut_off:
+            sink.write("\n")
         for count, path in enumerate(todo):
             if args.seconds and time.monotonic() - started > args.seconds:
                 print(f"stopped after {count} rounds; {len(todo) - count} left")
                 return
             try:
                 row = measure(path, args.parser.resolve(), cache, args.build)
-            except (OSError, subprocess.TimeoutExpired, MemoryError) as error:
+            except (OSError, ValueError, subprocess.TimeoutExpired, MemoryError) as error:
                 # The text of these errors holds the replay path: report the type only.
                 print("skipped one round:", type(error).__name__)
                 continue

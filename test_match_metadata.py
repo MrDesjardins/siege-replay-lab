@@ -195,6 +195,10 @@ class MatchContextTests(unittest.TestCase):
         self.assertTrue(context["timeConflict"])
         self.assertIn("folder_time", context["reasons"])
 
+        # Without round 1 the gap says nothing about the folder name.
+        context = match_metadata.match_context([second], folder=FOLDER)
+        self.assertFalse(context["timeConflict"])
+
         # A 65 s gap is the normal creation-to-first-round delay.
         context = match_metadata.match_context([first], folder=FOLDER)
         self.assertFalse(context["timeConflict"])
