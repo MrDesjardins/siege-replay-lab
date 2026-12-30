@@ -119,6 +119,8 @@ export const openShelving: Builder = (prop, { L, W, H, variant }) => {
   for (let level = 0; level <= shelves; level++) {
     const z = .1 + pitch * level;
     block(prop, finish, board, rear, front, -W / 2, W / 2, z - .026, z, .005);
+    // Folded steel shelf lip gives the archive rack a readable horizontal edge.
+    if (v === 2) block(prop, 'metal', post, front - .018, front - .002, -W / 2 + .045, W / 2 - .045, z - .045, z - .026, .002);
     const room = level === shelves ? Math.min(.3, H - z) : pitch - .06;
     let y = -W / 2 + .06;
     for (let i = 0; i < 40; i++) {
@@ -138,9 +140,11 @@ export const openShelving: Builder = (prop, { L, W, H, variant }) => {
         const h = Math.min(room, .28);
         if (noise(s, 2) > .12) {
           const color = pick(['#c4ab7d', '#b59a6a', '#d5d0c2'], s);
-          block(prop, 'matte', color, -L * .34, L * .34, y + .004, y + span - .004, z, z + h, .01);
+          block(prop, 'matte', color, -L * .34, L * .34, y + .004, y + span - .004, z, z + h - .021, .01);
+          // Lid and recessed handhold distinguish archive cartons from binders.
+          block(prop, 'matte', '#a48d68', -L * .35, L * .35, y + .002, y + span - .002, z + h - .025, z + h, .004);
           chip(prop, 'matte', PAPER, [L * .34 + .002, y + span / 2, z + h * .66], [.004, span * .65, h * .2]);
-          chip(prop, 'matte', BLACK, [L * .34 + .002, y + span / 2, z + h * .3], [.006, .035, .035]);
+          chip(prop, 'matte', '#51483b', [L * .34 + .003, y + span / 2, z + h * .3], [.006, span * .38, .025]);
         }
         y += span + .012;
       } else {

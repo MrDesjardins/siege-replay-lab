@@ -1,3 +1,4 @@
+import { displayedPlan, withWindowFrames } from '../src/aim/theater/displayedPlan.ts';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
@@ -6,7 +7,7 @@ import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { blueprintStairs, stairOpenings } from '../src/aim/theater/mapSurfaces.ts';
 import { sheetHatches } from '../src/aim/theater/sheetHatches.ts';
 import { sheetReview } from '../src/aim/theater/sheetReview.ts';
-import { displayedPlan } from '../src/aim/theater/displayedPlan.ts';
+
 import { handReviewedPlan, reviewedPlan } from '../src/aim/theater/reviewedPlan.ts';
 import { furnished } from '../src/aim/theater/details/data/furnished.ts';
 import { floorDetails } from '../src/aim/theater/details/data/floors.ts';
@@ -601,4 +602,24 @@ test('a listed false panel removes the breakable stroke only, and a doorway cuts
   assert.equal(solidAtStart.length, 1, 'the solid wall is cut at the doorway');
   assert.ok(Math.hypot(solidAtStart[0].b[0] - solidAtStart[0].a[0], solidAtStart[0].b[1] - solidAtStart[0].a[1])
     < Math.hypot(...wall('solid', across).b.map((v, i) => v - wall('solid', across).a[i])));
+});
+
+test('3D draws reviewed window spans without promoting other openings or changing the analysis plan', () => {
+  for (const [slug, sheet, points] of [
+    ['kafe', 1, [[943, 450], [1114, 424]]], ['kafe', 3, [[1152, 530]]],
+    ['border', 1, [[490, 369], [572, 180]]], ['border', 2, [[519, 548]]],
+    ['fortress', 2, [[910, 539]]], ['outback', 2, [[688, 212], [799, 420]]],
+  ]) {
+    const map = savedMap(slug), floor = floorOf(slug, sheet);
+    const masks = detailContent(slug, floor)?.suppress.map(item => item.outline) ?? [];
+    const view = withWindowFrames(map, floor, displayedPlan(map, floor, masks, true).shown);
+    const { after } = plans(map, floor);
+    assert.equal(view.windows.length, after.windows.length + points.length, slug);
+    assert.equal(view.openings.length, after.openings.length - points.length, slug);
+    for (const point of points) {
+      assert.ok(drawnAt(floor, after.openings.filter(o => o.kind === 'opening'), point));
+      assert.ok(drawnAt(floor, view.windows, point));
+      assert.ok(!drawnAt(floor, view.openings, point));
+    }
+  }
 });

@@ -5,6 +5,10 @@ Decoration only: nothing here is cover, sightline or collision evidence. Status:
 automated-tested, and checked on isolated contact sheets. They have not been checked inside a map or against game
 footage.
 
+The archive-box shelving variant has folded steel shelf lips and cartons with separate lids and handholds. These are
+generic decorative details, not evidence of exact in-game contents. The change is covered by geometry and budget tests;
+a fresh Border 2F Archives capture showed the racks flanking the clear window. Independent footage comparison remains pending.
+
 ## Read this before placing a prop
 
 - **L is depth (back to front), W is width.** `from -> to` is the depth axis. A sofa is about L .95 x W 2.1, a bookshelf

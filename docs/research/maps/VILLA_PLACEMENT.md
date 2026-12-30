@@ -18,6 +18,8 @@ Four displayed 2F breakable spans crossed furnishings or floor markings with no 
 
 ## Saved-track fit
 
+2026-12-30: Removed the low-confidence 1F mud-room shelf. The sheet's dark edge is ambiguous; the placed rectangle contained 28 floor-band samples, 17 over 0.2 m inside, across three rounds in the three saved matches. This is a footprint comparison, not proof of collision or an independent footage check. The pantry north shelf and 2F master nightstand had no floor-band samples in their placed footprints; that does not establish their accuracy. Builds are not recorded per compressed track. Verification: `node --experimental-strip-types --test ui/scripts/test-pack-villa.mjs`.
+
 The [floor-scale sweep](../FLOOR_SCALE_FIT.md) used all 15 rounds in the three committed Villa tracks from December 12, 15 and 16. It counted samples from 0.5 m below to 0.35 m above the floor base and counted overlaps more than 0.2 m inside the footprint of a solid, eligible prop. Samples are consecutive positions rather than independent observations. Footprint rectangles include space under desks, between casks, and inside the U-shaped bar.
 
 | Floor | Floor-band samples | Props counted | Scale | Overlaps at scale | Sweep minimum |

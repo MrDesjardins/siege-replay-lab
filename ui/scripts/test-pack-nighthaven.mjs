@@ -16,7 +16,7 @@ import { OPENINGS_2F } from '../src/aim/theater/quality/maps/nighthaven/f2.ts';
 import pack from '../src/aim/theater/quality/maps/nighthaven/index.ts';
 import { arrangeFloor, overhang, sheetWalls } from '../src/aim/theater/quality/placement.ts';
 import { sheetBytes, skipAbsent } from './sheets.mjs';
-import { objectiveBombs } from '../src/aim/theater/objectiveBombs.ts';
+import { bombCoverageLabel, objectiveBombs } from '../src/aim/theater/objectiveBombs.ts';
 
 const root = new URL('../../', import.meta.url);
 const json = path => JSON.parse(readFileSync(new URL(path, root), 'utf8'));
@@ -454,6 +454,14 @@ test('the 2F openings are unfloored, unwalked and clear of the stair holes', () 
     const off = Math.min(...balcony.map((a, k) => toSegment(centre(rail), a, balcony[(k + 1) % balcony.length])));
     assert.ok(off < 3, `${rail.id} stands ${off.toFixed(1)} px off the opening`);
   }
+});
+
+test('bomb coverage describes only cases on the dressed floor', () => {
+  const site = '2F Command Center, 2F Servers';
+  assert.equal(bombCoverageLabel('nighthaven', '2F', site), '1 of 2 bombs shown · estimated');
+  assert.equal(bombCoverageLabel('nighthaven', '1F', site), 'Bomb cover not shown');
+  assert.equal(bombCoverageLabel('border', '2F', site), 'Bomb cover not shown');
+  assert.equal(bombCoverageLabel('nighthaven', '2F', null), 'Site unknown · bombs omitted');
 });
 
 test('the Command Center bomb stands only in rounds played on its site', () => {

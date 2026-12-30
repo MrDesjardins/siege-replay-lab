@@ -204,7 +204,6 @@ export const floor1: FloorPack = {
 
     // Mud room and boot room
     item('mud-bench', 'mudRoom', 'bootBench', 'Pale bench with coats and boots', facing(1004, 303, 1012, 323, 'W'), 1.8, 'inferred'),
-    item('mud-shelf', 'mudRoom', 'openShelving', 'Dark shelving on the east wall', facing(1007, 279, 1012.5, 297, 'W'), 1.6, 'low'),
     item('boot-cabinet', 'bootRoom', 'cabinet', 'Dark red cabinet on the north side', facing(1030, 301.5, 1045, 307, 'S'), 1, 'inferred'),
     item('boot-slats', 'bootRoom', 'bench', 'Grey slatted seat', facing(1031, 310, 1038.5, 323, 'E'), .46, 'inferred'),
 

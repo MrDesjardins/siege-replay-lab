@@ -65,8 +65,6 @@ export const floorB: FloorPack = {
     // Pillar room: the dark unit by the tarps and boards along the east wall.
     item('dark-unit', 'pillarRoom', 'generator', 'Dark unit beside the tarps', facing(809, 335, 835, 359, 'S'), 1, 'inferred',
       { variant: 1, replaces: ['dark-island'] }),
-    item('pillar-shelf', 'pillarRoom', 'openShelving', 'Timber shelves on the east side', facing(922, 306, 932, 342, 'W'), 1.6,
-      'inferred', { variant: 1 }),
     item('partition-timber', 'pillarRoom', 'lumber', 'Timber by the partition', facing(866, 351, 875, 378, 'N'), .35, 'inferred',
       { variant: 0 }),
     item('pillar-scraps', 'pillarRoom', 'litter', 'Card scraps', facing(838, 358, 862, 372, 'S'), .08, 'low'),
@@ -79,8 +77,6 @@ export const floorB: FloorPack = {
     item('blue-papers', 'blueRoom', 'litter', 'Papers by the north wall', facing(978, 309, 1000, 325, 'S'), .08, 'traced'),
 
     // Basement Corridor.
-    item('corridor-bench', 'basementCorridor', 'bench', 'Dark bench on the east side', facing(825, 430, 835, 459, 'W'), .45,
-      'low', { variant: 1 }),
     item('corridor-pail', 'basementCorridor', 'trashBin', 'Pail', facing(808, 493, 816, 501, 'S'), .4, 'low', { variant: 0 }),
 
     // Supply Room and its closet.
@@ -89,7 +85,6 @@ export const floorB: FloorPack = {
     item('supply-crates', 'supply', 'crateStack', 'Crates and boxes', facing(843, 456, 870, 474, 'S'), .9, 'traced', { variant: 3 }),
     item('supply-wardrobe', 'supply', 'wardrobe', 'Brown cupboard', facing(921, 483, 931, 512, 'W'), 1.9, 'inferred', { variant: 0 }),
     item('closet-boxes', 'closet', 'boxStack', 'Blue boxes', facing(842, 482.5, 856, 490, 'S'), .4, 'inferred'),
-    item('closet-shelf', 'closet', 'openShelving', 'Closet shelf', facing(879, 488, 888.5, 510, 'W'), 1.6, 'inferred', { variant: 2 }),
 
     // Laundry Room: the folding table, the washers and the shelf along the south wall.
     item('folding-table', 'laundry', 'foldingTable', 'Folding table with linen', facing(825, 542, 863, 566, 'S'), 1, 'traced',

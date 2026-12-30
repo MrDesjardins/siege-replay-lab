@@ -1,5 +1,11 @@
 # Known issues and evidence limits
 
+## 2026-12-30 · Detailed opening and bomb coverage
+
+Only Nighthaven 2F Command Center has a registered bomb case. Missing cases can make players look exposed. Verify each site against player annotations or footage before placing more. Printed objective labels alone are insufficient.
+
+The [opening review](research/WINDOW_REVIEW.md) added nine inferred window frames across six of the 17 floors that lacked classified windows and removed seven of 18 flagged props. Eleven floors still have no classified frames and eleven proximity flags remain unresolved. Missing frames can make a window look like a doorway. Compare the remaining gaps and the single-crossing Kafe 3F inference with labelled footage. Detailed now warns about absent bomb cases. Only the Command Center case has an annotated position.
+
 ## 2026-12-30 · Fixed: Shift + drag sometimes did not pan
 
 Reported by the user. Reproduced in headless Edge on the 3D & Aim stage: after a rotate drag, the next Shift + drag moved nothing. camera-controls skips drag moves until it has updated since the last drag ended, and the canvas draws only on request. Every press now requests a frame. Verified there in Orbit, Tactical and Chase; the same one-line change in Team Recap and the Custom scene is not separately browser-checked.

@@ -1,5 +1,9 @@
 # Decision log
 
+## 2026-12-30 ? Keep inferred window frames in the 3D renderer
+
+Elevated crossings and sheet marks support a visual sill but cannot establish actual sightlines. Apply the [reviewed spans](research/WINDOW_REVIEW.md) only to existing unclassified openings in 3D. Revisit on independently labelled footage or corrected sheets. Print no new bomb cases from site labels alone because label and case positions can differ.
+
 ## 2026-12-30 — The setup paths check picks its case from the server
 
 [What it covers](research/REPLAY_SCENES.md#browser-check-of-the-setup-paths).

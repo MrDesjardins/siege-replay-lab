@@ -179,7 +179,6 @@ export const floor2: FloorPack = {
     item('security-chair-a', 'security', 'officeChair', 'Chair at the console', facing(594, 603, 606, 615, 'S'), 1.1, 'inferred'),
     item('security-chair-b', 'security', 'officeChair', 'Chair at the console', facing(620, 596, 632, 608, 'S'), 1.1, 'low'),
     item('security-racks-a', 'security', 'serverRack', 'Racks on the east wall', facing(720, 540, 735, 578, 'W'), 2.1, 'inferred', { variant: 0 }),
-    item('security-racks-b', 'security', 'serverRack', 'Racks on the east wall', facing(720, 581, 735, 619, 'W'), 2.1, 'inferred', { variant: 2 }),
     item('security-racks-c', 'security', 'openShelving', 'Recording shelves on the east wall', facing(722, 633, 735, 672, 'W'), 2, 'inferred', { variant: 2 }),
     item('security-shelf-west', 'security', 'cabinet', 'Low dark unit', facing(525, 515, 557, 525, 'S'), 1, 'traced', { variant: 1 }),
     item('security-locker', 'security', 'locker', 'Cabinet on the west wall', facing(523, 578, 533, 598, 'E'), 1.9, 'traced', { variant: 1 }),

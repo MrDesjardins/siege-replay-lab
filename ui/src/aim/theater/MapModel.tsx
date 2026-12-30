@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import type { Map3D, Map3DFloor, Map3DWall, Vec2 } from '../types';
 import { interiorReference } from './interiorReference';
 import { uncertainWallColor } from './reviewedPlan';
-import { displayedPlan } from './displayedPlan.ts';
+import { displayedPlan, withWindowFrames } from './displayedPlan.ts';
 import { blueprintStairs, clearStairTreads, coastlineBalcony, overlaps, stairBlocks, stairDisplayFades, stairDrawing, stairOpenings, upperStairTreads, type BlueprintStair } from './mapSurfaces';
 import { slabGeometry } from './slabGeometry.ts';
 import { detailContent } from './details/registry.ts';
@@ -716,7 +716,7 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   const balconies = useMemo(() => map.floors.map(floor => coastlineBalcony(map, floor)), [map]);
   const details = useMemo(() => map.floors.map(floor => detailContent(map.map, floor)), [map]);
   const display = useMemo(() => map.floors.map((floor, i) =>
-    displayedPlan(map, floor, details[i]?.suppress.map(item => item.outline) ?? [], true).shown), [map, details]);
+    withWindowFrames(map, floor, displayedPlan(map, floor, details[i]?.suppress.map(item => item.outline) ?? [], true).shown)), [map, details]);
   // Stable per floor, so the door trim is only rebuilt when the plan changes.
   const framed = useMemo(() => display.map((shown, i) => {
     const keep = (span: Pick<Map3DWall, 'a' | 'b'>) => !balconies[i]?.belowDeck(span);

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import * as THREE from 'three';
+import { displayedPlan, withWindowFrames } from '../src/aim/theater/displayedPlan.ts';
 import { detailContent } from '../src/aim/theater/details/registry.ts';
 import { sheetProjector } from '../src/aim/theater/details/projection.ts';
 import { blueprintStairs, stairBlocks, stairDrawing } from '../src/aim/theater/mapSurfaces.ts';
@@ -14,7 +15,7 @@ import { keptMove, overhang, sheetFootprint } from '../src/aim/theater/quality/p
 import { packOffered, previewPack, READY_PACKS } from '../src/aim/theater/quality/maps/ready.ts';
 import { COMMON_BUILDERS } from '../src/aim/theater/quality/props/common/index.ts';
 import { buildProps, packProjector, placeProp, splitPhantoms } from '../src/aim/theater/quality/props/build.ts';
-import { buildDetailedScene, displayedWalls, drawnFloor, packPhantoms, packVoids, prepareShading } from '../src/aim/theater/quality/scene.ts';
+import { buildDetailedScene, drawnFloor, packPhantoms, packVoids, prepareShading } from '../src/aim/theater/quality/scene.ts';
 import { floorMask } from '../src/aim/theater/quality/surfaces/regions.ts';
 import { voidPatch } from '../src/aim/theater/quality/surfaces/voids.ts';
 import { redrawn } from '../src/aim/theater/quality/surfaces/stairs.ts';
@@ -168,14 +169,17 @@ for (const slug of slugs) {
     }
   });
 
-  test(`${slug}: no solid floor prop crosses a displayed wall where it is drawn`, async () => {
+  test(`${slug}: floor props leave displayed walls and the middle of doors and windows clear`, async () => {
     const { default: pack } = await import(`${PACKS}${slug}/index.ts`);
     const map = publishedMap(slug);
     const crossing = [];
     for (const data of pack.floors) {
       const floor = map.floors.find(entry => entry.name === data.source.floor);
       const project = packProjector(map, floor, slug, data.source);
-      const walls = splitPhantoms(displayedWalls(map, floor),
+      const masks = detailContent(map.map, floor)?.suppress.map(item => item.outline) ?? [];
+      const shown = withWindowFrames(map, floor, displayedPlan(map, floor, masks, true).shown);
+      const doors = [...shown.doorFrames, ...shown.openings.filter(o => o.kind === 'door')];
+      const walls = splitPhantoms(shown.walls,
         data.phantomWalls.map(wall => ({ a: project(wall.a), b: project(wall.b) }))).painted;
       for (const record of drawnFloor(floor, { slug, data, builders: {} }, project, map).props) {
         if (record.mount !== 'floor') continue;
@@ -184,10 +188,19 @@ for (const slug of slugs) {
         const l = Math.max(.01, prop.length / 2 - AGAINST), w = Math.max(.01, prop.width / 2 - AGAINST);
         const quad = [[l, w], [-l, w], [-l, -w], [l, -w]].map(([i, j]) =>
           [prop.centre[0] + i * c - j * s, prop.centre[1] + i * s + j * c]);
+        // Ignore the jambs and the same 12 cm placement tolerance as walls.
+        // Low furniture may sit under a sill. Nearby props need separate review.
+        for (const [kind, spans, minHeight] of [['door', doors, .45], ['window', shown.windows ?? [], .9]]) {
+          if (record.height < minHeight) continue;
+          for (const { a, b } of spans) {
+            const at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if (touches(quad, at(.25), at(.75))) crossing.push(`${data.source.floor}:${record.id} across ${kind}`);
+          }
+        }
         if (walls.some(wall => touches(quad, wall.a, wall.b))) crossing.push(`${data.source.floor}:${record.id}`);
       }
     }
-    assert.ok(crossing.length === 0, `${crossing.length} cross a wall: ${crossing.join(' ')}`);
+    assert.ok(crossing.length === 0, `${crossing.length} cross a wall or opening: ${crossing.join(' ')}`);
   });
 
   test(`${slug}: every traced room is painted, by the footprint or extraFloor`, async () => {

@@ -109,6 +109,8 @@ test('each floor has independently positioned and oriented landmarks', () => {
 
 // Printed hatch centres and a central walking line on each side of the Meeting Hall pews.
 const keepClear = {
+  // Floor-level runs through the former Pillar, Corridor and Closet props.
+  B: [[927, 319], [830, 435], [830, 455], [883, 501]],
   '1F': [[894, 374], [752, 568], [896, 616], [892, 415], [892, 440], [892, 462]],
   '2F': [[1016, 612], [777, 552], [823, 547]],
 };

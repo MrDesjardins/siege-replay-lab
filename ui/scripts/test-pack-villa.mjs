@@ -27,6 +27,18 @@ const floors = pack.floors.map(data => {
   return { data, floor, project };
 });
 
+test('Villa mud room leaves the saved-track route free of the uncertain shelf', () => {
+  const { data, floor, project } = floors.find(row => row.floor.name === '1F');
+  const [x, y] = project([1011, 285]);
+  for (const record of drawnFloor(floor, { data }, project, map).props) {
+    if (record.mount !== 'floor' || record.height < .45) continue;
+    const { centre: [cx, cy], length, width, yaw } = placeProp(record, project);
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    assert.ok(Math.abs((x - cx) * c + (y - cy) * s) >= length / 2 ||
+      Math.abs((y - cy) * c - (x - cx) * s) >= width / 2, record.id);
+  }
+});
+
 test('Villa uses its three published floor sheets', async t => {
   assert.deepEqual(floors.map(({ data }) => [data.source.floor, data.source.sheet]), [['B', 1], ['1F', 3], ['2F', 4]]);
   for (const { data, floor } of floors) {
