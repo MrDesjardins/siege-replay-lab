@@ -245,7 +245,7 @@ export function startDeathPatterns(signal?: AbortSignal): Promise<DeathPatternJo
   return request<DeathPatternJob>('/api/coaching/death-patterns/analyse', { method: 'POST', signal });
 }
 
-/** Gadget records per map across the replay library (docs/research/TYPICAL_SETUPS.md). */
+/** Gadget records per map across the replay library (docs/TYPICAL_SETUPS.md). */
 export function fetchSetupsOverview(): Promise<SetupsOverview> {
   return request<SetupsOverview>('/api/setups');
 }

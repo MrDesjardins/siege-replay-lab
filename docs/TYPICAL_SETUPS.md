@@ -14,9 +14,9 @@ The **Setups** tab (`#setups`) shows, per map, where gadget records were first r
 ## What is counted
 
 - **Source.** The same native `gadgetCandidates` Custom 3D shows ([gadget discovery](research/GADGET_DISCOVERY.md)). Nothing new is decoded and no rule or calibration changed. Which labels count as placements is `placement` in `ui/src/lib/gadgetIcons.ts`.
-- **One real round once.** Identity is the header match key and round, as for [death patterns](DEATH_PATTERNS.md). Split folders join; copies count once, preferring a copy that could be read.
-- **Read rounds are the denominator.** A round is *read* when its build has gadget rules, its clock passes the gadget gate and its records parse. Read rounds with no point still count. With a site filter, the denominator is that site's read rounds.
-- **Gaps are listed, not zeroed:** matches not analysed, rounds on an unsupported build, unreadable rounds, unrecognised maps, unidentified recordings, folders holding two matches (no known map) and files left out. Failed reads are named with their reason and retried by the next **Analyse**.
+- **One real round once.** Identity is the header match key and round, as for [death patterns](DEATH_PATTERNS.md). Split folders join; copies count once. When the first copy of a round is not read (it fails the gadget clock gate, has an unsupported build or has an unsupported round clock), the other copies are tried, in the same folder or another, and a read one is counted. The file list names the copies left out, never the counted one.
+- **Read rounds are the denominator.** A round is *read* when its build has gadget rules, its clock passes the gadget gate and its records parse. A round with no read copy is one round not read, including one whose round clock is not supported at all. Read rounds with no point still count. With a site filter, the denominator is that site's read rounds.
+- **Gaps are listed, not zeroed:** matches not analysed, rounds on an unsupported build, unreadable rounds, unrecognised maps, unidentified recordings, folders holding two matches (no known map) and files left out. Failed reads are named with their reason and, unless the round clock or build is unsupported, retried by the next **Analyse**.
 - **Map.** Each round's own header decides it. Points are projected when the page is read, so a map re-fit needs no new walk. An `approximate` registration is flagged.
 
 Both teams are pooled. There are no player names, profile ids or match keys in the responses; match ids, folder names and file names appear only in the gap lists.
@@ -33,7 +33,7 @@ Both teams are pooled. There are no player names, profile ids or match keys in t
 
 ## Evidence
 
-**Automated.** `test_typical_setups.py` (synthetic names) covers copied, split and mixed folders, unidentified files, unread states, retries, closing and folder switches during a walk, projection and routes. `ui/scripts/test-typical-setups.mjs` covers filters, floors, spots, denominators and gap text.
+**Automated.** `test_typical_setups.py` (synthetic names) covers copied, split and mixed folders, unidentified files, unread states, the choice between copies of a round, retries, closing and folder switches during a walk, the preparation boundary, projection and routes. `ui/scripts/test-typical-setups.mjs` covers filters, floors, spots, denominators, gap text, the one-request-at-a-time polling helper and that the browser check refuses to run without a server address.
 
 **Saved matches, 2026-12-30.** Nine saved matches (build `10079330`) copied into ignored `out/`, plus two files of one older public recording and a folder with copies from two matches. Of 45 identified rounds, 33 were read and 12 were not:
 
@@ -45,7 +45,9 @@ Both teams are pooled. There are no player names, profile ids or match keys in t
 | Chalet | 3 | 17 |
 | Bank | 2 | 8 |
 
-The older files were listed as unidentified and the mixed folder was left out. A truncated copy added afterwards was named with its parser failure and left pending. `ui/scripts/check-typical-setups.cjs` passed in headless Edge at 1440×900 (dark and light) and 390×844: **Analyse**, the running state, every floor tab of the five maps at 1440 (Kanal B, B1, 1F, 2F, Roof) with thrown items and single-round spots shown, spots inside the plan, all four header links visible, spot details and no horizontal page scroll. The Plan reference link and **Back to Match Review** were followed once.
+The older files were listed as unidentified and the mixed folder was left out. A truncated copy added afterwards was named with its parser failure and left pending. `ui/scripts/check-typical-setups.cjs <server URL>` passed in headless Edge at 1440×900 (dark and light) and 390×844: **Analyse**, the running state, every floor tab of the five maps at 1440 (Kanal B, B1, 1F, 2F, Roof) with thrown items and single-round spots shown, spots inside the plan, all four header links visible, spot details and no horizontal page scroll. The Plan reference link and **Back to Match Review** were followed once.
+
+Review fixes to copy selection, unread counting, the preparation boundary and polling came after this run and are covered by automated tests only; no saved match with two recordings of one round was run.
 
 **Not established.** No point, label or spot was compared with in-game footage. The installed app, a fully cold walk of a large library and a replay-folder change or app exit during a real walk were not run.
 

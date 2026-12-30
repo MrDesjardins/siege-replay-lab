@@ -89,6 +89,7 @@ class DeathPatternService:
     algorithm = dp.ALGORITHM
     folder = "death-patterns"
     thread_name = "death-patterns"
+    subject = "death patterns"
 
     def __init__(self, library, revision_of: Callable[[Any], str], api_error: type[Exception]):
         self.library = library
@@ -257,7 +258,7 @@ class DeathPatternService:
             snapshot = self._inventory_snapshot(matches, generation)
             if self._current_generation() == generation:
                 return snapshot
-        raise self.ApiError(409, "the replay folder changed while loading death patterns; try again")
+        raise self.ApiError(409, f"the replay folder changed while loading {self.subject}; try again")
 
     # -- analysis -------------------------------------------------------------
 
@@ -322,17 +323,23 @@ class DeathPatternService:
 
         used_for_record: list = []
         record = None
+        unread_files: set[str] = set()  # named for their clock, though nothing of theirs was decoded
         if chosen_groups:
             used = [group["chosen"] for group in chosen_groups]
             try:
                 record = decode(used, [group["raw"] for group in chosen_groups])
                 used_for_record = used
+                # Another copy of a round may hold what the chosen one does not.
+                if any(len(group["candidates"]) > 1 and not self._usable(record, group["chosen"].name)
+                       for group in chosen_groups):
+                    record, used_for_record = None, []
             except Exception as exc:  # noqa: BLE001 - retried one file at a time below
                 if self._stops_the_match(exc):
                     raise
         if record is None:
             records = []
             for group in chosen_groups:
+                fallback = unread = None  # a decoded copy that is not usable; a copy with no clock
                 for _, original in group["candidates"]:
                     item = sealed_by_name[original.name]
                     if item.name in excluded or item.name in retry:
@@ -344,6 +351,7 @@ class DeathPatternService:
                         single = decode([item], [raw])
                     except native_tracks.UnsupportedRoundClock:
                         excluded[item.name] = REASON_CLOCK
+                        unread = unread or (item.name, self._unread_record(item, identities[item.name], raw))
                         continue
                     except Exception as exc:  # noqa: BLE001 - one recording must not hide the rest
                         if self._stops_the_match(exc):
@@ -351,18 +359,27 @@ class DeathPatternService:
                         traceback.print_exc()
                         retry[item.name] = REASON_DECODE
                         continue
-                    records.append(single)
-                    used_for_record.append(item)
-                    break
+                    if self._usable(single, item.name):
+                        fallback = (item, single)
+                        break
+                    fallback = fallback or (item, single)
+                if fallback is not None:
+                    used_for_record.append(fallback[0])
+                    records.append(fallback[1])
+                elif unread is not None and unread[1] is not None:
+                    unread_files.add(unread[0])
+                    records.append(unread[1])
             record = self._merge(records)
 
         # A round another copy supplied needs no retry; other copies of it count once.
-        supplied = {identities[item.name]["realRound"] for item in used_for_record}
         used_names = {item.name for item in used_for_record}
-        for real_round in supplied:
+        supplied = {identities[name]["realRound"] for name in used_names if self._usable(record, name)}
+        counted = {identities[name]["realRound"] for name in used_names | unread_files}
+        for real_round in counted:
             for _, original in groups[real_round]:
                 if original.name in retry:
-                    excluded[original.name] = retry.pop(original.name)
+                    if real_round in supplied:
+                        excluded[original.name] = retry.pop(original.name)
                 elif original.name not in used_names:
                     excluded.setdefault(original.name, REASON_DUPLICATE)
 
@@ -372,6 +389,14 @@ class DeathPatternService:
                 "files": {"used": [item.name for item in used_for_record],
                           "excluded": listed(excluded), "retry": listed(retry)},
                 "geometry": self.geometry_stamp(slug) if record else None, "record": record}
+
+    def _usable(self, record: dict, file_name: str) -> bool:
+        """Whether a decoded copy gives what this walk is after; if not, another copy is tried."""
+        return True
+
+    def _unread_record(self, item, identity: Mapping, raw: Mapping) -> dict | None:
+        """What to keep for a round when no copy of it has a supported clock."""
+        return None
 
     def _payload(self, match, items, raws) -> dict:
         try:
@@ -541,16 +566,27 @@ class DeathPatternService:
             entries.append({"matchId": match.id, "name": match.name,
                             "playedAt": (snapshot["inventory"].get(match.id) or {}).get("playedAt"),
                             "record": stored["record"]})
-        canonical = dp.canonical_sources(entries)
+        canonical = self._canonical_sources(entries)
+        named = {(item["matchId"], item["file"]) for item in excluded_files}
         for entry in entries:
-            for source in entry["record"].get("_sources") or []:
+            for source in self._copies(entry["record"]):
                 real_round, file_name = source.get("realRound"), source.get("file")
                 if (isinstance(real_round, str) and isinstance(file_name, str)
                         and real_round in canonical
-                        and canonical[real_round] != (entry["matchId"], file_name)):
+                        and canonical[real_round] != (entry["matchId"], file_name)
+                        and (entry["matchId"], file_name) not in named):
                     excluded_files.append({"matchId": entry["matchId"], "name": entry["name"],
                                            "file": file_name, "reason": REASON_DUPLICATE})
         return entries, excluded_files, folder_records
+
+    @staticmethod
+    def _copies(record: Mapping) -> Sequence[Mapping]:
+        """The copies a record holds, each with its ``realRound`` and ``file``."""
+        return record.get("_sources") or []
+
+    def _canonical_sources(self, entries: Sequence[dict]) -> dict[str, tuple[str, str]]:
+        """The one (match, file) counted for each real round across folders."""
+        return dp.canonical_sources(entries)
 
     def _coverage(self, snapshot: Mapping, entries: Sequence[dict], folder_records: Mapping) -> dict:
         """How many real matches are read, pending or left out, and which files are unidentified."""

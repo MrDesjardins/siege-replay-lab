@@ -1,6 +1,6 @@
 /**
  * Typical setups: gadget records seen per map across the saved replays
- * (`GET /api/setups`, docs/research/TYPICAL_SETUPS.md). Pure helpers for the
+ * (`GET /api/setups`, docs/TYPICAL_SETUPS.md). Pure helpers for the
  * page; nothing here names a gadget kind with certainty or recommends a setup.
  */
 import { gadgetIcon } from './gadgetIcons.ts';
@@ -233,4 +233,34 @@ export function parseSetupsHash(hash: string): { map: string | null } {
   const params = new URLSearchParams(query < 0 ? '' : hash.slice(query + 1));
   const map = params.get('map');
   return { map: map && /^[a-z0-9-]{1,40}$/.test(map) ? map : null };
+}
+
+/**
+ * One request at a time for a polled value. A `load` while one is in flight does nothing, so a slow answer is
+ * applied rather than overtaken; `load(true)` replaces it, and `cancel` drops it.
+ */
+export function singleFlight<T>(
+  request: () => Promise<T>, apply: (value: T) => void, fail: (failure: unknown) => void,
+) {
+  let latest = 0;
+  let pending = false;
+  return {
+    async load(force = false): Promise<void> {
+      if (pending && !force) return;
+      const ticket = ++latest;
+      pending = true;
+      try {
+        const value = await request();
+        if (ticket === latest) apply(value);
+      } catch (failure) {
+        if (ticket === latest) fail(failure);
+      } finally {
+        if (ticket === latest) pending = false;
+      }
+    },
+    cancel(): void {
+      latest += 1;
+      pending = false;
+    },
+  };
 }

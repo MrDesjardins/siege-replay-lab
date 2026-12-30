@@ -16,7 +16,7 @@ to it. The original phase-one JSON API contract is in docs/archive/PLAN.md:
     GET  /api/matches/{id}/coaching?player=NAME&round=N&file=R01.rec
     GET  /api/coaching/death-patterns?player=NAME&profile=ID   recurring deaths across matches (docs/DEATH_PATTERNS.md)
     POST /api/coaching/death-patterns/analyse       start the background walk over the library (session token)
-    GET  /api/setups[/SLUG]         gadget records per map across the library (docs/research/TYPICAL_SETUPS.md)
+    GET  /api/setups[/SLUG]         gadget records per map across the library (docs/TYPICAL_SETUPS.md)
     POST /api/setups/analyse        start the background walk over the library (session token)
     GET|POST /api/matches/{id}/calibration?map=SLUG&build=...&sheet=N
     POST /api/matches/{id}/encounters   <siege-encounter/1 manifest>
@@ -3860,7 +3860,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
             raise ApiError(404, "not found")
 
     def _api_setups(self, method: str, segments: list[str]) -> None:
-        """Gadget records per map across the replay library (docs/research/TYPICAL_SETUPS.md)."""
+        """Gadget records per map across the replay library (docs/TYPICAL_SETUPS.md)."""
         service = self.server.library.typical_setups
         if segments == ["api", "setups", "analyse"] and method == "POST":
             self._require_app_token()

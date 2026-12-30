@@ -27,7 +27,7 @@ from death_pattern_service import DeathPatternService
 from research.native import extract, gadget_evidence as ge
 
 SCHEMA = "typical-setups/1"
-ALGORITHM = f"typical-setups/1+markers{ge.MARKER_VERSION}"
+ALGORITHM = f"typical-setups/2+markers{ge.MARKER_VERSION}"
 SHEET = (1600, 900)
 # Registrations good enough to draw a world position on a plan.
 PLACEABLE = frozenset({"fitted", "approximate"})
@@ -99,6 +99,8 @@ def round_row(raw: Mapping[str, Any], native_round: Mapping[str, Any]) -> dict[s
         source = "role" if item.get("basis") == ge.HEADER_ROLE else "parser"
         points.append({"label": label, "operator": operator,
                        "side": sides[source].get(ge.normalized(operator)),
+                       # Decided on the time as read: rounding would move 44.96 s out of preparation.
+                       "phase": "prep" if item["time"] < extract.PREP_SECONDS else "action",
                        "t": round(item["time"], 1), "x": round(item["x"], 2), "y": round(item["y"], 2),
                        "z": round(item["z"], 2),
                        **({"basis": item["basis"]} if item.get("basis") else {})})
@@ -146,6 +148,7 @@ class TypicalSetupsService(DeathPatternService):
     algorithm = ALGORITHM
     folder = "typical-setups"
     thread_name = "typical-setups"
+    subject = "typical setups"
 
     def geometry_stamp(self, slug: str | None) -> str:
         return "unprojected"  # records hold world positions; a re-fit changes nothing stored
@@ -160,14 +163,25 @@ class TypicalSetupsService(DeathPatternService):
         rounds = payload.get("rounds") or []
         if len(rounds) != len(items):
             raise self.ApiError(500, "the native payload and replay files disagree on the round count")
-        rows, sources = [], []
-        for item, key, raw, native_round in zip(items, keys, raws, rounds, strict=True):
-            row = round_row(raw, native_round)
-            identity = {"realMatch": key.get("realMatch"), "realRound": key.get("realRound")}
-            rows.append({"file": item.name, **identity, "slug": self._round_slug(raw), **row})
-            sources.append({"file": item.name, "revision": self.revision_of(item),
-                            "round": row["number"], **identity})
+        rows = [self._row(item, key, raw, native_round)
+                for item, key, raw, native_round in zip(items, keys, raws, rounds, strict=True)]
+        # Sources are the rounds that were read, so an unread copy never stands for its round in coverage.
+        sources = [{"file": row["file"], "revision": self.revision_of(item), "round": row["number"],
+                    "realMatch": row["realMatch"], "realRound": row["realRound"]}
+                   for item, row in zip(items, rows, strict=True) if row["state"] == READ]
         return {"map": {"slug": None}, "rounds": rows, "_sources": sources}
+
+    def _row(self, item, identity: Mapping, raw: Mapping, native_round: Mapping) -> dict:
+        return {"file": item.name, "realMatch": identity.get("realMatch"), "realRound": identity.get("realRound"),
+                "slug": self._round_slug(raw), **round_row(raw, native_round)}
+
+    def _usable(self, record: dict, file_name: str) -> bool:
+        return any(row["file"] == file_name and row["state"] == READ for row in (record or {}).get("rounds") or [])
+
+    def _unread_record(self, item, identity: Mapping, raw: Mapping) -> dict:
+        number = raw.get("roundNumber")
+        row = self._row(item, identity, raw, {"number": number + 1 if isinstance(number, int) else None})
+        return {"map": {"slug": None}, "rounds": [row], "_sources": []}
 
     @staticmethod
     def _merge(records: Sequence[dict]) -> dict | None:
@@ -179,19 +193,32 @@ class TypicalSetupsService(DeathPatternService):
 
     # -- results -----------------------------------------------------------
 
-    def _collect(self) -> dict:
-        """One row per real round, from the copy that could be read."""
-        snapshot = self._inventory_for_results()
-        entries, excluded_files, folder_records = self._stored(snapshot)
-        coverage = self._coverage(snapshot, entries, folder_records)
-        chosen: dict[str, tuple[tuple, dict]] = {}
+    @staticmethod
+    def _best(entries: Sequence[dict]) -> dict[str, tuple[str, dict]]:
+        """The (match, row) counted for each identified real round: a read copy first."""
+        chosen: dict[str, tuple[tuple, str, dict]] = {}
         for entry in entries:
             for row in entry["record"].get("rounds") or []:
                 if row.get("realMatch") is None:
                     continue  # it may be a copy of another round, so it is listed and not counted
                 rank = (row["state"] != READ, entry.get("playedAt") or "", entry["matchId"], row["file"])
                 if row["realRound"] not in chosen or rank < chosen[row["realRound"]][0]:
-                    chosen[row["realRound"]] = (rank, row)
+                    chosen[row["realRound"]] = (rank, entry["matchId"], row)
+        return {key: (match_id, row) for key, (_, match_id, row) in chosen.items()}
+
+    @staticmethod
+    def _copies(record: Mapping) -> Sequence[Mapping]:
+        return record.get("rounds") or []
+
+    def _canonical_sources(self, entries: Sequence[dict]) -> dict[str, tuple[str, str]]:
+        return {key: (match_id, row["file"]) for key, (match_id, row) in self._best(entries).items()}
+
+    def _collect(self) -> dict:
+        """One row per real round, from a copy that was read if any was."""
+        snapshot = self._inventory_for_results()
+        entries, excluded_files, folder_records = self._stored(snapshot)
+        coverage = self._coverage(snapshot, entries, folder_records)
+        chosen = self._best(entries)
         rows = [chosen[key][1] for key in sorted(chosen)]
         return {"rows": rows, "coverage": coverage, "excludedFiles": excluded_files}
 
@@ -245,8 +272,7 @@ class TypicalSetupsService(DeathPatternService):
                 sites[row["site"]] += 1
             # Response-local numbers: the private match key never leaves the server.
             match = match_index.setdefault(row["realMatch"], len(match_index))
-            points.extend({**point, "round": index, "match": match, "site": row["site"],
-                           "phase": "prep" if point["t"] < extract.PREP_SECONDS else "action"}
+            points.extend({**point, "round": index, "match": match, "site": row["site"]}
                           for point in row["points"])
         floors, registration, points = project(slug, points)
         return {"schema": SCHEMA, "slug": slug, "title": map3d.MAPS[slug]["title"], "limits": LIMITS,

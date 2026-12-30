@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   NO_FILTERS, UNPLACED, defaultFloor, filterPoints, gapNotes, isSetupsHash, labelCounts, operatorText,
-  parseSetupsHash, readRounds, sampleText, setupsHref, spotText, spots,
+  parseSetupsHash, readRounds, sampleText, setupsHref, singleFlight, spotText, spots,
 } from '../src/lib/typicalSetups.ts';
 
 const point = extra => ({
@@ -97,4 +99,61 @@ test('the setups hash carries only a safe map slug', () => {
   assert.equal(isSetupsHash('#setupsx'), false);
   assert.deepEqual(parseSetupsHash(setupsHref('villa')), { map: 'villa' });
   assert.deepEqual(parseSetupsHash('#setups?map=../etc'), { map: null });
+});
+
+/** A loader whose requests are settled by hand. */
+function loader() {
+  const requests = [];
+  const seen = [];
+  const load = singleFlight(() => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+    value => seen.push(value), failure => seen.push(failure.message));
+  return { requests, seen, load };
+}
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+test('a poll waits for the request in flight, so a slow answer is applied', async () => {
+  const { requests, seen, load } = loader();
+  load.load();
+  load.load();
+  assert.equal(requests.length, 1);
+  requests[0].resolve('slow');
+  await settled();
+  assert.deepEqual(seen, ['slow']);
+  load.load();
+  requests[1].reject(new Error('down'));
+  await settled();
+  load.load();
+  assert.equal(requests.length, 3, 'a failure does not stop the polling');
+});
+
+test('a forced load replaces the request in flight, and cancel drops it', async () => {
+  const { requests, seen, load } = loader();
+  load.load();
+  load.load(true);
+  requests[0].resolve('before the walk started');
+  await settled();
+  load.load();
+  assert.equal(requests.length, 2, 'the older answer does not free the slot');
+  requests[1].resolve('after');
+  await settled();
+  load.load();
+  load.cancel();
+  requests[2].resolve('after leaving the page');
+  await settled();
+  load.load();
+  assert.deepEqual([seen, requests.length], [['after'], 4]);
+});
+
+test('the browser check needs a server address, and launches nothing without one', () => {
+  // Stands in for Playwright, so no browser can start and no server can be reached.
+  const stub = "const Module = require('node:module'); const load = Module._load;"
+    + "Module._load = function (name, ...rest) { return name === 'playwright-core'"
+    + " ? { chromium: { launch: async () => { console.error('LAUNCHED'); process.exit(3); } } }"
+    + " : load.call(this, name, ...rest); };";
+  const script = fileURLToPath(new URL('./check-typical-setups.cjs', import.meta.url));
+  const run = spawnSync(process.execPath, ['-e',
+    `${stub}require(${JSON.stringify(script)})`], { encoding: 'utf8', timeout: 60000 });
+  assert.doesNotMatch(run.stderr, /LAUNCHED/);
+  assert.match(run.stderr, /Usage: .*check-typical-setups\.cjs <server URL>/);
+  assert.equal(run.status, 2);
 });

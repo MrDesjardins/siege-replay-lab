@@ -1,4 +1,6 @@
+import itertools
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -52,6 +54,24 @@ def build_from_raws(directory, raws, **kwargs):
     """A native payload with one claymore per round."""
     return {"match": {"map_guess": {"name": "Villa"}},
             "rounds": [decoded(item["roundNumber"] + 1, [candidate()]) for item in raws]}
+
+
+def build_reading(unreadable=(), unsupported_clock=()):
+    """One claymore per readable copy; copies are named ``folder/file``."""
+    def build(directory, raws, **kwargs):
+        rounds = []
+        for path, item in kwargs["round_pairs"]:
+            name = f"{path.parent.name}/{path.name}"
+            if name in unsupported_clock:
+                raise native_tracks.UnsupportedRoundClock("unsupported")
+            read = name not in unreadable
+            rounds.append(decoded(item["roundNumber"] + 1, [candidate()] if read else [], read=read))
+        return {"rounds": rounds}
+    return build
+
+
+def listed(overview):
+    return sorted((item["matchId"], item["file"]) for item in overview["excludedFiles"])
 
 
 class Case(unittest.TestCase):
@@ -158,6 +178,84 @@ class CountingTest(Case):
         self.assertEqual((counts["rounds"], counts["readRounds"]), (1, 1))
 
 
+class CopyTest(Case):
+    """Which copy of one round is counted, and which ones are listed as left out."""
+
+    COPY = {("a", "R01-copy.rec"): header("match-a", 1)}
+
+    def one_folder(self, **kwargs):
+        service, library = self.service([self.match("a", ["R01.rec", "R01-copy.rec"])], metadata=self.COPY,
+                                        **kwargs)
+        self.run_job(service)
+        return service, library
+
+    def two_folders(self, **kwargs):
+        service, _ = self.service([self.match("a", ["R01.rec"]), self.match("b", ["R01.rec"])],
+                                  metadata={("b", "R01.rec"): header("match-a", 1)}, **kwargs)
+        self.run_job(service)
+        return service
+
+    def assert_counts(self, service, rounds, read, unreadable):
+        counts = service.overview()["rounds"]
+        self.assertEqual((counts["rounds"], counts["readRounds"], counts["unreadable"]), (rounds, read, unreadable))
+
+    def test_a_readable_copy_in_the_same_folder_is_decoded_when_the_first_fails_the_gate(self):
+        service, _ = self.one_folder(build=build_reading(unreadable={"a/R01.rec"}))
+        self.assert_counts(service, 1, 1, 0)
+        self.assertEqual(len(service.map_view("villa")["points"]), 1)
+        self.assertEqual(listed(service.overview()), [("a", "R01.rec")])
+
+    def test_a_copy_that_may_yet_be_readable_is_retried_while_the_other_fails_the_gate(self):
+        failing = [True]
+
+        def parse(item):
+            if failing[0] and item.name == "R01-copy.rec":
+                raise FakeError(504, "parser timed out")
+            return raw(0)
+        service, _ = self.one_folder(parse=parse, build=build_reading(unreadable={"a/R01.rec"}))
+        self.assert_counts(service, 1, 0, 1)
+        overview = service.overview()
+        self.assertEqual((overview["matches"]["pending"], listed(overview)), (1, [("a", "R01-copy.rec")]))
+        self.assertIn("retried", overview["excludedFiles"][0]["reason"])
+        failing[0] = False
+        self.run_job(service)
+        self.assert_counts(service, 1, 1, 0)
+        self.assertEqual(service.overview()["matches"]["pending"], 0)
+
+    def test_two_copies_that_fail_the_gate_are_one_unread_round(self):
+        service, _ = self.one_folder(build=build_reading(unreadable={"a/R01.rec", "a/R01-copy.rec"}))
+        self.assert_counts(service, 1, 0, 1)
+        self.assertEqual(listed(service.overview()), [("a", "R01-copy.rec")])
+
+    def test_the_counted_copy_of_another_folder_is_not_listed_as_the_duplicate(self):
+        service = self.two_folders(build=build_reading(unreadable={"a/R01.rec"}))
+        self.assert_counts(service, 1, 1, 0)
+        self.assertEqual(listed(service.overview()), [("a", "R01.rec")])
+
+    def test_an_unsupported_round_clock_is_a_round_not_read(self):
+        service, _ = self.service([self.match("a", ["R01.rec", "R02.rec"])],
+                                  build=build_reading(unsupported_clock={"a/R02.rec"}))
+        self.run_job(service)
+        self.assert_counts(service, 2, 1, 1)
+        self.assertEqual(listed(service.overview()), [("a", "R02.rec")])
+        self.assertIn("round clock", service.overview()["excludedFiles"][0]["reason"])
+        view = service.map_view("villa")
+        self.assertEqual((view["rounds"], view["readRounds"]), (2, 1))
+
+    def test_a_match_with_only_unsupported_clocks_shows_its_rounds_as_not_read(self):
+        service, _ = self.service([self.match("a", ["R01.rec"])],
+                                  build=build_reading(unsupported_clock={"a/R01.rec"}))
+        self.run_job(service)
+        self.assert_counts(service, 1, 0, 1)
+        overview = service.overview()
+        self.assertEqual((overview["matches"]["pending"], overview["matches"]["excluded"]), (0, []))
+
+    def test_an_unsupported_clock_copy_is_not_unread_when_another_copy_was_read(self):
+        service = self.two_folders(build=build_reading(unsupported_clock={"a/R01.rec"}))
+        self.assert_counts(service, 1, 1, 0)
+        self.assertEqual(listed(service.overview()), [("a", "R01.rec")], "named once")
+
+
 class WalkTest(Case):
     def test_a_timeout_is_retried_and_not_cached(self):
         failing = [True]
@@ -262,6 +360,31 @@ class RowTest(unittest.TestCase):
 
     def test_phase_uses_the_preparation_length(self):
         self.assertEqual(extract.PREP_SECONDS, 45)
+
+
+class PageTest(Case):
+    def test_the_phase_is_decided_before_the_time_is_rounded(self):
+        rounds = [decoded(1, [candidate(t=44.96), candidate(t=45.0, x=9.0)])]
+        service, _ = self.service([self.match("a", ["R01.rec"])], build=lambda *a, **k: {"rounds": rounds})
+        self.run_job(service)
+        points = service.map_view("villa")["points"]
+        self.assertEqual([(point["t"], point["phase"]) for point in points], [(45.0, "prep"), (45.0, "action")])
+
+    def test_a_folder_switch_while_loading_names_this_page(self):
+        service, _ = self.service([])
+        with mock.patch.object(service, "_current_generation", side_effect=itertools.count().__next__):
+            with self.assertRaises(FakeError) as caught:
+                service.overview()
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("typical setups", caught.exception.message)
+
+    def test_the_page_document_named_in_the_source_exists(self):
+        here = Path(__file__).resolve().parent
+        for name in ("server.py", "typical_setups.py", "ui/src/api.ts", "ui/src/lib/typicalSetups.ts"):
+            text = (here / name).read_text(encoding="utf-8")
+            for found in re.findall(r"docs/[\w/]*TYPICAL_SETUPS\.md", text):
+                with self.subTest(source=name, document=found):
+                    self.assertTrue((here / found).is_file())
 
 
 class RouteTest(unittest.TestCase):

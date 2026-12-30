@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { fetchSetupsMap, fetchSetupsOverview, startSetups } from '../api';
 import { getMap3D } from '../aim/data';
 import type { Map3D } from '../aim/types';
@@ -6,7 +6,7 @@ import { blueprintMap } from '../lib/blueprintMaps';
 import { gadgetIcon } from '../lib/gadgetIcons';
 import {
   NO_FILTERS, UNPLACED, defaultFloor, filterPoints, gapNotes, isMixed, isPlacement, labelCounts, operatorText,
-  parseSetupsHash, pointFloor, readRounds, sampleText, setupsHref, sortedCounts, spotText, spots,
+  parseSetupsHash, pointFloor, readRounds, sampleText, setupsHref, singleFlight, sortedCounts, spotText, spots,
   type SetupFilters, type SetupPhase, type SetupSide, type SetupsMap, type SetupsOverview, type Spot,
 } from '../lib/typicalSetups';
 import { useLightScheme } from '../lib/usePlanArt';
@@ -22,33 +22,26 @@ export default function TypicalSetups({ hash }: { hash: string }) {
   const [overview, setOverview] = useState<SetupsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const latest = useRef(0);
-
-  const load = useCallback(async () => {
-    const ticket = ++latest.current;
-    try {
-      const next = await fetchSetupsOverview();
-      if (ticket === latest.current) { setOverview(next); setError(null); }
-    } catch (failure) {
-      if (ticket === latest.current) setError(errorText(failure));
-    }
-  }, []);
+  const [loader] = useState(() => singleFlight(fetchSetupsOverview,
+    next => { setOverview(next); setError(null); },
+    failure => setError(errorText(failure))));
   useEffect(() => {
-    void load();
-    return () => { latest.current += 1; };
-  }, [load]);
+    void loader.load();
+    return () => loader.cancel();
+  }, [loader]);
   const running = overview?.job.state === 'running';
   useEffect(() => {
     if (!running) return undefined;
-    const timer = window.setInterval(() => void load(), POLL_MS);
+    const timer = window.setInterval(() => void loader.load(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [running, load]);
+  }, [running, loader]);
 
   const analyse = async () => {
     setStarting(true);
     try {
       await startSetups();
-      await load();
+      // An answer asked for before the walk started would not show it.
+      await loader.load(true);
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -75,7 +68,7 @@ export default function TypicalSetups({ hash }: { hash: string }) {
       </p>
     </header>
     {error && <p role="alert" className="setups-empty">Typical setups failed: {error}{' '}
-      <button type="button" className="btn btn--ghost btn--compact" onClick={() => void load()}>Retry</button></p>}
+      <button type="button" className="btn btn--ghost btn--compact" onClick={() => void loader.load(true)}>Retry</button></p>}
     {!overview && !error && <p role="status">Loading typical setups…</p>}
     {overview && <>
       <Coverage overview={overview} starting={starting} onAnalyse={() => void analyse()} />

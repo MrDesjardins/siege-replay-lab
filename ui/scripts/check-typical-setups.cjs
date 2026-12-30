@@ -1,15 +1,21 @@
 // Headless browser check of the Typical setups page against a running server
 // whose replay folder holds saved matches.
 //   node scripts/check-typical-setups.cjs http://127.0.0.1:8799 ../out/typical-check/shots
-// It presses Analyse when some matches are still unread, so point it at a test
-// server with its own --cache-dir.
+// The address is required: it presses Analyse when some matches are still
+// unread, so point it at a test server with its own --cache-dir.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 
+if (!process.argv[2]) {
+  console.error('Usage: node scripts/check-typical-setups.cjs <server URL> [screenshot folder]\n'
+    + 'Name a test server with its own --cache-dir: this presses Analyse.');
+  process.exit(2);
+}
+
 (async () => {
-  const base = new URL(process.argv[2] || 'http://127.0.0.1:8765');
+  const base = new URL(process.argv[2]);
   const shots = path.resolve(process.argv[3] || '.');
   fs.mkdirSync(shots, { recursive: true });
   const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true });
