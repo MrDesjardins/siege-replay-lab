@@ -5,6 +5,7 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import server
 
@@ -69,6 +70,33 @@ class DeathPatternRouteTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "/api/coaching/death-patterns/analyse")[0], 405)
         self.assertEqual(self.request("POST", "/api/coaching/death-patterns?player=Me", token=self.token)[0], 405)
         self.assertEqual(self.request("GET", "/api/coaching/unknown")[0], 404)
+
+
+class ClientAbortTest(unittest.TestCase):
+    """Windows raises ConnectionAbortedError when the browser cancels a fetch."""
+
+    def handler(self):
+        handler = object.__new__(server.ReplayRequestHandler)
+        handler.command, handler.path, handler.headers = "GET", "/api/health", {}
+        for name in ("send_response", "send_header", "end_headers"):
+            setattr(handler, name, mock.Mock())
+        handler.wfile = mock.Mock()
+        handler.wfile.write.side_effect = ConnectionAbortedError(10053, "aborted")
+        return handler
+
+    def test_an_abort_while_writing_a_response_is_ignored(self):
+        handler = self.handler()
+        handler._send_bytes(200, b"{}", "application/json")
+        handler.wfile.write.assert_called_once()
+
+    def test_an_abort_during_dispatch_is_a_disconnect_not_a_server_error(self):
+        handler = self.handler()
+        handler._require_loopback_host = mock.Mock(side_effect=ConnectionAbortedError(10053, "aborted"))
+        handler._error = mock.Mock()
+        with mock.patch.object(server.traceback, "print_exc") as printed:
+            handler._dispatch("GET")
+        handler._error.assert_not_called()
+        printed.assert_not_called()
 
 
 if __name__ == "__main__":
