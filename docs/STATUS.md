@@ -1,5 +1,7 @@
 # Current status and priorities
 
+- **2026-12-30 | Older branch follow-up.** Native 2D gadget icons now stay at the recorded point while labels can flip or hide. Ported the placement behavior from the Villa test branch. All 856 UI tests and the production build passed. Interactive playback was not checked. See [Activity](research/REPLAY_SCENES.md#reading-activity).
+
 - **2026-12-30 ? Remaining furniture warnings reviewed.** Local sheet crops and saved-track results were inspected for all eleven remaining flags. No further geometry change was supported. Independently labelled footage remains necessary. See the [opening review](research/WINDOW_REVIEW.md).
 
 - **2026-12-30 ? 3D openings and cover.** [Nine inferred window frames](research/WINDOW_REVIEW.md) across Kafe, Fortress, Border and Outback, seven conflicting Detailed props removed, and a Detailed bomb coverage notice. UI tests passed 856 with no skips and the production build passed. Inspected a Kafe Small Bakery render and checked touched local links. No new verified bomb positions. Eleven prop flags, remaining openings, in-app notice layout and independent footage checks are pending.

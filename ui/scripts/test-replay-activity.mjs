@@ -7,7 +7,7 @@ import { handReviewedPlan, reviewedPlan, roomAt } from '../src/aim/theater/revie
 import { suppressFloor } from '../src/aim/theater/details/filter.ts';
 import { detailContent } from '../src/aim/theater/details/registry.ts';
 import { buildRecapRound } from '../src/roundRecap/model.ts';
-import { gadgetCallout, gadgetIcon } from '../src/lib/gadgetIcons.ts';
+import { gadgetLabelBox, gadgetIcon } from '../src/lib/gadgetIcons.ts';
 
 const floors = [{ name:'1F', zMin:0, zMax:4 }, { name:'2F', zMin:4, zMax:8 }];
 const drop = {fromT:1, t:1.1, rounds:1, timeBasis:'group_tick'};
@@ -32,16 +32,12 @@ test('activity search combines floor, operator and gadget without depending on a
   assert.deepEqual(filterCandidates(rows,floors,'2F ace'), []);
 });
 
-test('gadget callouts clear a player, avoid a previous icon and flip at the right edge', () => {
-  const occupied = [{ x:145, y:145, w:30, h:30 }];
-  const first = gadgetCallout(160,160,120,364,318,occupied);
-  assert.equal(first.cx,160);
-  assert.ok(first.box.y + first.box.h < 145);
-  const next = gadgetCallout(160,160,0,364,318,[...occupied,first.box]);
-  assert.ok(next.box.y > 175);
-  assert.equal(gadgetCallout(333,160,130,364,318,[]).side,-1);
-  const dense = gadgetCallout(10,10,130,100,80,[{x:0,y:0,w:100,h:80}]);
-  assert.deepEqual([dense.cx,dense.cy,dense.side],[10,10,0]);
+test('only gadget labels flip or disappear when zoom crowds the projected point', () => {
+  const neighbors = [{ x:178, y:145, w:30, h:30 }];
+  assert.ok(gadgetLabelBox(160,160,100,364,318,[]).x > 160);
+  assert.ok(gadgetLabelBox(160,160,100,364,318,neighbors).x + 100 < 160);
+  assert.ok(gadgetLabelBox(333,160,130,364,318,[]).x + 130 < 333);
+  assert.equal(gadgetLabelBox(160,160,100,364,318,[...neighbors,{x:120,y:145,w:30,h:30}]), null);
 });
 
 test('a jump centers a final-frame point outside the destination player footprint', () => {

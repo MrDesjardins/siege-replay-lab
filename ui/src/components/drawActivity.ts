@@ -1,7 +1,7 @@
 import { type activityAt, burst, candidateLabel, effectAt, FACING_METRES, gadgetLabel, SHOT_COLORS, shotFade, type Effect } from '../lib/replayActivity';
 import { chargeLabel, chargePoint, openingCenter, openingExtent, pendingCharges, visibleChanges, type Opening } from '../roundRecap/destruction';
 import type { NativeProjection } from '../lib/nativeTracks';
-import { drawGadgetIcon, gadgetCallout, HELD_OPACITY, ICON_INK } from '../lib/gadgetIcons';
+import { drawGadgetIcon, gadgetLabelBox, HELD_OPACITY, ICON_SIZE } from '../lib/gadgetIcons';
 
 export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativeProjection, floor: string | null, time: number,
   { shots, gadgets, candidates }: ReturnType<typeof activityAt>, changes: Opening[], effects: Effect[],
@@ -130,25 +130,23 @@ export function drawActivity(ctx: CanvasRenderingContext2D, projection: NativePr
     tag(x,y,change.kind === 'hatch' ? '≈ Hatch' : '≈ Prep activity',color);
   }
   ctx.font = '600 12px system-ui';
-  for (const candidate of candidates) {
-    const x = px(candidate.x), y = py(candidate.y);
-    if (x < 0 || y < 0 || x > viewport.w || y > viewport.h) continue;
-    const text = candidateLabel(candidate);
-    const width = candidate.held ? 0 : ctx.measureText(text).width + 10;
-    const { cx, cy, side, box } = gadgetCallout(x, y, width, viewport.w, viewport.h, occupied);
-    occupied.push(box);
+  const radius = ICON_SIZE / 2;
+  const markers = candidates.map(candidate => ({ candidate, x: px(candidate.x), y: py(candidate.y) }))
+    .filter(({ x, y }) => x >= -radius && y >= -radius && x <= viewport.w + radius && y <= viewport.h + radius);
+  for (const { x, y } of markers) occupied.push({ x: x-radius, y: y-radius, w: ICON_SIZE, h: ICON_SIZE });
+  // Draw fresh observations over placement history when the coordinates coincide.
+  markers.sort((a, b) => Number(b.candidate.held) - Number(a.candidate.held));
+  for (const { candidate, x, y } of markers) {
     ctx.globalAlpha = candidate.held ? HELD_OPACITY : 1;
-    if (cx !== x || cy !== y) {
-      ctx.beginPath();
-      ctx.moveTo(x,y);
-      ctx.lineTo(cx,cy);
-      ctx.strokeStyle = ICON_INK;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-    drawGadgetIcon(ctx, candidate.label, cx, cy, candidate.held);
+    drawGadgetIcon(ctx, candidate.label, x, y, candidate.held);
     ctx.globalAlpha = 1;
-    if (!candidate.held && side) tag(side > 0 ? cx + 8 : box.x - 8, cy, text, '#ffe6a3');
+    if (candidate.held) continue;
+    const text = candidateLabel(candidate);
+    const box = gadgetLabelBox(x, y, ctx.measureText(text).width + 8, viewport.w, viewport.h, occupied);
+    if (box) {
+      occupied.push(box);
+      tag(box.x - 8, y, text, '#ffe6a3');
+    }
   }
   ctx.lineJoin = 'round';
   for (const shot of shots) {
