@@ -11,6 +11,18 @@ export function dressable(map: Pick<Map3D, 'registration'>, floor: Map3DFloor, s
     && floor.image === source.image && floor.imageCorners?.length === 4;
 }
 
+const footprintArea = (ring: readonly (readonly number[])[]) => Math.abs(ring.reduce(
+  (sum, p, i) => sum + p[0]! * ring.at(i - 1)![1]! - ring.at(i - 1)![0]! * p[1]!, 0)) / 2;
+
+/**
+ * A floor far smaller than the map's largest, such as a tower. Blanking everything around it
+ * would leave a camera that is looking elsewhere with an empty picture.
+ */
+export function tinyFloor(floors: readonly Pick<Map3DFloor, 'footprint'>[], index: number) {
+  const areas = floors.map(floor => footprintArea(floor.footprint ?? []));
+  return areas[index]! < Math.max(...areas) / 4;
+}
+
 /**
  * Which floor to dress, one at a time: the isolated one if a pack covers it, else the
  * lowest covered floor on stage. It counts as isolated only when nothing else is drawn.

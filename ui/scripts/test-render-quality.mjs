@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { detailedPresentation, dressable } from '../src/aim/theater/quality/quality.ts';
+import { detailedPresentation, dressable, tinyFloor } from '../src/aim/theater/quality/quality.ts';
 import chalet from '../src/aim/theater/quality/maps/chalet/index.ts';
 import { projectedFigureDetail } from '../src/three/quality/figure.ts';
 import { privateCacheOrigin, routePrivateCache } from './render-quality.cjs';
@@ -109,6 +109,14 @@ test('Detailed finishes require the fitted sheet a pack floor was traced for', (
   for (const change of [{ imageCorners: null }, { sheet: 2 }, { name: '1F' }, { image: '/blueprints/other.jpg' }]) {
     assert.ok(!dressable(map, { ...basement, ...change }, source), JSON.stringify(change));
   }
+});
+
+test('A tower far smaller than the other floors keeps its surroundings', () => {
+  const square = side => ({ footprint: [[0, 0], [side, 0], [side, side], [0, side]] });
+  const floors = [square(28), square(38), square(10), { footprint: [] }];
+  assert.equal(tinyFloor(floors, 0), false);
+  assert.equal(tinyFloor(floors, 1), false);
+  assert.equal(tinyFloor(floors, 2), true);
 });
 
 test('Figure detail holds through threshold jitter, then releases below 80 CSS pixels', () => {

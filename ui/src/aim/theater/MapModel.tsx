@@ -1,6 +1,7 @@
 import type { DetailedScene } from './quality/scene';
 import type { Shading } from './quality/surfaces/shading';
 import { splitPhantoms } from './quality/props/build';
+import { tinyFloor } from './quality/quality.ts';
 import { voidPatch } from './quality/surfaces/voids';
 import { useFloorContact } from './quality/lighting/contact';
 import { bindWallChanges, chargePoint, pendingCharges, openingExtent, openingHeight, renderedWallThickness, splitPanels, visibleChanges, type WallChange, type HatchChange, type Opening } from '../../roundRecap/destruction.ts';
@@ -739,9 +740,9 @@ export function MapModel({ map, floorStates, cutaway, geometryRef, showInterior 
   }), [map, stairs, balconies]);
   const invalidate = useThree(s => s.invalidate);
   useLayoutEffect(() => {
-    detailed?.shading.setIsolated(lit);
+    if (detailed) detailed.shading.setIsolated(lit, tinyFloor(map.floors, detailed.index));
     invalidate();
-  }, [detailed, lit, invalidate]);
+  }, [map, detailed, lit, invalidate]);
   // Memoized per plan and prop set: fresh wall arrays would rebind and redraw every wall on each commit.
   const plans = useMemo(() => map.floors.map((_, i) => {
     const balcony = balconies[i], shown = display[i];

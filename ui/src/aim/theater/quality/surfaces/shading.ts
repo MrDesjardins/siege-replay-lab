@@ -308,9 +308,10 @@ export function* createShadingSteps(floor: Map3DFloor, data: FloorPack, anisotro
     relight(spans: { a: Vec2; b: Vec2 }[]) {
       if (bake.update(spans)) light.needsUpdate = true;
     },
-    setIsolated(on: boolean) {
+    /** `surroundings` keeps the sheet painted around the floor. */
+    setIsolated(on: boolean, surroundings = false) {
       uniforms.detailLightStrength.value = on ? 1 : 0;
-      uniforms.detailVoid.value = on ? 1 : 0;
+      uniforms.detailVoid.value = on && !surroundings ? 1 : 0;
     },
     dispose() {
       for (const texture of textures) texture.dispose();
