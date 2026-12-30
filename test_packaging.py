@@ -112,6 +112,14 @@ def newer_python_uses(tree):
     return sorted(found)
 
 
+class BundledDataTest(unittest.TestCase):
+    def test_the_bundle_ships_the_printed_room_names(self):
+        import death_patterns
+        self.assertTrue(death_patterns.ROOM_LABELS_PATH.is_file())
+        spec = (REPO / "packaging" / "siege-replay-lab.spec").read_text(encoding="utf-8")
+        self.assertIn('"research" / "map3d" / "rooms" / "room_labels.json"', spec)
+
+
 class PythonSupportTest(unittest.TestCase):
     """Python 3.10 stays supported only while these guards hold (2026-12-17)."""
 

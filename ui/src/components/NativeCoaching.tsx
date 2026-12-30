@@ -4,6 +4,8 @@ import type {
   CoachingFinding,
   CoachingResponse,
   CoachingRound,
+  DeathPattern,
+  DeathPatternRow,
   NativePayload,
 } from '../types';
 import { clockLabel, fmtSeconds, teamColor } from '../lib/nativeTracks';
@@ -17,6 +19,8 @@ import './NativeCoaching.css';
 import './CoverageCards.css';
 import { OperatorIcon } from './OperatorIcon';
 import { TeamPositions } from './TeamPositions';
+import { DeathPatterns } from './DeathPatterns';
+import { verifiedProfileId } from '../lib/deathPatterns';
 
 export interface NativeCoachingProps {
   payload: NativePayload;
@@ -37,6 +41,8 @@ export interface NativeCoachingProps {
   cueStore?: PracticeCuesStore;
   cueContext?: PracticeCueContext;
   onOpenCue?: (cue: PracticeCue) => void;
+  /** Open one death from the cross-match Patterns tab in its own round. */
+  onOpenDeath?: (row: DeathPatternRow, pattern: DeathPattern, href: string) => void;
   /** Shared Match Review floor; the heatmap follows it when the band exists. */
   floor?: string | null;
   onFloor?: (floor: string | null) => void;
@@ -50,7 +56,7 @@ export interface NativeCoachingProps {
 
 const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2, positive: 3, info: 4 };
 
-type CoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks';
+type CoachTab = 'findings' | 'rounds' | 'spacing' | 'heatmap' | 'picks' | 'patterns';
 
 const COACH_TABS: { id: CoachTab; label: string }[] = [
   { id: 'findings', label: 'Findings' },
@@ -58,6 +64,7 @@ const COACH_TABS: { id: CoachTab; label: string }[] = [
   { id: 'spacing', label: 'Spacing' },
   { id: 'heatmap', label: 'Heatmap' },
   { id: 'picks', label: 'Picks' },
+  { id: 'patterns', label: 'Patterns' },
 ];
 
 function CoachTabs({ tab, onChange }: { tab: CoachTab; onChange: (next: CoachTab) => void }) {
@@ -545,7 +552,7 @@ function HeatmapPanel({ round, player, settings, onSettings, layer, floor, onFlo
 export function NativeCoaching({
   payload, coaching, round, player, time, onSelectRound, onJump, onRewind, canRewind, onSeekTime,
   focusPlayer, onFocusPlayer, selectedFinding, onSelectFinding,
-  cueStore, cueContext, floor, onFloor, initialTab, onTabChange,
+  cueStore, cueContext, onOpenDeath, floor, onFloor, initialTab, onTabChange,
   heatmap = DEFAULT_HEATMAP, onHeatmap, heatmapLayer = null,
 }: NativeCoachingProps) {
   const stats = round.playerStats[player];
@@ -764,6 +771,12 @@ export function NativeCoaching({
           {round.operatorGaps.map(team => <li key={team.team}><strong>{teamLabel(payload, team.team, team.side)} · {team.roles.filter(role => role.covered).length}/{team.roles.length} roles represented</strong>
             <small>{team.uncovered.length ? `No listed pick: ${team.uncovered.join(', ')}` : 'Every listed role has a matching pick.'}</small></li>)}
         </ul>}
+      </div>
+
+      <div className="coach-panel" role="tabpanel" id="coach-panel-patterns"
+        aria-labelledby="coach-tab-patterns" hidden={tab !== 'patterns'} tabIndex={0}>
+        <DeathPatterns player={player} profileId={verifiedProfileId(payload, round.number, player)}
+          active={tab === 'patterns'} onOpen={(row, pattern, href) => onOpenDeath?.(row, pattern, href)} />
       </div>
 
       <section aria-labelledby="coach-team-positions">

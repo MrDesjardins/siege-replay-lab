@@ -35,3 +35,13 @@ test('marks every guarded mutation for the token header while GETs stay open', (
   assert.equal(needsSrlToken('/api/matches/abc123/decode', 'POST'), false);
   assert.equal(needsSrlToken('/api/matches/decode-queue/extra', 'POST'), false);
 });
+
+test('requires the token on local mutations and the patterns analysis POST', () => {
+  assert.equal(needsSrlToken('/api/coaching/death-patterns/analyse', 'POST'), true);
+  assert.equal(needsSrlToken('/api/coaching/death-patterns/analyse', 'GET'), false);
+  assert.equal(needsSrlToken('/api/coaching/death-patterns?player=Me', 'GET'), false);
+  assert.equal(needsSrlToken('/api/matches/abc/diagnostics', 'POST'), true);
+  assert.equal(needsSrlToken('/api/app/replay-root', 'POST'), true);
+  assert.equal(needsSrlToken('/api/matches/abc/decode', 'POST'), false);
+  assert.equal(needsSrlToken('/api/coaching/death-patterns/analyse/x', 'POST'), false);
+});

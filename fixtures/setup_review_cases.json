@@ -1,0 +1,873 @@
+{
+ "comment": "Shared by ui/scripts/test-setup-review.mjs and test_death_patterns.py. Non-finite numbers are strings. A case's event/round entries replace the base's keys; dropEventKeys removes event keys. Keep both implementations in step with ui/src/lib/setupReview.ts.",
+ "floors": [
+  {
+   "name": "1F",
+   "zMin": 0,
+   "zMax": 3
+  },
+  {
+   "name": "2F",
+   "zMin": 3,
+   "zMax": 6
+  },
+  {
+   "name": "Outside bands",
+   "zMin": "-Infinity",
+   "zMax": "Infinity"
+  }
+ ],
+ "event": {
+  "type": "kill",
+  "timestampSource": "packet",
+  "packetBracketed": true,
+  "t": 139.272,
+  "victim": "V",
+  "victimPos": [
+   0,
+   0,
+   1
+  ],
+  "victimPosT": 138.652
+ },
+ "round": {
+  "players": [
+   {
+    "operator": "Hibana"
+   },
+   {
+    "operator": "Kapkan"
+   }
+  ],
+  "durationSeconds": 180,
+  "tracks": {
+   "V": [
+    [
+     138.6,
+     0,
+     0,
+     1,
+     0
+    ]
+   ]
+  },
+  "gadgetCandidates": [
+   {
+    "operator": "Hibana",
+    "label": "Claymore?",
+    "x": 1.2,
+    "y": 0,
+    "z": 1,
+    "time": 59.703
+   },
+   {
+    "operator": "Hibana",
+    "label": "Claymore?",
+    "x": 9,
+    "y": 0,
+    "z": 1,
+    "time": 68.738
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "Villa and Coastline distances use earlier observations on the event floor",
+   "expect": {
+    "count": 1,
+    "reason": null,
+    "times": [
+     59.703
+    ],
+    "distances": [
+     1.2
+    ]
+   }
+  },
+  {
+   "name": "EDD within five metres is a placement",
+   "expect": {
+    "count": 1,
+    "times": [
+     59.703
+    ],
+    "distances": [
+     2.94
+    ]
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Kapkan",
+      "label": "EDD?",
+      "x": 2.94,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: other floor",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 4,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: just beyond five metres",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 5.001,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: not earlier than the death",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 139.272
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: negative time",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": -1
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: NaN time",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": "NaN"
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: infinite y",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": "Infinity",
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: SELMA has no placement pin",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "SELMA?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: Mag-NET has no placement pin",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Mag-NET?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: Smoke grenade is not a placement",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Smoke?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: unknown label",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Other?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid candidate: operator not in round",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Absent",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "a header-role operator need not be in the parser roster",
+   "expect": {
+    "count": 1
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Absent",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703,
+      "basis": "header role"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a header-role candidate still needs a roster",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "players": [],
+    "gadgetCandidates": [
+     {
+      "operator": "Absent",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703,
+      "basis": "header role"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a header-role candidate still needs an operator",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703,
+      "basis": "header role"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ties sort by recency then source order and five metres is inclusive",
+   "expect": {
+    "count": 4,
+    "times": [
+     86,
+     86,
+     59.703
+    ],
+    "distances": [
+     1.2,
+     1.2,
+     1.2
+    ]
+   },
+   "round": {
+    "gadgetCandidates": [
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 59.703
+     },
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 1.2,
+      "y": 0,
+      "z": 1,
+      "time": 86
+     },
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": -1.2,
+      "y": 0,
+      "z": 1,
+      "time": 86
+     },
+     {
+      "operator": "Hibana",
+      "label": "Claymore?",
+      "x": 3,
+      "y": 4,
+      "z": 1,
+      "time": 59.703
+     }
+    ]
+   }
+  },
+  {
+   "name": "no candidates",
+   "expect": {
+    "count": 0,
+    "reason": "No earlier placements within 5 m on this floor."
+   },
+   "round": {
+    "gadgetCandidates": []
+   }
+  },
+  {
+   "name": "ineligible event: NaN time",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "t": "NaN"
+   }
+  },
+  {
+   "name": "ineligible event: not a kill",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "type": "plant"
+   }
+  },
+  {
+   "name": "ineligible event: feed clock time",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "timestampSource": "feed_clock"
+   }
+  },
+  {
+   "name": "ineligible event: packet not bracketed",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "packetBracketed": false
+   }
+  },
+  {
+   "name": "ineligible event: explicit null position",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPos": null
+   }
+  },
+  {
+   "name": "ineligible event: position on no floor",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPos": [
+     0,
+     0,
+     9
+    ]
+   }
+  },
+  {
+   "name": "ineligible event: anchor older than the gap rule",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPosT": 100
+   }
+  },
+  {
+   "name": "ineligible event: anchor after the death",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPosT": 140
+   }
+  },
+  {
+   "name": "ineligible event: non-finite position",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPos": [
+     "NaN",
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "name": "ineligible event: explicit null anchor time",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPosT": null
+   }
+  },
+  {
+   "name": "ineligible event: death after the round ends",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "t": 181,
+    "victimPosT": 180.9
+   }
+  },
+  {
+   "name": "ineligible event: negative death time",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "t": -1,
+    "victimPosT": -1.2
+   }
+  },
+  {
+   "name": "an empty roster has no placement operators",
+   "expect": {
+    "count": 0
+   },
+   "round": {
+    "players": []
+   }
+  },
+  {
+   "name": "legacy event without a position finds no sample past the track end",
+   "expect": {
+    "count": 0
+   },
+   "dropEventKeys": [
+    "victimPos"
+   ],
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       10,
+       0,
+       0,
+       1,
+       null
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "held victim fallback is rejected",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "dropEventKeys": [
+    "victimPos",
+    "victimPosT"
+   ],
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.8,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ],
+      [
+       139.4,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "an observed anchor then rows held to the death is observed",
+   "expect": {
+    "count": 1
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.49,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       138.652,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       138.69,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ],
+      [
+       139.09,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "the anchor must be an observed row, not a held one",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       137,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       138.6,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ],
+      [
+       139,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "fresh observed rows support the anchor",
+   "expect": {
+    "count": 1
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.6,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       138.8,
+       0,
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "legacy interpolation inside a clean track is observed",
+   "expect": {
+    "count": 1
+   },
+   "dropEventKeys": [
+    "victimPos",
+    "victimPosT"
+   ],
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.0,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       139.0,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       139.5,
+       0,
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "legacy interpolation across a gap is refused",
+   "expect": {
+    "count": 0
+   },
+   "dropEventKeys": [
+    "victimPos",
+    "victimPosT"
+   ],
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       137.0,
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       140.0,
+       0,
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "an explicit position needs a supporting observed row: no track",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "round": {
+    "tracks": {}
+   }
+  },
+  {
+   "name": "an explicit position needs a supporting observed row: anchor too old",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       137,
+       0,
+       0,
+       1,
+       0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "an explicit position needs a supporting observed row: held only",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.6,
+       0,
+       0,
+       1,
+       0,
+       "held"
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "name": "an explicit position needs a victim name",
+   "expect": {
+    "count": 0,
+    "reason": "No timed position for this event."
+   },
+   "event": {
+    "victim": null
+   },
+   "round": {
+    "tracks": {}
+   }
+  },
+  {
+   "name": "death on the second floor ignores first floor candidates",
+   "expect": {
+    "count": 0
+   },
+   "event": {
+    "victimPos": [
+     0,
+     0,
+     4
+    ]
+   },
+   "round": {
+    "tracks": {
+     "V": [
+      [
+       138.6,
+       0,
+       0,
+       4,
+       0
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}
