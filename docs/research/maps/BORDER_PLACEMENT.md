@@ -1,6 +1,6 @@
 # Border Detailed placement
 
-2026-12-29. The pack dresses Border 1F and 2F for the Detailed viewer. Sources are the two 1600 × 900 Ubisoft sheets, the fitted Border map and its mined stairs, and the published furniture records. The sheet revision and furnishing heights are unknown. The replay check used one six-round saved match (2026-12-15, build 10079330). [Pack](../../../ui/src/aim/theater/quality/maps/border/index.ts) · [Published map](../../../research/map3d/border.json) · [Mined stairs](../../../research/map3d/stairs/border.json) · [Build notes](../GAME_BUILDS.md#build-10079330-checked-2026-12-16)
+2026-12-29. The pack dresses Border 1F and 2F for the Detailed viewer. Sources are the two 1600 × 900 Ubisoft sheets, the fitted Border map and its mined stairs, and the published furniture records. The sheet revision and furnishing heights are unknown. The replay check used a six-round saved match from December 15 (build 10079330) and three rounds from a December 29 match whose track export has no build field. [Pack](../../../ui/src/aim/theater/quality/maps/border/index.ts) · [Published map](../../../research/map3d/border.json) · [Mined stairs](../../../research/map3d/stairs/border.json) · [Build notes](../GAME_BUILDS.md#build-10079330-checked-2026-12-16)
 
 ## What was traced
 
@@ -18,19 +18,19 @@ Room-by-room crops at 3–6× show the sheet outlines. Green-channel crops recov
 
 ## Saved-track check
 
-The [floor-scale sweep](../../../research/rendering/floor_scale_sweep.mjs) used samples near each floor and tested 0.96–1.10. Each floor has weak evidence from one match and no held-out sample. The pack uses 1.02 on both floors as a common factor within both near-minimum bands.
+The floor-scale sweep used samples near each floor and tested 0.96–1.10. The final two-match sweep favours 1.01 on both floors. The integrated pack keeps the captured 1.02 fit pending a side-by-side render and a match held out from the sweep. [Sweep script](../../../research/rendering/floor_scale_sweep.mjs)
 
 | Floor | Near-floor samples | Solid props in sweep | Lowest overlap | Near minimum | At 1.02 |
 | --- | ---: | ---: | --- | --- | ---: |
-| 1F | 9,042 | 100 | 62 at 1.01 | 0.99–1.02 | 73 |
-| 2F | 15,549 | 51 | 24 at 1.01 | 1.01–1.02 | 26 |
+| 1F | 13,079 | 96 | 99 at 1.01 | 1.00–1.01 | 119 |
+| 2F | 22,017 | 51 | 43 at 1.01 | 1.01–1.02 | 49 |
 
-The failed first placement probe found 162 samples inside the two proposed upright Bathroom islands. The grey marks were kept flat, with the east-wall fixtures retained as inferred basins. After that correction an overlap audit at 1.02 still found samples more than 0.2 m inside the bounds of the armoured carrier (23), cell bench (12), Customs shelf (6), long seat row (6) and one south porch column group (6). Armory shelving (11), a security rack (10) and an inferred Armory chair (5) lead on 2F. The counts describe repeated samples and rectangular model bounds. Open vehicle underbodies, individual columns, pose height and inaccurate registration can all affect interpretation. The conflicts remain visual review leads. [Shared scale method](../FLOOR_SCALE_FIT.md)
+The first placement probe found 162 samples inside the two proposed upright Bathroom islands. The grey marks were kept flat, with the east-wall fixtures retained as inferred basins. The final audit at 1.02 still found samples more than 0.2 m inside the bounds of the armoured carrier (47), cell bench (12), Customs shelf (10) and west Customs luggage (10). A security rack (17), Armory shelving (16) and the security console (6) lead on 2F. The counts describe repeated samples and rectangular model bounds. Open vehicle underbodies, pose height and registration error can all affect interpretation. [Shared scale method](../FLOOR_SCALE_FIT.md)
 
-Identity remains uncertain for the Bathroom slabs and wall fixtures, small cases and bundles around the East Stairs and Passport Check, and several dark units in the Armory, office rooms and Security nook. The Main Stairs turn is approximate. The forecourt is a deliberately simplified cutaway, with parking markings and furnishings inside its rendered area and no reconstructed terrain beyond it. Independent labelled footage and live-app playback remain pending.
+Identity remains uncertain for the Bathroom slabs and wall fixtures, small cases and bundles around the East Stairs and Passport Check, and several dark units in the Armory, office rooms and Security nook. The Main Stairs turn is approximate, and the Break Room remains sparse where the sheet is hard to read. The forecourt is a simplified cutaway, with parking markings and furnishings inside its rendered area. Independent labelled footage remains pending.
 
 ## Verification
 
-- Filtered generic and Border-specific UI tests ran with both local sheets present. 23 passed and the readiness test was skipped by the map filter. Checks include sheet SHA-256 and dimensions, painted floor coverage, displayed-wall intersections, landmark anchors (including metre shifts and mirrors), lane clearance, triangle budgets, stair coverage, fallback and disposal. A shared change temporarily required Node's type transformation flag during the run. [Border tests](../../../ui/scripts/test-pack-border.mjs) · [Generic tests](../../../ui/scripts/test-detailed-packs.mjs)
-- TypeScript reported no errors in the Border pack. The workspace typecheck reported an unused import in Villa's collection builders during the concurrent map work.
-- Local GPU captures and footprint overlays are in ignored out/render-quality/maps/border/. The first capture showed asphalt gaps next to the building, bright dense litter and over-ornate balcony runners. The pack extends the forecourt to the building edge, reduces litter density and uses plainer balcony finishes.
+- Filtered generic and Border-specific UI tests ran with both local sheets present. 23 passed and the readiness test was skipped by the map filter. Checks include sheet SHA-256 and dimensions, painted floor coverage, displayed-wall intersections, landmark anchors (including metre shifts and mirrors), lane clearance, triangle budgets, stair coverage, fallback and disposal. The final workspace typecheck passed. [Border tests](../../../ui/scripts/test-pack-border.mjs) · [Generic tests](../../../ui/scripts/test-detailed-packs.mjs)
+- Three hardware capture passes covered isolated 1F and 2F top views and cutaways, and room close-ups. They prompted fixes to ground and balcony seams, litter density and balcony finishes. The last pass also checked stacked 1F and 2F, including the view into Waiting. All three final cutaways reported zero failed props. Full cutaway draw counts were 476,480 triangles on 1F, 365,363 on 2F and 480,900 in the stacked view. The prop-only counts in the table use the pack test's 300,000-triangle limit. Captures and footprint overlays are in ignored `out/render-quality/maps/border/`.
+- Border is enabled in Detailed. The integration pass opened it in the app on a saved match. [Integration status](../../STATUS.md)
