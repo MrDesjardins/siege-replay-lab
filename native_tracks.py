@@ -662,7 +662,10 @@ def shutdown_pool(timeout: float = SHUTDOWN_WAIT_SECONDS) -> int:
         worker.join(max(0.0, deadline - time.monotonic()))
     for worker in workers:
         if worker.is_alive():
-            worker.kill()
+            try:
+                worker.kill()
+            except OSError:  # one refusal must not skip the other workers
+                pass
     for worker in workers:
         worker.join(SHUTDOWN_WAIT_SECONDS)
     return sum(worker.is_alive() for worker in workers)

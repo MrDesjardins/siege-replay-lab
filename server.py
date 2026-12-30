@@ -4044,6 +4044,12 @@ def _stop_child_processes(library: ReplayLibrary, log) -> None:
         else:
             if left:
                 log(f"{left} {kind} process(es) still running at exit")
+    # Python joins the parser fan-out threads at exit, and one may be waiting for
+    # a lock that a running build holds. Wait here, so the mutex outlives them.
+    deadline = time.monotonic() + PARSER_STOP_SECONDS
+    for thread in threading.enumerate():
+        if thread.name.startswith("srl-r6d"):
+            thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def main(argv: list[str] | None = None) -> int:
