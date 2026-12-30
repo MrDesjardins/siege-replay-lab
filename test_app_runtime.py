@@ -410,6 +410,21 @@ class PortFallbackTest(unittest.TestCase):
         self.assertIn(bound[0], range(busy + 1, busy + 4))
 
 
+    def test_main_stops_decode_workers_before_releasing_the_instance_mutex(self):
+        order = []
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+                mock.patch.object(server.ReplayHTTPServer, "serve_forever",
+                                  lambda self, *a, **k: None), \
+                mock.patch.object(server.native_tracks, "shutdown_pool",
+                                  side_effect=lambda: order.append("workers")), \
+                mock.patch.object(server.app_paths, "release_instance_mutex",
+                                  side_effect=lambda handle: order.append("mutex")), \
+                mock.patch.dict(os.environ, {"SRL_DATA_DIR": tmp, "R6_REPLAY_ROOT": tmp}):
+            code = server.main(["--no-browser", "--port", "0", "--cache-dir", tmp])
+        self.assertEqual(code, 0)
+        self.assertEqual(order, ["workers", "mutex"])
+
+
 class HostPolicyTest(AppRuntimeBase):
     def setUp(self):
         super().setUp()

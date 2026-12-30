@@ -48,6 +48,8 @@ directly through CORS for convenience.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import contextlib
 import functools
 import hashlib
 import html
@@ -55,6 +57,7 @@ import ipaddress
 import json
 import math
 import mimetypes
+import multiprocessing
 import os
 import re
 import secrets
@@ -111,6 +114,17 @@ MAX_RAW_CACHE_ENTRIES = 64
 # Results that a later attempt could change, so they are not cached.
 DIAGNOSTICS_RETRY_REASONS = frozenset({"time_budget_exceeded", "out_of_memory", "unreadable"})
 PARSER_TIMEOUT_SECONDS = 180
+
+
+def _parser_threads() -> int:
+    """How many r6d.exe processes whole-match decodes may run side by side (``SRL_PARSER_THREADS``)."""
+    try:
+        return max(1, min(int(os.environ["SRL_PARSER_THREADS"]), 16))
+    except (KeyError, ValueError):
+        return max(1, min(4, (os.cpu_count() or 1) // 2))
+
+
+PARSER_THREADS = _parser_threads()
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
 # r6d.exe is a console program. The installed app has no console of its own,
 # so without this flag Windows opens (and focuses) a terminal window for every
@@ -631,6 +645,10 @@ class ReplayLibrary:
         self.diagnostics_enabled = True
         self._diagnostics: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self._diagnostics_slot = threading.Semaphore(1)
+        # One limit for every whole-match decode, so overlapping requests do not
+        # multiply parser processes. Live Review calls ``_parse`` directly and
+        # never waits here.
+        self._parser_slots = threading.BoundedSemaphore(max(1, PARSER_THREADS))
         # Optional Aim hook: given a published Match and round, schedules a
         # background index and returns its state for the response. Wired to
         # AimService by create_server; absent when no Aim store is configured.
@@ -980,6 +998,33 @@ class ReplayLibrary:
         if not isinstance(data, dict):
             raise ApiError(502, f"parser returned non-object JSON for {item.name}")
         return data
+
+    def _parse_in_slot(self, item: ReplayFile) -> dict:
+        with self._parser_slots:
+            return self._parse(item)
+
+    @staticmethod
+    def _parse_many(items: Sequence[ReplayFile], parse) -> list[dict]:
+        """``[parse(item) for item in items]`` with up to ``PARSER_THREADS`` at once.
+
+        Results keep the order of ``items``. If several files fail, the error of
+        the earliest one in file order is raised, as the sequential loop did. On
+        that error, files not yet started are cancelled and this returns without
+        waiting for parsers already running (each has its own timeout).
+        """
+        items = list(items)
+        if len(items) < 2 or PARSER_THREADS < 2:
+            return [parse(item) for item in items]
+        pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(PARSER_THREADS, len(items)), thread_name_prefix="srl-r6d")
+        try:
+            pending = [pool.submit(parse, item) for item in items]
+            results = [future.result() for future in pending]
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        pool.shutdown(wait=True)
+        return results
 
     def matches(self) -> list[Match]:
         """Current inventory (fresh scan)."""
@@ -1421,7 +1466,10 @@ class ReplayLibrary:
             for item in selected:
                 if expected.get(item.name.casefold()) != (item.size, item.mtime_ns):
                     raise _StaleRevision(f"replay file {item.name!r} changed after Live Review verified it")
-        return selected, tuple(self._parse(item) for item in selected)
+        # An automatic import can run while the game is being played: one parser at a time.
+        if expected is not None:
+            return selected, tuple(self._parse(item) for item in selected)
+        return selected, tuple(self._parse_many(selected, self._parse_in_slot))
 
     def _verify_unchanged(self, selected: Sequence[ReplayFile],
                           generation: int | None = None) -> None:
@@ -1472,7 +1520,7 @@ class ReplayLibrary:
                 raise job.error
             return job.result
         try:
-            raw = self._parse(item)
+            raw = self._parse_in_slot(item)
             # A file replaced during parsing must not enter the shared cache or
             # be published under the old stamp.
             try:
@@ -1625,9 +1673,9 @@ class ReplayLibrary:
 
         # Parse and build outside the shared lock so review, native and
         # inventory requests keep answering while a replay is decoded.
-        raw_rounds = tuple(
-            reusable.get(item.fingerprint()) or self._raw_for(item, generation) for item in selected
-        )
+        missing = [item for item in selected if not reusable.get(item.fingerprint())]
+        parsed = iter(self._parse_many(missing, lambda item: self._raw_for(item, generation)))
+        raw_rounds = tuple(reusable.get(item.fingerprint()) or next(parsed) for item in selected)
         self._verify_unchanged(selected, generation)
         result = _build_decode(match, selected, raw_rounds)
         snapshot = _Snapshot(tuple(selected), raw_rounds, result)
@@ -2823,10 +2871,11 @@ class AimService:
         elif not force and self.store.fingerprint(match.id) == fingerprint:
             return False
         files, raw_rounds = self.library.parse_match(match, expected=expected)
-        payload = self.native_builder(
-            match.directory, raw_rounds, cache_dir=self.library.cache_dir / "native",
-            match_id=match.id, match_name=match.name, rate="full",
-            round_pairs=list(zip((item.path for item in files), raw_rounds, strict=True)))
+        with native_tracks.sequential_decode() if automatic else contextlib.nullcontext():
+            payload = self.native_builder(
+                match.directory, raw_rounds, cache_dir=self.library.cache_dir / "native",
+                match_id=match.id, match_name=match.name, rate="full",
+                round_pairs=list(zip((item.path for item in files), raw_rounds, strict=True)))
         if any(_file_stamp(item.path) != (item.size, item.mtime_ns) for item in files):
             if automatic:
                 raise _StaleRevision("replay files changed while the automatic import ran")
@@ -4108,9 +4157,13 @@ def main(argv: list[str] | None = None) -> int:
                 log_handle.flush()
             except (OSError, ValueError):
                 pass
+        native_tracks.shutdown_pool()
         release_mutex()
     return 0
 
 
 if __name__ == "__main__":
+    # A frozen build starts decode worker processes from this same executable;
+    # without this call each one would run main() and open another server.
+    multiprocessing.freeze_support()
     raise SystemExit(main())

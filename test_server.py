@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -25,13 +26,25 @@ import test_match_metadata as native
 
 FAKE_PARSER = '''
 import json
+import os
 import pathlib
 import sys
+import time
 
 record = pathlib.Path(sys.argv[-1])
 log = pathlib.Path(__file__).with_name("calls.log")
+# Parsers can run side by side, and Windows appends are not atomic.
+lock = log.with_name("calls.lock")
+while True:
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        break
+    except OSError:
+        time.sleep(0.005)
 with log.open("a", encoding="utf-8") as handle:
     handle.write(record.name + "\\n")
+os.close(fd)
+os.remove(lock)
 sys.stdout.write(record.with_suffix(".json").read_text(encoding="utf-8"))
 '''
 
@@ -77,6 +90,63 @@ def round_payload(number, *, site, score=(1, 0), recording_profile="pA"):
         "players": players,
         "matchFeedback": feedback,
     }
+
+
+class ParseManyTest(unittest.TestCase):
+    """Several parsers may run at once; order and errors stay as before."""
+
+    ITEMS = ["R01", "R02", "R03"]
+
+    def parse_many(self, parse, items=None, threads=3):
+        with mock.patch.object(server, "PARSER_THREADS", threads):
+            return server.ReplayLibrary._parse_many(items or self.ITEMS, parse)
+
+    def test_results_keep_file_order_whatever_finishes_first(self):
+        def parse(item):
+            time.sleep(0.05 if item == "R01" else 0)
+            return {"roundNumber": item}
+
+        self.assertEqual([row["roundNumber"] for row in self.parse_many(parse)], self.ITEMS)
+
+    def test_the_earliest_failing_file_decides_the_error(self):
+        def parse(item):
+            if item == "R03":
+                raise server.ApiError(502, "parser failed on R03")
+            if item == "R02":
+                time.sleep(0.05)
+                raise server.ApiError(502, "parser failed on R02")
+            return {}
+
+        with self.assertRaises(server.ApiError) as caught:
+            self.parse_many(parse)
+        self.assertEqual(caught.exception.message, "parser failed on R02")
+
+    def test_one_thread_or_one_file_parses_in_the_calling_thread(self):
+        seen = []
+
+        def parse(item):
+            seen.append(threading.current_thread())
+            return {}
+
+        self.parse_many(parse, threads=1)
+        self.parse_many(parse, items=self.ITEMS[:1])
+        self.assertEqual(set(seen), {threading.current_thread()})
+
+    def test_an_error_returns_without_waiting_for_later_running_parsers(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def parse(item):
+            if item == "R02":
+                raise server.ApiError(502, "parser failed on R02")
+            if item == "R03":
+                release.wait(5)
+            return {}
+
+        started = time.perf_counter()
+        with self.assertRaises(server.ApiError):
+            self.parse_many(parse)
+        self.assertLess(time.perf_counter() - started, 2)
 
 
 class ServerTestBase(unittest.TestCase):
@@ -174,6 +244,50 @@ class ServerTestBase(unittest.TestCase):
         return {match["name"]: match for match in payload["matches"]}
 
 
+
+
+class ParallelParseWiringTest(ServerTestBase):
+    """Whole-match paths share one parser limit; an automatic import stays single."""
+
+    def library(self):
+        return self.srv.library
+
+    def watch(self, library):
+        calls = []
+        real = library._parse
+
+        def parse(item, **kwargs):
+            calls.append((item.name, threading.current_thread()))
+            return real(item, **kwargs)
+
+        patcher = mock.patch.object(library, "_parse", parse)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_decode_parses_each_file_once_and_keeps_round_order(self):
+        library = self.library()
+        calls = self.watch(library)
+        match = next(match for match in library.matches() if match.name == "Match-A")
+        with mock.patch.object(server, "PARSER_THREADS", 4):
+            library.decode(match.id)
+            library.decode(match.id)
+        self.assertEqual(sorted(name for name, _ in calls), ["R01.rec", "R02.rec"])
+        snapshot = library._last[match.id]
+        self.assertEqual([raw["roundNumber"] for raw in snapshot.raw_rounds], [0, 1])
+
+    def test_an_automatic_parse_stays_on_the_calling_thread(self):
+        library = self.library()
+        calls = self.watch(library)
+        match = next(match for match in library.matches() if match.name == "Match-A")
+        expected = {item.name.casefold(): (item.size, item.mtime_ns) for item in match.files}
+        with mock.patch.object(server, "PARSER_THREADS", 4):
+            _, automatic = library.parse_match(match, expected=expected)
+            self.assertEqual({thread for _, thread in calls}, {threading.current_thread()})
+            calls.clear()
+            _, manual = library.parse_match(match)
+        self.assertNotIn(threading.current_thread(), {thread for _, thread in calls})
+        self.assertEqual(automatic, manual)
 
 
 class ApiTest(ServerTestBase):
