@@ -54,6 +54,7 @@ Reference: captured at `dc5b1ea` on 2026-12-29 from a copy of the saved matches.
 | Local, build 10079330 | 30 matches, 167 rounds, 5 Hz and full; 30 match payloads |
 | Public collection, 11 older builds | 83 rounds (one per folder), 5 Hz and full |
 | Total | 530 units, all decoded, no errors |
+| Second reference, build 10050079 | 2 rounds, 5 Hz and full; 2 match payloads |
 
 The reference rounds include (5 Hz units): 7 with Skopos shell switches, 13 with
 Skopos, 7 with Iana, 22 with a planted defuser, 7 with `possibleProne`, 198 with
@@ -73,14 +74,27 @@ Randomized comparisons with the `dc5b1ea` functions also matched for
 `scan_records` (with shell extras, pitch and stance flags), `parse_anchors`,
 `fill_facing`, `row_tag`, `downsample`, `shot_positions` with and without shell
 cuts, and `load_stream` with split, truncated and junk chunks. The random record
-data did not reach the stance branch; the saved rounds above cover it.
+data did not reach the stance branch.
+
+Stance is decoded only on build 10050079, which the 530-unit reference does not
+contain, so it was checked separately:
+
+- The second reference (two saved rounds, its own output folder): 6 of 6 units
+  identical; both rounds have stance at 5 Hz and full rate.
+- Six saved decompressed streams of one 10050079 match with their round metadata,
+  decoded by the old and new code at both rates with `load_stream` replaced by a
+  plain read: identical, with stance in all 12 results and `possibleProne` in 4.
+- 1,500 synthetic stance streams (741 known values, 1,123 unknown boundaries):
+  identical `scan_records` output.
 
 Not covered: no saved round raises the extended-clock error (the synthetic clock
 tests cover it), and most public files are not in the reference.
 
 ## Timings
 
-TIMINGS
+Not measured yet for this code: Siege was running on the benchmark PC. A first
+baseline run overlapped the game and was discarded. The 2026-12-17 figures
+describe an older decoder and do not carry over.
 
 ## Memory
 
