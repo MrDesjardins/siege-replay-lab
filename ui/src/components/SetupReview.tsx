@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { candidateLabel } from '../lib/replayActivity';
+import { candidateBasisTitle, candidateLabel } from '../lib/replayActivity';
 import { SETUP_RADIUS, type findSetups, type Setup } from '../lib/setupReview';
 import { GadgetIcon } from './GadgetIcon';
 import './SetupReview.css';
@@ -22,7 +22,7 @@ interface Props {
 function Evidence({ pair }: { pair: Setup }) {
   return <span className="setup-evidence">
     <GadgetIcon label={pair.candidate.label} size={30} />
-    <span><strong>{candidateLabel(pair.candidate)}</strong> · {pair.floor}
+    <span title={candidateBasisTitle(pair.candidate)}><strong>{candidateLabel(pair.candidate)}</strong> · {pair.floor}
       <small>{pair.distance.toFixed(1)} m from death · {pair.age.toFixed(1)} s earlier</small></span>
   </span>;
 }

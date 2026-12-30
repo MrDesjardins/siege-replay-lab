@@ -1,6 +1,9 @@
 # Kanal Detailed-mode placement handoff
 
 2026-12-29. The existing [Kanal pack](../../../ui/src/aim/theater/quality/maps/kanal/index.ts) covers four floors. Kanal is absent from the [production ready list](../../../ui/src/aim/theater/quality/maps/ready.ts). This record describes the local evidence and verification status. The pack is decorative and carries no collision, cover, or sightline evidence.
+**Floor names.** Sheets 2 to 4 were renamed from 1F, 2F, 3F to B1, 1F, 2F when this branch was merged with
+`main` (2026-12-29). The pack follows the new names. The text below uses the old ones.
+
 
 ## Sources and coverage
 

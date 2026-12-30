@@ -63,7 +63,7 @@ const shrunk = ({ centre, yaw, length, width }, by) => {
 test('each floor is pinned to the sheet it was traced on', t => {
   const absent = [];
   assert.equal(pack.map, map.map);
-  assert.deepEqual(floors.map(f => f.scene.source.floor), ['B', '1F', '2F', '3F']);
+  assert.deepEqual(floors.map(f => f.scene.source.floor), ['B', 'B1', '1F', '2F']);
   for (const { scene, floor } of floors) {
     assert.equal(scene.source.image, floor.image);
     assert.equal(scene.source.sheet, floor.sheet);

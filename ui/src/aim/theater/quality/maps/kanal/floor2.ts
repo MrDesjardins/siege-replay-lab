@@ -9,7 +9,7 @@ import { box, COOL, facing, item, onWall, PALE, pool, rooms, textile, WARM } fro
 import { STAIRS_2F } from './stairs.ts';
 
 export const floor2: FloorPack = {
-  source: { floor: '2F', sheet: 3, image: '/blueprints/kanal-3.jpg', size: [1600, 900], sha256: '34b4b0ccf99c4a43ab151dbe017bfa606ad110edcb031c651785c5d1ad916ca4' },
+  source: { floor: '1F', sheet: 3, image: '/blueprints/kanal-3.jpg', size: [1600, 900], sha256: '34b4b0ccf99c4a43ab151dbe017bfa606ad110edcb031c651785c5d1ad916ca4' },
   ...rooms({
     upperHall: {
       outline: [[842, 387], [969, 387], [969, 419], [953, 419], [953, 404], [936, 404], [936, 420], [910, 420], [910, 471], [893, 471], [893, 402], [856, 402], [856, 412], [842, 412]],

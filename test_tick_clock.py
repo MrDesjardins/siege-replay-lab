@@ -9,7 +9,7 @@ from unittest.mock import patch
 from research.native import extract, player_health as hp, tick_clock
 
 
-BUILD = tick_clock.BUILD
+BUILD = "10050079"
 TICKS_PER_SECOND = 20
 
 
@@ -159,6 +159,67 @@ class HeaderTests(unittest.TestCase):
         self.assertEqual((info["status"], clock.status), ("ok", "unknown"))
         self.assertEqual(clock.reason, "no_snapshot_frames")
         self.assertEqual(clock.at_tick(1)["tableS"], .05)
+
+
+class NewBuildTests(unittest.TestCase):
+    """Build 10079330 shares the layout but checks fewer match types."""
+
+    NEW = [("code", "10079330"), *PAIRS[1:]]
+
+    def read(self, data, reader=tick_clock.read_header):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.rec"
+            path.write_bytes(data)
+            found = reader(path)
+        return found[0] if isinstance(found, tuple) else found
+
+    def test_header_and_metadata_are_read(self):
+        for reader in (tick_clock.read_header, tick_clock.read_metadata):
+            info = self.read(header(self.NEW, [0, .05]), reader)
+            self.assertEqual((info["status"], info["build"], info["metadata"]["matchType"]),
+                             ("ok", "10079330", 2))
+
+    def test_values_without_a_check_are_withheld(self):
+        extra = [("gmsetting", "9"), ("matchresult", "1"), ("maxnbplayersperteam", "5")]
+        for reader in (tick_clock.read_header, tick_clock.read_metadata):
+            new = self.read(header(self.NEW + extra, [0, .05]), reader)
+            old = self.read(header(PAIRS + extra, [0, .05]), reader)
+            for name in ("gmSettings", "matchResult", "maxPlayersPerTeam"):
+                self.assertIsNone(new["metadata"][name], name)
+            self.assertEqual([key for key, _ in new["fields"]],
+                             [key for key, _ in self.NEW if key in tick_clock.METADATA_KEYS])
+            self.assertEqual((old["metadata"]["gmSettings"], old["metadata"]["matchResult"],
+                              old["metadata"]["maxPlayersPerTeam"]), (["9"], 1, 5))
+        # A damaged value that is not read is not reported either.
+        bad = self.read(header(self.NEW + [("matchresult", "x")], [0, .05]))
+        self.assertEqual((bad["status"], bad["metadata"]["invalid"]), ("ok", []))
+
+    def test_malformed_headers_are_still_rejected(self):
+        good = header(self.NEW, [0, .05])
+        cases = {
+            "truncated_header": good[:40],
+            "truncated_table": good[:-1],
+            "row_order": good[:-8] + struct.pack("<d", float("nan")),
+            "table_bounds": header(self.NEW, [1, 2]),
+            "field_count": header(self.NEW, [0, 1], count=tick_clock.MAX_FIELDS + 1),
+            "bad_text": header(self.NEW + [("x", b"\xff")], [0, 1]),
+            "unsupported_build": header(self.NEW + [("code", "10079330")], [0, 1]),
+        }
+        for reason, data in cases.items():
+            with self.subTest(reason):
+                self.assertEqual(self.read(data)["reason"], reason)
+
+    def test_clock_only_for_checked_match_types(self):
+        for match_type in (1, 2, 7, 22):
+            clock = build(PREP + ACTION, build="10079330", match_type=match_type)[0]
+            self.assertEqual(clock.status, "ok")
+            self.assertEqual(clock.at_tick(900)["roundElapsedReason"], None)
+        for match_type in (None, 3, 4, 13):
+            clock = build(PREP + ACTION, build="10079330", match_type=match_type)[0]
+            self.assertEqual((clock.status, clock.reason, clock.segments),
+                             ("unknown", "unverified_match_type", []))
+        # The older build keeps its Custom candidate.
+        self.assertEqual(build(PREP + ACTION, match_type=3)[0].status, "ok")
 
 
 class MetadataReadTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 /**
- * Detailed scene pack for Kanal: B, 1F, 2F and 3F on their own official sheets.
+ * Detailed scene pack for Kanal: B, B1, 1F and 2F on their own official sheets. File and
+ * stair-constant names floor1/floor2/floor3 and STAIRS_1F/2F predate the rename of sheets 2-4.
  * Decoration only. See docs/research/maps/KANAL_PLACEMENT.md for sources and limits.
  */
 import type { ScenePack } from '../../pack.ts';

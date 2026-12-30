@@ -15,10 +15,9 @@ from collections import Counter
 import re
 import time
 
-from research.native import extract, player_health as hp, scoreboard, tick_clock
+from research.native import builds, extract, player_health as hp, scoreboard, tick_clock
 
-VERSION = 1
-BUILD = tick_clock.BUILD
+VERSION = 2
 
 # Bounds for hostile or damaged input. The largest saved file had 21 MB on disk,
 # 389 zstd magics, 196 MB decompressed, 940,894 snapshot record tags (14,107
@@ -71,8 +70,9 @@ def _check(deadline):
 def load_bounded(path, deadline):
     """``extract.load_stream`` with a byte budget. Returns (bytes, skipped chunks).
 
-    The split at every zstd magic and the skipping of a chunk that fails to
-    decompress are the same, so byte offsets match the other native readers.
+    The split at every zstd magic, the joining of a frame a chance magic cut
+    and the skipping of a chunk that fails to decompress are the same, so byte
+    offsets match the other native readers.
     """
     if extract.zstandard is None:
         raise Unavailable("zstandard_missing")
@@ -87,21 +87,42 @@ def load_bounded(path, deadline):
     view = memoryview(data)
     out = bytearray()
     skipped = 0  # a chance magic inside compressed bytes, or damage
-    for position, start in enumerate(offsets):
-        end = offsets[position + 1] if position + 1 < len(offsets) else len(data)
+    position = 0
+    while position < len(offsets):
+        start = offsets[position]
+        following = position + 1
         kept = len(out)
         try:
             frame = decompressor.decompressobj()
-            for cursor in range(start, end, _PIECE):
-                out += frame.decompress(view[cursor:min(cursor + _PIECE, end)])
+            cursor, upto = start, following
+            end = offsets[upto] if upto < len(offsets) else len(data)
+            first = None  # output length after the frame's own chunk
+            while not frame.eof:  # trailing container bytes are not part of the frame
+                if cursor >= end:
+                    if first is None:
+                        first = len(out)
+                    if upto >= len(offsets) or extract.opens_chunk(data, offsets[upto]):
+                        break
+                    upto += 1  # a chance magic cut the frame; carry on past it
+                    end = offsets[upto] if upto < len(offsets) else len(data)
+                try:
+                    out += frame.decompress(view[cursor:min(cursor + _PIECE, end)])
+                except extract.zstandard.ZstdError:
+                    if first is None:
+                        raise
+                    break
+                cursor = min(cursor + _PIECE, end)
                 if len(out) > MAX_STREAM_BYTES:
                     raise Unavailable("stream_too_large")
-                if frame.eof:  # trailing container bytes are not part of the frame
-                    break
                 _check(deadline)
+            if frame.eof:
+                following = upto
+            elif first is not None:
+                del out[first:]
         except extract.zstandard.ZstdError:
             del out[kept:]
             skipped += 1
+        position = following
         _check(deadline)
     view.release()
     del data  # do not hold the input while the output is copied
@@ -228,6 +249,7 @@ def _scoreboard_report(result, sanitized):
     coverage = result["coverage"]
     return {
         "status": result["status"], "reason": result["reason"], "players": players,
+        "gatedFields": result["gatedFields"],
         "rosterPlayers": coverage.get("rosterPlayers"),
         "joinedPlayers": coverage.get("joinedPlayers"),
         "unjoinedWrites": coverage.get("unjoinedWrites", {}),
@@ -236,7 +258,7 @@ def _scoreboard_report(result, sanitized):
 
 
 def _empty_scoreboard(reason):
-    return {"status": "rejected", "reason": reason, "players": [], "rosterPlayers": None,
+    return {"status": "rejected", "reason": reason, "players": [], "gatedFields": [], "rosterPlayers": None,
             "joinedPlayers": None, "unjoinedWrites": {}, "uncapturedTagHits": None}
 
 
@@ -249,6 +271,8 @@ def _comparison(result, sanitized, match_type, conflict):
     # Counters and the feed disagree widely on type 13, for reasons not known.
     if conflict:
         return _empty_comparison("suppressed", "match_type_conflict")
+    if result["gatedReason"] and match_type != 13:
+        return _empty_comparison("suppressed", result["gatedReason"])
     if match_type is None:
         return _empty_comparison("suppressed", "match_type_unknown")
     if match_type == 13:
@@ -337,6 +361,8 @@ def _objective(result, sanitized, clock):
     reason = None if result is not None else "scoreboard_unavailable"
     if result is not None and result["status"] == "rejected":
         reason = result["reason"]
+    elif result is not None and "fourth" in result["gatedFields"]:
+        reason = result["gatedReason"] or "unverified_on_build"
     elif result is not None:
         found = []
         for row in result["players"]:
@@ -393,11 +419,11 @@ def build(path, raw, *, time_budget=TIME_BUDGET_S):
     header_type = None
     step = "stream"
     try:
-        if code != BUILD:
+        if not any(builds.reads(reader, code) for reader in ("clock", *scoreboard.TAGS)):
             raise Unavailable("unsupported_build")
         info, table = tick_clock.read_header(path)
         header_type = info["metadata"].get("matchType")
-        if info["reason"] == "unsupported_build":
+        if info["reason"] == "unsupported_build" or info["build"] not in (None, code):
             raise Unavailable("build_mismatch")
         stream, skipped = load_bounded(path, deadline)
         body["stream"] = {"status": "partial" if skipped else "ok",
@@ -408,7 +434,11 @@ def build(path, raw, *, time_budget=TIME_BUDGET_S):
         _check(deadline)
 
         try:  # the clock does not depend on parser JSON, so it still runs
-            result = scoreboard.read_scoreboard(stream, sanitized["players"], build=code, frames=frames)
+            # Two different match types name none, so a gated build reads no counter.
+            types = {header_type, parsed_type} - {None}
+            result = scoreboard.read_scoreboard(
+                stream, sanitized["players"], build=code, frames=frames,
+                match_type=types.pop() if len(types) == 1 else None)
         except Exception as error:  # noqa: BLE001
             scoreboard_failure = _reason(error)
         _check(deadline)

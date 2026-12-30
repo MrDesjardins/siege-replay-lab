@@ -1,4 +1,6 @@
-"""Per-file and per-match header metadata for the replay library, build 10050079.
+"""Per-file and per-match header metadata for the replay library.
+
+Read only on the builds ``builds.READERS["header"]`` lists.
 
 Uses ``tick_clock.read_metadata`` so a library scan reads only each file's
 header, never the tick table. Nothing here changes decode, review, coaching,
@@ -27,10 +29,9 @@ from datetime import datetime, timezone
 import hashlib
 import re
 
-from . import tick_clock
+from . import builds, tick_clock
 
-VERSION = 1
-BUILD = tick_clock.BUILD
+VERSION = 2
 
 CUSTOM_MATCH_TYPES = tick_clock.CUSTOM_MATCH_TYPES
 
@@ -38,7 +39,9 @@ CUSTOM_MATCH_TYPES = tick_clock.CUSTOM_MATCH_TYPES
 # machine's local time when the match was created, not a UTC instant.
 FOLDER_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})")
 HEADER_TIME = "%Y-%m-%d-%H-%M-%S"
-# The first saved round began 23-73 s after the folder time on all 30 folders.
+# The first saved round began 23-73 s after the folder time on 30 folders of
+# 10050079 and 52-110 s on 30 folders of 10079330. Only round 1 is compared:
+# a match joined late, or with early rounds deleted, starts long after its folder.
 # A larger gap is a renamed, copied or mismatched folder time, never a timezone.
 TIME_TOLERANCE_S = 120
 HASH_BYTES = 1024 * 1024
@@ -154,7 +157,9 @@ def file_info(path) -> dict:
         "headerDateTime": values.get("datetime"),
         "utcOffsetMinutes": _offset_minutes(wall, start_ms),
         "perspectiveKey": values.get("perspectiveKey"),
-        "gmSettings": list(values.get("gmSettings") or ()),
+        # Null when this build's tokens have nothing to be checked against.
+        "gmSettings": (list(values.get("gmSettings") or ())
+                       if info["build"] is None or builds.reads("gmSettings", info["build"]) else None),
         "additionalTags": list(values.get("additionalTags") or ()),
         "metadataConflicts": list(values.get("conflicts") or ()),
         "metadataInvalid": list(values.get("invalid") or ()),
@@ -219,7 +224,8 @@ def match_context(records, *, folder: str | None = None, labels: dict | None = N
     perspectives = {record["perspectiveKey"] for record in readable if record["perspectiveKey"]}
     starts = sorted(record["startedAt"] for record in readable if record["startedAt"])
 
-    walls = sorted(wall for wall in (_header_datetime(record["headerDateTime"]) for record in readable)
+    walls = sorted(wall for wall in (_header_datetime(record["headerDateTime"]) for record in readable
+                                     if record["round"] == 1)
                    if wall is not None)
     folder_wall = folder_datetime(folder)
     time_conflict = False

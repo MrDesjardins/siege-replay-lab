@@ -32,9 +32,12 @@ or qualified rather than inferred.
 - `tracks{name: [[t, x, y, z, heading|null], ...]}`: metres, seconds since
   preparation started, 5 Hz. `heading` exists only where the verified yaw
   quaternion exists.
+- `shellSwitches{name: [t, ...]}` (only when a player changes body, as Skopos
+  does): the time of the first row from each new body. No distance, speed,
+  floor change or position is derived from a step into one.
 - `events[]`: `t`, HUD `clock`, `phase`, `type` (`kill`/`plant`/`other`),
   killer/victim, positions at the event and, for kills, the killer heading error.
-- `validation`: `pawnsMapped`, `deathsWithin2s`, `killsUnder45m`,
+- `validation`: `pawnsMapped`, `deathsWithin2s`, `deathsByRecord`, `killsUnder45m`,
   `headingWithin30Pct`.
 - Match level: `bounds` (x/y extent and clustered floor bands), `footprint`
   (2 m defender-preparation cells across all rounds), `validation.status`
@@ -370,6 +373,7 @@ round, `t`, clock and players, so the UI can seek and highlight.
   `workspace=deterministic` still resolve (to Replay); `coach=heatmap` switches the
   map layer on, other `coach=` values open the matching tab, and Replay links keep
   `coach`. `/api/matches/<id>/coaching` is unchanged.
+- A finding about a timed kill or death has **Rewind the setup** in its detail. It selects that event on the Replay map above and starts the [setup comparison](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17) from the nearest earlier placement within 5 m. **Save cue** inside the comparison stores a `setup_review` practice cue through the same store as Replay. The finding's own **Save practice cue** is unchanged, and the button is absent for findings without a timed feed elimination.
 - The heatmap is a layer on the Replay map, not a second chart. The
   map's **Heatmap** button and the on-map legend turn it on, choose **Player**
   or **Team** and **Prep**, **Action**, **Post-plant** or **Whole round**, and

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { knownMapSlug } from './mapLabels.ts';
 import { roundFromFile } from './roundReadiness.ts';
 import type { CoachingFinding, CoachingRound, MatchSummary } from '../types';
+import type { SetupCueCandidate } from './setupReview.ts';
 
 /**
  * Local practice cues saved from a coaching finding.
@@ -364,20 +365,34 @@ export function compatibleCues(cue: PracticeCue, cues: PracticeCue[], limit = 3)
 export interface SetupCueReference {
   eventIndex: number;
   eventT: number;
-  candidate: { time: number; x: number; y: number; z: number };
+  candidate: SetupCueCandidate;
+}
+
+/** Identity for one exact observation, including its inferred label and linked
+ * operator so co-located candidates cannot share a saved cue. */
+export function setupCueFindingId(
+  eventIndex: number | null | undefined,
+  eventT: number,
+  candidate: { time: number; x: number; y: number; z: number; label: string; operator: string },
+): string {
+  return JSON.stringify([eventIndex, eventT, candidate.time, candidate.x, candidate.y,
+    candidate.z, candidate.label, candidate.operator]);
 }
 
 export function setupCueReference(cue: PracticeCue): SetupCueReference | null {
   if (cue.category !== 'setup_review' || !cue.findingId) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(cue.findingId); } catch { return null; }
-  if (!Array.isArray(parsed) || parsed.length < 6) return null;
-  const [eventIndex, eventT, time, x, y, z] = parsed;
+  if (!Array.isArray(parsed) || (parsed.length !== 6 && parsed.length !== 8)) return null;
+  const [eventIndex, eventT, time, x, y, z, label, operator] = parsed;
   if (!Number.isSafeInteger(eventIndex) || (eventIndex as number) < 0 ||
       ![eventT, time, x, y, z].every((value) => typeof value === 'number' && Number.isFinite(value))) return null;
   if (cue.t === null || Math.abs(cue.t - (time as number)) > 1e-9) return null;
+  if (parsed.length === 8 && (typeof label !== 'string' || !label.trim() ||
+      typeof operator !== 'string' || !operator.trim())) return null;
   return { eventIndex: eventIndex as number, eventT: eventT as number,
-    candidate: { time: time as number, x: x as number, y: y as number, z: z as number } };
+    candidate: { time: time as number, x: x as number, y: y as number, z: z as number,
+      ...(parsed.length === 8 ? { label: label as string, operator: operator as string } : {}) } };
 }
 
 export interface SetupCueSourceInput {

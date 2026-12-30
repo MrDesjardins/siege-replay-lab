@@ -174,7 +174,7 @@ def compare(path, parser):
     row.update(status=clock.status, reason=clock.reason, anchors=len(anchors),
                segments=clock.to_json()["segments"], coverage=clock.coverage,
                fieldConflicts=info["metadata"]["conflicts"], fieldInvalid=info["metadata"]["invalid"],
-               gmSettings=len(info["metadata"]["gmSettings"]))
+               gmSettings=len(info["metadata"]["gmSettings"] or []))
     if clock.status != "ok":
         return row
     custom = row["mode"] in tick_clock.CUSTOM_MATCH_TYPES

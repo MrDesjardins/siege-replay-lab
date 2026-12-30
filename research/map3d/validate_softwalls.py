@@ -37,6 +37,17 @@ BASELINE = ROOT / "out" / "softwalls" / "baseline_geometry"
 GEOMETRY = HERE
 TRACKS = ROOT / "out" / "map3d" / "tracks"
 OUT = ROOT / "out" / "softwalls"
+OVERLAY_FLOOR_NAMES = ("B", "B1", "1F", "2F", "3F")
+
+
+def overlay_wanted(rows):
+    """Kafe 1F/2F/3F plus the three worst after-coverage maps' banded floors."""
+    wanted = [("kafe", 1), ("kafe", 2), ("kafe", 3)]
+    low = sorted((r for r in rows if r["inkPixels"] > 500 and r["afterCoverage"] is not None
+                  and r["map"] != "kafe"), key=lambda r: r["afterCoverage"])[:3]
+    for row in low:
+        wanted += [(row["map"], f["floor"]) for f in row["floors"] if f["floor"] in OVERLAY_FLOOR_NAMES]
+    return wanted
 
 
 def _line_ink(path: Path):
@@ -333,11 +344,7 @@ def main(argv=None) -> int:
         args.json.write_text(json.dumps({"maps": rows}, indent=1), encoding="utf-8")
 
     # Overlays: Kafe 1F/2F/3F plus the three worst after-coverage maps with ink.
-    wanted = [("kafe", 1), ("kafe", 2), ("kafe", 3)]
-    low = sorted((r for r in rows if r["inkPixels"] > 500 and r["afterCoverage"] is not None
-                  and r["map"] != "kafe"), key=lambda r: r["afterCoverage"])[:3]
-    for r in low:
-        wanted += [(r["map"], f["floor"]) for f in r["floors"] if f["floor"] in ("1F", "2F", "B", "3F")]
+    wanted = overlay_wanted(rows)
     seen = set()
     for slug, sheet, name, total, cov, path, w, h, ras, foot, cand, before, after in overlays:
         key = (slug, sheet)

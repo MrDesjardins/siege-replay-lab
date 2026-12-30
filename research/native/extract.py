@@ -5,7 +5,7 @@ Usage:
     python tools/extract.py "<match folder>" data/r6dissect_match.json data/match_data.json
 """
 
-import sys, os, re, json, math, struct, bisect, collections, statistics
+import sys, os, re, json, math, struct, bisect, collections, itertools, statistics
 
 try:
     import zstandard
@@ -41,6 +41,26 @@ PAWN_YAW_OFFSETS = {"b803": 16, "b003": 16, "b807": 16, "bc03": 16,
 VIEW_TAG = bytes.fromhex("01a5f3b2a501000000")
 PITCH_CODE_VERSION = 10050079
 PITCH_VIEW_MASK = b"\x02\x00\x00\x00"
+# Skopos plays two shells. Their records set other type bits than a pawn's; each
+# live type decodes like the pawn type it maps to here.
+SHELL_TYPES = {"dc03": "b803", "d803": "b803", "d801": "b801", "dc01": "b001"}
+# First record an entity writes once its player dies, followed by the corpse
+# settling. Its position is the corpse, so it is never added to a track.
+PAWN_DEATH_TYPE, SHELL_DEATH_TYPE = "9801", "cc01"
+# Skopos plays two shells. A set of records is only merged as hers when it has
+# the shell body record and no more handles than that.
+SHELL_BODY_TYPE, MAX_SHELLS = "dc03", 2
+# A death record sat at most 0.96 m from the victim's last recorded pose in 321
+# deaths in 50 saved rounds; a track with its ending cut off sits metres away.
+DEATH_RECORD_MAX_MOVE_M = 1.0
+# Header player ids, shells, holograms and death records are checked on these
+# builds only. Other builds keep the parser's ids and the movement rule.
+CHECKED_PAWN_BUILDS = frozenset({"10079330"})
+# In a player's block before the first snapshot, this property holds the id that
+# their pawn records end with. The parser's players[].id is wrong for some.
+PLAYER_ID_TAG = bytes.fromhex("22eed445c808")
+PLAYER_BLOCK_BYTES = 400
+ID_RECORD_MIN_BYTES = 150
 GADGET_TYPES = ("e003", "c001")
 GADGET_PREF = {"e003": 0, "c001": 1}
 DESC_TYPES = ("f81f", "fe1f", "e01f", "fc1f", "ec07", "f807", "3c06", "bc02")
@@ -121,26 +141,62 @@ def find_all(hay, needle):
     return out
 
 
+CHUNK_TAG = b"200VRPMC"
+
+
+def opens_chunk(data, offset):
+    """Whether a container chunk header precedes the frame magic at ``offset``.
+
+    Every frame the container writes has one; a chance magic inside compressed
+    data does not. A frame is never joined across a tagged magic.
+    """
+    return offset >= 16 and data[offset - 16:offset - 8] == CHUNK_TAG
+
+
 def load_stream(path):
-    """Decompress every zstd frame in a .rec and concatenate the results."""
+    """Decompress every zstd frame in a .rec and concatenate the results.
+
+    Frames are found by their magic, which can also occur by chance inside
+    compressed data. A frame left unfinished at the next magic is therefore fed
+    the following chunks until it ends, stopping at a magic that has its own
+    chunk header (``opens_chunk``). If it does not end, only the first chunk
+    is kept and the scan carries on from the next magic.
+    """
     if zstandard is None:
         raise NativeDependencyError("Native replay decoding requires zstandard; run python -m pip install -r requirements.txt")
     with open(path, "rb") as replay:
         data = replay.read()
     offs = find_all(data, ZSTD_MAGIC)
+    ends = [*offs[1:], len(data)]
     dec = zstandard.ZstdDecompressor()
     out = bytearray()
-    for k, off in enumerate(offs):
-        end = offs[k + 1] if k + 1 < len(offs) else len(data)
-        chunk = data[off:end]
+    k = 0
+    while k < len(offs):
+        chunk = data[offs[k]:ends[k]]
+        following = k + 1
         try:
             obj = dec.decompressobj()
-            out += obj.decompress(chunk)
+            part = obj.decompress(chunk)
         except Exception:
             try:
                 out += dec.decompress(chunk)
             except Exception:
                 pass
+        else:
+            joined = [part]
+            j = following
+            try:
+                while not obj.eof and j < len(offs) and not opens_chunk(data, offs[j]):
+                    joined.append(obj.decompress(data[offs[j]:ends[j]]))
+                    j += 1
+            except Exception:
+                pass
+            if obj.eof:
+                out += b"".join(joined)
+                following = j
+            else:
+                out += part
+        k = following
     return bytes(out)
 
 
@@ -767,8 +823,56 @@ def possible_prone_deaths(recorded, events):
     return result
 
 
-def scan_records(stream, frames, *, pitch=False, stance=False):
-    """Collect poses, ids and descriptor payloads in one pass."""
+def header_player_ids(stream, frames, players):
+    """``{username: id}`` from each player's block before the first snapshot.
+
+    A block starts at the player's profile id and must hold exactly one id
+    property before the next player's. An id that the parser gives to a
+    different player means the blocks were misread, so nothing is returned.
+    """
+    if not frames:
+        return {}
+    prefix = stream[:frames[0][0]]
+    profiles = {p["profileID"]: p["username"] for p in players if p.get("profileID")}
+    marks = sorted((offset, profile) for profile in profiles
+                   for offset in find_all(prefix, profile.encode("utf-8")))
+    tags = find_all(prefix, PLAYER_ID_TAG)
+    found = collections.defaultdict(set)
+    for index, (offset, profile) in enumerate(marks):
+        end = next((at for at, other in marks[index + 1:] if other != profile), len(prefix))
+        end = min(end, offset + PLAYER_BLOCK_BYTES)
+        inside = tags[bisect.bisect_right(tags, offset):bisect.bisect_left(tags, end)]
+        if len(inside) == 1 and inside[0] + len(PLAYER_ID_TAG) + 8 <= len(prefix):
+            value = struct.unpack_from("<Q", prefix, inside[0] + len(PLAYER_ID_TAG))[0]
+            if value:
+                found[profiles[profile]].add(value)
+    ids = {name: next(iter(values)) for name, values in found.items() if len(values) == 1}
+    owners = collections.defaultdict(set)
+    for p in players:
+        owners[p.get("id")].add(p["username"])
+    if len(set(ids.values())) != len(ids) or any(owners.get(v, {n}) - {n} for n, v in ids.items()):
+        return {}
+    return ids
+
+
+def with_header_ids(stream, frames, round_json):
+    """A copy of ``round_json`` whose player ids are the ones pawn records use."""
+    if str(round_json.get("codeVersion")) not in CHECKED_PAWN_BUILDS:
+        return round_json
+    players = round_json.get("players") or []
+    ids = header_player_ids(stream, frames, players)
+    if not ids:
+        return round_json
+    return {**round_json,
+            "players": [{**p, "id": ids.get(p["username"], p.get("id"))} for p in players]}
+
+
+def scan_records(stream, frames, *, pitch=False, stance=False, extras=None):
+    """Collect poses, ids and descriptor payloads in one pass.
+
+    ``extras`` (from ``new_extras``) also receives death records and, for the
+    ids it names, the records of shell entities.
+    """
     pawn_samples = collections.defaultdict(list)    # handle -> [(tick,x,y,z,type)]
     gadget_samples = collections.defaultdict(list)
     pawn_yaws = collections.defaultdict(dict)       # handle -> tick -> (radians,type,field)
@@ -795,6 +899,8 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
             if typ in DESC_TYPES and 150 <= ln <= 400:
                 if len(descriptors[h]) < 2:
                     descriptors[h].append(seg[i:i + ln])
+            if extras is not None:
+                _scan_extra(extras, h, typ, seg, i, ln, tick, pitch)
             if typ in PAWN_POS_TYPES or typ in GADGET_TYPES:
                 xyz = struct.unpack_from("<3f", seg, i + 6)
                 if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
@@ -823,6 +929,254 @@ def scan_records(stream, frames, *, pitch=False, stance=False):
     return pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances
 
 
+def new_extras(shell_ids=()):
+    return {
+        "shell_ids": set(shell_ids),
+        "deaths": {},                                 # (handle, type) -> first (tick, xyz)
+        "bodies": set(),                              # handles with a shell body record
+        "shell_owners": {},                           # handle -> player id
+        "poses": collections.defaultdict(list),       # handle -> [(tick,x,y,z,type)]
+        "yaws": collections.defaultdict(dict),
+        "pitches": collections.defaultdict(dict),
+    }
+
+
+def _scan_extra(extras, h, typ, seg, i, ln, tick, pitch):
+    if typ in (PAWN_DEATH_TYPE, SHELL_DEATH_TYPE) and (h, typ) not in extras["deaths"]:
+        xyz = struct.unpack_from("<3f", seg, i + 6) if ln >= 18 else None
+        if xyz and not all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
+            xyz = None
+        extras["deaths"][h, typ] = tick, xyz
+    if not extras["shell_ids"]:
+        return
+    # A second shell's id record is shorter than the ones used for pawn votes.
+    if ln >= ID_RECORD_MIN_BYTES:
+        pid = struct.unpack_from("<Q", seg, i + ln - 8)[0]
+        if pid in extras["shell_ids"]:
+            extras["shell_owners"][h] = pid
+    if typ not in SHELL_TYPES:
+        return
+    if typ == SHELL_BODY_TYPE:
+        extras["bodies"].add(h)
+    xyz = struct.unpack_from("<3f", seg, i + 6)
+    if all(math.isfinite(v) and abs(v) < 1000 for v in xyz):
+        extras["poses"][h].append((tick, *xyz, SHELL_TYPES[typ]))
+    payload = seg[i + 6:i + ln]
+    found = pawn_heading(payload, SHELL_TYPES[typ])
+    if found is not None:
+        extras["yaws"][h][tick] = found[0], SHELL_TYPES[typ], found[1]
+    if pitch and (value := pawn_pitch(payload)) is not None:
+        extras["pitches"][h][tick] = value
+
+
+def shell_switches(samples):
+    """One player's shells as one path, and where each shell takes over.
+
+    ``samples`` are time-sorted ``(handle, sample)``. A tick two shells both
+    write keeps the one already being played. Returns the kept samples and the
+    ``(tick, handle)`` that starts each run, the first run included.
+    """
+    out, runs = [], []
+    for tick, group in itertools.groupby(samples, key=lambda row: row[1][0]):
+        rows = list(group)
+        handle = runs[-1][1] if runs and any(h == runs[-1][1] for h, _ in rows) else rows[0][0]
+        if not runs or handle != runs[-1][1]:
+            runs.append((tick, handle))
+        out.extend(sample for h, sample in rows if h == handle)
+    return out, runs
+
+
+def map_bodies(handles, id_votes, name_by_id, players, shells, unmerged):
+    """``map_handles`` for the ordinary pawns, then add the merged shells.
+
+    A player whose shells were not merged stays unmapped: neither an id vote nor
+    elimination may hand them another body, and a pawn whose winning vote is
+    theirs is dropped so that elimination cannot give it to someone else.
+    """
+    def voted(handle):
+        named = [(n, name_by_id[pid]) for pid, n in id_votes.get(handle, {}).items() if pid in name_by_id]
+        return max(named, key=lambda item: item[0])[1] if named else None
+
+    handles = [h for h in handles if voted(h) not in unmerged]
+    h2n = map_handles(handles, id_votes, {pid: name for pid, name in name_by_id.items() if name not in unmerged},
+                      names=[p["username"] for p in players
+                             if p["username"] not in shells.values() and p["username"] not in unmerged])
+    h2n.update(shells)
+    return h2n
+
+
+def merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches, players=()):
+    """Fold one player's shells into a single handle.
+
+    Only the shell being played writes positions, so the union is the player's
+    path; yaw and pitch come from the shell that owns each stretch. The handle
+    with the most poses carries it. Returns ``{handle: name}``, ``{handle:
+    switch ticks}`` and the names left unmapped: any of ``players`` (everyone
+    who plays shells) with none, and anyone whose records are not recognisably
+    at most ``MAX_SHELLS`` shells.
+    """
+    owned = collections.defaultdict(list)
+    for h, pid in extras["shell_owners"].items():
+        if extras["poses"].get(h):
+            owned[name_by_id[pid]].append(h)
+    result, cuts, rejected = {}, {}, set()
+    for name, shells in owned.items():
+        if len(shells) > MAX_SHELLS or not extras["bodies"].intersection(shells):
+            rejected.add(name)
+            continue
+        shells.sort(key=lambda h: (-len(extras["poses"][h]), h))
+        primary = shells[0]
+        pawn_samples[primary], runs = shell_switches(
+            sorted(((h, s) for h in shells for s in extras["poses"][h]), key=lambda row: row[1][0]))
+        starts = [tick for tick, _ in runs]
+        for target, key in ((pawn_yaws, "yaws"), (pawn_pitches, "pitches")):
+            target[primary] = {
+                tick: value for h in shells for tick, value in extras[key].get(h, {}).items()
+                if runs[max(0, bisect.bisect_right(starts, tick) - 1)][1] == h}
+        result[primary] = name
+        if starts[1:]:
+            cuts[primary] = starts[1:]
+        # An idle shell's record says nothing about her: keep only the record of
+        # the shell she was playing last.
+        record = extras["deaths"].get((runs[-1][1], SHELL_DEATH_TYPE))
+        extras["deaths"].pop((primary, SHELL_DEATH_TYPE), None)
+        if record:
+            extras["deaths"][primary, SHELL_DEATH_TYPE] = record
+    return result, cuts, rejected | set(players) - set(result.values())
+
+
+def split_rows(rows, cuts):
+    """``rows`` (time first, sorted) split before each cut time."""
+    times = [row[0] for row in rows]
+    edges = [0, *(bisect.bisect_left(times, cut) for cut in cuts), len(rows)]
+    return [rows[a:b] for a, b in zip(edges, edges[1:])]
+
+
+def switch_times(cut_times, tracks, digits):
+    """``{name: [t]}``: the output time of each incoming shell's first row.
+
+    Readers must not measure movement across one; ``digits`` matches the rounding
+    of the rows.
+    """
+    found = {name: [round(t, digits) for t in cuts if t > 0]
+             for name, cuts in cut_times.items() if name in tracks}
+    return {name: times for name, times in found.items() if times}
+
+
+def same_shell(rows, cuts, t):
+    """The time-sorted ``rows`` of whichever shell was being played at ``t``."""
+    return split_rows(rows, cuts)[bisect.bisect_right(cuts, t)] if cuts else rows
+
+
+def switch_breaks(track, cuts):
+    """``(last pose, first pose)`` around each switch in a time-sorted track."""
+    times = [row[0] for row in track]
+    found = []
+    for cut in cuts:
+        k = bisect.bisect_left(times, cut)
+        if 0 < k < len(times):
+            found.append((times[k - 1], times[k]))
+    return found
+
+
+def in_break(breaks, t):
+    """Whether ``t`` falls between two shells, where no position is known."""
+    return any(a + 1e-9 < t < b - 1e-9 for a, b in breaks)
+
+
+def position_at(track, breaks, t, **limits):
+    """``interp_pos``, but None when ``t`` falls between two shells."""
+    return None if in_break(breaks, t) else interp_pos(track, t, **limits)
+
+
+def fill_runs(track, cuts, tps, gap_ticks=(), hold_after=None):
+    """``fill_still`` on each side of a switch, never across one.
+
+    With ``hold_after`` the outgoing shell's last position is also held, tagged
+    ``HELD``, up to but not including the incoming shell's first pose.
+    """
+    parts = split_rows(track, cuts)
+    step = max(1, int(STILL_STEP_SECONDS * tps))
+    out = []
+    for index, part in enumerate(parts):
+        filled = fill_still(part, tps, gap_ticks, hold_after)
+        if hold_after is not None and filled and index + 1 < len(parts) and parts[index + 1]:
+            last = filled[-1]
+            filled = filled + [(tick, *last[1:4], HELD)
+                               for tick in range(int(last[0]) + step, int(parts[index + 1][0][0]), step)]
+        out.extend(filled)
+    return out
+
+
+def downsample_runs(track, yaw, cuts, step, heading_check):
+    """``downsample`` each shell on its own, so no row mixes the two."""
+    if not cuts:
+        return downsample(track, yaw, step, heading_check)
+    out = []
+    for part, facing in zip(split_rows(track, cuts), split_rows(yaw, cuts)):
+        if not part or part[-1][0] < 0.0:
+            continue  # over before the round clock starts
+        rows = downsample(part, facing, step, heading_check)
+        while out and rows and out[-1][0] >= rows[0][0]:
+            out.pop()
+        out.extend(rows)
+    return out
+
+
+def full_rate_runs(track, yaw, cuts, pitch):
+    """``full_rate`` each shell on its own: no row lies between two shells."""
+    if not cuts:
+        return full_rate(track, yaw, pitch)
+    pitch_rows = sorted((pitch or {}).items())
+    out = []
+    for part, facing, tilt in zip(split_rows(track, cuts), split_rows(yaw, cuts), split_rows(pitch_rows, cuts)):
+        out.extend(full_rate(part, facing, dict(tilt)))
+    return out
+
+
+def holograms(handles, id_votes, name_by_id, pawn_samples, names):
+    """Extra pawns carrying the id of a player in ``names`` (Iana).
+
+    The body is the handle that both appears first and has the most poses; when
+    no single handle does, nothing is dropped and the player stays unmapped.
+    """
+    claims = collections.defaultdict(list)
+    for h in handles:
+        named = [(n, pid) for pid, n in id_votes.get(h, {}).items() if name_by_id.get(pid) is not None]
+        if named:
+            claims[name_by_id[max(named)[1]]].append(h)
+    drop = set()
+    for name in names:
+        found = claims.get(name, [])
+        if len(found) < 2 or not all(pawn_samples.get(h) for h in found):
+            continue
+        first = min(found, key=lambda h: min(s[0] for s in pawn_samples[h]))
+        if first == max(found, key=lambda h: len(pawn_samples[h])):
+            drop.update(h for h in found if h != first)
+    return drop
+
+
+def death_stop_ok(stop, death, record=None, last=None):
+    """Whether a victim's pawn agrees with the feed death at ``death`` seconds.
+
+    ``stop`` is its last movement, ``record`` its first death record as
+    ``(seconds, xyz)`` and ``last`` the position of its last recorded pose. A
+    pawn that moves more than the limit after the death always fails. One that
+    stopped earlier writes nothing while standing still, so it passes only when
+    its own death record is near the death in time and near that pose in space;
+    a track with its ending missing is not. A victim who stood still through a
+    missing ending cannot be told apart and passes.
+    """
+    if stop is None or stop - death > DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+        return False
+    if death - stop <= DEATH_ANCHOR_MAX_SECONDS + 1e-9:
+        return True
+    if record is None or record[1] is None or last is None:
+        return False
+    return (abs(record[0] - death) <= DEATH_ANCHOR_MAX_SECONDS + 1e-9
+            and math.dist(record[1], last) <= DEATH_RECORD_MAX_MOVE_M)
+
+
 def roster_expected(round_json):
     """Players a round should have: 10 in a 5v5 mode, else the header count."""
     mode = (round_json.get("gamemode") or {}).get("name") if isinstance(round_json.get("gamemode"), dict)         else round_json.get("gamemode")
@@ -848,8 +1202,12 @@ def pawn_handles(type_counts):
     return out
 
 
-def map_handles(handles, id_votes, name_by_id):
-    """Map pawn handles to usernames; last-8-byte id rule + elimination."""
+def map_handles(handles, id_votes, name_by_id, names=None):
+    """Map pawn handles to usernames; last-8-byte id rule + elimination.
+
+    ``names`` is every player still to be placed. It defaults to the names in
+    ``name_by_id``, which misses players whose ids collide.
+    """
     mapping = {}
     for h in handles:
         best_name, best_n = None, 0
@@ -862,7 +1220,8 @@ def map_handles(handles, id_votes, name_by_id):
 
     counts = collections.Counter(mapping.values())
     mapping = {h: name for h, name in mapping.items() if counts[name] == 1}
-    missing = [nm for nm in name_by_id.values() if nm not in mapping.values()]
+    wanted = dict.fromkeys(name_by_id.values() if names is None else names)
+    missing = [nm for nm in wanted if nm not in mapping.values()]
     mapless = sorted(h for h in handles if h not in mapping)
     if len(mapless) == len(missing) == 1:
         mapping[mapless[0]] = missing[0]
@@ -901,6 +1260,14 @@ def merge_poses(samples, pref):
         if cur is None or pref.get(typ, 9) < pref.get(cur[3], 9):
             by_tick[tick] = (x, y, z, typ)
     return [(tick, v[0], v[1], v[2]) for tick, v in sorted(by_tick.items())]
+
+
+def gadget_player_ids(players, shared):
+    """``(packed id, name)`` pairs to look for in gadget records.
+
+    An id in ``shared`` belongs to several players, so it names none of them.
+    """
+    return [(struct.pack("<Q", p["id"]), p["username"]) for p in players if p["id"] not in shared]
 
 
 def owner_of(handle, descriptors, player_ids, name_by_id):
@@ -1062,7 +1429,7 @@ def pitch_at(series, t, max_age=0.25, future_age=0.1, times=None):
     return None
 
 
-def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
+def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None, cuts=None):
     """Sparse activity anchors from accepted pawn poses, with no endpoint hold.
 
     ``heading`` is the direction the player was recorded facing at the shot, in
@@ -1072,7 +1439,9 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
     above the shooter; no kill with the victim clearly below existed in the saved
     matches, so the downward sign is unverified (docs/research/REPLAY_SCENES.md,
     ``research/native/shot_pitch_check.py``). Neither value is a bullet path.
-    ``pitches`` maps owner to a time-sorted ``[(seconds, degrees)]``.
+    ``pitches`` maps owner to a time-sorted ``[(seconds, degrees)]``. ``cuts``
+    maps owner to the times of a change of shell; a heading or pitch is never
+    taken from the other side of one.
     """
     pitches = pitches or {}
     pitch_times = {owner: [row[0] for row in series] for owner, series in pitches.items()}
@@ -1100,10 +1469,12 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
             pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
             if pos is not None:
                 x, y, z = (round(v, 3) for v in pos)
-                facing = heading_at(yaws.get(owner), t, max_age=.25, future_age=.1)
+                cut = (cuts or {}).get(owner)
+                facing = heading_at(same_shell(yaws.get(owner) or [], cut, t), t, max_age=.25, future_age=.1)
+                series = same_shell(pitches.get(owner) or [], cut, t)
                 out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
                             "heading": signed_deg(facing, 1) if facing is not None else None,
-                            "pitch": (round(tilt, 1) if (tilt := pitch_at(pitches.get(owner), t, times=pitch_times.get(owner))) is not None else None)})
+                            "pitch": (round(tilt, 1) if (tilt := pitch_at(series, t, times=None if cut else pitch_times.get(owner))) is not None else None)})
     return out
 
 
@@ -1216,7 +1587,7 @@ def death_cutoffs(tracks, events):
     return result
 
 
-def rotation_only(poses, yaws, pitches, to_sec, *, died=False, cutoff=None):
+def rotation_only(poses, yaws, pitches, to_sec, *, died=False, cutoff=None, breaks=()):
     """Observed yaw/pitch ticks that ``full_rate`` leaves out for lack of a position.
 
     ``poses`` is the merged ``(tick, x, y, z)`` track, ``yaws`` maps tick to
@@ -1241,7 +1612,7 @@ def rotation_only(poses, yaws, pitches, to_sec, *, died=False, cutoff=None):
             reason = "before_first_pose"
         elif t > times[-1]:
             reason = "after_last_pose"
-        elif interp_pos(track, t, times, max_gap=MAX_AIM_POSITION_GAP_SECONDS) is None:
+        elif in_break(breaks, t) or interp_pos(track, t, times, max_gap=MAX_AIM_POSITION_GAP_SECONDS) is None:
             reason = "pose_gap"
         else:
             continue
@@ -1515,12 +1886,13 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     pitch_checked = builds.supports("pitch", build)
     pitch_supported = full and pitch_checked
     stance_scope = stance_supported(build)
-    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
-        stream, frames, pitch=pitch_checked, stance=stance_scope)
-    handles = pawn_handles(type_counts)
-
+    checked_pawns = str(build) in CHECKED_PAWN_BUILDS
+    round_json = with_header_ids(stream, frames, round_json)
     players = round_json["players"]
-    name_by_id = {p["id"]: p["username"] for p in players}
+    operator = {p["username"]: (p.get("operator") or {}).get("name") for p in players}
+    # An id the parser repeats across players names nobody.
+    shared = {pid for pid, count in collections.Counter(p["id"] for p in players).items() if count > 1}
+    name_by_id = {p["id"]: p["username"] for p in players if p["id"] not in shared}
     # The recorder's roster id in r6-dissect's players[] can differ from the
     # profile id written in its descriptor records; recordingPlayerID carries
     # the descriptor id. Add it only as an alias for the matching profile.
@@ -1531,8 +1903,21 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             if player.get("profileID") == recording_profile:
                 name_by_id.setdefault(recording_id, player["username"])
                 break
-    player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
-    h2n = map_handles(handles, id_votes, name_by_id)
+    extras = new_extras(pid for pid, name in name_by_id.items()
+                        if checked_pawns and operator.get(name) == "Skopos")
+    pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
+        stream, frames, pitch=pitch_checked, stance=stance_scope, extras=extras)
+    handles = pawn_handles(type_counts)
+
+    player_ids = gadget_player_ids(players, shared)
+    shells, shell_cuts, unmerged = merge_shells(
+        extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches,
+        [name for name, op in operator.items() if checked_pawns and op == "Skopos"])
+    extra_bodies = holograms(handles, id_votes, name_by_id, pawn_samples,
+                             [name for name, op in operator.items() if checked_pawns and op == "Iana"])
+    h2n = map_bodies([h for h in handles if h not in extra_bodies and h not in shells
+                      and not (h in extras["shell_owners"] and h in extras["poses"])], id_votes, name_by_id,
+                     players, shells, unmerged)
     n2h = {v: k for k, v in h2n.items()}
     stance_owners = unique_owner_map(handles, id_votes, name_by_id) if stance_scope else {}
     frame_ticks = [frame[1] for frame in frames]
@@ -1550,17 +1935,31 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     frame_gaps = _frame_gap_ticks(frame_ticks)
     yaws = {}
     end_t = {}
+    cut_times = {}  # where a player changes shell, in seconds
+    breaks = {}
     for h, name in h2n.items():
         track = merge_poses(pawn_samples.get(h, []), PAWN_PREF)
         recorded[name] = [(to_sec(p[0]), p[1], p[2], p[3]) for p in track]
         # Full rate feeds aim metrics, so it never carries a merely held value.
-        track = fill_still(track, tps, frame_gaps, None if full else MAX_GAP_SECONDS)
+        cuts = shell_cuts.get(h, [])
+        track = fill_runs(track, cuts, tps, frame_gaps, None if full else MAX_GAP_SECONDS)
         pose_ticks[name] = track
         track = [(to_sec(p[0]), *p[1:]) for p in track]
         yaw = [(to_sec(t), *heading) for t, heading in sorted(pawn_yaws.get(h, {}).items())]
         tracks[name] = track
         yaws[name] = yaw
-        facings[name] = fill_facing(yaw, [to_sec(tick) for tick in frame_gaps], hold=not full)
+        cut_times[name] = [to_sec(tick) for tick in cuts]
+        breaks[name] = switch_breaks(recorded[name], cut_times[name])
+        holes = [to_sec(tick) for tick in frame_gaps]
+        parts = split_rows(yaw, cut_times[name])
+        for index, part in enumerate(parts):
+            facing = fill_facing(part, holes, hold=not full)
+            if not full and facing and index + 1 < len(parts):
+                end = cut_times[name][index]
+                if end > facing[-1][0]:
+                    facing = fill_facing([*facing, (end, facing[-1][1], HELD, None)], hold=True)[:-1]
+            parts[index] = facing
+        facings[name] = [row for part in parts for row in part]
         end_t[name] = track[-1][0] if track else 0.0
 
     # plant timing
@@ -1643,7 +2042,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         t = plant_t
         phase = "postplant"
         planter = e.get("username")
-        pp = interp_pos(tracks.get(planter), t) if t is not None else None
+        pp = position_at(tracks.get(planter), breaks.get(planter, ()), t) if t is not None else None
         plant_events.append({
             "t": round(t, 2) if t is not None else None,
             "clock": fmt_clock(DEFUSE_SECONDS) if t is not None else e.get("time"),
@@ -1704,8 +2103,16 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
                 last_move = bb[0]
         return last_move
 
+    death_records = {}
+    if checked_pawns:
+        for h, name in h2n.items():
+            tick = extras["deaths"].get((h, SHELL_DEATH_TYPE if h in shells else PAWN_DEATH_TYPE))
+            if tick is not None:
+                death_records[name] = to_sec(tick[0]), tick[1]
+
     deaths_ok = 0
     deaths_n = 0
+    deaths_by_record = 0
     dist_ok = 0
     dist_n = 0
     head_ok = 0
@@ -1730,17 +2137,22 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         if victim in end_t or t is None:
             deaths_n += 1
             ee = effective_end(victim, t) if t is not None else None
-            if ee is not None and abs(ee - t) <= 2.0 + 1e-9:
+            record = death_records.get(victim)
+            last = recorded[victim][-1][1:4] if recorded.get(victim) else None
+            if ee is not None and death_stop_ok(ee, t, record, last):
                 deaths_ok += 1
+                deaths_by_record += not death_stop_ok(ee, t)
             else:
                 failures["death"].append(f"{victim}: no stop time" if ee is None else f"{victim}: stop {ee - t:+.2f}s from feed")
         anchor = anchors_by_victim.get(victim)
         if anchor is None:
             continue
         def pose(name, at):
-            return interp_pos(tracks.get(name), at, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
+            return position_at(tracks.get(name), breaks.get(name, ()), at,
+                               max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0.15)
         kp = pose(killer, anchor)
-        vp = interp_pos(tracks.get(victim), anchor, max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0)
+        vp = position_at(tracks.get(victim), breaks.get(victim, ()), anchor,
+                         max_gap=MAX_AIM_POSITION_GAP_SECONDS, max_edge=0)
         ev["killerPos"] = [round(v, 2) for v in kp] if kp else None
         ev["victimPos"] = [round(v, 2) for v in vp] if vp else None
         if vp is not None:
@@ -1758,7 +2170,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         # At the packet the shooter can already have turned away. Check the
         # latest fresh heading at the victim's own pre-packet pose, and evaluate
         # bearing at that same sample time. A stale heading isn't evidence.
-        ys = yaws.get(killer) or []
+        ys = same_shell(yaws.get(killer) or [], cut_times.get(killer), anchor)
         k = bisect.bisect_right(ys, anchor + 1e-9, key=lambda p: p[0]) - 1
         if k >= 0 and anchor - ys[k][0] <= 0.10 + 1e-9:
             yt, head, typ, field = ys[k]
@@ -1780,10 +2192,14 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         # player would otherwise validate its own shortened roster.
         "rosterSize": len(players),
         "rosterExpected": roster_expected(round_json),
-        "pawnHandles": len(handles),
+        # Pawn bodies: a hologram is not one, and a player's shells are one.
+        "pawnHandles": len({h for h in handles
+                            if h not in extra_bodies and h not in extras["shell_owners"]} | set(shells)),
         "feedStrangers": feed_strangers(round_json),
         "pawnsMissing": [p["username"] for p in players if not tracks.get(p["username"])],
         "deathsWithin2s": round(deaths_ok / deaths_n, 3) if deaths_n else None,
+        # Victims whose pawn stopped early and passed on its own death record.
+        "deathsByRecord": deaths_by_record,
         "killsUnder45m": round(dist_ok / dist_n, 3) if dist_n else None,
         "headingWithin30Pct": round(head_ok / head_n, 3) if head_n else None,
         "counts": {"death": [deaths_ok, deaths_n], "distance": [dist_ok, dist_n], "heading": [head_ok, head_n]},
@@ -1826,9 +2242,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         if name in tracks:
             if full:
                 pitches = {to_sec(t): v for t, v in pawn_pitches.get(n2h[name], {}).items()}
-                out_tracks[name] = full_rate(tracks[name], facings[name], pitches)
+                out_tracks[name] = full_rate_runs(tracks[name], facings[name], cut_times[name], pitches)
             else:
-                out_tracks[name] = downsample(tracks[name], facings[name], 0.2, True)
+                out_tracks[name] = downsample_runs(tracks[name], facings[name], cut_times[name], 0.2, True)
 
     # ---- gadgets
     gadgets = []
@@ -1879,6 +2295,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         "build": str(build) if build is not None else None,
         "unsupportedFields": builds.unsupported_fields(build),
     }
+    switched = switch_times(cut_times, out_tracks, 3 if full else 2)
+    if switched:
+        result["shellSwitches"] = switched
     if full:
         result["trackRate"] = "full"
         result["pitchSupported"] = pitch_supported
@@ -1888,7 +2307,8 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         for name in out_tracks:
             h = n2h[name]
             entry = rotation_only(pose_ticks[name], pawn_yaws.get(h, {}), pawn_pitches.get(h, {}),
-                                  to_sec, died=name in cutoffs, cutoff=cutoffs.get(name))
+                                  to_sec, died=name in cutoffs, cutoff=cutoffs.get(name),
+                                  breaks=breaks.get(name, ()))
             if entry:
                 rotation[name] = entry
         result["rotationOnly"] = {
@@ -1954,7 +2374,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             result["ammo"] = ammo
             shot_pitches = {name: sorted((to_sec(t), v) for t, v in pawn_pitches.get(handle, {}).items())
                             for name, handle in n2h.items()} if pitch_checked else {}
-            result["shotPositions"] = shot_positions(tracks, ammo, to_sec, facings, shot_pitches)
+            result["shotPositions"] = [
+                shot for shot in shot_positions(tracks, ammo, to_sec, facings, shot_pitches, cut_times)
+                if not in_break(breaks.get(shot["owner"], ()), shot["time"])]
             if not full:
                 poses = prep_poses(recorded, yaws, ammo)
                 if poses:

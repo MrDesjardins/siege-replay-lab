@@ -28,8 +28,12 @@ MAX_ROUND = 64 * 1024 * 1024
 
 
 def digest(path):
+    # A chunked read, so this also runs on Python 3.10.
+    sha = hashlib.sha256()
     with path.open("rb") as src:
-        return hashlib.file_digest(src, "sha256").hexdigest()
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
 
 
 def verify(path, item):

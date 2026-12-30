@@ -48,7 +48,7 @@ export const furnished: DetailSheet[] = [
   sheet('house', 2, '1F',
     ...[564,622].map((y,i) => seat('lounge-end-'+i, 'Square upholstered ends of continuous blue seating', rect(857,y,877,y+17))),
     seat('lounge-spine', 'Narrow blue connecting seat', rect(873,581,877,622))),
-  sheet('kanal', 2, '1F',
+  sheet('kanal', 2, 'B1',
     seat('east-pad', 'Narrow pale ledge with a dark edge along the right bay', rect(1077,464,1099,469), linen)),
   sheet('lair', 4, 'Roof',
     casework('east-plant', 'Two dark square sections in a metallic raised frame', rect(1023,491,1038,534))),

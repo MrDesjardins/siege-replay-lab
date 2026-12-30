@@ -1,8 +1,54 @@
 # Siege Custom Match: what to record
 
+<<<<<<< HEAD
 **Chalet basement look check (2026-12-28).** A slow walk with HUD in a Custom match on Chalet, noting the game build: circle the drawer pile in the storage room south of the Wine Cellar (drawn as low scattered fronts with a chest in one corner) and the crates in the East corridor (walk into each to show what blocks), show the red table, armchair and tool chest beside your standing operator for scale, pan across the Wine Cellar walls and floor, and climb the four basement stairs. These settle the [conflicts and estimated heights](research/CHALET_BASEMENT_PLACEMENT.md#saved-track-overlap). Still not received.
 
 **Optional rendering calibration (2026-12-28).** For the [accuracy protocol](RENDERING_ACCURACY.md), keep a continuous HUD-visible clip and its matching saved round with build, map, floor, operator, recording resolution, FOV setting, aspect ratio and any crop. Walk through a recognizable doorway, pause beside a jamb, turn and traverse stairs with both landings visible. Include three distinct time anchors per uninterrupted phase, separate from the action being scored. Label landmarks and uncertain intervals before looking at the reconstruction. Keep gameplay, spectator and replay-camera footage distinct. A new match checks its own build and cannot verify the historical Chalet R9 breach. Store clips and labels under ignored out/. The [Chalet pilot](research/RENDERING_PILOT.md#placement-and-timing) has saved-replay checks at both cache rates. Paired footage is still pending.
+=======
+## Footage checks to record first (2026-12-17)
+
+Round time, aim pitch, health timing and stance can only be settled with footage you record and label yourself. Record one screen capture per round with the HUD clock in frame the whole time, and copy each round's `.rec` file out of the game's rotating `MatchReplay` folder as soon as the match is saved. Then fill in **one labels file** per round and run the comparison; you do not need to run anything else. In order of value:
+
+| # | Check | What to record | Label rows (one per line) | Repeat | Compared by |
+|---|---|---|---|---|---|
+| 1 | **Round time** ([item 2](STATUS.md#do-next-in-order)) | A **standard-clock** round (Quick, Unranked or Ranked: match types 1, 2, 7 and 22 are the calibrated ones, with a 45 s prep and a 3:00 action), from prep start to round end, kill feed visible. Custom lobbies with the extended countdown cannot be compared this way. | `anchor`: the video time each time the HUD reads `0:30`, `0:15`, `0:05` in prep and `3:00`, `2:30`, `2:00`, `1:30`, `1:00`, `0:30` in action (at least 3 per phase; one is held out). `clock_event`: the HUD clock and phase when each kill appears and the victim's name; the plant completion time (action clock, or postplant `0:45` with `video_s`). | 2 rounds | `python -m research.footage_check` (production event time against the HUD) and [`research/replay_tick_clock.py`](../research/replay_tick_clock.py) for the [candidate clock](research/TICK_CLOCK.md) |
+| 2 | **Health timing across the phase change** ([item 5](STATUS.md#do-next-in-order)) | A **standard-clock** round on build `10050079` or `10079330` with your own HP number and the clock visible (extended-countdown Custom rounds are not decoded by this comparison). Take one non-lethal hit in the last 10 s of prep and another within 10 s of action starting, then one more at least 5 s later. A fall or in-game damage works. | `hp`: your name, the HP number shown, and the HUD clock and phase, once per change and once at the start, between changes and at the end. | 2 rounds | `research.footage_check` against the [decoded health track](research/AIM_PITCH_AND_HEALTH.md#player-health-property-confirmed-by-two-annotated-custom-rounds); [`player_health_probe.py`](../research/native/player_health_probe.py) for the raw candidates |
+| 3 | **Pitch** ([item 5](STATUS.md#do-next-in-order)) | In the same rounds, stand still in prep and hold **level, up (ceiling), level, down (floor), level** for 4 s each, twice, facing two directions. Do not walk. | `pitch`: your name, `level`, `up` or `down`, and the HUD clock once the view is steady, about 2 s into each hold. | 2 holds per direction | `research.footage_check` (reports the decoded median per label and whether up > level > down or reversed: the sign is not assumed; full-rate `tracks` and `rotationOnly` rows are both read; samples within the tolerance window, default 1 s, are used); [`pitch_probe.py`](../research/native/pitch_probe.py) for geometry at eliminations |
+| 4 | **Stance** ([item 6](STATUS.md#do-next-in-order)) | A **standard-clock** round where you go **standing, crouched, prone** and back, 4 s each, at least 10 changes, with the stance icon and clock visible. **Stance is decoded only on build `10050079`**; for the current build follow [stance on build 10079330](#stance-on-build-10079330). Extended-countdown Custom rounds are not decoded by this comparison. | `stance`: your name, `standing`, `crouched` or `prone`, and the HUD clock about 1 s into each hold after the change. | 1 round per build | `research.footage_check` (timed transitions only), [Stance research](research/STANCE.md) |
+
+### Stance on build 10079330
+
+Still needed (2026-12-29). The saved files hold too few prone values (6 in 35 rounds) and nothing says when a player really changed stance, and on one reported round the extension [missed the prone](research/STANCE.md#build-10079330-and-kafe-r6-2026-12-17). The comparison script reports `no decoded value` while the build is gated; the recordings are for checking the layout first.
+
+1. At least **three rounds**, the last kept aside as a check, with **two different operators**, on the current build. **At least one, preferably the check round, must be a standard match** (Quick, Unranked or Ranked: match types 1, 2, 7 and 22), because only those are relied on for timed comparison. Custom rounds with the default 45 s / 3:00 timers help check the layout by raw tick and timer group, but are likely to fail the timed stance gate: the earlier [Custom control](research/STANCE.md) had too few clock anchors. The extended countdown cannot be compared.
+2. Screen-record with the HUD clock and your stance visible from prep start to round end. Copy the round's `.rec` out of `MatchReplay` right after.
+3. Note your stance at the very start of prep.
+4. **Still:** standing → crouched → prone → standing → prone → crouched → standing, 4 s each, once in prep and twice in action. That is about 9 prone entries a round with steps 5 and 6, so three rounds give the 20 or more to aim for.
+5. **Moving:** crawl prone for 10 s, then crouch-walk slowly for 10 s, then walk for 10 s. Do this twice; the slow crouch-walk is the control for possible prone.
+6. **After a plant:** go prone and stay at least 8 s, crawl, stand; then crouch and hold 8 s. In the same round have the video running through the plant.
+7. Label every change as a `stance` row (your name, `standing`, `crouched` or `prone`, HUD clock about 1 s into the hold, `video_s`), plus `anchor` rows as above.
+
+**Assists and score on build 10079330 (2026-12-29).** The parser reports both as 0 on this build, so only the screen can check them. In one Custom Match round with a teammate and an opponent (three players, needed for an assist), hold the scoreboard open before and after one assist and one kill, and again at the next round's start. With only two players, the kill and score check still works. Assists and score need that visible scoreboard. The same round would be the build's first Custom check of the counters and the [candidate clock](research/TICK_CLOCK.md): the app shows neither on a Custom round, and `research.probe_build_readers` opens them for the comparison.
+
+**Labels file.** Copy [`research/footage_labels_template.csv`](../research/footage_labels_template.csv) to the ignored `out/` folder. Columns: `check` (`anchor`, `clock_event`, `hp`, `pitch`, `stance`), `round`, `video_s` (seconds into the footage), `hud_clock` (`m:ss` as shown), `phase` (`prep`, `action` or `postplant`), `player`, `value`, `note`. Labels that name a round must match the **decoded header round number** (not the `.rec` filename); kill rows need the victim's player name. Examples (the anchors give a constant 26.3 s video offset; `hud_clock` rows use the HUD, and the postplant row uses `video_s` and the anchors because its HUD is the 45 s defuse countdown, not round elapsed):
+
+```csv
+check,round,video_s,hud_clock,phase,player,value,note
+anchor,3,41.2,0:30,prep,,,
+anchor,3,56.3,0:15,prep,,,
+anchor,3,71.4,0:00,prep,,,
+clock_event,3,126.3,2:05,action,VictimName,kill,first kill
+hp,3,36.3,0:35,prep,YourName,100,full HP
+hp,3,48.3,0:23,prep,YourName,76,after the hit
+pitch,3,33.3,0:38,prep,YourName,up,
+stance,3,101.3,2:30,action,YourName,prone,
+clock_event,3,176.3,0:30,postplant,VictimName,kill,after plant (video anchor)
+```
+
+Read the HUD clock **at the moment you label**, not afterwards. Anchors tie the video to the clock (two fit the offset, three or more also report a held-out error), must be distinct and chronologically consistent (video time and elapsed both rise), and keep their residuals; if their offsets disagree beyond the HUD's one-second resolution, video-based verdicts are withheld and HUD-only prep/action checks still run. Prep and action clock-event rows prefer the HUD reading. HP, pitch and stance prefer aligned video time when available. A stance change within one second of a HUD-only label leaves stance unknown for that label. An HP match within the tolerance window checks compatibility with the label timing. Use aligned video and a smaller tolerance to check sub-second HP timing. A postplant HUD reading alone has no round elapsed and is reported as `no decoded value`. Run `python -m research.footage_check out\labels.csv --rec <round.rec> --round 3`. It prints `agree`, `disagree`, `decoded` (pitch), `feed comparison` or `no decoded value` per row; a missing decode is never filled in, and an HP sample followed by an untimed change is not carried forward. The `--rec` path decodes into a temporary cache, so it does not touch production caches. Keep the footage, labels and `.rec` files out of Git. A result counts as checked against footage only when the labels were made from the footage, not from the app.
+
+Not covered by the script: the candidate clock's millisecond countdown at an event tick and extended-countdown Custom rounds (refused with a clean message). The post-plant 45 s HUD clock has no decoded round elapsed, so a postplant row needs `video_s` and anchors. Elimination timing requires a packet timestamp with no explicit bracket failure. Plant verdicts require a decoded `clock_reset` plant time; a `feed_clock` plant value is reported only as a feed comparison, not an agree/disagree verdict. A HUD-derived feed time cannot independently verify a HUD label. The result's event type identifies the event that supplied the comparison time. Synthetic unit and CLI tests cover these checks. Real footage comparison remains open.
+>>>>>>> origin/main
 
 **Legacy archive check (2026-12-14).** If you already have a pre-Y9S4 match archive, keep at least two consecutive completed round files from the same recorder together, with the original build and scoreboard footage if available. The [public fixtures](research/PARSER_RELIABILITY.md#legacy-round-scores) have no consecutive pair. A new capture on the current build cannot exercise this fallback.
 
@@ -36,6 +82,7 @@ For the [scoreboard and objective probes](research/REPLAY_FOLLOWUP.md), include 
 2. **Match B — action.** Repeat the setup. Hold the intact panel in view for five seconds. At about the same countdown time, make **one obvious opening in the target panel** using an in-game action you can name. Stop, hold the opening in frame for five more seconds, and leave the reference panel untouched. Note the exact clock/video time of the action and what you used. Finish the round normally; keep other changes away from the test panels.
 3. **In Siege's Match Replay**, reopen each saved round. Record or clip the target and reference panels before and after the noted time and as close to round end as the view allows. Use a free camera if available. This gives us Siege's own replay view to compare against the files. A screenshot marking the panel on the floor plan is useful; room/landmark notes are enough if you don't have one.
 4. **If easy:** In a separate round or match, repeat the single action on a *different* panel and note its location. This is the independent check that a decoder candidate follows the changed wall rather than the original location or operator. Skip it if time is short; send the matched pair first.
+5. **Keep the files:** Copy every round's `.rec` file out of the rotating `MatchReplay` folder before the next game session. The earlier labelled Lair and Chalet control files are no longer on this machine, so only their saved notes remain.
 
 **Timing notes for both matches:** In each continuous HUD clip, note the video time of three distinct countdown changes around the target time, for example when `2:18`, `2:15`, and `2:12` first appear. Do this even when nothing happens in Match A. We'll align using the first and last and check the middle one independently. With only two anchors we can align the clip, but leave held-out error unmeasured. In Match B, also note the exact video time of the opening.
 
@@ -83,12 +130,21 @@ For the [operator cross-check](research/GADGET_DISCOVERY.md), capture the final 
 - **Plant start and cancel:** one completed plant, one plant released partway, and one round with no plant attempt where an attacker still interacts with things (rappel, breach, barricade). Note when **Planting…** appears and disappears and who planted. Repeat the completed and canceled pair for a defender disable. This tests the [plant marker](research/ENTITY_WORLD_STATE.md#post-hoc-plant-marker): the same record about 7 s before completion, also on a cancel, and never in the quiet round.
 - **Death-time object:** one elimination with the body and anything it drops in view, one death without a killer (a fall), and one down followed by a revive. Say what appears on screen.
 - **Static gadget and ownership:** two defenders each place a different named gadget at a named spot, at least 10 s apart, and one is destroyed later. Keep a matching round where nothing is placed.
-- **Drones:** two attackers drive their own drones at different noted times while a defender does nothing. Then park both, have the defender shoot one and leave the other, and have its owner pick that one up later. Note each time. This tests the [drone-ending candidate](research/ENTITY_WORLD_STATE.md#drone-endings-no-destruction-record-found).
+- **Drones:** two attackers drive their own drones at different noted times while a defender does nothing. Then park both, have the defender shoot one and leave the other, and have its owner pick that one up later. Note each time. Keep the destroyed drone in frame through its visible disappearance. Record a quiet control with the parked drone and no defender nearby for the same interval. This tests the [terminal timing lead](research/ENTITY_WORLD_STATE.md#drone-terminal-timing-follow-up).
 - **Default cameras:** Record a defender opening a named stock camera, switching to a second named camera, and exiting observation mode, with the HUD clock and viewer name visible. Then have the attacker destroy the first camera while the second stays intact. Save the `.rec` and footage from both sides if available, and note the camera names and HUD times. This provides independent labels for viewing, switching, destruction, and an intact control.
 - **Deployed shape:** a Kiba barrier (or similar) thrown at a named spot and left until it ends. The earlier Chalet source round is no longer in the local library; if a copy exists, keeping the original file also works.
 - **Smoke:** one named smoke deployed at a named spot and noted HUD time, held in view until it clears, plus a matching round with none.
 
 Wall, hatch and barricade state still use [section 1](#1-wall-control-and-action--do-this-first), with an untouched reference panel. Other game builds need the same pairs recorded on that build.
+
+## Validation controls (wanted 2026-12-29)
+
+One short Custom round each on `10079330`, noting the HUD clock at each event. Details: [validation failures](research/VALIDATION_FAILURES.md).
+
+- Stand still for ten seconds, then be killed.
+- Be downed, stay down for several seconds, then be finished.
+- Kill with a gadget and with melee while facing away from the victim.
+- Play Skopos and switch shells several times, including just before dying; leave the idle shell where it can be destroyed and have it shot.
 
 ## Map scale check
 

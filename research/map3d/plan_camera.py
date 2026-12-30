@@ -565,6 +565,28 @@ def traced_outlines(slug, floor, m_per_px):
                                      m_per_px=m_per_px).outlines
 
 
+def reference_sheet(doc):
+    """The sheet whose matrix the top-level registration keeps.
+
+    An explicit ``registration.referenceSheet`` wins; otherwise use the floor
+    whose published matrix matches the top-level one; otherwise the sheet named
+    ``1F``. This keeps a renamed or non-1F reference sheet across a refit.
+    """
+    registration = doc.get("registration") or {}
+    floors = doc.get("floors") or []
+    explicit = registration.get("referenceSheet")
+    if isinstance(explicit, int) and not isinstance(explicit, bool) \
+            and any(floor.get("sheet") == explicit for floor in floors):
+        return explicit
+    matrix = registration.get("pixelToWorld")
+    if matrix is not None:
+        for floor in floors:
+            if floor.get("pixelToWorld") == matrix:
+                return floor.get("sheet")
+    floor = next((floor for floor in floors if floor.get("name") == "1F"), floors[0] if floors else None)
+    return floor.get("sheet") if floor else None
+
+
 def apply_camera(doc, result):
     """Move every sheet-derived shape of ``doc`` to the fitted camera."""
     matches = load_matches(result["slug"])
@@ -603,10 +625,12 @@ def apply_camera(doc, result):
         floor["pixelToWorld"] = [[round(v, 6) for v in row] for row in matrix]
         floor["metersPerPixel"] = round(matrix[0][0], 6)
     registration = out["registration"]
-    main = next((f for f in out["floors"] if f["name"] == "1F"), out["floors"][0])
+    main_sheet = reference_sheet(doc)
+    main = next((f for f in out["floors"] if f.get("sheet") == main_sheet), out["floors"][0])
     held = [c for c in result["heldOut"]]
     registration.update(
         status="fitted", pixelToWorld=main["pixelToWorld"], metersPerPixel=main["metersPerPixel"],
+        referenceSheet=main.get("sheet"),
         camera=camera, matches=result["matches"],
         method=(f"overhead camera fit, {len(result['matches'])} matches: rotation 0, "
                 f"{camera['m0']:.4f} m/px at z {camera['z0']}, {100 * camera['slope']:.2f}% smaller per metre up; "

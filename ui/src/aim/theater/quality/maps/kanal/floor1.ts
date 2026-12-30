@@ -4,7 +4,7 @@ import { box, COOL, facing, item, onWall, PALE, pool, rooms, textile, WARM } fro
 import { STAIRS_1F } from './stairs.ts';
 
 export const floor1: FloorPack = {
-  source: { floor: '1F', sheet: 2, image: '/blueprints/kanal-2.jpg', size: [1600, 900], sha256: 'a087e505ebff1f7d400d3408612597a613adb03e30c0de82150bfb2055189eaa' },
+  source: { floor: 'B1', sheet: 2, image: '/blueprints/kanal-2.jpg', size: [1600, 900], sha256: 'a087e505ebff1f7d400d3408612597a613adb03e30c0de82150bfb2055189eaa' },
   ...rooms({
     diving: { outline: box(842, 387, 908, 459), floor: ['tile', .35, '#5f8a85'], wall: ['tile', '#b9c9c5'] },
     workshop: { outline: [[911, 387], [965, 387], [965, 458], [930, 458], [930, 439], [911, 439]], floor: ['concrete', .6, '#8a7a66'], wall: ['block', '#a49a89'] },

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { getMap3D, getMatch } from '../aim/data';
 import { interiorCoverage, INTERIOR_REFERENCE_HINT } from '../aim/theater/interiorReference';
 import type { Map3D } from '../aim/types';
-import { activityHint, activityIndex, candidateLabel, annotationKey, effectAt, readEffects } from '../lib/replayActivity';
+import { activityHint, activityIndex, candidateBasisTitle, candidateLabel, annotationKey, effectAt, readEffects } from '../lib/replayActivity';
+import { FLOOR_SCHEMA } from '../lib/floorSchema';
 import { reviewedPlan, roomAt, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { recapFloor } from './model';
 import { RoomLabelCredit } from '../components/RoomLabelCredit';
@@ -109,12 +110,13 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
     catch { return []; }
   }, [map, model.duration, storageKey, marksRevision, unsaved]);
   const saveMarks = (value: WallChange[]) => {
+    const stored = value.map(mark => ({ ...mark, floorSchema: FLOOR_SCHEMA }));
     try {
-      if (value.length) sessionStorage.setItem(storageKey, JSON.stringify(value));
+      if (value.length) sessionStorage.setItem(storageKey, JSON.stringify(stored));
       else sessionStorage.removeItem(storageKey);
       setUnsaved(null);
       setMarksRevision(v => v + 1);
-    } catch { setUnsaved({ key: storageKey, value }); }
+    } catch { setUnsaved({ key: storageKey, value: stored }); }
   };
   useEffect(() => { setTool(null); }, [storageKey]);
   const changes = useMemo(() => [...marks, ...(showEstimates ? estimates : [])].sort((a, b) => a.time - b.time),
@@ -794,7 +796,7 @@ export default function TeamRecap({ decoded, native, round, mapLabel, match, mat
         seek(row.time, { focusPoints: [[x, y, z]] }, nextFloor);
       }}>
       <option value="" disabled>Gadgets · {observations.length}</option>
-      {observations.map(row => <option key={row.index} value={row.index}>
+      {observations.map(row => <option key={row.index} value={row.index} title={candidateBasisTitle(row.candidate)}>
         {row.time.toFixed(1)} s · {candidateLabel(row.candidate)} · {row.floor ?? '—'}
       </option>)}
     </select>}

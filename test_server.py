@@ -563,7 +563,7 @@ class NativeMetadataTest(ServerTestBase):
         self._write_native("Mixed", {
             "R01.rec": good,
             "R02.rec": good[:60],
-            "R03.rec": good.replace(match_metadata.BUILD.encode(), b"10050080"),
+            "R03.rec": good.replace(b"10050079", b"10050080"),
             "R04.rec": b"not a replay",
             "R05.rec": native.replay_bytes(starttime="1" + "0" * 400, roundnumber="9" * 4300),
         })

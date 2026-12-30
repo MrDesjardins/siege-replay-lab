@@ -160,6 +160,10 @@ def main():
             slowest, largest = max(slowest, seconds), max(largest, size)
             counts["parsed"] += 1
             counts["build." + result["build"]] += 1
+            if result["gatedFields"]:
+                # These totals need all five fields; see research.probe_build_readers.
+                counts["skipped.gatedFields"] += 1
+                continue
             counts["round." + result["status"] + ("" if result["reason"] is None else "." + result["reason"])] += 1
             for row in result["players"]:
                 counts["playerRows." + (row["reason"] or "ok")] += 1

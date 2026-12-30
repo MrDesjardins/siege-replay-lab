@@ -27,7 +27,7 @@ import time
 import zlib
 
 import app_paths
-from research.native import extract, scene_probe, tick_clock
+from research.native import builds, extract, scene_probe, tick_clock
 
 
 GADGET_FAMILIES = extract.GADGET_TYPES
@@ -343,7 +343,7 @@ def summarize(raw, stream, frames, table, clock, info):
                      if inside and positioned_s is not None else frozenset()})
     result = {"counts": counts, "recurrence": recurrence, "rows": [], "events": [],
               "actionSpan": None, "hasReset": False, "sides": sides, "standard": False}
-    if raw and info["metadata"].get("matchType") in tick_clock.ROUND_ELAPSED_MATCH_TYPES:
+    if raw and info["metadata"].get("matchType") in builds.ROUND_ELAPSED_MATCH_TYPES.get(info.get("build"), ()):
         events, span, has_reset, event_counts = event_times(raw, clock, stream, frames)
         counts.update(event_counts)
         counts["standardRounds"] += 1

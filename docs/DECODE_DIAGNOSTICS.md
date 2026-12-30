@@ -1,6 +1,8 @@
 # Decode diagnostics
 
-2026-12-14 · handoff assignment F · build `10050079` only. An optional panel that shows, for one decoded round, the [scoreboard candidates](research/SCOREBOARD_READER.md), the [candidate clock](research/TICK_CLOCK.md) and the [parser's partial reasons](research/PARSER_RELIABILITY.md#contract-for-consumers-f). Nothing in it has been compared with a visible scoreboard or footage.
+2026-12-14 · handoff assignment F · builds `10050079` and `10079330`. An optional panel that shows, for one decoded round, the [scoreboard candidates](research/SCOREBOARD_READER.md), the [candidate clock](research/TICK_CLOCK.md) and the [parser's partial reasons](research/PARSER_RELIABILITY.md#contract-for-consumers-f). Nothing in it has been compared with a visible scoreboard or footage.
+
+On `10079330` the scoreboard shows kills, deaths and the fourth counter; assists and score read **not read**. On any match type but 1, 2, 7 and 22, or when the header and parser name different types, all five read **not read**, the feed comparison is suppressed and the counter changes are unavailable. The clock is built only for those four match types ([check](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29)). Checked 2026-12-29 with the shipped gates on 162 saved rounds: 161 scoreboards `ok` and 1 `partial`, 159 clocks `ok`, 2 `unverified_match_type`, 1 `no_timer_groups`, 26 fourth-counter changes, no private value in a payload, slowest run 1.6 s. Rerun after the match-type limit on counters and the merge of the `native_tracks/38` decoder fixes, on 163 rounds (types 1: 5, 2: 121, 13: 2, 22: 35): 162 scoreboards `ok` and 1 `partial`, 160 clocks `ok`, the same 2 and 1 unknown, all five counters unread on the two type 13 rounds, 29 changes, no private value, slowest run 1.7 s. Types 3, 4 and 7 had no file in that run; synthetic tests cover 3 and 4. The panel was not opened in a browser for this change.
 
 ## Use it
 
@@ -37,13 +39,13 @@ The two objective sections are separate observations. A counter change does not 
 
 `GET /api/app/status` reports `diagnosticsEnabled`.
 
-A 200 payload has `version` 1, `evidence` `"candidate"`, `round`, `fileRevision`, `build`, `matchType` and:
+A 200 payload has `version` 2, `evidence` `"candidate"`, `round`, `fileRevision`, `build`, `matchType` and:
 
 | Key | Content |
 |---|---|
 | `parser` | `partialReported`, `partial` (known codes, `unrecognized` otherwise, `offRosterNames`), `winnerFlags`, `winConditions` |
 | `stream` | `status` `ok`/`partial`/`unavailable`/`not_read`, `reason`, `skippedChunks` |
-| `scoreboard` | `status`, `reason`, `players[]` (`playerIndex`, `name`, `side`, `status`, `reason`, `fields.<name>` with `baseline`, `last`, `delta`, `writeCount`, `decreases`, `chainedWrites`), `rosterPlayers`, `joinedPlayers`, `unjoinedWrites`, `uncapturedTagHits` |
+| `scoreboard` | `status`, `reason`, `players[]` (`playerIndex`, `name`, `side`, `status`, `reason`, `fields.<name>` with `baseline`, `last`, `delta`, `writeCount`, `decreases`, `chainedWrites`), `gatedFields` (counters not read for this build and match type), `rosterPlayers`, `joinedPlayers`, `unjoinedWrites`, `uncapturedTagHits` |
 | `feedComparison` | `status` `compared`/`suppressed`/`unavailable`, `reason`, player counts, `unrosteredFeedKills`, `differences[]` |
 | `clock` | `status`, `reason`, `segments[]`, `coverage` |
 | `objective.counter` | `status`, `reason`, `changes[]`, `changesTotal`, `rejectedPlayers`, `unjoined[]` (nonzero writes of no listed player), `unjoinedTotal` |
@@ -94,7 +96,7 @@ Synthetic hostile files, each measured in its own process on the development mac
 | Private values found in payloads | 0 | 0 |
 | Rounds with a disable in the feed: one attacker change and one reset, no defender change | 4/4 | 4/4 |
 
-The largest stream was 196 MB and the slowest run 1.5 s (earlier runs 1.3 s). One file has one chunk that does not decompress, which `load_stream` also drops; the preceding chunk is cut short, so a chance magic inside compressed bytes is the likely cause. The nonzero counter changes and resets repeat the [earlier study](research/REPLAY_FOLLOWUP.md#plant-and-disable-attribution); they are not new evidence of what the counter means.
+The largest stream was 196 MB and the slowest run 1.5 s (earlier runs 1.3 s). One file has one chunk that does not decompress, which `load_stream` also dropped then; the preceding chunk is cut short, so a chance magic inside compressed bytes is the likely cause. Both loaders now [join such a frame](research/VALIDATION_FAILURES.md#snapshot-chain-cut-short-1-of-50-saved-failing-rounds); stopping at a frame with its own chunk header; these counts were not rerun. The nonzero counter changes and resets repeat the [earlier study](research/REPLAY_FOLLOWUP.md#plant-and-disable-attribution); they are not new evidence of what the counter means.
 
 | Case | Observed |
 |---|---|

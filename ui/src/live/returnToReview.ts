@@ -1,11 +1,15 @@
 import type { LiveReviewRound, LiveReviewSource, MatchSummary } from '../types';
 import { reviewHref } from './reviewLink.ts';
 import { reviewFileState, roundFromFile } from '../lib/roundReadiness.ts';
+import { FLOOR_SCHEMA, resolveFloorLabel } from '../lib/floorSchema.ts';
+import { knownMapSlug } from '../lib/mapLabels.ts';
 
 export const RESUME_KEY = 'siege-replay-lab.last-review.v1';
 export interface ResumePoint {
   matchId: string; round: number; file: string; revision: string;
   t: number; player: string | null; floor: string | null; eventIndex: number | null;
+  /** Floor-label schema; legacy saved points lack it (old Kanal names). */
+  floorSchema?: number;
 }
 
 export function resumeTarget(matches: MatchSummary[], saved: ResumePoint | null) {
@@ -14,11 +18,18 @@ export function resumeTarget(matches: MatchSummary[], saved: ResumePoint | null)
     /^[0-9a-f]{64}$/i.test(saved.revision) && match.fileRevisions?.[saved.file] === saved.revision &&
     Number.isInteger(saved.round) && saved.round > 0 && Number.isFinite(saved.t) && saved.t >= 0 && saved.t <= 86400 &&
     (saved.floor === null || typeof saved.floor === 'string') &&
+    (saved.floorSchema === undefined || (Number.isSafeInteger(saved.floorSchema) && saved.floorSchema > 0)) &&
     (saved.player === null || typeof saved.player === 'string') &&
     (saved.eventIndex === null || (Number.isSafeInteger(saved.eventIndex) && saved.eventIndex >= 0))) {
+    const schema = saved.floorSchema ?? 1;
+    const floor = resolveFloorLabel(match.mapName, saved.floor, schema);
+    // Until the library knows the map, keep a legacy label legacy so opening
+    // the link can translate it after the decode resolves the map.
+    const floorSchema = knownMapSlug(match.mapName) === null ? schema : FLOOR_SCHEMA;
     return { label: 'Continue ' + (match.mapName || 'review') + ' · R' + saved.round + ' · ' + saved.t.toFixed(1) + ' s',
       href: reviewHref({ matchId: match.id, round: saved.round, player: saved.player, file: saved.file,
-        revision: saved.revision, t: saved.t, floor: saved.floor, eventIndex: saved.eventIndex, noEvent: saved.eventIndex === null }) };
+        revision: saved.revision, t: saved.t, floor, floorSchema,
+        eventIndex: saved.eventIndex, noEvent: saved.eventIndex === null }) };
   }
   for (const m of [...matches].sort((a,b) => (b.playedAt ?? '').localeCompare(a.playedAt ?? ''))) {
     const file = m.files.filter(f => reviewFileState(m,f) === 'current' && /^[0-9a-f]{64}$/i.test(m.fileRevisions?.[f] ?? ''))
@@ -64,10 +75,11 @@ export function liveSaveLinkView(input: {
   player: string | null;
 }) {
   const target = liveSaveLinkTarget(input.seen, input.bound) ?? input.seen;
+  const disabled = liveDisplayedLinksDisabled(input.source, target, input.published ?? input.seen);
   return {
     target,
-    href: liveRoundHref(target, input.player ?? target.recordingPlayer),
-    disabled: liveDisplayedLinksDisabled(input.source, target, input.published ?? input.seen),
+    href: disabled ? null : liveRoundHref(target, input.player ?? target.recordingPlayer),
+    disabled,
   };
 }
 

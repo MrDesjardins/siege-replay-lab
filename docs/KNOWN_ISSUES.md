@@ -8,7 +8,6 @@ Applies to the [map packs](research/DETAILED_MAP_PACKS.md). Fifteen maps are off
 - **Sunken rooms are drawn level.** Expected: figures stand on the floor. Observed in saved tracks: most Clubhouse 1F samples in the washroom, kitchen, north stair, corridor, toilets, west hall, bar, stock room, east stair and annex are about 1.0 m below the floor base; 40% of Coastline 1F lobby samples are below -0.4 m (median of those -0.80 m); the Consulate B west garage is about 1.0 m below. Figures keep their recorded height, so the painted floor hides their lower body; Tactical draws the same floor at the same height. Next: per-room floor heights in the map pipeline.
 - **The published footprint is incomplete in places.** Clubhouse 1F (strip club, green room, south-west room, most of the west hall) and the Coastline 1F sun room have no published floor. Their packs paint it through `extraFloor`; Tactical, occlusion and analysis still lack it. The Bank B garage, ramp and lift hall, the Bank 1F porch, parts of Nighthaven 2F and Lair's outdoor strips are painted the same way. Pack regions also lie outside the footprint on Lair B (37% of region area) and Lair 2F (14%). Next: fix the footprints in the map pipeline.
 - **Walls the published plan lacks.** Clubhouse 1F is missing solid wall masses the sheet draws west of the pool room (sheet x 558–578, y 337–416) and along the west of the strip club (x 330–388, y 530–625). Detailed leaves them unpainted or unwalled; they are walls, not floor. Next: add them to the plan.
-- **Kanal floor names may be wrong.** Expected: each plan sheet is labelled with its floor. A saved-replay correction on commit `dacb6f9` relabels Kanal sheets 2 to 4, and this branch does not have it. The Kanal pack follows the published names, so a rename must update both. Next: port the rename once map work settles.
 - **Four later packs have the least checking.** Border, Kanal, Oregon and Villa were rendered floor by floor and opened in the app once, with no independent review. Kanal's basement has few furnishings (7), Oregon's 3F is a nearly empty gallery, and Kanal's floor-scale fit is weakly supported. Next: visual review by someone who plays the maps.
 - **Outback and Calypso are weakly fitted and lightly reviewed.** Floor scales rest on little saved data. Outback's motel hall, lobby and entry are sparse, stairs look jagged from 2F and some outside stairs pass the walls. Calypso's B inner vault has a published wall cross the sheet does not draw, and several rooms are sparse. Next: visual review, then footage.
 - **Stadium Alpha cannot get Detailed yet.** Expected: a Detailed choice like other maps. Observed: its registration is `approximate` (one match, nothing held out) and it has no mined stairs, so the app withholds Detailed on purpose. Next: record more Stadium Alpha matches, refit to `fitted`, mine stairs, then author the pack.
@@ -98,6 +97,13 @@ This checkout now runs the launcher via the on-demand Windows task `SiegeReplayL
 
 Earlier direct starts logged serving on 8765 without a stop or exception, and later requests failed. The cause is unknown. [Local recovery](../run_local.py) restarted a deliberately terminated server child after one second. Closing the launcher, logging off or terminating the whole process tree still requires relaunch. Check `out/local-launcher.log` and `out/local-server.log` if it happens again. No installed launcher or update recovery test was performed.
 
+## Gadget probes still do not establish identity, ownership or lifecycle (2026-12-17)
+
+- **Expected:** gadget type, owner and removal/destruction would be named from decoded fields and confirmed against footage.
+- **Observed:** the [type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) found strong agreement between the roster link and nearest recent pawn (19,106/19,314, 98.9%) but only 12.9% with handle order, and 28 unlisted single-role layout leads remain unnamed. Terminal tags occurred on 4,173 of 6,855 moving drone tracks and 20,101 of 36,860 inventory placeholder handles, almost always before round end; only 228 tagged drone tracks had the recording player on the opposing side (all local files) and 87 of those had a recorded shot within 2.5 s before the tag. The lifecycle counts in the report are layout-matched placeholder hits ungated by usable clock, operator/header-role resolution or display eligibility. In the ownership probe, unmatched references are reported as `rawRef` with no link rather than as `many` links.
+- **Impact:** agreement is consistency, not proof; a terminal tag could be destruction, pickup, removal, a stationary tail or cleanup. Labels stay tentative, the dim placement history can remain after removal, and a likely drone stays at its last position through round end. The local-only shot evidence is not published as local-player data. Probe summaries require a complete scan header and retain explicit error rows.
+- **Next check:** a labelled capture of a placement, pickup/removal or drone destruction with known owner and type, and a verified loadout source. Compare before promoting any new layout or using terminal tags in playback.
+
 ## Replay Share 2D reel and merged roster are not browser-checked (2026-12-17)
 
 - **Expected:** the primary **Share 2D reel** toolbar sits above the map on desktop and phone, records, cancels and hands off as before; the single rail roster selects globally, focuses the map separately, shows K/D and expands map details without crowding the phone drawer.
@@ -131,10 +137,6 @@ For new entries, include the expected and observed behavior, scope or reproducti
 
 People should see the stage and playback controls when opening a review. On saved Villa R1 with the collapsed artwork offer, Team Recap started at y=743 on a 390×844 viewport and y=797 on a 360×640 viewport. On the smaller one the whole stage is below the fold. The initial phone Aim stage was only 150 px tall. Move secondary analysis and export below playback and repeat [the phone checks](reviews/review-6.md) with and without artwork, including keyboard and touch. Low priority: phone is best effort since the [desktop-first decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort).
 
-## Python 3.10 dependency resolution (2026-12-17)
-
-The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` on Python 3.10.21 failed because it requires 3.11+. This blocks a clean install on 3.10. Use 3.12 for the project. The [gadget probe](research/GADGET_DISCOVERY.md#reproduce-locally) was also checked separately with 0.25.0. Before changing project-wide support, verify the complete requirements and packaging on the minimum Python version.
-
 ## Discord paste of a saved reel is not checked live (2026-12-16)
 
 - **Expected:** after a reel is recorded, Ctrl+V in Discord attaches the video, and Explorer opens with it selected.
@@ -142,13 +144,28 @@ The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` o
 - **Impact:** if Discord refuses the pasted file, the user can still drag it from the Explorer window or the clips folder. Free Discord accounts cannot upload files over 10 MB. The default six-moment 3D reel (about 100 s) is about 19 MB, so choose fewer chapters for those accounts.
 - **Next check:** record either reel in the installed app, paste into a Discord channel, and confirm that Explorer selected the file. See [Send a reel to Discord](ROUND_RECAP.md#send-a-reel-to-discord-2026-12-16).
 
-## Build 10079330 has no stance, header details or diagnostics
+## Build 10079330 has no stance
 
 - **Expected:** matches recorded from 2026-12-15 on show everything older matches do.
-- **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accept only build `10050079`.
+- **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accepted only build `10050079`.
+- **Fixed (2026-12-29), except stance:** header details, duplicate flags and decode diagnostics [are read on this build](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29), checked on 162 saved rounds and synthetic tests.
 - **Observed (2026-12-17):** Kafe R6 (`eca59340d997dd74`) put the plant at 200.298 s. The reporting player's post-plant prone appears only as type `3005` records at `206.159-207.848`, `217.770-218.081` and `228.684-229.365 s`; the exact stance extension has no accepted value after the plant and misses that prone. See [the R6 check](research/STANCE.md#build-10079330-and-kafe-r6-2026-12-17).
-- **Impact:** stance reads unknown, and these match cards lack format, overtime and duplicate labels.
-- **Next check:** collect more labeled prone/standing rounds on `10079330` or synchronized footage; check the header and tick clock layouts separately.
+- **Impact:** stance reads unknown.
+- **Next check:** [labelled stance recordings](CUSTOM_MATCH_CAPTURE.md#stance-on-build-10079330) on `10079330`.
+
+## Build 10079330: some counters, header values and clocks are not read
+
+- **Expected:** the same values as on `10050079`.
+- **Observed (2026-12-29):** the parser reports 0 for every player's assists and score (1,597 players, 162 rounds) lists no `gmSettings` (the header holds 484 tokens) and outputs no `matchResult` or `maxPlayersPerTeam`, so these have nothing to be compared with. No Custom round is saved on this build, and on the two type 13 rounds the counters disagree with the feed on 19 of 20 rows.
+- **Impact:** Decode diagnostics shows **not read** for assists and score, and for every counter, with no clock, on any match type but 1, 2, 7 and 22. The parser's own `stats` assists and score are wrong on this build; do not use them.
+- **Next check:** assists and score need a visible scoreboard before and after a known assist and kill. A Custom round recorded that way would also check its counters and clock; rerun `research.probe_build_readers` on it.
+
+## Build 10079330: some death counters have no kill-feed death
+
+- **Expected:** a player's death counter rises only with a feed death.
+- **Observed (2026-12-29):** 23 of 1,587 player rows (type 13 aside) have a death counter of 1 and no feed death; 20 are in rounds where the parser names no winner. Health reached 0 for 19 of the 23, so the feed is likely missing those; the other 4 are unresolved. 54 kill rows differ, partly for the same reason and partly teammate credit.
+- **Impact:** feed-based kills, deaths and alive counts may be incomplete on those rounds.
+- **Next check:** footage of a round that ends without a winner; find where the parser stops reading its feed.
 
 ## Published hatches include furniture
 
@@ -172,12 +189,13 @@ The README lists Python 3.10+, but resolving the project's `zstandard==0.26.0` o
 - **Impact:** Lair's hatch symbols may be drawn larger than in game.
 - **Next check:** [measure a known distance in game](CUSTOM_MATCH_CAPTURE.md#map-scale-check) on Lair.
 
-## Stadium and Kanal floor names look wrong
+## Stadium floor names and stacking look wrong
 
-- **Expected:** a floor name matches the sheet it labels.
-- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F and our 2F (sheet 3) matches its 1F. Swapping them on one saved match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Kanal, our 1F/2F/3F match its Basement/1F/2F, and decoded sites agree ("B1 Kayaks", "2F Server Room").
+- **Expected:** a floor name matches the sheet it labels, and the sheet on a lower elevation band is the lower floor.
+- **Observed:** on Stadium Alpha and Bravo, our 1F (sheet 2) matches RainbowReplays' 2F drawing and our 2F (sheet 3) matches its 1F (wall match 0.81 and 0.78 for Alpha, 0.80 and 0.89 for Bravo; the other pairing scores 0.20-0.35). Swapping them on one saved Alpha match (four of five rounds decoded) cut upper-floor wall crossings from about 47 to 24 per 1,000 steps; the lower floor barely changed. On Alpha, sheet 2 sits on the 30.21-35.30 m band and sheet 3 on 35.30-62.51 m, so if RainbowReplays is right the two sheets are stacked the wrong way round. That is a re-fit, not only a rename. Bravo is unregistered (no local replay).
+- **Not available:** no decoded site name for either map. [`floor_names_probe.py`](../research/map3d/floor_names_probe.py) ran on 2026-12-17 against the only local Alpha match (Quick Match, 2026-12-12, five rounds): the four readable rounds had no site, R1 and R5 defenders stood at median z 34.7 m (current 1F band) and R2 and R4 at 38.6 m (current 2F band), and R3 failed in the parser. Without a site name the probe cannot say which band is the game's 1F or 2F. No local Bravo replay exists and the [public collection](research/PUBLIC_REPLAYS.md) has no Stadium file. The only independent evidence is one third-party drawing and one match.
 - **Impact:** floor labels, and on Stadium the stacking of levels, may be wrong. Room names follow the sheet art, so they stay in the right rooms, but a Stadium player can appear on the other floor's plan.
-- **Next check:** confirm with labelled footage, then change the floor order and refit in a separate change. See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
+- **Next check:** a Stadium Alpha or Bravo round whose header names a site (a standard or Custom bomb round), compared with the defenders' prep height as in [`floor_names_probe.py`](../research/map3d/floor_names_probe.py); or labelled footage. If it agrees, change the sheet order in `map3d.MAPS` for both maps and re-fit Alpha in a separate change. Kanal was fixed on 2026-12-17: [evidence](research/MAP3D.md#kanal-floor-names-2026-12-17). See [Room names](research/ROOM_LABELS.md#what-it-says-about-our-walls).
 
 ## Gadget points outside the published plan (2026-12-16)
 
@@ -303,7 +321,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 - **Expected:** A posthumous kill names the device, its owner and who triggered it (for example a Kapkan trap).
 - **Observed.** In [Coastline R6](research/GADGET_DISCOVERY.md#playback-and-map-checks), Kapkan received posthumous kill credit at 0:34 after elimination at 1:19 on the feed. A nearby EDD candidate has an end tag 0.265 s before the kill. The event supplies no weapon, device or trigger field.
 - **Impact:** Coaching marks such a death `killer_already_eliminated` with source **device or other (weapon not decoded)** and never states which device or who triggered it. A packet-timed elimination gets the firm wording; a terminal 0 HP run is hedged as a possible posthumous or device kill. The `caught_together` spacing cue is a heuristic from near-simultaneous HP loss (two ±0.25 s windows, so readings can be up to ~0.5 s apart) and proximity, not decoded utility state.
-- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner.
+- **Next check:** Decode gadget class, ownership and trigger events, then replace the "device or other" wording with the observed source. See [Coaching](COACHING.md#posthumous-kills-and-caught-together-2026-12-12) and [recording coverage](RECORDING_COVERAGE.md). The [2026-12-14 entity probe](research/ENTITY_WORLD_STATE.md#ownership) found one weak owner signal and no independent cross-check; it verified no class or owner. The [2026-12-17 type, ownership and lifecycle probes](research/GADGET_DISCOVERY.md#gadget-type-ownership-and-lifecycle-probes-2026-12-17) added consistency counts and terminal-tag coverage but did not change this.
 
 ## Live Review does not attribute off-roster victims to a team
 
@@ -337,6 +355,8 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 ## Rewind the setup paths not checked in a browser (2026-12-17)
 
+- **Ported 2026-12-29:** setup choices match by value when registered floors recompute; saved cues wait for registered bands, are bound to the history entry, player and file revision and consumed once; a finding with a timed kill or death offers **Rewind the setup**; browser Back restores pan, zoom and fit; Live report/save links stay mounted and inert while invalid and keep a republished binding until the press's click is blocked, and also block a press that began while inert and a held Enter; failed lazy panels show a reload message. Automated tests cover the pure helpers, the gesture reducer and `liveSaveLinkView`, not the React effects or DOM events; real click/auxclick order, Back from the 3D cut, a blocked chunk request, first-open disclosures and the canvas cursor are unverified, and a desktop browser pass on this main branch has not been run, and `ui/scripts/check-setup-paths.cjs` was not adapted (its old Coaching-workspace routes and selectors differ) or executed.
+- **Next check 2026-12-29:** adapt or replace the browser check for the current Replay-only routes, then repeat the 3D cut/Back, cross-match cue, Live republish and Focus checks; run packet 8 of [Review 6](reviews/review-6.md#8--independent-acceptance) with an independent tester.
 - **Expected:** Each [Rewind the setup](research/REPLAY_SCENES.md#rewind-the-setup-2026-12-17) path behaves as its helper tests describe in a real desktop browser. Phone and touch are best effort ([decision](DECISIONS.md#2026-12-17---desktop-first-phone-layout-is-best-effort)).
 - **Observed:** Covered only by unit tests and type checks, not a live browser: **View in 3D** and its WebGL 2 fallback, including browser Back from Replay with pan and zoom restored. Also a Live save arriving while a link is pressed or focused, cross-match **Watch example** and opening a cue from Notes, the Team Recap Focus trap, Focus being disabled during a reel export, and reduced motion. Phone stage height on Team Recap and Aim was not measured. No real touch device was used. The Coastline Kapkan case is a synthetic distance fixture, and no saved-round audit measured how often the list fills to three.
 - **Resolved 2026-12-18:** packet 6's **Save cue** now sits in the Replay rail's Coaching panel (Findings → finding detail); Team Recap's setup review (`SetupCue.tsx`) saves setup-pair cues through the same store; the Coaching workspace no longer exists.
@@ -389,7 +409,7 @@ The [follow-up](research/REPLAY_FOLLOWUP.md) found about 985 ms between whole-la
 
 ## Native actor and pose coverage is uneven
 
-- **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](RECORDING_COVERAGE.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
+- **Observed:** On build `10050079`, 14/86 rounds missed at least one validation gate. Full-rate yaw and pitch are present on 68.80% and 43.91% of emitted rows, respectively. This is row coverage, not time or shot coverage. See [the audit](archive/RECORDING_COVERAGE_2026-12-06.md#coverage-inside-the-current-full-rate-output) for denominators and reproduction.
 - **Impact:** Do not fill missing angles or bridge unsupported paths. The one exception is [a silence whose two ends match](research/STILL_POSITIONS.md), in 5 Hz tracks only. 3D & Aim still splits a standoff at such silences, which inflates its contact count. An excluded round can still have usable feed evidence.
 - **Next check:** Compare stationary, stair and pitch samples with independent footage; measure what is supported by source and build.
 
@@ -405,7 +425,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 
 ## Camera, gadget and world state are incomplete
 
-- **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](RECORDING_COVERAGE.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
+- **Observed:** Non-pawn tracks are candidates; class, ownership, lifecycle and spectator identity are unverified. Blueprint walls and props have no decoded damage state. Reconstructed cameras use assumptions; pitch is build-gated, and stance/eye-height, exact shot timing and visibility are unverified. See [recording coverage](archive/RECORDING_COVERAGE_2026-12-06.md#whats-in-the-recording-but-unused-or-only-partly-understood) and [wall research](WALL_STATE_RESEARCH.md).
 - In [3D Team Recap](ROUND_RECAP.md#rotations-and-destruction), inspect the automatic estimates on Lair round 2 from Dec 5 at 23:11. Two suggestions appear. Actual destruction should follow the instant and shape of a breach. Estimates can appear late, miss unused openings or cut a misaligned wall. Unstable or truncated landings now leave hatches covered. A confirmed drop cannot establish whether a hatch was originally open. The [solid-wall diagnostic](WALL_STATE_RESEARCH.md#passage-estimates-and-reviewer-marks) still found 219 apparent crossings in 138 rounds when testing the same rules against solid labels. Nearby parallel faces may share a count. In the [prep comparison](WALL_STATE_RESEARCH.md#preparation-activity-and-passage-confirmation), the same 81 rounds yielded 75 full-rate passages and 78 at 5 Hz, with unequal totals in three rounds. After checking the exit margin and cue radius, both rates agreed on the 12 violet cues and which five were followed by a qualifying crossing. Review the remaining differences against independently timed footage. Unused holes and openings away from eligible panels remain unknown. Compare against independently timed footage and intact controls before using them as evidence of damage.
 
 - **Saved-match check:** [Chalet R6 engagement 2607](WALL_STATE_RESEARCH.md#chalet-r6-engagement-2607) has a strong Azami barrier candidate in the native snapshots. Aim omits the deployed shape, and its state at elimination remains unresolved. The nearby panels have candidate interaction records, with no decoded R6 cutout.
@@ -427,7 +447,7 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 
 ## Objective attribution and elapsed-time accuracy need controls
 
-- **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](RECORDING_COVERAGE.md#what-the-app-has-and-uses).
+- **Observed:** Objective actors can be missing or unreliable, and countdown resets cannot by themselves locate the event on the elapsed clock. Packet-joined kill/death events can also be outside the fit's anchors. See [timing coverage](archive/RECORDING_COVERAGE_2026-12-06.md#what-the-app-has-and-uses).
 - **Impact:** Carrier-specific coaching and exact event placement may be unavailable. Bracketed feed time does not certify the time of the shot.
 - **Next check:** Capture prep/action and plant/defuse clocks with extra anchors, hold one out per usable segment and report residuals and unmatched events.
 
@@ -511,3 +531,10 @@ The [Nighthaven Lab stair](research/map-detail/nighthaven.md#lab-stair-display-r
 - **Observed:** The replay exposes position and heading only. The Kafe R2 death (`c25e0ad46ef73e60`, `noSleep_rb6`, t=124.182) records a slow 0.97 m vertical descent at 7.6/7.18 m, 2.5-3.5 m above the 3F base, but no rappel, rope or inverted-pawn flag. The app labels it **Rappelling (inferred)** and draws an upright body at the recorded position with a rope cue.
 - **Impact:** The label is a motion classification, not a decoded pose; an inverted or rope-specific orientation would be missed. The reel HUD and the stage both say inferred, so the gap is visible rather than fabricated.
 - **Next check:** Probe the native stream around this death for a rappel/inverted pawn flag (movement mode, gadget or animation state) and compare against labeled footage. If a flag exists, replace the heuristic in `ui/src/roundRecap/rappel.ts` and record it in [RAPPEL.md](research/RAPPEL.md).
+
+## Some build 10079330 rounds still fail validation
+
+- **Expected:** A saved round passes the track validation gate, so it counts in Aim statistics.
+- **Observed (2026-12-29, `native_tracks/39`; counts measured on `/38`):** 142 of 165 rounds pass. On the 155 rounds also decoded before the fix, passes rose from 105 to 134. The death-stop failures that remain are feed times extrapolated past the clock anchors (4), downed players finished or credited later (3), one unexplained silent pawn and two respawn-mode rounds. Unmapped pawns: the two respawn-mode rounds, one 1.77 s recording and two idle players. Heading (7 rounds) is unexplained. See [validation failures](research/VALIDATION_FAILURES.md).
+- **Impact:** Failed rounds are left out of validated Aim statistics. A still victim's kill can pass validation and still have no distance or heading, because no position was observed at the death. A track missing a stretch in which its victim did not move more than 1 m still passes the death check. At a Skopos shell switch, coaching and the replay map's trail and speed use the round's `shellSwitches` to measure nothing across it; the player marker, the Aim engine and the recap's highlight reel still judge gaps by time only, and the reel can interpolate across a cut shorter than 1.5 s ([cuts](research/VALIDATION_FAILURES.md#skopos)).
+- **Next check:** Time feed events past the last clock anchor, using the death record as a comparison; then look for a down state, and record a labelled gadget or melee kill and a down-and-finish.

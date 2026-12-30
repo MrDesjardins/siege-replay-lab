@@ -1,3 +1,5 @@
+import { FLOOR_SCHEMA, floorSchemaVersion, resolveFloorLabel } from '../lib/floorSchema.ts';
+
 export type ReviewWorkspace = 'replay' | 'deterministic' | 'recap' | 'custom' | 'coaching' | 'team' | 'notes' | 'aim';
 /** Parsed legacy map slugs collapse to the two real surfaces: Native 2D and 3D & Aim. */
 export type ReviewMapView = 'native' | 'aim';
@@ -36,6 +38,8 @@ export interface ReviewLink {
   coach: ReviewCoachTab | null;
   /** Selected floor band; null means Follow. `all` is the explicit all-floors view. */
   floor: string | null;
+  /** Floor-label schema; omitted links are legacy schema 1 (old Kanal names). */
+  floorSchema: number | null;
   /** Stable `event_index` from the decoded feed, not an array position. */
   eventIndex: number | null;
   noEvent?: true;
@@ -108,7 +112,7 @@ function safeFileList(values: string[]): string[] | null {
 }
 
 export function reviewHref({
-  matchId, round, player, file, files, workspace, mapView, eventIndex, noEvent, t, tick, encounter, invalidEncounter, revision, revisionFile, recap, coach, floor,
+  matchId, round, player, file, files, workspace, mapView, eventIndex, noEvent, t, tick, encounter, invalidEncounter, revision, revisionFile, recap, coach, floor, floorSchema,
 }: {
   matchId: string;
   round?: number | null;
@@ -128,6 +132,7 @@ export function reviewHref({
   recap?: boolean;
   coach?: ReviewCoachTab | null;
   floor?: string | null;
+  floorSchema?: number | null;
 }): string {
   const params = new URLSearchParams({ match: matchId });
   if (round !== null && round !== undefined) params.set('round', String(round));
@@ -142,7 +147,10 @@ export function reviewHref({
   // `findings` is the default tab; naming it explicitly is how a link asks to open the Coaching section.
   if (coach) params.set('coach', coach);
   const floorValue = safeFloor(floor ?? null);
-  if (floorValue && floorValue.toLowerCase() !== 'follow') params.set('floor', floorValue);
+  if (floorValue && floorValue.toLowerCase() !== 'follow') {
+    params.set('floor', floorValue);
+    params.set('floorSchema', String(floorSchemaVersion(floorSchema ?? FLOOR_SCHEMA)));
+  }
   if (eventIndex !== null && eventIndex !== undefined) params.set('event', String(eventIndex));
   else if (noEvent) params.set('event', 'none');
   if (t !== null && t !== undefined) params.set('t', String(t));
@@ -186,6 +194,7 @@ export function parseReviewLink(hash: string): ReviewLink | null {
   const coach = REVIEW_COACH_TABS.includes(coachValue as ReviewCoachTab)
     ? coachValue as ReviewCoachTab : null;
   const floor = safeFloor(params.get('floor'));
+  const floorSchema = floor === null ? null : floorSchemaVersion(params.get('floorSchema'));
   const file = safeFile(params.get('file'));
   const files = file ? null : safeFileList(params.getAll('files'));
   const namedRevision = safeFile(params.get('revisionFile'));
@@ -208,6 +217,7 @@ export function parseReviewLink(hash: string): ReviewLink | null {
     mapView,
     coach,
     floor,
+    floorSchema,
     eventIndex: safeIndex(params.get('event')),
     ...(params.get('event') === 'none' ? { noEvent: true } : {}),
     t: safePlayhead(params.get('t')),
@@ -219,6 +229,14 @@ export function parseReviewLink(hash: string): ReviewLink | null {
     ...(invalidScope ? { invalidScope: true } : {}),
     recap: params.get('view') === 'recap' || workspace === 'recap',
   };
+}
+
+/** Canonical floor label for a parsed link after the match's map is resolved. */
+export function resolveLinkFloor(
+  link: Pick<ReviewLink, 'floor' | 'floorSchema'>,
+  map: string | null | undefined,
+): string | null {
+  return resolveFloorLabel(map, link.floor, link.floorSchema ?? 1);
 }
 
 /** Only a context link can reuse the current view without applying a target. */

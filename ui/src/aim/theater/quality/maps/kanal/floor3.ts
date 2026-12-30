@@ -11,7 +11,7 @@ const ROOF: Vec2[] = [[840, 384], [920, 384], [920, 450], [973, 450], [973, 499]
 const ROOF_WALK = box(975, 537, 1041, 555);
 
 export const floor3: FloorPack = {
-  source: { floor: '3F', sheet: 4, image: '/blueprints/kanal-4.jpg', size: [1600, 900], sha256: '6c789ae36e7a5688238015cf674ff8cfcb3f137f23d6c1f2e4c9de9f6d4c112d' },
+  source: { floor: '2F', sheet: 4, image: '/blueprints/kanal-4.jpg', size: [1600, 900], sha256: '6c789ae36e7a5688238015cf674ff8cfcb3f137f23d6c1f2e4c9de9f6d4c112d' },
   ...rooms({
     roofDeck: { outline: ROOF, floor: ['concrete', .7, '#aa9e88'], wall: ['block', '#b4aa96'] },
     bridgeRoof: { outline: ROOF_WALK, floor: ['concrete', .6, '#96918a'], wall: ['metal', '#9aa3a8'] },

@@ -39,6 +39,17 @@ def thrown(old=False):
     return [(20, 1, 0, bytes(start)), (60, 1, 0, bytes(action))]
 
 
+def ace(old=False):
+    start = record("e01f", 84, (0, 0, -100))
+    start[42:45] = bytes.fromhex("011702")
+    action = record("e007", 84 if old else 89, (5, 4, 3))
+    action[38] = 1
+    struct.pack_into("<BQ", action, (84 if old else 89) - 14, 2 if old else 14, PID)
+    if not old:
+        action[-1] = 1
+    return [(20, 1, 0, bytes(start)), (60, 1, 0, bytes(action))]
+
+
 def display(records, player=PLAYER, build=10079330, fit=FIT):
     with patch.object(ge.scene_probe, "snapshot_records", return_value=records):
         return ge.timed_candidates(b"", [], dict(players=[player], codeVersion=build), fit)
@@ -97,10 +108,75 @@ class GadgetEvidenceTests(unittest.TestCase):
         self.assertFalse(display(placement(), player))
         self.assertEqual(display(placement("d300"), player)[0]["label"], "EDD?")
         self.assertFalse(display(placement("ffff")))
-        self.assertFalse(display(placement(), dict(PLAYER, roleName="ACE")))
+        # A differing header role is used, and an unknown or misfitting one is not.
+        self.assertFalse(display(placement(), dict(PLAYER, roleName="SLEDGE")))
+        self.assertFalse(display(placement(), dict(PLAYER, roleName="Not An Operator")))
         self.assertFalse(display(placement(), dict(PLAYER, operator={"name": "Operator(12)"}, roleName=None)))
         self.assertFalse(display(placement()[1:]))
         self.assertFalse(display(placement(), build=123))
+
+    def test_header_role_replaces_a_differing_parser_operator_only_when_calibrated(self):
+        # Parser operator Nomad cannot carry a claymore; the header role Capitao can.
+        # Build 10079330 / c01f.46.cc00 has 6 differing links, 4 role-only, 0 parser-only.
+        player = dict(PLAYER, operator={"name": "Nomad"}, roleName="CAPITAO")
+        self.assertEqual(display(placement(), player), [dict(
+            operator="Capitao", label="Claymore?", time=.3, x=4, y=6, z=7, basis="header role")])
+        # Spelling differences between the two labels are canonicalised, not a conflict.
+        self.assertNotIn("basis", display(placement(), dict(PLAYER, roleName="hibana"))[0])
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "capitao"}, roleName="CAPITAO")),
+                         ("Capitao", None))
+        # An exclusive layout substitutes only where its build/layout calibration covers it.
+        # Ace on 9901603 has 16 differing links (16 role-only, 0 parser-only).
+        ace_player = dict(PLAYER, operator={"name": "Nomad"}, roleName="ACE")
+        self.assertEqual(display(ace(), ace_player, 9901603), [dict(
+            operator="Ace", label="SELMA?", time=.3, x=5, y=4, z=3, basis="header role")])
+        # Ace on 10079330 has one differing link, below the 5-link coverage floor.
+        self.assertFalse(display(ace(), ace_player, 10079330))
+        self.assertFalse(display(ace(), dict(PLAYER, operator={"name": "Ace"}, roleName="NOMAD"), 10079330))
+        self.assertEqual(display(ace(), dict(PLAYER, operator={"name": "Ace"}, roleName=None), 10079330)[0]["label"], "SELMA?")
+        # Kapkan d300 has no calibration entry: the conservative parser rule keeps the conflict.
+        exclusive = placement("d300")
+        kapkan = dict(PLAYER, operator={"name": "Mute"}, roleName="KAPKAN")
+        self.assertFalse(display(exclusive, kapkan))
+        self.assertFalse(display(exclusive, dict(kapkan, roleName="Mute")))
+        self.assertFalse(display(exclusive, dict(kapkan, operator={"name": "Kapkan"}, roleName="MUTE")))
+        # A low-coverage shared layout also keeps the conservative parser conflict rule.
+        self.assertFalse(display(placement(), dict(PLAYER, roleName="ACE"), 9625601))
+        self.assertEqual(display(placement(), PLAYER, 9625601)[0]["label"], "Claymore?")
+        # The calibration requires two available labels.
+        missing = dict(PLAYER, operator=None, roleName="CAPITAO")
+        self.assertFalse(display(placement(), missing))
+        self.assertFalse(display(placement(), dict(missing, roleName=None)))
+        self.assertFalse(display(exclusive, dict(missing, roleName="KAPKAN")))
+        self.assertEqual(ge.resolved_operator(dict(operator=None, roleName="CAPITAO"), build=10079330,
+                                              layout="c01f.46.cc00"), (None, None))
+        self.assertEqual(ge.resolved_operator(dict(operator=None, roleName="CAPITAO"), build=10079330,
+                                              layout="c01f.46.d300"), (None, None))
+        # Ordinary matches are unchanged: no extra key.
+        self.assertEqual(display(placement()), [dict(operator="Hibana", label="Claymore?",
+                                                     time=.3, x=4, y=6, z=7)])
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Operator(1)"}, roleName=None)),
+                         ("Operator(1)", None))
+        # A differing role that no rule knows yields no operator on a calibrated layout,
+        # and keeps the parser conflict rule (no marker) where coverage fails.
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Nomad"}, roleName="Solid Snake"),
+                                              build=10079330, layout="c01f.46.cc00"), (None, "header role"))
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Nomad"}, roleName="Solid Snake"),
+                                              build=10079330, layout="c01f.46.d300"), (None, None))
+        self.assertEqual(ge.resolved_operator(dict(operator={"name": "Nomad"}, roleName="Solid Snake")), (None, None))
+        self.assertTrue(ge.header_role_allowed(10079330, "c01f.46.cc00"))
+        self.assertFalse(ge.header_role_allowed(10079330, "e01f.84.1702"))
+        self.assertFalse(ge.header_role_allowed(10079330, "c01f.46.d300"))
+        self.assertFalse(ge.header_role_allowed(999, "c01f.46.cc00"))
+
+    def test_placeholder_roster_id_never_links_calibrated_candidates(self):
+        player = dict(PLAYER, id=ge.PLACEHOLDER_ROSTER_ID,
+                      operator={"name": "Nomad"}, roleName="CAPITAO")
+        records = placement(pid=ge.PLACEHOLDER_ROSTER_ID)
+        hits, controls = ge.observations(records, [player], build=10079330)
+        self.assertFalse(hits)
+        self.assertEqual(controls["unmatched"], 1)
+        self.assertFalse(display(records, player))
 
     def test_two_suffix_generations(self):
         player = dict(id=PID, operator=dict(name="Wamai"))

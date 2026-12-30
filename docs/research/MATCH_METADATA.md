@@ -1,6 +1,6 @@
 # Match metadata and duplicate flags
 
-2026-12-14 — handoff G — build `10050079`. Library scans read each replay header only, through the bounded [`tick_clock.read_metadata`](TICK_CLOCK.md#read_metadata). Nothing here changes decode, playback, timing or stored files.
+2026-12-14 — handoff G — builds `10050079` and `10079330` ([check](GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29), 2026-12-29: 162 headers against the parser, 30 folders with no conflict or duplicate). Library scans read each replay header only, through the bounded [`tick_clock.read_metadata`](TICK_CLOCK.md#read_metadata). Nothing here changes decode, playback, timing or stored files.
 
 ## What ships
 
@@ -30,7 +30,7 @@ The card says only that a copy is possible. The full group, perspective and revi
 | `headerDateTime` | Raw zone-free wall text from the header, never converted |
 | `utcOffsetMinutes` | Inferred `round((wall_as_utc - startTime) / 60 s)`, the local wall offset from UTC. It is null outside −12:00 to +14:00, and is reported for comparison only and never applied |
 | `perspectiveKey` | Hashed recording key from `tick_clock`; equality only. Server only |
-| `gmSettings`, `additionalTags` | Allowlisted text tokens in file order, repeats included |
+| `gmSettings`, `additionalTags` | Allowlisted text tokens in file order, repeats included. `gmSettings` is null on `10079330`, where the parser lists none to compare with. The header reader also nulls `matchResult` and `maxPlayersPerTeam` there; neither is returned here |
 | `metadataConflicts`, `metadataInvalid` | Keys whose single value disagreed, or whose integer was invalid, in the header |
 
 Capacity (`maxPlayersPerTeam`) is not returned and is never treated as attendance or roster size. Round format and overtime are read from the header fields as written: no phase rule is inferred, and `overtimeRound` is shown as its own number. Repeated settings stay in order; the 112 saved files include 10 with repeated `gmSettings` values (up to 56 entries).
@@ -43,7 +43,7 @@ Capacity (`maxPlayersPerTeam`) is not returned and is never treated as attendanc
 - `reasons` lists `some_files_unreadable` for a partial read; the shared header reason for an unreadable folder; and `match_id`, `match_type` or `round_format` when readable files disagree on an identity or format field. Disagreed values are null rather than picked.
 - `rounds` is the number of distinct round numbers, `overtimeRoundsSeen` counts files with an overtime round above zero, `perspectives` counts distinct perspective keys, and `overtime` is true when any overtime round was seen.
 - `playedAt` is the earliest `startedAt`; `utcOffsets` is the sorted distinct offset list. A daylight-saving change keeps both offsets (the synthetic test uses UTC+1 then UTC+2) and no fixed eight-hour shift is applied.
-- `timeConflict` compares the **earliest** header wall time with the folder name's creation wall time, parsed from `Match-YYYY-MM-DD_HH-MM-SS-...`. A gap above 120 s sets `folder_time`. The first saved round began 23–73 s after folder creation on all 30 folders, so later rounds are not compared with the folder time. Both are zone-free wall times, so a match created within about a minute of a daylight-saving change would also be flagged. A renamed or copied folder can therefore still look consistent if it keeps the original time, and a folder name without that pattern is not compared.
+- `timeConflict` compares the **round 1** header wall time with the folder name's creation wall time, parsed from `Match-YYYY-MM-DD_HH-MM-SS-...`. A gap above 120 s sets `folder_time`. The first saved round began 23–73 s after folder creation on all 30 folders of `10050079`, and 52–110 s on 30 folders of `10079330` (2026-12-29), so only round 1 is compared: a folder without a readable round 1 (joined late, or early rounds deleted) is not checked. The slowest measured round 1 in folders that start there was 72 s. Both are zone-free wall times, so a match created within about a minute of a daylight-saving change would also be flagged. A renamed or copied folder can therefore still look consistent if it keeps the original time, and a folder name without that pattern is not compared.
 - `files` keeps each file's per-file facts plus its `name`, with `perspective` in place of the two private keys.
 
 `TICK_CLOCK.md` describes the metadata-only header read: it checks the signature, build, field count, table-length bound and the first table row, but does not read the rest of the table. `rows` is the header count and `durationS` stays null; a damaged later row does not make a metadata read fail, and the last tick time is not established. Use `read_header` for that.
