@@ -23,7 +23,7 @@ from clock_sync import OK, UNKNOWN
 from . import builds as gates, extract, player_health as hp
 
 
-VERSION = 1
+VERSION = 2
 SIGNATURE = b"dissect\0"
 FIELD_COUNT_OFFSET = 35  # observed on the accepted builds
 CUSTOM_MATCH_TYPES = frozenset({3, 4})

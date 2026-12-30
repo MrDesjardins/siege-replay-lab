@@ -115,11 +115,11 @@ People should see the stage and playback controls when opening a review. On save
 - **Impact:** Decode diagnostics shows **not read** for two counters and no clock on a Custom round. The parser's own `stats` assists and score are wrong on this build; do not use them.
 - **Next check:** a Custom round with the scoreboard visible before and after a known assist; then rerun `research.probe_build_readers`.
 
-## Build 10079330: the kill feed misses some deaths the counters show
+## Build 10079330: some death counters have no kill-feed death
 
 - **Expected:** a player's death counter rises only with a feed death.
-- **Observed (2026-12-29):** 23 of 1,587 player rows (type 13 aside) have a death counter of 1 and no feed death; 20 are in rounds where the parser names no winner. Health reached 0 for 19 of the 23. 54 kill rows differ, partly for the same reason and partly teammate credit.
-- **Impact:** feed-based kills, deaths and alive counts are incomplete on those rounds.
+- **Observed (2026-12-29):** 23 of 1,587 player rows (type 13 aside) have a death counter of 1 and no feed death; 20 are in rounds where the parser names no winner. Health reached 0 for 19 of the 23, so the feed is likely missing those; the other 4 are unresolved. 54 kill rows differ, partly for the same reason and partly teammate credit.
+- **Impact:** feed-based kills, deaths and alive counts may be incomplete on those rounds.
 - **Next check:** footage of a round that ends without a winner; find where the parser stops reading its feed.
 
 ## Published hatches include furniture

@@ -57,7 +57,7 @@ All 162 saved rounds (30 match folders; match types 2: 118, 22: 31, 7: 6, 1: 5, 
 python -m research.probe_build_readers --parser .\r6d.exe --build 10079330
 ```
 
-No `10050079` file is in the library, so the comparison figures for that build are the published ones. The local replay folder rotates, so a rerun covers different rounds. Nothing was compared with a visible HUD or footage.
+No `10050079` file is in the library, so the comparison figures for that build are the published ones. The local replay folder rotates, so a rerun covers different rounds. Nothing was compared with a visible HUD or footage. Acceptance thresholds were not fixed before the full run.
 
 ### Header: accepted
 
@@ -92,8 +92,8 @@ Phases: prep 158, action 159, reset 23. One type 2 round has a `countdown_drift`
 
 | Field | Independent check | Result |
 |---|---|---|
-| Kills | Counter delta against kill-feed count per player | 1,533/1,587 equal |
-| Deaths | Counter delta against feed deaths | 1,564/1,587 equal; all 23 others are counter 1, feed 0 |
+| Kills | Counter delta against kill-feed count per player | 1,533/1,587 equal; 698/752 where either side is nonzero |
+| Deaths | Counter delta against feed deaths | 1,564/1,587 equal (1,089/1,112 where either is nonzero); all 23 others are counter 1, feed 0 |
 | — those 23 | Health records, a third source | HP reached 0 for 19/23, against 24/27 players the feed lists in the same rounds and 2/16 with health rows that neither lists |
 | Fourth | Feed plants and clock resets | An attacker +1 in 23/23 rounds with a feed plant, 23/23 with a reset and 4/4 with a disable; no defender change. One of 26 changes has neither plant nor reset |
 | Assists | None. The parser reports 0 for all 1,597 players it lists stats for | Only a bound: at most teammates' enemy kills in 1,601/1,607 rows |
