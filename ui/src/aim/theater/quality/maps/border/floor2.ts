@@ -126,16 +126,21 @@ export const floor2: FloorPack = {
     item('armory-desk-papers', 'armoryDesk', 'litter', 'Papers around the hatch side', facing(660, 302, 704, 330, 'E'), .03, 'traced', { variant: 17 }),
     item('armory-pass-shelf', 'armoryPass', 'openShelving', 'Shelf of small items', facing(749, 323, 781, 331, 'S'), 1.1, 'traced', { variant: 1 }),
 
-    // Archives: shelving along the drawn north and east edges, cabinets and the long table.
-    item('archive-shelf-nw', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(800, 127, 849, 138, 'S'), 2.1, 'traced', { variant: 2 }),
-    item('archive-shelf-ne', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(852, 127, 901, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    // Archives: shelving along the drawn north and east edges, cabinets and the stack that splits the room.
+    item('archive-shelf-nw', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(800, 127, 835, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    item('archive-shelf-ne', 'archives', 'openShelving', 'Archive shelving on the north wall', facing(860, 127, 901, 138, 'S'), 2.1, 'traced', { variant: 2 }),
+    // The sheet's exterior window; saved tracks leave through it, so nothing stands in front.
+    item('archive-window', 'archives', 'wallWindow', 'Window in the north wall', facing(837, 125.5, 858, 127.5, 'S'), 2.2, 'traced', onWall),
     item('archive-shelf-east-a', 'archives', 'bookshelf', 'Dark files on the east wall', facing(904, 147, 913, 180, 'W'), 2, 'traced', { variant: 3 }),
-    item('archive-shelf-east-b', 'archives', 'bookshelf', 'Dark files on the east wall', facing(904, 182, 913, 215, 'W'), 2, 'traced', { variant: 3 }),
     item('archive-cabinets', 'archives', 'filingCabinet', 'Filing cabinets beside the hatch', facing(829, 230, 840, 255, 'E'), 1.4, 'inferred', { variant: 2 }),
-    item('archive-table', 'archives', 'table', 'Sorting table north of the hatch', facing(843, 212, 876, 225, 'S'), .9, 'inferred', { variant: 3 }),
+    // The tall double-sided stack that splits the room. The sheet's stripes hide it; saved tracks stand on
+    // its top (about 2.35 m) and pass its west end, never through it at floor level.
+    item('archive-stack-north-west', 'archives', 'openShelving', 'Tall shelving across the middle of the room', facing(822, 211, 869, 218.5, 'N'), 2.35, 'inferred', { variant: 2 }),
+    item('archive-stack-north-east', 'archives', 'openShelving', 'Tall shelving across the middle of the room', facing(869, 211, 916, 218.5, 'N'), 2.35, 'inferred', { variant: 2 }),
+    item('archive-stack-south-west', 'archives', 'openShelving', 'Tall shelving across the middle of the room', facing(822, 218.5, 869, 226, 'S'), 2.35, 'inferred', { variant: 2 }),
+    item('archive-stack-south-east', 'archives', 'openShelving', 'Tall shelving across the middle of the room', facing(869, 218.5, 916, 226, 'S'), 2.35, 'inferred', { variant: 2 }),
     item('archive-lamp', 'archives', 'floorLamp', 'Lit lamp at the diagonal wall', facing(951, 294, 961, 304, 'W'), 1.5, 'inferred'),
     item('archive-radiator', 'archives', 'radiator', 'Unit on the lower north wall', facing(928, 221, 946, 226, 'S'), .8, 'low', { variant: 1 }),
-    item('archive-rack-east', 'archives', 'openShelving', 'Narrow rack on the east wall', facing(976, 228, 985, 268, 'W'), 2, 'low', { variant: 2 }),
     item('archive-papers', 'archives', 'litter', 'Spilled files', facing(801, 143, 848, 188, 'E'), .03, 'traced', { variant: 18 }),
 
     // The small north room.

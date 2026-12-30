@@ -10,14 +10,14 @@ import {
 import { floor1 } from './floor1.ts';
 import { floor2 } from './floor2.ts';
 import { armoredCarrier, boxTruck, coach, columnRow, container, palmTree, pickup, sedan, wireFence } from './outside.ts';
-import { airHandler, hoseCoil, rifleRack, securityConsole, truss } from './station.ts';
+import { airHandler, hoseCoil, rifleRack, securityConsole, truss, wallWindow } from './station.ts';
 
 const pack: ScenePack = {
   map: 'border',
   builders: {
     baggageScanner, detectorArch, stripedBarrier, passportCounter, seatRow, floorCables, litter, suitcases, cellBars, cellBench,
     inspectionDesk, stallDoor,
-    securityConsole, rifleRack, truss, airHandler, hoseCoil,
+    securityConsole, rifleRack, truss, airHandler, hoseCoil, wallWindow,
     sedan, pickup, boxTruck, coach, armoredCarrier, container, palmTree, wireFence, columnRow,
   },
   floors: [floor1, floor2],
