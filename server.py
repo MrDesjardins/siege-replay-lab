@@ -3371,7 +3371,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD" and status not in (204, 304) and body:
             try:
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
                 pass
 
     def _send_json(self, status: int, value) -> None:
@@ -3571,7 +3571,7 @@ class ReplayRequestHandler(BaseHTTPRequestHandler):
                 raise ApiError(405, "method not allowed")
         except ApiError as exc:
             self._error(exc.status, exc.message, exc.extra)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
         except Exception:
             traceback.print_exc()
