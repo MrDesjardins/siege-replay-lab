@@ -15,6 +15,18 @@ export function openModalOutside(root: Element | null, doc: Document = document)
     .some((element) => !root?.contains(element));
 }
 
+/** Input types that take no typed text; Escape keeps its meaning while one has focus. */
+const NOT_TEXT = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
+
+/** Whether Escape belongs to the control: a field being typed in, or a list being chosen from. */
+export function isTextEntry(target: EventTarget | null): boolean {
+  const element = target as (Partial<HTMLInputElement> & { isContentEditable?: boolean }) | null;
+  if (!element?.tagName) return false;
+  if (element.isContentEditable) return true;
+  const tag = element.tagName.toUpperCase();
+  return tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'INPUT' && !NOT_TEXT.has((element.type ?? 'text').toLowerCase());
+}
+
 export function modalKeyOwned(event: KeyboardEvent, root: Element | null, doc: Document = document): boolean {
   const target = event.target;
   const targetInsideRoot = target instanceof Node && Boolean(root?.contains(target));

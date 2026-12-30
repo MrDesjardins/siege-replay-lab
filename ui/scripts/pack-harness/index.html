@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Detailed pack capture</title>
+    <style>
+      body { margin: 0; background: #000; }
+      .aim-stage { position: relative; width: 1280px; height: 720px; }
+      /* Only the canvas belongs in a still. */
+      .aim-stage > :not(:first-child) { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

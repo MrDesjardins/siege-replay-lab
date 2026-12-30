@@ -55,13 +55,15 @@ function printedLabels(map: Map3D, floor: Map3DFloor) {
 const ignore = () => undefined;
 
 /** Room names, and the round site's two bomb spots, printed on a floor. Never hit by picking or camera rays. */
-export function FloorLabels({ map, floor, site }: { map: Map3D; floor: Map3DFloor; site?: string | null }) {
-  const print = useMemo(() => printedLabels(map, floor), [map, floor]);
+export function FloorLabels({ map, floor, site, showRoomLabels = true }: {
+  map: Map3D; floor: Map3DFloor; site?: string | null; showRoomLabels?: boolean;
+}) {
+  const print = useMemo(() => showRoomLabels ? printedLabels(map, floor) : null, [map, floor, showRoomLabels]);
   useEffect(() => () => { print?.geometry.dispose(); print?.texture.dispose(); }, [print]);
   // Nighthaven's own printed diamonds are already stamped on its sheet.
   const bombs = useMemo(() => map.map === 'nighthaven' ? [] : siteBombs(map, floor, site), [map, floor, site]);
   return <group position={[0, 0, floor.zBase + LIFT]}>
-    {print && <mesh geometry={print.geometry} raycast={ignore} renderOrder={1}>
+    {print && <mesh name="Room labels" geometry={print.geometry} raycast={ignore} renderOrder={1}>
       <meshBasicMaterial map={print.texture} transparent depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
     </mesh>}
     {bombs.map(([x, y]) => <mesh key={`${x}:${y}`} position={[x, y, 0]} raycast={ignore} renderOrder={1}>

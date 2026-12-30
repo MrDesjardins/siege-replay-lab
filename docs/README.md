@@ -1,5 +1,13 @@
 # Siege Replay Lab documentation
 
+- **Current rendering priority** - [Chalet basement rebuild](CHALET_BASEMENT_REBUILD.md) with landmark traces, asset briefs and visual review gates.
+
+- [Detailed map packs](research/DETAILED_MAP_PACKS.md) (authoring, registering, testing, capturing), [common props](research/maps/COMMON_PROPS.md) and the [floor-scale fit](research/FLOOR_SCALE_FIT.md), and the [mutation checks](research/RENDERING_MUTATIONS.md) on the rendering tests. Placement notes: [Bank](research/maps/BANK_PLACEMENT.md), [Border](research/maps/BORDER_PLACEMENT.md), [Calypso](research/maps/CALYPSO_PLACEMENT.md), [Fortress](research/maps/FORTRESS_PLACEMENT.md), [Outback](research/maps/OUTBACK_PLACEMENT.md), [Chalet upper floors](research/maps/CHALET_PLACEMENT.md), [Kanal](research/maps/KANAL_PLACEMENT.md), [Oregon](research/maps/OREGON_PLACEMENT.md), [Villa](research/maps/VILLA_PLACEMENT.md), [Clubhouse](research/maps/CLUBHOUSE_PLACEMENT.md), [Coastline](research/maps/COASTLINE_PLACEMENT.md), [Consulate](research/maps/CONSULATE_PLACEMENT.md), [Kafe](research/maps/KAFE_PLACEMENT.md), [Lair](research/maps/LAIR_PLACEMENT.md), [Nighthaven](research/maps/NIGHTHAVEN_PLACEMENT.md)
+
+- [Chalet Detailed 3D pilot results](research/RENDERING_PILOT.md) and [basement prop placement](research/CHALET_BASEMENT_PLACEMENT.md)
+
+- [3D rendering quality plan](RENDERING_QUALITY.md) / [Visual guide](RENDERING_VISUALS.md) / [Accuracy protocol](RENDERING_ACCURACY.md) / [Parallel assignments](RENDERING_HANDOFF.md)
+
 ## Start here
 
 - [Decode speed plan and Rust decision criteria](DECODE_SPEED.md)
