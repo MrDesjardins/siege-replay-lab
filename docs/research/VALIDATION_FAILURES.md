@@ -1,23 +1,23 @@
 # Why saved rounds fail track validation (build 10079330)
 
-**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/37`.
+**2026-12-29. Saved replays only.** Nothing here was compared with gameplay footage or a HUD. The fixes are in `native_tracks/37`. The header ids, Skopos shells, Iana rule and death record apply to build `10079330` only; other builds keep the parser's ids and the old death rule. Joining split frames and not using a shared id as a key apply to every build.
 
 ## Result
 
-The same 153 rounds, decoded before and after at full rate:
+The same 155 rounds, decoded before and after at full rate:
 
 | Failed check, in rounds (a round can fail several) | Before | After |
 |---|---:|---:|
-| Victim's pawn does not stop with the feed death | 26 | 10 |
+| Victim's pawn does not stop with the feed death | 27 | 10 |
 | Not every listed pawn is mapped | 19 | 5 |
 | Under 80% of fresh headings within 30° | 9 | 7 |
 | Kill at 45 m or more | 1 | 1 |
 | Roster incomplete | 1 | 0 |
-| **Rounds passing** | **104 (68.0%)** | **132 (86.3%)** |
+| **Rounds passing** | **105 (67.7%)** | **134 (86.5%)** |
 
-28 rounds went from fail to pass and none from pass to fail. All 1,577 handle-to-player assignments the previous extractor made across the library are unchanged.
+29 rounds went from fail to pass and none from pass to fail. All 1,577 handle-to-player assignments the previous extractor made across the library are unchanged.
 
-The library rotates old matches out. The first scan had 163 rounds (110 passed); one match left before the second, which had 165 rounds (142 passed, 86.1%). The 153 are the rounds in both. Failing rounds are matched by file; the others by match order and round number, because the first scan stored no file key for them. A later change that keeps a gap at a quick Skopos shell switch was checked on the 11 affected rounds only; their check results did not change.
+The library changes while the game is in use. The first scan had 163 rounds (110 passed) and the second 165 (142 passed, 86.1%). Between them one match of 8 rounds left, another still being recorded gained 5, and one of 5 arrived, so 155 rounds are in both. Previously failing rounds are matched by file path; the passing rounds are the other files of the same matches that existed at the first scan. A later change that keeps a gap at a quick Skopos shell switch was rechecked on the 11 Skopos rounds that failed the first scan, not on other Skopos rounds; their check results did not change.
 
 ## Causes of unmapped pawns (19 rounds)
 
@@ -47,12 +47,14 @@ The body appears at action start, has the most poses and alone writes a death re
 
 ## Causes of death-stop failures (27 rounds)
 
+One of the three downed cases also has an extrapolated feed time: HP reached 0 49 s before it and the pawn kept writing non-position records until after it.
+
 | Cause | Rounds | Class | Outcome |
 |---|---:|---|---|
 | Victim stood still before dying, so their pawn wrote nothing | 16 | real behaviour the check mishandled | fixed |
 | Snapshot chain cut short (below) | 1 | decoder bug | fixed |
-| Feed time extrapolated past the clock anchors (`packetBracketed` false), 2.0–48 s from the pawn | 5 | likely event timing | open |
-| HP reached 0 five or more seconds before the feed death | 2 | likely downed, then finished | open |
+| Feed time extrapolated past the clock anchors (`packetBracketed` false), 2.0–2.4 s from the pawn or its death record | 4 | likely event timing | open |
+| HP reached 0 five or more seconds before the feed death | 3 | likely downed, then finished or credited late | open |
 | HP reached 0 at the feed time, pawn silent for 5.7 s, no death record | 1 | unknown | open |
 | Respawn mode | 2 | unsupported mode | open |
 
@@ -60,7 +62,7 @@ The body appears at action start, has the most poses and alone writes a death re
 
 A pawn writes `9801` records (a shell writes `cc01`) from the moment its player dies, for a few seconds, with positions that move by up to a few metres. In the saved failing rounds 269 of 282 feed victims had one and 3 of 122 players not in the feed did (all three in one round's last three seconds). Relative to the feed death the first record came at a median of +0.33 s (2nd to 98th percentile −1.6 to +1.1 s). The four beyond 2 s all had an extrapolated feed time.
 
-The check now passes a pawn that stopped more than 2 s before the feed death only when its own death record is within 2 s of it. A pawn still moving more than 2 s after the death fails whatever records it has. The record's position is the corpse and is not added to any track, so a still victim's kill can still have no distance or heading. `validation.deathsByRecord` counts the victims passed this way (20 in the second scan: 19 in the 153 compared rounds, all of which failed before, and 1 in a round the first scan did not have).
+The check now passes a pawn that stopped more than 2 s before the feed death only when its own death record is within 2 s of it. A pawn still moving more than 2 s after the death fails whatever records it has. The record's position is the corpse and is not added to any track, so a still victim's kill can still have no distance or heading. `validation.deathsByRecord` counts the victims passed this way (20 in the second scan: 19 in compared rounds, all of which failed before, and 1 in a round the first scan did not have).
 
 A wrongly mapped pawn would have to belong to a player who stopped moving before this death and died within 2 s of it. The previous rule had the same ambiguity between near-simultaneous deaths.
 

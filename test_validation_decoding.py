@@ -61,6 +61,15 @@ class HeaderPlayerIds(unittest.TestCase):
         prefix = b"aaaa-1" + b"\x00" * 40 + block("bbbb-2", 22)
         self.assertEqual(self.ids(prefix), {"b": 22})
 
+    def test_unchecked_build_keeps_parser_ids(self):
+        prefix = block("aaaa-1", 11) + block("bbbb-2", 22) + block("cccc-3", 33)
+        stream, frames = prefix + b"frames", [(len(prefix), 1, 0)]
+        raw = {"codeVersion": 10079330, "players": self.PLAYERS}
+        self.assertEqual([p["id"] for p in extract.with_header_ids(stream, frames, raw)["players"]],
+                         [11, 22, 33])
+        older = {**raw, "codeVersion": 10050079}
+        self.assertIs(extract.with_header_ids(stream, frames, older), older)
+
     def test_misread_blocks_give_nothing(self):
         # Player b's block holds player a's header id.
         self.assertEqual(self.ids(block("aaaa-1", 11) + block("bbbb-2", 11)), {})

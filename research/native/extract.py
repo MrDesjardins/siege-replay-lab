@@ -47,8 +47,9 @@ SHELL_TYPES = {"dc03": "b803", "d803": "b803", "d801": "b801", "dc01": "b001"}
 # First record an entity writes once its player dies, followed by the corpse
 # settling. Its position is the corpse, so it is never added to a track.
 PAWN_DEATH_TYPE, SHELL_DEATH_TYPE = "9801", "cc01"
-# Checked on these builds only; others keep the movement rule.
-DEATH_RECORD_BUILDS = frozenset({"10079330"})
+# Header player ids, shells, holograms and death records are checked on these
+# builds only. Other builds keep the parser's ids and the movement rule.
+CHECKED_PAWN_BUILDS = frozenset({"10079330"})
 # In a player's block before the first snapshot, this property holds the id that
 # their pawn records end with. The parser's players[].id is wrong for some.
 PLAYER_ID_TAG = bytes.fromhex("22eed445c808")
@@ -837,6 +838,8 @@ def header_player_ids(stream, frames, players):
 
 def with_header_ids(stream, frames, round_json):
     """A copy of ``round_json`` whose player ids are the ones pawn records use."""
+    if str(round_json.get("codeVersion")) not in CHECKED_PAWN_BUILDS:
+        return round_json
     players = round_json.get("players") or []
     ids = header_player_ids(stream, frames, players)
     if not ids:
@@ -1718,6 +1721,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     pitch_checked = builds.supports("pitch", build)
     pitch_supported = full and pitch_checked
     stance_scope = stance_supported(build)
+    checked_pawns = str(build) in CHECKED_PAWN_BUILDS
     round_json = with_header_ids(stream, frames, round_json)
     players = round_json["players"]
     operator = {p["username"]: (p.get("operator") or {}).get("name") for p in players}
@@ -1734,7 +1738,8 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             if player.get("profileID") == recording_profile:
                 name_by_id.setdefault(recording_id, player["username"])
                 break
-    extras = new_extras(pid for pid, name in name_by_id.items() if operator.get(name) == "Skopos")
+    extras = new_extras(pid for pid, name in name_by_id.items()
+                        if checked_pawns and operator.get(name) == "Skopos")
     pawn_samples, gadget_samples, type_counts, id_votes, descriptors, pawn_yaws, pawn_pitches, pawn_stances = scan_records(
         stream, frames, pitch=pitch_checked, stance=stance_scope, extras=extras)
     handles = pawn_handles(type_counts)
@@ -1742,7 +1747,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     player_ids = [(struct.pack("<Q", p["id"]), p["username"]) for p in players]
     shells = merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches, MAX_GAP_SECONDS * tps)
     extra_bodies = holograms(handles, id_votes, name_by_id, pawn_samples,
-                             [name for name, op in operator.items() if op == "Iana"])
+                             [name for name, op in operator.items() if checked_pawns and op == "Iana"])
     h2n = map_handles([h for h in handles if h not in extra_bodies and h not in shells
                        and not (h in extras["shell_owners"] and h in extras["poses"])], id_votes, name_by_id,
                       names=[p["username"] for p in players if p["username"] not in shells.values()])
@@ -1919,7 +1924,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         return last_move
 
     death_records = {}
-    if build is not None and str(build) in DEATH_RECORD_BUILDS:
+    if checked_pawns:
         for h, name in h2n.items():
             tick = extras["deaths"].get((h, SHELL_DEATH_TYPE if h in shells else PAWN_DEATH_TYPE))
             if tick is not None:
