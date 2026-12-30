@@ -6,7 +6,7 @@
 .blueprint__site strong { margin-right: .5rem; }
 .blueprint__tools { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-block: .75rem; }
 .blueprint .floor-tabs { flex-wrap: wrap; align-items: center; }
-.blueprint__canvas { overflow: auto; max-height: min(62vh, 720px); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.blueprint__canvas { overflow: hidden; max-height: min(62vh, 720px); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
 .blueprint__canvas img { display: block; max-width: none; height: auto; }
 .blueprint__image { position: relative; }
 .blueprint__image.is-plan img { filter: grayscale(.72) contrast(1.28) brightness(1.04); }

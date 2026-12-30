@@ -4,7 +4,7 @@ import { automaticOpenings, restoreMarks } from '../roundRecap/destruction';
 import { buildRecapRound } from '../roundRecap/model';
 import { reviewedPlan, roomAt, uncertainWallColor, uncertainWallLegend } from '../aim/theater/reviewedPlan';
 import { hasWebGL } from '../lib/webgl';
-import { activeSetupPair, exitSetupComparison, findSetups, onSheet, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison } from '../lib/setupReview';
+import { activeSetupPair, exitSetupComparison, inheritSetupReturnView, findSetups, onSheet, pickSetupChoice, reconcileSetupComparison, setupComparisonReturn, setupProjection, type Setup, type SetupComparison, type SetupCueCandidate } from '../lib/setupReview';
 import { SetupCard } from './SetupCard';
 import { SetupReview } from './SetupReview';
 import { drawActivity } from './drawActivity';
@@ -277,7 +277,8 @@ export interface NativeReplayProps {
     key: string;
     eventIndex: number | null;
     eventT: number;
-    candidate: { time: number; x: number; y: number; z: number };
+    /** Null starts from the nearest earlier placement (a finding). */
+    candidate: SetupCueCandidate | null;
     onApplied?: () => void;
   } | null;
   setupReview?: {
@@ -289,7 +290,7 @@ export interface NativeReplayProps {
       time: number; floor: string | null; view: { k: number; dx: number; dy: number };
       fit: 'floor' | 'all'; eventIndex: number | null;
     }) => void;
-    tools: (pair: Setup) => React.ReactNode;
+    tools: (pair: Setup, choices: readonly Setup[]) => React.ReactNode;
   };
   /** Restore pan, zoom and fit when returning from the 3D cut. */
   setupView?: {
@@ -453,45 +454,69 @@ export function NativeReplay({
   const [comparison, setComparison] = useState<SetupComparison | null>(null);
   const [restore, setRestore] = useState<SetupComparison | null>(null);
   const webgl = useMemo(() => hasWebGL(), []);
-  const pair = activeSetupPair(comparison, setups?.choices, time, floor);
+  const pair = activeSetupPair(comparison, setups?.allChoices, time, floor);
   const locked = pair;
   useEffect(() => {
     setComparison(previous => {
-      const next = reconcileSetupComparison(previous, setups?.choices);
-      return previous?.active && next === previous && !locked ? exitSetupComparison(previous) : next;
+      const next = reconcileSetupComparison(previous, setups?.allChoices);
+      return next?.active && !locked ? exitSetupComparison(next) : next;
     });
   }, [locked, setups]);
   useEffect(() => {
     onSetupActiveChange?.(Boolean(comparison?.active));
   }, [comparison?.active, onSetupActiveChange]);
+  const appliedCue = useRef<string | null>(null);
+  const setupCueRef = useRef(setupCue);
+  setupCueRef.current = setupCue;
+  const manualSeekSeen = useRef(manualSeek);
+  /** A choice the viewer made wins over a cue that is still waiting. */
+  const consumePendingCue = () => {
+    const pending = setupCueRef.current;
+    if (pending) { appliedCue.current = pending.key; pending.onApplied?.(); }
+  };
   useEffect(() => {
     setComparison(null);
     setRestore(null);
+    // A seed that is still waiting may start again for the new source.
+    appliedCue.current = null;
   }, [matchId, round.number, fileRevision]);
   useEffect(() => {
-    if (!manualSeek) return;
+    if (manualSeek === manualSeekSeen.current) return;
+    manualSeekSeen.current = manualSeek;
     setComparison(previous => exitSetupComparison(previous));
+    consumePendingCue();
   }, [manualSeek]);
-  const appliedCue = useRef<string | null>(null);
+  useEffect(() => {
+    if (playing) consumePendingCue();
+  }, [playing]);
   useEffect(() => { if (!setupCue) appliedCue.current = null; }, [setupCue]);
   useEffect(() => {
-    if (!setupCue || !setups || !setupEvent) return;
-    if (appliedCue.current === setupCue.key) return;
-    if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) return;
-    const match = setups.choices.find((choice) =>
-      choice.candidate.time === setupCue.candidate.time &&
-      choice.candidate.x === setupCue.candidate.x &&
-      choice.candidate.y === setupCue.candidate.y &&
-      choice.candidate.z === setupCue.candidate.z);
-    if (!match) return;
+    // Wait for the registered floor bands before choosing a placement: a cue
+    // applied against fallback bands can pick the wrong floor and exit.
+    if (!setupCue || !setups || !setupEvent || (geometrySlug && geometry === undefined)) return;
+    if (appliedCue.current === setupCue.key || playing) return;
+    if (setupEvent.feedIndex !== setupCue.eventIndex || Math.abs(setupEvent.t - setupCue.eventT) > 0.01) {
+      appliedCue.current = setupCue.key; setupCue.onApplied?.(); return;
+    }
+    const match = pickSetupChoice(setups.allChoices, setupCue.candidate);
+    if (!match) {
+      // A finding-started Rewind with no placement leaves the panel's own reason on screen.
+      appliedCue.current = setupCue.key;
+      setupCue.onApplied?.();
+      return;
+    }
     appliedCue.current = setupCue.key;
-    setComparison({ pair: match, start: match.candidate.time, end: match.candidate.time,
-      time: match.event.t, floor: match.floor, view: { k: 1, dx: 0, dy: 0 }, fit: fitMode,
-      eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true });
+    // Capture the view the viewer had before the cue, like a manual Rewind.
+    const next: SetupComparison = { pair: match, start: match.candidate.time, end: match.candidate.time,
+      time: match.event.t, floor, view, fit: fitMode,
+      eventIndex: setupCue.eventIndex ?? setupReview?.eventIndex ?? null, active: true };
+    // Functional: a round change queues a reset that must win over the old view.
+    setComparison(previous => inheritSetupReturnView(previous, next));
     seekActivity(match.candidate.time, match.floor, { onEventBack, onTime, onFloor, onPlaying });
     canvasRef.current?.focus({ preventScroll: true });
+    // Consume the seed once applied so Back or a remount cannot replay it.
     setupCue.onApplied?.();
-  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, setupReview?.eventIndex]);
+  }, [setupCue, setups, setupEvent, fitMode, onEventBack, onTime, onFloor, onPlaying, playing, setupReview?.eventIndex, matchId, round.number, fileRevision, geometrySlug, geometry, floor, view]);
   const subject = hovered ?? focus ?? payload.match.recordingPlayer;
   const current = subject && sampleAt(cleanedTracks[subject], time, floors);
   const room = current && current.floor === effectiveFloor && subject && isAlive(subject,time,deaths)
@@ -683,19 +708,23 @@ export function NativeReplay({
 
   useEffect(() => {
     if (!setupView) { appliedSetupView.current = null; return; }
+    // Wait for registered floor bands so the floor settle does not reset the
+    // restored pan and zoom right after it is applied.
+    if (geometrySlug && geometry === undefined) return;
     if (appliedSetupView.current === setupView.key) return;
     appliedSetupView.current = setupView.key;
     pendingSetupView.current = setupView.fit !== fitMode ? { view: setupView.view, fit: setupView.fit } : null;
     setFitMode(setupView.fit);
     setView(setupView.view);
     setupView.onApplied?.();
-  }, [setupView?.key]);
+  }, [setupView?.key, geometrySlug, geometry, fitMode]);
 
   useEffect(() => {
     if (!restore) return;
+    if (geometrySlug && geometry === undefined) return;
     setView(restore.view);
     setRestore(null);
-  }, [restore]);
+  }, [restore, geometrySlug, geometry]);
 
   // A jump can also change the floor. Pan once, after that floor's fit reset.
   useEffect(() => {
@@ -1223,9 +1252,11 @@ export function NativeReplay({
       plantedDefuser: visibleDefuser ? [projection.px(visibleDefuser.x), projection.py(visibleDefuser.y)] : null,
       heatCells: heatCells.length,
       time,
+      fit: fitMode,
+      view: { k: view.k, dx: view.dx, dy: view.dy },
       size: { w: width, h: height },
     };
-  }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, manualShown, worldFromPixel, projection, plantT, cleanedTracks, fitMode, visibleEventPoint, visibleDefuser, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, registeredSheetShown, geometry, heatCells, heatFloor, vector, light, offSheet, locked, cameras]);
+  }, [size, fixedSize, payload, round, time, effectiveFloor, floorLabel, floors, deaths, focus, highlight, hovered, hoverCluster, planMode, planOpacity, image, manualShown, worldFromPixel, projection, plantT, cleanedTracks, fitMode, view, visibleEventPoint, visibleDefuser, display, activity, changes, effects, room, subject, edges, plan, planImage, planProjected, registeredShown, registeredBands, registeredSheet, registeredSheetShown, geometry, heatCells, heatFloor, vector, light, offSheet, locked, cameras]);
 
   // A layout effect, so a flushSync'd time step (the enemy reel recorder) has
   // drawn before the frame is captured.
@@ -1602,12 +1633,13 @@ export function NativeReplay({
           </div>
         </div>
         {(setupReview || comparison) && <SetupReview key={effectKey + ':' + (setupEvent?.t ?? 'none')}
-          result={setups ?? { choices: [], count: 0,
+          result={setups ?? { choices: [], allChoices: [], count: 0,
             reason: setupReview ? 'Activity is hidden.' : 'No earlier placements to compare.' }}
           active={locked} time={time} duration={duration} playing={playing}
           canReturn={Boolean(comparison)}
           onSelect={(next, mode) => {
             if (!setupReview) return;
+            consumePendingCue();
             const end = next.event.t;
             const start = mode === 'then' ? next.candidate.time : mode === 'event' ? end : Math.max(0, end - 5);
             const base = comparison ?? { time, floor, view, fit: fitMode,
@@ -1624,7 +1656,7 @@ export function NativeReplay({
           }}
           onRecap={locked && setupReview && geometry && !offSheet && webgl
             ? () => setupReview.onRecap(locked, time, {
-                time: comparison?.time ?? time, floor: comparison?.floor ?? floor,
+                time: comparison?.time ?? time, floor: comparison ? comparison.floor : floor,
                 view: comparison?.view ?? view, fit: comparison?.fit ?? fitMode,
                 eventIndex: comparison?.eventIndex ?? setupReview.eventIndex ?? locked.event.feedIndex ?? null,
               })
@@ -1635,6 +1667,7 @@ export function NativeReplay({
           onBack={() => {
             const back = setupComparisonReturn(comparison);
             if (!back) return;
+            consumePendingCue();
             const eventIndex = comparison?.eventIndex ?? setupEvent?.feedIndex ?? null;
             seekActivity(back.time, back.floor, {
               onEventBack: onEventBack ? (value, nextFloor) => onEventBack(value, nextFloor, eventIndex) : undefined,
@@ -1645,7 +1678,7 @@ export function NativeReplay({
             setComparison(null);
             canvasRef.current?.focus({ preventScroll: true });
           }}>
-          {locked && setupReview && setupReview.tools(locked)}
+          {locked && setupReview && setupReview.tools(locked, setups?.allChoices ?? [])}
           {locked && !offSheet && vector && <SetupCard pair={locked} plan={vector} />}
         </SetupReview>}
         {transport}

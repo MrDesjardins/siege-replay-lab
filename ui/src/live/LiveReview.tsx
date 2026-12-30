@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fetchLiveReview } from '../api';
 import { getMatch } from '../aim/data';
 import type { AimMatch } from '../aim/types';
@@ -12,6 +12,7 @@ import type { LiveAimState, LiveReviewResponse, LiveReviewRound, LiveReviewSourc
 import { aimDeathFacts, aimFactsText, aimStatusText, deathAimHref, deathHow, sortDeaths, teamDeaths, type AimDeathFacts } from './deaths';
 import { AMMO_INFERRED_NOTE, ammoFactsLine } from '../lib/ammo';
 import { liveDisplayedLinksDisabled, liveSaveLinkView, sameLiveSave } from './returnToReview';
+import { EMPTY_LIVE_SAVE_LINK_GESTURE, liveSaveLinkActivationBlocked, liveSaveLinkGesture, liveSaveLinkKeyBlocked } from './liveLinkGesture';
 import { createLivePoller } from './poller';
 import { reviewHref } from './reviewLink';
 import { liveToolbarLinks } from '../lib/reviewModel';
@@ -61,17 +62,37 @@ function useLiveReview() {
   return { aim, busy, checkedAt, checkNow: poller.checkNow, error, paused, setPaused, state, round, source };
 }
 
-function ReviewLink({ href, disabled, className, label, children }: {
+const disabledReportTitle = "The displayed round's source file changed or was removed.";
+
+function ReportLink({ href, disabled, className, label, reason, children }: {
+  href: string;
+  disabled: boolean;
+  className: string;
+  label?: string;
+  reason?: string | null;
+  children: ReactNode;
+}) {
+  // Keep one anchor mounted when invalidated so focus stays on it; without an
+  // href it has no target to follow by click, Enter, middle-click or menu.
+  return <a className={className} href={disabled ? undefined : href} aria-label={label}
+    role={disabled ? 'link' : undefined} tabIndex={disabled ? 0 : undefined}
+    aria-disabled={disabled || undefined}
+    title={disabled ? reason ?? disabledReportTitle : undefined}
+    onClick={event => { if (disabled) event.preventDefault(); }}
+    onAuxClick={event => { if (disabled) event.preventDefault(); }}
+    onKeyDown={event => { if (disabled && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}>
+    {children}
+  </a>;
+}
+
+function ReviewLink(props: {
   href: string;
   disabled: boolean;
   className: string;
   label?: string;
   children: ReactNode;
 }) {
-  if (disabled) {
-    return <button type="button" className={className} disabled aria-label={label} title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={href} aria-label={label}>{children}</a>;
+  return <ReportLink {...props} />;
 }
 
 function LiveSaveLink({ round, source, player, className, children }: {
@@ -81,17 +102,68 @@ function LiveSaveLink({ round, source, player, className, children }: {
   className: string;
   children: ReactNode;
 }) {
-  const [bound, setBound] = useState<LiveReviewRound | null>(null);
+  const [gesture, setGestureState] = useState(EMPTY_LIVE_SAVE_LINK_GESTURE);
+  const gestureRef = useRef(gesture);
+  const anchorRef = useRef<HTMLAnchorElement>(null);
+  const updateGesture = useCallback((event: Parameters<typeof liveSaveLinkGesture>[1]) => {
+    const previous = gestureRef.current;
+    const next = liveSaveLinkGesture(previous, event);
+    if (next === previous) return;
+    gestureRef.current = next;
+    setGestureState(next);
+  }, []);
+  const bound = gesture.bound;
   const view = liveSaveLinkView({ seen: round, bound, published: round, source, player });
-  if (view.disabled) {
-    return <button type="button" className={className} disabled
-      title="The displayed round's source file changed or was removed.">{children}</button>;
-  }
-  return <a className={className} href={view.href}
-    onPointerDown={() => setBound(round)}
-    onFocus={() => setBound(round)}
-    onPointerCancel={() => setBound(null)}
-    onBlur={() => setBound(null)}>{children}</a>;
+  // A republish of the same file while the link is pressed or focused disables
+  // it. Keep the binding through the rest of the press so its click/auxclick
+  // cannot follow the new revision, then expose the current save once blocked.
+  const republished = view.disabled && bound !== null && !sameLiveSave(bound, round);
+  // A blocked press must also see its release when nothing is bound.
+  const watching = republished || gesture.blockActivation;
+  useEffect(() => {
+    if (!watching) return undefined;
+    const onPointerUp = (event: PointerEvent) => {
+      const anchor = anchorRef.current;
+      const onLink = Boolean(anchor && event.target instanceof Node && anchor.contains(event.target));
+      updateGesture({ type: 'pointerup', onLink, invalidated: true });
+    };
+    const onPointerCancel = () => updateGesture({ type: 'pointercancel' });
+    const onFocusIn = (event: FocusEvent) => {
+      const anchor = anchorRef.current;
+      if (anchor && event.target instanceof Node && anchor.contains(event.target)) return;
+      updateGesture({ type: 'focusmove' });
+    };
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerCancel, true);
+    window.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerCancel, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [watching, updateGesture]);
+  const bind = () => updateGesture({ type: 'bind', round, disabled: view.disabled });
+  const press = () => updateGesture({ type: 'press', round, disabled: view.disabled });
+  const activate = (event: { preventDefault: () => void }) => {
+    if (!liveSaveLinkActivationBlocked(gestureRef.current, view.disabled)) return;
+    event.preventDefault();
+    updateGesture({ type: 'activate', disabled: view.disabled });
+  };
+  return <a ref={anchorRef} className={className} href={view.href ?? undefined}
+    role={view.disabled ? 'link' : undefined} tabIndex={view.disabled ? 0 : undefined}
+    aria-disabled={view.disabled || undefined}
+    title={view.disabled ? disabledReportTitle : undefined}
+    onClick={activate}
+    onAuxClick={activate}
+    onKeyDown={event => {
+      if (!liveSaveLinkKeyBlocked(gestureRef.current, view.disabled, event.key, event.repeat)) return;
+      event.preventDefault();
+      if (!event.repeat) updateGesture({ type: 'activate', disabled: view.disabled });
+    }}
+    onPointerDown={press}
+    onFocus={bind}
+    onPointerCancel={() => updateGesture({ type: 'pointercancel' })}
+    onBlur={() => updateGesture({ type: 'blur' })}>{children}</a>;
 }
 
 /**
@@ -229,11 +301,12 @@ function LiveToolbar({ round, player, linksDisabled, aim }: {
   const scrollToDeaths = () => document.getElementById('live-deaths')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return <nav className="live-toolbar" aria-label="Open this round in Match Review">
     <span className="live-toolbar__label">Open this round</span>
-    {targets.map(target => target.disabled
-      ? <button key={target.key} type="button" className="live-toolbar__btn" disabled title={target.reason ?? undefined}>{target.label}</button>
-      : target.scrollTo
-        ? <button key={target.key} type="button" className="live-toolbar__btn" onClick={scrollToDeaths}>{target.label}</button>
-        : <a key={target.key} className="live-toolbar__btn" href={target.href ?? undefined}>{target.label}</a>)}
+    {targets.map(target => target.key === 'deaths'
+      ? <button key={target.key} type="button" className="live-toolbar__btn"
+          aria-disabled={target.disabled || undefined} title={target.reason ?? undefined}
+          onClick={() => { if (!target.disabled) scrollToDeaths(); }}>{target.label}</button>
+      : <ReportLink key={target.key} className="live-toolbar__btn" href={target.href ?? ''}
+          disabled={target.disabled} reason={target.reason}>{target.label}</ReportLink>)}
   </nav>;
 }
 
