@@ -28,6 +28,8 @@ test('marks every guarded mutation for the token header while GETs stay open', (
   assert.equal(needsSrlToken('/api/app/clips', 'post'), true);
   assert.equal(needsSrlToken('/api/matches/abc123/diagnostics', 'POST'), true);
   assert.equal(needsSrlToken('/api/matches/decode-queue', 'POST'), true);
+  assert.equal(needsSrlToken('/api/setups/analyse', 'POST'), true);
+  assert.equal(needsSrlToken('/api/setups', 'GET'), false);
   assert.equal(needsSrlToken('/api/matches/decode-queue?x=1', 'POST'), true);
   assert.equal(needsSrlToken('/api/matches/decode-queue', 'GET'), false);
   assert.equal(needsSrlToken('/api/matches/decode-queue', 'HEAD'), false);

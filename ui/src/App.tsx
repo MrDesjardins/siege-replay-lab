@@ -52,6 +52,7 @@ import { checkMessage, discoveryRetryDelay, isInstalling, shouldPollUpdate, upda
 import { ReplayFolderDialog, ReplayFolderSetup } from './components/ReplayFolderSetup';
 import { aimHref, isAimHash, parseAimHash, useHash } from './aim/route';
 import { isLiveHash } from './live/poller';
+import { isSetupsHash } from './lib/typicalSetups';
 import { isReviewContextLink, parseReviewLink, resolveLinkFloor, reviewFileScope, reviewHref, reviewLinkFiles, type ReviewLink, type ReviewCoachTab, type ReviewWorkspace } from './live/reviewLink';
 import { FLOOR_SCHEMA } from './lib/floorSchema';
 import { RESUME_KEY, type ResumePoint } from './live/returnToReview';
@@ -88,6 +89,7 @@ import { matchMap } from './lib/matchMap';
 import { registeredReplayBands, replayFloorBands } from './lib/replayFloorPlan';
 
 const AimHub = lazy(() => import('./aim/AimHub'));
+const TypicalSetups = lazy(() => import('./setups/TypicalSetups'));
 const Replay3D = lazy(() => import('./components/Replay3D'));
 const TeamRecap = lazy(() => import('./roundRecap/TeamRecap'));
 const CustomInspector = lazy(() => import('./custom/CustomInspector'));
@@ -166,7 +168,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export default function App() {
   const hash = useHash();
-  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isLiveHash(hash) ? 'Live' : 'Review';
+  const appMode: AppMode = isAimHash(hash) ? 'Aim' : isSetupsHash(hash) ? 'Setups' : isLiveHash(hash) ? 'Live' : 'Review';
   const decodeRoute = hash === '#decode';
   const [matches, setMatches] = useState<MatchSummary[] | null>(null);
   const [matchesLoading, setMatchesLoading] = useState(true);
@@ -2353,6 +2355,26 @@ export default function App() {
           <LazyPanel label="Live review" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading Live…</div>}>
             <LiveReview />
           </LazyPanel>
+        </div>
+        {folderDialog}
+      </>
+    );
+  }
+
+  if (appMode === 'Setups') {
+    const backHref = reviewScopeHref();
+    return (
+      <>
+        <div className="app app--aim">
+          <AppHeader selectedMatch={null} mode={appMode} aimHref={defaultAimHref} reviewHref={backHref ?? undefined} {...headerControls}>
+            {backHref && <a href={backHref} className="btn btn--ghost">Back to Match Review</a>}
+          </AppHeader>
+          {updateNotice}
+          <main className="main main--aim" id="main">
+            <LazyPanel label="Typical setups" resetKey={panelScope} fallback={<div className="inline-status" role="status">Loading typical setups…</div>}>
+              <TypicalSetups hash={hash} />
+            </LazyPanel>
+          </main>
         </div>
         {folderDialog}
       </>
