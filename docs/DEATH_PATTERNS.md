@@ -161,8 +161,12 @@ library (30 match folders, 167 files, 29 distinct real matches), the built UI
 and a second local service in headless Edge:
 
 - The walk finished 30 of 30 folders with no job errors and no excluded file or
-  match, in 139 s with the 5 Hz native cache already present (51 s on a second
-  run of the same service build). Cold-cache time was not measured.
+  match. The first run took 139 s with a mostly cold native cache (only 5 of the
+  match ids had an earlier 5 Hz payload to copy); a second run over the payloads
+  it wrote took 51 s. A fully cold time was not measured.
+- On a second copy of 3 folders with an empty cache, pressing **Analyse** in the
+  tab showed the running count, reached 3 of 3 in 15 s without a reload and
+  removed the job line.
 - For the recording account: 111 deaths, 97 eligible, 14 without a timed
   position, 0 without a supported floor, 0 on unregistered maps. **13 area
   patterns.** No `setup` pattern reached the threshold (11 deaths had a

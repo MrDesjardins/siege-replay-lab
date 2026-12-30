@@ -499,7 +499,8 @@ def resolve_identity(records: Iterable[Mapping[str, Any]], player: str,
         named = [name for name, _ in matching_profile if name.casefold() == wanted]
         if not named:
             return {"status": "ambiguous", "profiles": set(), "name": None,
-                    "message": "The selected profile does not match this player name in the analysed matches."}
+                    "message": "The analysed matches know this account only under another name. "
+                               "If matches are still pending, analyse them."}
         return {"status": "profile", "profiles": {supplied}, "name": named[0], "message": None}
     matching = [(name, pid) for name, pid in pairs if name.casefold() == wanted]
     profile_ids = sorted({pid for _, pid in matching if pid})

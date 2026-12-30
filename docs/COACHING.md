@@ -366,7 +366,8 @@ round, `t`, clock and players, so the UI can seek and highlight.
 - **Coaching is a panel in Replay, not a workspace (2026-12-18).** The Replay rail has
   a **Coaching** section (open by default) with Findings (the finding detail and
   the finding's **Save cue** action; Team Recap's setup review (`SetupCue.tsx`)
-  saves setup-pair cues separately), Rounds, Spacing, Heatmap, Picks, KOST, positions and
+  saves setup-pair cues separately), Rounds, Spacing, Heatmap, Picks,
+  [Patterns](DEATH_PATTERNS.md), KOST, positions and
   limits, sharing the native playhead, round and player with the map. The Replay
   rail no longer repeats a separate Round story or What to review list: the
   Findings tab is that shortlist. `workspace=coaching` and the legacy
