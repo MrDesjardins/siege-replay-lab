@@ -9,7 +9,7 @@ import unittest
 from research.native import match_metadata, tick_clock
 import test_tick_clock as ticks
 
-BUILD = tick_clock.BUILD
+BUILD = "10050079"
 FOLDER = "Match-2026-12-05_21-39-48-1000"
 
 
@@ -61,6 +61,19 @@ class FileInfoTests(unittest.TestCase):
         path = self.dir / name
         path.write_bytes(data)
         return path
+
+    def test_new_build_is_read_without_unchecked_settings(self):
+        data = replay_bytes(("gmsetting", "9"))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "R01.rec"
+            path.write_bytes(data.replace(b"10050079", b"10079330"))
+            new = match_metadata.file_info(path)
+            path.write_bytes(data)
+            old = match_metadata.file_info(path)
+        self.assertEqual((new["status"], new["build"], new["gmSettings"]), ("ok", "10079330", None))
+        self.assertEqual(old["gmSettings"], ["9"])
+        self.assertEqual({**new, "build": None, "gmSettings": None},
+                         {**old, "build": None, "gmSettings": None})
 
     def test_round_format_time_and_order(self):
         path = self.write(replay_bytes(

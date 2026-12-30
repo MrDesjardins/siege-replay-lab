@@ -102,6 +102,20 @@ class EvidenceTests(Fixture):
             self.assertNotIn(claim, json.dumps(body))
         self.assertPrivate(body)
 
+    def test_new_build_reports_checked_counters_only(self):
+        pairs = [("code", "10079330"), *ticks.PAIRS[1:]]
+        body = self.build(parsed(codeVersion="10079330"), recording(header_pairs=pairs))
+        self.assertEqual((body["build"], body["scoreboard"]["status"], body["clock"]["status"]),
+                         ("10079330", "ok", "ok"))
+        self.assertEqual(body["scoreboard"]["gatedFields"], ["assists", "score"])
+        for row in body["scoreboard"]["players"]:
+            self.assertEqual(list(row["fields"]), ["kills", "deaths", "fourth"])
+        self.assertEqual(len(body["objective"]["counter"]["changes"]), 1)
+        self.assertPrivate(body)
+        # The header and the parser must name the same build.
+        mixed = self.build(parsed(codeVersion="10079330"))
+        self.assertEqual(mixed["stream"]["reason"], "build_mismatch")
+
     def test_reset_without_a_counter_change_and_unchanged_reemits(self):
         second = dict(ref=SECOND_REF)
         body = self.build(data=recording(tail(ticks.PREP, ticks.ACTION, fourth(0), fourth(2, **second),

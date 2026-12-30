@@ -33,7 +33,7 @@ export interface MatchContextFile {
   utcOffsetMinutes?: number | null;
   /** Label such as P1, meaningful within one response only. */
   perspective?: string | null;
-  gmSettings?: string[];
+  gmSettings?: string[] | null;
   additionalTags?: string[];
   metadataConflicts?: string[];
   metadataInvalid?: string[];
@@ -475,6 +475,8 @@ export interface DecodeDiagnostics {
     status: 'ok' | 'partial' | 'rejected';
     reason: string | null;
     players: DiagnosticPlayer[];
+    /** Counters not read on this game build. */
+    gatedFields: string[];
     rosterPlayers: number | null;
     joinedPlayers: number | null;
     unjoinedWrites: Record<string, number>;
@@ -515,10 +517,10 @@ export interface DiagnosticRow {
 export interface DiagnosticPlayer extends DiagnosticRow {
   status: string;
   reason: string | null;
-  fields: Record<'kills' | 'deaths' | 'assists' | 'fourth' | 'score', {
+  fields: Partial<Record<'kills' | 'deaths' | 'assists' | 'fourth' | 'score', {
     baseline: number; last: number; delta: number;
     writeCount: number; decreases: number; chainedWrites: number;
-  }> | null;
+  }>> | null;
 }
 
 export interface DiagnosticPoint {

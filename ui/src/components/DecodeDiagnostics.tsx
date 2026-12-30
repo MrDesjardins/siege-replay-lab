@@ -99,6 +99,7 @@ function Report({ data }: { data: Payload }) {
         <p className="panel__muted">
           Start → last value written. None has been checked against a visible scoreboard. “fourth” is an
           unnamed counter. No write seen does not prove a value stayed the same.
+          {scoreboard.gatedFields.length > 0 && ` Not read on this game build: ${scoreboard.gatedFields.join(', ')}.`}
           {scoreboard.uncapturedTagHits ? ' Some scoreboard bytes did not fit a known record, so writes may be missing.' : ''}
         </p>
         <div className="decode-diagnostics__scroll">
@@ -111,6 +112,7 @@ function Report({ data }: { data: Payload }) {
                   {row.fields
                     ? SCOREBOARD_COLUMNS.map(name => {
                       const field = row.fields![name];
+                      if (!field) return <td key={name}>not read</td>;
                       return <td key={name}>{field.writeCount ? `${field.baseline} → ${field.last}` : `${field.baseline} (no write)`}</td>;
                     })
                     : <td colSpan={SCOREBOARD_COLUMNS.length}>{reasonText(row.reason)}</td>}

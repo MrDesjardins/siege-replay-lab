@@ -17,6 +17,16 @@ class BuildTests(unittest.TestCase):
         for build in (None, "", "None", 10050080):
             self.assertEqual(builds.unsupported_fields(build), ["ammo", "health", "pitch", "stance"])
 
+    def test_reader_gates_are_separate(self):
+        for reader in ("header", "clock", "kills", "deaths", "fourth"):
+            self.assertTrue(builds.reads(reader, 10079330), reader)
+        for reader in ("assists", "score", "gmSettings"):
+            self.assertTrue(builds.reads(reader, "10050079"), reader)
+            self.assertFalse(builds.reads(reader, "10079330"), reader)
+        for reader in builds.READERS:
+            for build in (None, "", 10050080):
+                self.assertFalse(builds.reads(reader, build))
+
 
 if __name__ == "__main__":
     unittest.main()

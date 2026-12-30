@@ -9,6 +9,15 @@ A game update can change the replay format. Shots and ammo, HP, view pitch and s
 
 On an unchecked build, Match Review names the missing fields above the replay. When only stance is missing, the note is in **Activity** instead. Positions, facing and the kill feed have no build list.
 
+The header, candidate clock and candidate scoreboard readers have their own gates (`READERS`, `CLOCK_MATCH_TYPES`), which never feed that note:
+
+| Reader | `10050079` | `10079330` |
+|---|---|---|
+| Header details (match cards, duplicate flags) | Yes | Yes, except `gmSettings` (null) |
+| Candidate clock | All match types | Match types 1, 2, 7 and 22 |
+| Scoreboard: kills, deaths, fourth | Yes | Yes |
+| Scoreboard: assists, score | Yes (candidate) | No |
+
 The separate [gadget candidate gate](GADGET_DISCOVERY.md#saved-file-findings--2026-12-16) checks two groups of builds and exact record layouts. Empty data can also mean missing clock anchors or ambiguous roster evidence. To evaluate another build, run the linked probe and compare its field offsets, operator controls, timing and positions before enabling its layouts. This gate does not enable any of the other fields above.
 
 ## Check a new build
@@ -38,7 +47,61 @@ Full-rate decode of 45 saved rounds on `10050079` (seven matches, 2026-12-12 and
 - **Accepted:** ammo, HP and view pitch. The pitch sample is small, but the gap to the control is wide.
 - **Held back:** stance. Six prone values are too few to confirm the layout. Little is lost: the clock check would have shown timed stance in one of the 35 rounds.
 - **Not established:** agreement with the in-game HUD. No footage was used.
-- **Not checked:** the [tick clock, header details](TICK_CLOCK.md), scoreboard candidates and decode diagnostics still accept only `10050079`.
+- **Header details, tick clock and scoreboard:** checked later, [below](#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29).
+
+## Header, clock and scoreboard readers on 10079330, checked 2026-12-29
+
+All 162 saved rounds (30 match folders; match types 2: 118, 22: 31, 7: 6, 1: 5, 13: 2; no Custom) that had not been written in the previous ten minutes. Parser: patched `r6d.exe`, SHA-256 prefix `109902167f64`. The record layouts are those of `10050079`; no offset or tag differs. Command (aggregates only, gates opened in memory):
+
+```powershell
+python -m research.probe_build_readers --parser .\r6d.exe --build 10079330
+```
+
+No `10050079` file is in the library, so the comparison figures for that build are the published ones. The local replay folder rotates, so a rerun covers different rounds. Nothing was compared with a visible HUD or footage.
+
+### Header: accepted
+
+| Check | Result | Independent of this reader? |
+|---|---|---|
+| Match ID, build, game version, match type, game mode, map ID, round number, regulation and overtime rounds, overtime number, playlist category, recorder, additional tags, both starting and final scores, date and time | 162/162 each equal the parser | Separate implementation reading the same header bytes |
+| Full tick table reads; `endtime − starttime` minus the last table second | 162/162; -0.019 / 0.018 / 0.755 s (min / median / max) | Two header sources against each other |
+| Next round's starting scores equal this round's scores | 132/132 consecutive pairs | A different file |
+| `R##` in the file name equals the header round | 158/162 | The four are one folder numbered 01–04 holding rounds 3–6; the parser agrees with the header |
+| Folder time to first saved round | 52 / 64 / 110 s over 30 folders, under the 120 s tolerance | File system |
+| Library pass: match context and duplicate flags | 30/30 `ok`, no folder-time conflict, no duplicate, nothing unidentified | — |
+
+`gmSettings` is **held back**: the header holds 484 tokens and the parser lists none, so there is nothing to compare them with. `startTimeMs` and `endTimeMs` have only the duration and date checks above.
+
+### Candidate clock: accepted for match types 1, 2, 7 and 22
+
+159 clocks built. Two type 13 rounds have no calibrated segment (first countdown 449 s) and one 394-row recording has no timer groups.
+
+| Check | Result |
+|---|---|
+| Kill-feed second equals the floor of the containing group's countdown | 1,020/1,020 of the 1,091 feed kills that lie inside a group (action 964, reset 56; type 1: 30, 2: 744, 7: 39, 22: 207); 68 lie outside one and 3 have no packet |
+| Sparse clock packets (the current playback clock's source) against the adjacent group, table time | median 35–36 ms per phase, p95 under 40, max 67.6 |
+| Later millisecond readings against the header table, origin from each segment's first third | median 3.2–6.7 ms, max 370 |
+| Prep start in table seconds | -0.156 / 0.019 / 0.052 |
+| Action origin minus prep origin | 179.983 / 179.991 / 180.054 s over 158 rounds |
+
+Phases: prep 158, action 159, reset 23. One type 2 round has a `countdown_drift` segment (the first on either build), so its prep is unknown. Custom rounds (types 3 and 4) are **held back**: none is saved on this build.
+
+### Scoreboard: kills, deaths and fourth accepted; assists and score held back
+
+161 rounds `ok` and one `partial`; 1,607 of 1,609 listed player rows joined; no tail tag bytes left unaccounted. Comparisons with the kill feed leave out the two type 13 rounds, which disagree widely as on `10050079` (19 kill and 19 death rows of 20).
+
+| Field | Independent check | Result |
+|---|---|---|
+| Kills | Counter delta against kill-feed count per player | 1,533/1,587 equal |
+| Deaths | Counter delta against feed deaths | 1,564/1,587 equal; all 23 others are counter 1, feed 0 |
+| — those 23 | Health records, a third source | HP reached 0 for 19/23, against 24/27 players the feed lists in the same rounds and 2/16 with health rows that neither lists |
+| Fourth | Feed plants and clock resets | An attacker +1 in 23/23 rounds with a feed plant, 23/23 with a reset and 4/4 with a disable; no defender change. One of 26 changes has neither plant nor reset |
+| Assists | None. The parser reports 0 for all 1,597 players it lists stats for | Only a bound: at most teammates' enemy kills in 1,601/1,607 rows |
+| Score | None. The parser reports 0 for every player | 159 team records with this tag equal the gaining team's new score; that says nothing about player values |
+
+In 26 of 31 rounds with a feed difference, the net kill difference equals the extra deaths less the team kills, which fits kills missing from the feed. 20 of the 23 extra deaths are in rounds where the parser names no winner. Which teammate the game credits is still unexplained, as on `10050079`.
+
+Next-round baselines repeat the last value (1,304 links): kills, deaths and assists 1,304/1,304, fourth 1,302/1,304, score 1,303/1,304, with far lower wrong-profile rates. This shows the layout and the join, but it is the same counter, so it was not used to accept assists or score.
 
 ### Build 10079330 stance follow-up, 2026-12-17
 

@@ -1,4 +1,6 @@
-"""Per-file and per-match header metadata for the replay library, build 10050079.
+"""Per-file and per-match header metadata for the replay library.
+
+Read only on the builds ``builds.READERS["header"]`` lists.
 
 Uses ``tick_clock.read_metadata`` so a library scan reads only each file's
 header, never the tick table. Nothing here changes decode, review, coaching,
@@ -27,10 +29,9 @@ from datetime import datetime, timezone
 import hashlib
 import re
 
-from . import tick_clock
+from . import builds, tick_clock
 
-VERSION = 1
-BUILD = tick_clock.BUILD
+VERSION = 2
 
 CUSTOM_MATCH_TYPES = tick_clock.CUSTOM_MATCH_TYPES
 
@@ -154,7 +155,9 @@ def file_info(path) -> dict:
         "headerDateTime": values.get("datetime"),
         "utcOffsetMinutes": _offset_minutes(wall, start_ms),
         "perspectiveKey": values.get("perspectiveKey"),
-        "gmSettings": list(values.get("gmSettings") or ()),
+        # Null when this build's tokens have nothing to be checked against.
+        "gmSettings": (list(values.get("gmSettings") or ())
+                       if info["build"] is None or builds.reads("gmSettings", info["build"]) else None),
         "additionalTags": list(values.get("additionalTags") or ()),
         "metadataConflicts": list(values.get("conflicts") or ()),
         "metadataInvalid": list(values.get("invalid") or ()),

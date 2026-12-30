@@ -121,6 +121,35 @@ class ScoreboardReaderTests(unittest.TestCase):
         self.assertEqual((nobody["status"], nobody["reason"]), ("rejected", "no_joined_players"))
         self.assertEqual([r["reason"] for r in nobody["players"]], ["no_identity_block"] * 2)
 
+    def test_new_build_leaves_unchecked_counters_out(self):
+        tail = (record(0x200, ("score", 600)) + record(0x200, ("kills", 2), ("assists", 4))
+                + record(0x999, ("score", 3)) + record(0x999, ("kills", 1)))
+        result = decode(block(0, (1, 2, 3, 4, 500)) + block(1), tail, build="10079330")
+
+        self.assertEqual((result["status"], result["gatedFields"]), ("ok", ["assists", "score"]))
+        for row in result["players"]:
+            self.assertEqual(list(row["fields"]), ["kills", "deaths", "fourth"])
+        self.assertEqual(result["players"][0]["fields"]["kills"]["last"], 2)
+        self.assertEqual([w["field"] for w in result["unjoinedWrites"]], ["kills"])
+        self.assertFalse(result["coverage"]["unjoinedWritesTruncated"])
+        self.assertEqual(result["coverage"]["uncapturedTagHits"], 0)
+        raw = {"players": roster(), "matchFeedback": []}
+        self.assertEqual({d["field"] for d in sb.feed_differences(result, raw)["differences"]}, {"kills"})
+        older = decode(block(0) + block(1))
+        self.assertEqual((older["gatedFields"], list(older["players"][0]["fields"])), ([], list(NAMES)))
+        first = {"matchID": "m", "roundNumber": 1, "players": roster()}
+        gaps = sb.adjacent_gaps(result, first, older, {**first, "roundNumber": 2})
+        self.assertEqual({g["field"] for g in gaps["gaps"]}, {"kills", "deaths", "fourth"})
+
+    def test_new_build_rejects_damaged_input(self):
+        cut = baseline(0x200)[:-1]
+        damaged = decode(identity(0x100, PROFILES[0]) + cut + block(1), build="10079330")
+        self.assertEqual([r["reason"] for r in damaged["players"]], ["incomplete_baseline", None])
+        torn = decode(block(0) + block(1), record(0x200, ("kills", 5))[:-1], build="10079330")
+        self.assertEqual(torn["players"][0]["fields"]["kills"]["writeCount"], 0)
+        self.assertEqual(torn["coverage"]["uncapturedTagHits"], 1)
+        self.assertEqual(decode(SNAPSHOT, build="10079330")["reason"], "no_joined_players")
+
     def test_partial_roster_rejects_only_affected_players(self):
         players = roster(2) + [{"profileID": "", "username": "fixture-x"},
                                {"profileID": PROFILES[2], "username": "fixture-2"}]

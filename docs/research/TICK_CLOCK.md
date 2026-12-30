@@ -1,6 +1,6 @@
 # Candidate tick clock: interface and clock comparison
 
-2026-12-14 · handoff assignment D · build `10050079` only. [`research/native/tick_clock.py`](../../research/native/tick_clock.py) joins the header tick table to the millisecond timer groups. It is a **candidate** beside the playback clock. Production timing is unchanged, Custom playback is not promoted, and no result here has been compared with video.
+2026-12-14 · handoff assignment D · builds `10050079` and, for match types 1, 2, 7 and 22, `10079330` ([check](GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29), 2026-12-29). The tables below are the `10050079` comparison. [`research/native/tick_clock.py`](../../research/native/tick_clock.py) joins the header tick table to the millisecond timer groups. It is a **candidate** beside the playback clock. Production timing is unchanged, Custom playback is not promoted, and no result here has been compared with video.
 
 ## Three times that must stay separate
 
@@ -42,7 +42,7 @@ Returns `(info, table)`. `table` is None when `info['status']` is `unknown`.
 - `info['metadata']`: `matchId`, `datetime` (local wall text, no conversion), `gameVersion`, `matchType`, `roundNumberRaw`, `roundNumber` (raw + 1), `roundsPerMatch`, `roundsPerMatchOvertime`, `overtimeRoundNumber`, `matchResult`, `maxPlayersPerTeam`, `startingTeamScore0/1`, `teamScore0/1`, `startTimeMs`, `endTimeMs`, `gameModeId`, `worldId`, `playlistCategory`, `perspectiveKey`, `gmSettings`, `additionalTags`, `conflicts`, `invalid`.
 - A missing value is null. A single-valued key with two different values is null and listed in `conflicts`. A non-integer is null and listed in `invalid`.
 - `matchId` and `perspectiveKey` (a truncated SHA-256 of the recording profile ID) identify a match and a recorder. Keep them out of logs and tracked files. The key supports equality checks only and is not anonymisation.
-- Rejection reasons: `unreadable`, `bad_signature`, `truncated_header`, `field_count`, `token_too_large`, `header_too_large`, `bad_text`, `unsupported_build`, `row_count`, `truncated_table`, `row_order`, `table_bounds`.
+- Rejection reasons: `unreadable`, `bad_signature`, `truncated_header`, `field_count`, `token_too_large`, `header_too_large`, `bad_text`, `unsupported_build`, `row_count`, `truncated_table`, `row_order`, `table_bounds`. `unsupported_build` follows the `header` gate in [`builds.py`](../../research/native/builds.py).
 
 Bounds: 4,096 fields, 64 KiB per token, 1 MiB for all key and value tokens together, 2,000,000 table rows, and the table must fit in the remaining file before it is read. A round is rejected past 256 segments (the saved library has at most three). `open_clock` also refuses files over 256 MiB. It decompresses the whole file through `extract.load_stream`, which has **no output limit**; `build_clock` rejects a stream over 512 MiB only after it exists. **F must not call `open_clock` on a request path.**
 
@@ -78,7 +78,7 @@ Segment reasons: `too_few_groups` (under 30), `countdown_drift`, `short_segment`
 
 A pause shorter than 0.5 s, and the first 0.5 s of a longer one, stays inside the preceding segment. `countdownMs` then disagrees with `remainingS` by up to that much.
 
-Clock reasons: `unsupported_build`, `table_unavailable`, `stream_too_large`, `file_too_large`, `stream_unreadable`, `no_snapshot_frames`, `malformed_stream`, `no_timer_groups`, `ambiguous_timer` (more than one timer object), `overlapping_groups`, `invalid_group_tick`, `non_monotonic_groups`, `too_many_segments`, `no_calibrated_segment`. A group whose tick has no snapshot at that tick or the next one is not read at all.
+Clock reasons: `unsupported_build`, `unverified_match_type` (on `10079330`, any header match type but 1, 2, 7 and 22), `table_unavailable`, `stream_too_large`, `file_too_large`, `stream_unreadable`, `no_snapshot_frames`, `malformed_stream`, `no_timer_groups`, `ambiguous_timer` (more than one timer object), `overlapping_groups`, `invalid_group_tick`, `non_monotonic_groups`, `too_many_segments`, `no_calibrated_segment`. A group whose tick has no snapshot at that tick or the next one is not read at all.
 
 ## Proposed use by E and F
 

@@ -99,13 +99,28 @@ People should see the stage and playback controls when opening a review. On save
 - **Impact:** if Discord refuses the pasted file, the user can still drag it from the Explorer window or the clips folder. Free Discord accounts cannot upload files over 10 MB. The default six-moment 3D reel (about 100 s) is about 19 MB, so choose fewer chapters for those accounts.
 - **Next check:** record either reel in the installed app, paste into a Discord channel, and confirm that Explorer selected the file. See [Send a reel to Discord](ROUND_RECAP.md#send-a-reel-to-discord-2026-12-16).
 
-## Build 10079330 has no stance, header details or diagnostics
+## Build 10079330 has no stance
 
 - **Expected:** matches recorded from 2026-12-15 on show everything older matches do.
-- **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accept only build `10050079`.
+- **Observed (2026-12-16):** shots, HP and view pitch [were checked and work](research/GAME_BUILDS.md). Stance, the header details on match cards, duplicate flags and decode diagnostics still accepted only build `10050079`.
+- **Fixed (2026-12-29), except stance:** header details, duplicate flags and decode diagnostics [are read on this build](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29), checked on 162 saved rounds and synthetic tests.
 - **Observed (2026-12-17):** Kafe R6 (`eca59340d997dd74`) put the plant at 200.298 s. The reporting player's post-plant prone appears only as type `3005` records at `206.159-207.848`, `217.770-218.081` and `228.684-229.365 s`; the exact stance extension has no accepted value after the plant and misses that prone. See [the R6 check](research/STANCE.md#build-10079330-and-kafe-r6-2026-12-17).
-- **Impact:** stance reads unknown, and these match cards lack format, overtime and duplicate labels.
-- **Next check:** collect more labeled prone/standing rounds on `10079330` or synchronized footage; check the header and tick clock layouts separately.
+- **Impact:** stance reads unknown.
+- **Next check:** [labelled stance recordings](CUSTOM_MATCH_CAPTURE.md#stance-on-build-10079330) on `10079330`.
+
+## Build 10079330: assists, score, gmSettings and Custom clocks are not read
+
+- **Expected:** the same values as on `10050079`.
+- **Observed (2026-12-29):** the parser reports 0 for every player's assists and score (1,597 players, 162 rounds) and lists no `gmSettings` (the header holds 484 tokens), so these have nothing to be compared with. No Custom round is saved on this build.
+- **Impact:** Decode diagnostics shows **not read** for two counters and no clock on a Custom round. The parser's own `stats` assists and score are wrong on this build; do not use them.
+- **Next check:** a Custom round with the scoreboard visible before and after a known assist; then rerun `research.probe_build_readers`.
+
+## Build 10079330: the kill feed misses some deaths the counters show
+
+- **Expected:** a player's death counter rises only with a feed death.
+- **Observed (2026-12-29):** 23 of 1,587 player rows (type 13 aside) have a death counter of 1 and no feed death; 20 are in rounds where the parser names no winner. Health reached 0 for 19 of the 23. 54 kill rows differ, partly for the same reason and partly teammate credit.
+- **Impact:** feed-based kills, deaths and alive counts are incomplete on those rounds.
+- **Next check:** footage of a round that ends without a winner; find where the parser stops reading its feed.
 
 ## Published hatches include furniture
 

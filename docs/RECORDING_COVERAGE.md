@@ -24,8 +24,9 @@ The current library holds only build `10079330` (30 matches, 163 rounds). Percen
 | Pitch on a positioned shot | 69.44% | 30.56% | 28,454 / 40,974 |
 | Stance | 0% | 100% | 0 / 163 rounds; disabled on this build |
 | Planted-defuser position, per plant round | 60.00% | 40.00% | 15 / 25 rounds with a feed plant; 23 had an elapsed time (22 from a clock reset) |
-| Native replay header details | 0% | 100% | 0 / 163 rounds. r6d still reads core match metadata |
-| Candidate scoreboard and dense-clock readers | 0% | 100% | 0 / 163 rounds. Parser and objective-feed diagnostics still work |
+| Native replay header details | 100% | 0% | 162 / 162 rounds (2026-12-29 reader check). `gmSettings` is not read |
+| Candidate dense clock | 98.15% | 1.85% | 159 / 162 rounds. The others: two match type 13, one 394-row recording |
+| Candidate scoreboard: kills, deaths, fourth | 99.88% | 0.12% | 1,607 / 1,609 listed player rows. Assists and score are not read |
 
 Failed validation checks, by number of rounds (a round can fail several): a victim's pawn has no stop time, or stops more than 2 s before or after the feed death (29); not every listed pawn is mapped (21); under 80% of eligible fresh headings are within 30° (9); roster incomplete (2); kill at 45 m or more (1). Failed rounds are left out of validated Aim statistics.
 
@@ -48,7 +49,7 @@ A round without one of these may simply have nothing to report, so these are not
 | Rotation-only side channel | 143 / 163 | 4,739 rows |
 | Possible-prone hypothesis | 7 / 163 | 8 players, 18 intervals |
 
-**Build gates:** on `10079330`, stance is disabled by [the build gate](research/GAME_BUILDS.md), and the native header reader and candidate scoreboard and dense-clock readers accept only `10050079`. No `10050079` files are in the current library.
+**Build gates:** on `10079330`, stance is disabled by [the build gate](research/GAME_BUILDS.md). The header, dense-clock and scoreboard readers were [opened for this build](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29) after the audit above; `gmSettings`, the assists and score counters and clocks for Custom rounds stay gated. Those three rows come from [`research/probe_build_readers.py`](../research/probe_build_readers.py) on 162 rounds, not from the 163-round audit. No `10050079` files are in the current library.
 
 ## Decoded but not used by the app
 
@@ -69,7 +70,7 @@ Two unmerged branches contain extra work that this audit did not port or measure
 ## Next work, in order
 
 1. **Work through the [remaining validation failures](research/VALIDATION_FAILURES.md#still-unexplained).** Start with feed times extrapolated past the clock anchors.
-2. **Extend the `10050079`-only header and diagnostics readers to `10079330`.** The native header reader and the candidate scoreboard and dense-clock readers currently reject every round in the current library; add build-checked layouts and bump `EXTRACTOR`/versions where output changes.
+2. **Close the reader gates left on `10079330`.** A Custom round for the clock; a visible scoreboard for assists and score, which the parser reports as 0 on this build.
 3. **Use controlled recordings for pose and time accuracy.** Capture fixed-yaw and pitch sweeps, stance and ADS changes, single shots/reloads, and plant/defuse controls on `10079330`; compare before/after the same pawn and validate on a second match. This is needed before enabling stance on the current build or calibrating candidate boundaries.
 4. **Build the semantic byte ledger and event catalog.** Track container spans and decompressed field spans separately, linked by zstd frame, with build-specific evidence. Start with the largest remaining snapshot families (`b803`, `b001`, `3006`, `b801`, `4004`, `3001`) and classify tail records by clock, feed and other properties. Structural envelope coverage is not semantic decoding and yields no overall "percent decoded".
 5. **Promote gadget, breach and prone evidence only after validation.** Use a still operator plus a known moving gadget and matched wall/door/smoke controls before turning candidate markers into named devices or state claims. Follow the [Custom match checklist](CUSTOM_MATCH_CAPTURE.md).

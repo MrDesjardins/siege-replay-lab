@@ -21,10 +21,10 @@ test('an old decode payload gives no target instead of a guess', () => {
 });
 
 test('only the known version for the requested revision is read', () => {
-  const data = { version: 1, fileRevision: 'r1', parser: {}, scoreboard: {}, feedComparison: {}, clock: {}, objective: { counter: {} } };
+  const data = { version: 2, fileRevision: 'r1', parser: {}, scoreboard: {}, feedComparison: {}, clock: {}, objective: { counter: {} } };
   assert.equal(readableDiagnostics(data, 'r1'), true);
   assert.equal(readableDiagnostics(data, 'r2'), false);
-  assert.equal(readableDiagnostics({ ...data, version: 2 }, 'r1'), false);
+  assert.equal(readableDiagnostics({ ...data, version: 1 }, 'r1'), false);
   assert.equal(readableDiagnostics({ ...data, objective: undefined }, 'r1'), false);
   assert.equal(readableDiagnostics(null, 'r1'), false);
 });

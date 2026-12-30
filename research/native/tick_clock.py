@@ -1,4 +1,4 @@
-"""Candidate dense clock for one saved round, build 10050079 only.
+"""Candidate dense clock for one saved round, on the builds ``builds.READERS`` lists.
 
 The header of a .rec carries a table of (tick, seconds). The tail after the
 snapshots carries bounded groups that pair a tick with the countdown in
@@ -20,16 +20,13 @@ import struct
 
 from clock_sync import OK, UNKNOWN
 
-from . import extract, player_health as hp
+from . import builds as gates, extract, player_health as hp
 
 
 VERSION = 1
-BUILD = "10050079"
 SIGNATURE = b"dissect\0"
-FIELD_COUNT_OFFSET = 35  # observed on this build only
+FIELD_COUNT_OFFSET = 35  # observed on the accepted builds
 CUSTOM_MATCH_TYPES = frozenset({3, 4})
-# Match types whose calibrated prep and action were checked in TICK_CLOCK.md.
-ROUND_ELAPSED_MATCH_TYPES = frozenset({1, 2, 7, 22})
 
 # Bounds for hostile or damaged input.
 MAX_FILE_BYTES = 256 * 1024 * 1024
@@ -164,9 +161,9 @@ def _parse_header(replay, size, info, *, with_table=True):
     if count > MAX_FIELDS:
         raise _Rejected("field_count")
     pairs = [(token(), token()) for _ in range(count)]
-    builds = [value for key, value in pairs if key == "code"]
-    info["build"] = builds[0] if len(builds) == 1 else None
-    if builds != [BUILD]:
+    codes = [value for key, value in pairs if key == "code"]
+    info["build"] = codes[0] if len(codes) == 1 else None
+    if info["build"] is None or not gates.reads("header", info["build"]):
         raise _Rejected("unsupported_build")
     info["fields"] = [[key, value] for key, value in pairs if key in METADATA_KEYS]
     info["metadata"] = _metadata(pairs)
@@ -341,7 +338,7 @@ class RoundClock:
             result["roundElapsedReason"] = "custom_unvalidated"
         elif self.match_type is None:
             result["roundElapsedReason"] = "unknown_match_type"
-        elif self.match_type not in ROUND_ELAPSED_MATCH_TYPES:
+        elif self.match_type not in gates.ROUND_ELAPSED_MATCH_TYPES.get(self.build, ()):
             result["roundElapsedReason"] = "unverified_match_type"
         elif segment["phase"] == "prep":
             result["roundElapsedS"] = result["phaseElapsedS"]
@@ -363,10 +360,10 @@ def build_clock(stream, table, *, build, frames=None, match_type=None):
 
     stream     -- extract.load_stream(path)
     table      -- read_header(path)[1] for the same file
-    build      -- header or parser codeVersion; anything but 10050079 is rejected
+    build      -- header or parser codeVersion; a build without the clock gate is rejected
     frames     -- optional extract.find_frames(stream), to avoid finding them twice
-    match_type -- header matchtype integer. Only ROUND_ELAPSED_MATCH_TYPES get a
-                  round-elapsed estimate; without one, or for Custom, none does.
+    match_type -- header matchtype integer. Only the types checked on this build
+                  (builds.ROUND_ELAPSED_MATCH_TYPES) get a round-elapsed estimate.
     """
     clock = RoundClock(build=build, match_type=match_type)
 
@@ -374,8 +371,11 @@ def build_clock(stream, table, *, build, frames=None, match_type=None):
         clock.reason = reason
         return clock
 
-    if clock.build != BUILD:
+    if not gates.reads("clock", clock.build):
         return reject("unsupported_build")
+    checked = gates.CLOCK_MATCH_TYPES.get(clock.build)
+    if checked is not None and match_type not in checked:
+        return reject("unverified_match_type")
     if (not table or not 1 < len(table) <= MAX_ROWS or table[0] != 0 or not math.isfinite(table[-1])
             or not all(a < b for a, b in zip(table, table[1:]))):
         return reject("table_unavailable")

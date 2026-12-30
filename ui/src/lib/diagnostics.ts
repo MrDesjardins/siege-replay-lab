@@ -4,11 +4,13 @@
  */
 import type { DecodeDiagnostics, DecodeResponse, DiagnosticPlacement, DiagnosticPoint, DiagnosticWindow } from '../types';
 
-export const DIAGNOSTICS_VERSION = 1;
+export const DIAGNOSTICS_VERSION = 2;
 export const SCOREBOARD_COLUMNS = ['kills', 'deaths', 'assists', 'fourth', 'score'] as const;
 
 const REASONS: Record<string, string> = {
   unsupported_build: 'This game build is not supported.',
+  unverified_on_build: 'This counter is not read on this game build.',
+  unverified_match_type: 'The candidate clock has not been checked on this match type for this game build.',
   build_mismatch: 'The replay header and the parser disagree about the game build.',
   unreadable: 'The replay file could not be read.',
   zstandard_missing: 'The decompression library is not installed.',
