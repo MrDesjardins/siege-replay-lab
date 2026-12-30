@@ -84,6 +84,12 @@ def duplicate_skips(entries: Sequence[dict]) -> dict[str, set[str]]:
 
 
 class DeathPatternService:
+    """Also the library walk itself: ``typical_setups`` subclasses it and replaces what a record holds."""
+
+    algorithm = dp.ALGORITHM
+    folder = "death-patterns"
+    thread_name = "death-patterns"
+
     def __init__(self, library, revision_of: Callable[[Any], str], api_error: type[Exception]):
         self.library = library
         self.revision_of = revision_of
@@ -103,7 +109,7 @@ class DeathPatternService:
 
     @property
     def directory(self) -> Path:
-        return Path(self.library.cache_dir) / "death-patterns"
+        return Path(self.library.cache_dir) / self.folder
 
     def _parser_identity(self) -> list:
         """Which parser binary produced a record, without its location."""
@@ -118,7 +124,7 @@ class DeathPatternService:
 
     def _key(self, match, skip: set[str], identities: Mapping[str, Mapping]) -> str:
         root = getattr(self.library, "root", None)
-        parts = [dp.ALGORITHM, native_tracks.EXTRACTOR, str(root) if root is not None else "",
+        parts = [self.algorithm, native_tracks.EXTRACTOR, str(root) if root is not None else "",
                  sorted((item.name, self.revision_of(item)) for item in match.files), sorted(skip),
                  self._parser_identity(),
                  sorted((name, value["realMatch"], value["realRound"]) for name, value in identities.items())]
@@ -132,12 +138,16 @@ class DeathPatternService:
             stored = json.loads(self._path(match, skip, identities).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if not isinstance(stored, dict) or stored.get("algorithm") != dp.ALGORITHM:
+        if not isinstance(stored, dict) or stored.get("algorithm") != self.algorithm:
             return None
         record = stored.get("record")
-        if record is not None and stored.get("geometry") != dp.geometry_stamp((record.get("map") or {}).get("slug")):
+        if record is not None and stored.get("geometry") != self.geometry_stamp((record.get("map") or {}).get("slug")):
             return None
         return stored
+
+    def geometry_stamp(self, slug: str | None) -> str:
+        """Fingerprint of the map files a stored record was built against."""
+        return dp.geometry_stamp(slug)
 
     def _write(self, match, skip: set[str], identities: Mapping[str, Mapping], stored: dict) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -264,7 +274,7 @@ class DeathPatternService:
         identities = identities or self._identities(match)
         # One map is read per folder, so a second match would be placed on the wrong one.
         if len({identity["realMatch"] for identity in identities.values()} - {None}) > 1:
-            return {"algorithm": dp.ALGORITHM,
+            return {"algorithm": self.algorithm,
                     "files": {"used": [], "retry": [],
                               "excluded": [{"file": item.name, "reason": REASON_MIXED} for item in match.files]},
                     "geometry": None, "record": None}
@@ -308,7 +318,7 @@ class DeathPatternService:
 
         def decode(items, raws):
             return self._extract(self._payload(match, items, raws), items,
-                                 [identities[item.name] for item in items])
+                                 [identities[item.name] for item in items], raws)
 
         used_for_record: list = []
         record = None
@@ -358,10 +368,10 @@ class DeathPatternService:
 
         slug = ((record or {}).get("map") or {}).get("slug")
         listed = lambda found: [{"file": name, "reason": reason} for name, reason in found.items()]  # noqa: E731
-        return {"algorithm": dp.ALGORITHM,
+        return {"algorithm": self.algorithm,
                 "files": {"used": [item.name for item in used_for_record],
                           "excluded": listed(excluded), "retry": listed(retry)},
-                "geometry": dp.geometry_stamp(slug) if record else None, "record": record}
+                "geometry": self.geometry_stamp(slug) if record else None, "record": record}
 
     def _payload(self, match, items, raws) -> dict:
         try:
@@ -375,7 +385,7 @@ class DeathPatternService:
         except (OSError, ValueError, RuntimeError) as exc:
             raise self.ApiError(500, f"native decode failed: {exc}") from exc
 
-    def _extract(self, payload: dict, items, keys) -> dict:
+    def _extract(self, payload: dict, items, keys, raws) -> dict:
         library = self.library
         slug = library._coaching_map_slug(payload)
         bands = library._registered_floor_bands(payload)
@@ -446,7 +456,7 @@ class DeathPatternService:
             if pending:
                 generation = self._generation
                 thread = threading.Thread(target=self._run, args=(pending, generation),
-                                          name="death-patterns", daemon=True)
+                                          name=self.thread_name, daemon=True)
                 self._thread = thread
                 self._thread_generation = generation
                 thread.start()
@@ -513,16 +523,12 @@ class DeathPatternService:
 
     # -- results --------------------------------------------------------------
 
-    def results(self, player: str, profile: str | None = None) -> dict:
-        snapshot = self._inventory_for_results()
-        matches = snapshot["matches"]
-        skips = snapshot["skips"]
-        inventory = snapshot["inventory"]
-        identities = snapshot["identities"]
+    def _stored(self, snapshot: Mapping) -> tuple[list[dict], list[dict], dict]:
+        """Records of the current inventory, the files they left out, and each folder's record."""
         entries, excluded_files, folder_records = [], [], {}
-        for match in matches:
-            skip = set(skips.get(match.id, ()))
-            stored = self._read(match, skip, identities[match.id])
+        for match in snapshot["matches"]:
+            skip = set(snapshot["skips"].get(match.id, ()))
+            stored = self._read(match, skip, snapshot["identities"][match.id])
             folder_records[match.id] = stored
             if stored is None:
                 continue
@@ -533,9 +539,8 @@ class DeathPatternService:
             if stored["record"] is None:
                 continue
             entries.append({"matchId": match.id, "name": match.name,
-                            "playedAt": (inventory.get(match.id) or {}).get("playedAt"),
+                            "playedAt": (snapshot["inventory"].get(match.id) or {}).get("playedAt"),
                             "record": stored["record"]})
-        result = dp.aggregate(entries, player, profile=profile)
         canonical = dp.canonical_sources(entries)
         for entry in entries:
             for source in entry["record"].get("_sources") or []:
@@ -545,6 +550,11 @@ class DeathPatternService:
                         and canonical[real_round] != (entry["matchId"], file_name)):
                     excluded_files.append({"matchId": entry["matchId"], "name": entry["name"],
                                            "file": file_name, "reason": REASON_DUPLICATE})
+        return entries, excluded_files, folder_records
+
+    def _coverage(self, snapshot: Mapping, entries: Sequence[dict], folder_records: Mapping) -> dict:
+        """How many real matches are read, pending or left out, and which files are unidentified."""
+        matches, identities = snapshot["matches"], snapshot["identities"]
         # Coverage is per real round: a round counts as read only when that same
         # round was read in some copy. Unidentified files are listed separately.
         read_rounds: set[str] = set()
@@ -583,17 +593,26 @@ class DeathPatternService:
                 excluded_real_seen.add(real)
             excluded_matches.append({"matchId": match.id, "name": match.name,
                                      "reason": "No round in this match could be analysed."})
-        result["excludedMatches"] = excluded_matches + result["excludedMatches"]
+        return {"total": len(all_real), "analysed": len(all_real - pending_real), "pending": len(pending_real),
+                "excludedMatches": excluded_matches,
+                "unidentified": {"files": unidentified, "pending": unidentified_pending}}
+
+    def results(self, player: str, profile: str | None = None) -> dict:
+        snapshot = self._inventory_for_results()
+        entries, excluded_files, folder_records = self._stored(snapshot)
+        result = dp.aggregate(entries, player, profile=profile)
+        coverage = self._coverage(snapshot, entries, folder_records)
+        result["excludedMatches"] = coverage["excludedMatches"] + result["excludedMatches"]
         return {
             "schema": dp.SCHEMA, "player": result["player"], "identity": result["identity"],
             "job": self.status(),
             "thresholds": {"minDeaths": dp.MIN_DEATHS, "minMatches": dp.MIN_MATCHES,
                            "setupRadiusM": dp.SETUP_RADIUS, "roomRadiusM": dp.ROOM_RADIUS},
-            "matches": {"total": len(all_real), "analysed": len(all_real - pending_real),
-                        "pending": len(pending_real),
+            "matches": {"total": coverage["total"], "analysed": coverage["analysed"],
+                        "pending": coverage["pending"],
                         "considered": result["matchesConsidered"], "excluded": result["excludedMatches"]},
             "excludedFiles": excluded_files,
-            "unidentified": {"files": unidentified, "pending": unidentified_pending},
+            "unidentified": coverage["unidentified"],
             "deaths": result["deaths"],
             "patterns": result["patterns"],
         }
