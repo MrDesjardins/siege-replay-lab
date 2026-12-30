@@ -1,5 +1,13 @@
 # Known issues and evidence limits
 
+## 2026-12-29 · Parallel decode: open limits
+
+[Decode performance](research/DECODE_PERFORMANCE.md).
+
+- **The installed app and an update have not been run with the process pool.** Expected: one app with decode workers, and no file left in use when the installer replaces it. A one-folder PyInstaller build of `server.py` behaved (one server, four workers, none left after a forced kill), but the release spec, installer and updater were not exercised, and that build predates the [shutdown changes](research/DECODE_PERFORMANCE.md#shutdown). Next: open a multi-round match in the next installed build, then update it; `SRL_DECODE_WORKERS=1` turns the pool off.
+- **Low-core PCs are not timed.** The worker count is half the logical CPUs, at most four. Next: time a 2-4 core machine.
+- **A failed parallel parse does not stop parsers already running.** The request returns the first error in file order; the others finish on their own timeout and can fill the raw cache. Closing the app does kill them.
+
 ## 2026-12-29 · Detailed map packs: open limits
 
 Applies to the [map packs](research/DETAILED_MAP_PACKS.md). Fifteen maps are offered in the app.

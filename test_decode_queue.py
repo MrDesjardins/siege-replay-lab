@@ -20,6 +20,7 @@ from test_server import ServerTestBase, round_payload
 
 QUEUE_PARSER = '''
 import json
+import os
 import pathlib
 import sys
 import time
@@ -27,8 +28,18 @@ import time
 record = pathlib.Path(sys.argv[-1])
 base = pathlib.Path(__file__).parent
 log = base / "calls.log"
+# Parsers can run side by side, and Windows appends are not atomic.
+lock = log.with_name("calls.lock")
+while True:
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        break
+    except OSError:
+        time.sleep(0.005)
 with log.open("a", encoding="utf-8") as handle:
     handle.write(record.parent.name + "/" + record.name + "\\n")
+os.close(fd)
+os.remove(lock)
 hold = base / "hold"
 if hold.exists():
     target = hold.read_text(encoding="utf-8").strip()
@@ -42,6 +53,7 @@ sys.stdout.write(record.with_suffix(".json").read_text(encoding="utf-8"))
 
 ROOT_SWITCH_PARSER = '''
 import json
+import os
 import pathlib
 import sys
 import time
@@ -51,8 +63,18 @@ base = pathlib.Path(__file__).parent
 root = record.parent.parent
 key = root.name + "/" + record.parent.name + "/" + record.name
 log = base / "calls.log"
+# Parsers can run side by side, and Windows appends are not atomic.
+lock = log.with_name("calls.lock")
+while True:
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        break
+    except OSError:
+        time.sleep(0.005)
 with log.open("a", encoding="utf-8") as handle:
     handle.write(key + "\\n")
+os.close(fd)
+os.remove(lock)
 hold = base / "hold"
 if hold.exists():
     targets = [line.strip() for line in hold.read_text(encoding="utf-8").splitlines() if line.strip()]

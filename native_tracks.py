@@ -36,14 +36,19 @@ invents line of sight or utility state; see ``coaching.LIMITS``.
 
 from __future__ import annotations
 
+import atexit
+import concurrent.futures
+import contextlib
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import re
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -524,6 +529,259 @@ def _caveats() -> list[str]:
     return list(LIMITATIONS)
 
 
+# ---------------------------------------------------------------- parallel decode
+
+DECODE_WORKERS_ENV = "SRL_DECODE_WORKERS"
+# Below this much replay data the process start-up costs more than it saves
+# (and unit tests with tiny fixtures keep the plain sequential path).
+PARALLEL_MIN_BYTES = 4 * 1024 * 1024
+MAX_DECODE_WORKERS = 4  # each worker holds one ~64 MB decompressed stream plus its tables
+SHUTDOWN_WAIT_SECONDS = 5.0  # for running rounds to finish before their worker is killed
+_POOL: concurrent.futures.ProcessPoolExecutor | None = None
+_POOL_WORKERS = 0
+_POOL_LOCK = threading.Lock()
+_LOCAL = threading.local()
+_CLOSING = False  # set for good by shutdown_pool; guarded by _POOL_LOCK
+
+
+class AppClosing(RuntimeError):
+    """The app is closing, so no worker process may be started."""
+
+
+def _refuse_if_closing() -> None:
+    if _CLOSING:
+        raise AppClosing("Siege Replay Lab is closing")
+
+
+def is_closing() -> bool:
+    return _CLOSING
+
+
+def begin_close() -> None:
+    """Refuse new pools and jobs from now on. Waits for a submission in progress."""
+    global _CLOSING
+    with _POOL_LOCK:
+        _CLOSING = True
+
+
+def reopen() -> None:
+    """Accept pool work again, for tests that run the app's shutdown in-process."""
+    global _CLOSING
+    with _POOL_LOCK:
+        _CLOSING = False
+
+
+@contextlib.contextmanager
+def sequential_decode():
+    """Keep the calling thread's decodes in this process.
+
+    Used by background work that can run while the game is being played.
+    """
+    previous = getattr(_LOCAL, "sequential", False)
+    _LOCAL.sequential = True
+    try:
+        yield
+    finally:
+        _LOCAL.sequential = previous
+
+
+def decode_workers() -> int:
+    """Worker processes for decoding the rounds of one match; ``1`` means in-process.
+
+    ``SRL_DECODE_WORKERS`` overrides (``0``/``1`` turn the pool off). The default
+    leaves cores free for the rest of the app: at most ``MAX_DECODE_WORKERS``
+    and no more than half the logical CPUs.
+    """
+    if getattr(_LOCAL, "sequential", False):
+        return 1
+    raw = os.environ.get(DECODE_WORKERS_ENV)
+    if raw is not None:
+        try:
+            return max(1, min(int(raw), 16))
+        except ValueError:
+            return 1
+    return max(1, min(MAX_DECODE_WORKERS, (os.cpu_count() or 1) // 2))
+
+
+def _exit_with_parent() -> None:
+    """Worker initializer: leave when the process that started the pool is gone.
+
+    A killed app must not leave decode workers behind holding its executable.
+    """
+    parent = multiprocessing.parent_process()
+    if parent is None:
+        return
+
+    def watch():
+        parent.join()
+        os._exit(1)
+
+    threading.Thread(target=watch, name="srl-parent-watch", daemon=True).start()
+
+
+def _decode_round_worker(rec_path, round_json, number, caveats, full):
+    return _extract.process_round(rec_path, round_json, number, caveats, full=full)
+
+
+def _shutdown_pool(expected=None, *, wait: bool = False, cancel_futures: bool = True) -> None:
+    """Shut down the global pool, or only ``expected`` if it was already replaced.
+
+    A late failure from an old pool must never discard a newer pool installed by
+    another call. Normal worker-count replacement does not cancel the old pool's
+    pending futures; only an explicit discard of the current broken pool does.
+    """
+    global _POOL, _POOL_WORKERS
+    with _POOL_LOCK:
+        if expected is None or _POOL is expected:
+            pool, _POOL = _POOL, None
+            _POOL_WORKERS = 0
+            current = True
+        else:
+            pool = expected
+            current = False
+    if pool is not None:
+        pool.shutdown(wait=wait, cancel_futures=cancel_futures and current)
+
+
+def shutdown_pool(timeout: float = SHUTDOWN_WAIT_SECONDS) -> int:
+    """Close the pool for good and stop every decode worker.
+
+    The app calls this before it releases its instance mutex: the workers run
+    from its executable, which an update installer is about to replace. No
+    pool or job is accepted afterwards. Queued rounds are cancelled, running
+    ones get ``timeout`` seconds, then their worker is killed. Returns the
+    number of workers still alive, normally 0.
+    """
+    begin_close()
+    _shutdown_pool(wait=False)
+    # Every multiprocessing child of the app is a decode worker. This also
+    # covers workers of replaced or discarded pools, which _POOL has dropped.
+    workers = multiprocessing.active_children()
+    deadline = time.monotonic() + timeout
+    for worker in workers:
+        worker.join(max(0.0, deadline - time.monotonic()))
+    for worker in workers:
+        if worker.is_alive():
+            try:
+                worker.kill()
+            except OSError:  # one refusal must not skip the other workers
+                pass
+    for worker in workers:
+        worker.join(SHUTDOWN_WAIT_SECONDS)
+    return sum(worker.is_alive() for worker in workers)
+
+
+def _discard_pool(pool) -> None:
+    """Drop ``pool`` without touching a newer global pool or other callers' work."""
+    if pool is None:
+        return
+    global _POOL, _POOL_WORKERS
+    with _POOL_LOCK:
+        current = _POOL is pool
+        if current:
+            _POOL = None
+            _POOL_WORKERS = 0
+    pool.shutdown(wait=False, cancel_futures=False)
+
+
+def _get_pool(workers: int, info: dict | None = None) -> concurrent.futures.ProcessPoolExecutor:
+    """One long-lived spawn pool, so the interpreter start-up is paid once per run.
+
+    The pool is sized by the configured worker count, not by the number of
+    rounds in one call, so overlapping matches share it instead of replacing it.
+    """
+    global _POOL, _POOL_WORKERS
+    with _POOL_LOCK:
+        _refuse_if_closing()
+        if _POOL is None or _POOL_WORKERS != workers:
+            old = _POOL
+            _POOL = concurrent.futures.ProcessPoolExecutor(
+                max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+                initializer=_exit_with_parent)
+            _POOL_WORKERS = workers
+            if info is not None:
+                info["pool_launch"] = True
+                info["pool_workers"] = workers
+            if old is not None:
+                old.shutdown(wait=False, cancel_futures=False)
+            else:
+                atexit.register(_shutdown_pool)
+        elif info is not None:
+            info["pool_launch"] = False
+            info["pool_workers"] = _POOL_WORKERS
+        return _POOL
+
+
+def _submit(pool, job) -> concurrent.futures.Future:
+    # A submission is what starts spawn workers, and the caller may have taken
+    # the pool before the app began to close.
+    with _POOL_LOCK:
+        _refuse_if_closing()
+        return pool.submit(_decode_round_worker, *job)
+
+
+def _decode_in_pool(jobs, workers, info: dict | None = None):
+    """Decode ``jobs`` (argument tuples) in order on the pool.
+
+    Returns ``None`` when the pool itself is unusable so the caller can decode in
+    this process instead. A decoder exception is re-raised unchanged, for the
+    first failing round in file order, exactly like the sequential loop.
+
+    Pool-creation/submission exceptions fall back to the caller. On result
+    retrieval only ``BrokenExecutor`` and ``CancelledError`` fall back; any
+    other exception from a worker is treated as a decoder error and propagated.
+    Once the app is closing, ``AppClosing`` is raised instead of any fallback.
+    """
+    info = {} if info is None else info
+    info.setdefault("pool_entered", False)
+    info.setdefault("pool_fallback", False)
+    pool = None
+    pending = []
+    try:
+        pool = _get_pool(workers, info)
+        for job in jobs:
+            pending.append(_submit(pool, job))
+            info["pool_entered"] = True
+            info["jobs_submitted"] = len(pending)
+    except Exception as exc:  # noqa: BLE001 - pool creation/submission fallback
+        for future in pending:
+            future.cancel()
+        _refuse_if_closing()
+        if pool is not None and isinstance(
+                exc, (OSError, RuntimeError, ImportError, concurrent.futures.BrokenExecutor)):
+            _discard_pool(pool)
+        info["pool_fallback"] = True
+        info["fallback_reason"] = type(exc).__name__
+        info["fallback_detail"] = " ".join(str(exc).split())
+        return None
+    results = []
+    try:
+        for future in pending:
+            results.append(future.result())
+            info["jobs_completed"] = len(results)
+    except (concurrent.futures.BrokenExecutor, concurrent.futures.CancelledError) as exc:
+        _refuse_if_closing()
+        info["pool_fallback"] = True
+        info["fallback_reason"] = type(exc).__name__
+        info["fallback_detail"] = " ".join(str(exc).split())
+        _discard_pool(pool)
+        return None
+    finally:
+        for future in pending:
+            future.cancel()
+    return results
+
+
+def _log_pool_fallback(info: Mapping[str, Any]) -> None:
+    # The installed app points stderr at its log file.
+    reason = ": ".join(filter(None, (info.get("fallback_reason"), info.get("fallback_detail"))))
+    try:
+        print(f"native decode: process pool unavailable ({reason}); decoding rounds in this process",
+              file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def build_payload(
     match_dir: os.PathLike[str] | str,
     rounds_json: Sequence[Mapping[str, Any]],
@@ -534,6 +792,7 @@ def build_payload(
     decode_rounds: Iterable | None = None,
     rate: str = "5hz",
     round_pairs: Sequence[tuple[Path, Mapping[str, Any]]] | None = None,
+    stats: dict | None = None,
 ) -> dict:
     """Decode (or load) one match folder and return the native payload.
 
@@ -549,6 +808,12 @@ def build_payload(
     position support, kept outside ``tracks``.
     A custom ``decode_rounds`` is called with
     ``full=True`` in that mode.
+
+    The default decoder spreads the rounds of a large match over worker
+    processes (see ``decode_workers``); the payload is the same either way. When
+    ``stats`` is given it is filled with the path taken: ``mode`` (``cache``,
+    ``sequential``, ``pool`` or ``pool_fallback``), ``guard``, ``pool_entered``,
+    ``pool_launch``/``pool_reused``, requested workers and job counts.
     """
     if rate not in RATES:
         raise ValueError(f"rate must be one of {RATES}")
@@ -596,11 +861,55 @@ def build_payload(
                     if point.get("operator") == "Goyo" and point.get("label") == "Volc\xc3\xa1n?":
                         point["label"] = "Volcán?"
             cached["cached"] = True
+            if stats is not None:
+                requested = decode_workers() if decode_rounds is None else 1
+                stats.clear()
+                stats.update({
+                    "mode": "cache", "guard": "cache_hit", "cache_hit": True,
+                    "rounds": len(recs), "bytes": sum(item["size"] for item in fingerprints),
+                    "workers_requested": requested, "workers_configured": requested,
+                    "pool_entered": False, "pool_fallback": False, "pool_launch": False,
+                    "pool_reused": False, "jobs_submitted": 0, "jobs_completed": 0,
+                })
             return cached
 
-    decoded: list[dict] = []
-    for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True)):
-        decoded.append(round_decoder(rec_path, raw, round_number(raw, rec_path, index + 1), _caveats()))
+    decoded: list[dict] | None = None
+    workers = decode_workers() if decode_rounds is None else 1
+    total_bytes = sum(item["size"] for item in fingerprints)
+    if decode_rounds is not None:
+        guard = "custom_decoder"
+    elif workers <= 1:
+        guard = "workers"
+    elif len(recs) <= 1:
+        guard = "single_round"
+    elif total_bytes < PARALLEL_MIN_BYTES:
+        guard = "below_min_bytes"
+    else:
+        guard = "eligible"
+    info = {} if stats is None else stats
+    info.clear()
+    info.update({
+        "mode": "sequential", "guard": guard, "cache_hit": False,
+        "rounds": len(recs), "bytes": total_bytes,
+        "workers_requested": workers, "workers_configured": workers,
+        "pool_entered": False, "pool_fallback": False, "pool_launch": False,
+        "pool_reused": False, "jobs_submitted": 0, "jobs_completed": 0,
+    })
+    if guard == "eligible":
+        decoded = _decode_in_pool(
+            [(str(rec_path), raw, round_number(raw, rec_path, index + 1), _caveats(), full)
+             for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True))],
+            workers, info)
+        if decoded is None:
+            info["mode"] = "pool_fallback"
+            _log_pool_fallback(info)
+        else:
+            info["mode"] = "pool"
+            info["pool_reused"] = not info.get("pool_launch", False)
+    if decoded is None:
+        decoded = []
+        for index, (rec_path, raw) in enumerate(zip(recs, rounds_json, strict=True)):
+            decoded.append(round_decoder(rec_path, raw, round_number(raw, rec_path, index + 1), _caveats()))
 
     if full:
         # z samples are only needed by the research CLI; at full rate they are large.
@@ -675,9 +984,12 @@ def build_payload(
 
     temp = None
     try:
+        # ``json.dump`` streams through the pure-Python encoder; one ``dumps``
+        # call uses the C encoder and writes the same text.
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cache_root, delete=False) as handle:
             temp = Path(handle.name)
-            json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write(text)
         with _CACHE_WRITES:
             os.replace(temp, cache_path)
             if full and match_id:

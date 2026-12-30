@@ -10,7 +10,7 @@
 
 ## Start here
 
-- [Decode speed plan and Rust decision criteria](DECODE_SPEED.md)
+- [Decode speed plan and Rust decision criteria](DECODE_SPEED.md) and [measured decode performance and equivalence](research/DECODE_PERFORMANCE.md)
 
 - [Replay activity, smoke marks, room labels and map checks](research/REPLAY_SCENES.md)
 - [Gadget discovery plan, operator controls and results](research/GADGET_DISCOVERY.md) — how possible uses are located and which effects remain unknown

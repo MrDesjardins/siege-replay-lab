@@ -48,6 +48,8 @@ directly through CORS for convenience.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import contextlib
 import functools
 import hashlib
 import html
@@ -55,6 +57,7 @@ import ipaddress
 import json
 import math
 import mimetypes
+import multiprocessing
 import os
 import re
 import secrets
@@ -111,6 +114,18 @@ MAX_RAW_CACHE_ENTRIES = 64
 # Results that a later attempt could change, so they are not cached.
 DIAGNOSTICS_RETRY_REASONS = frozenset({"time_budget_exceeded", "out_of_memory", "unreadable"})
 PARSER_TIMEOUT_SECONDS = 180
+
+
+def _parser_threads() -> int:
+    """How many r6d.exe processes whole-match decodes may run side by side (``SRL_PARSER_THREADS``)."""
+    try:
+        return max(1, min(int(os.environ["SRL_PARSER_THREADS"]), 16))
+    except (KeyError, ValueError):
+        return max(1, min(4, (os.cpu_count() or 1) // 2))
+
+
+PARSER_THREADS = _parser_threads()
+PARSER_STOP_SECONDS = 5.0  # for killed parsers to be gone at exit
 DEFAULT_PORT = 8765  # matches ui/vite.config.ts proxy target
 # r6d.exe is a console program. The installed app has no console of its own,
 # so without this flag Windows opens (and focuses) a terminal window for every
@@ -631,6 +646,16 @@ class ReplayLibrary:
         self.diagnostics_enabled = True
         self._diagnostics: OrderedDict[tuple[str, str], dict] = OrderedDict()
         self._diagnostics_slot = threading.Semaphore(1)
+        # One limit for every whole-match decode, so overlapping requests do not
+        # multiply parser processes. Live Review calls ``_parse`` directly and
+        # never waits here.
+        self._parser_slots = threading.BoundedSemaphore(max(1, PARSER_THREADS))
+        # Running parsers and fan-outs, so app exit can stop them. A parser is
+        # only started under this lock, and never once ``_closing`` is set.
+        self._parser_lock = threading.Lock()
+        self._parser_processes: set[subprocess.Popen] = set()
+        self._parser_fanouts: set[concurrent.futures.ThreadPoolExecutor] = set()
+        self._closing = False
         # Optional Aim hook: given a published Match and round, schedules a
         # background index and returns its state for the response. Wired to
         # AimService by create_server; absent when no Aim store is configured.
@@ -950,6 +975,66 @@ class ReplayLibrary:
             sealed.append(ReplayFile(name=item.name, path=resolved, size=size, mtime_ns=mtime_ns))
         return sealed
 
+    @property
+    def closing(self) -> bool:
+        return self._closing
+
+    def _refuse_if_closing(self) -> None:
+        if self._closing:
+            raise ApiError(503, "Siege Replay Lab is closing")
+
+    def begin_close(self) -> None:
+        """Start no more parsers. Waits for a parser that is being started."""
+        with self._parser_lock:
+            self._closing = True
+
+    def close_parsers(self, timeout: float = PARSER_STOP_SECONDS) -> int:
+        """Cancel queued parses and kill running parsers, for good.
+
+        Returns the number of parsers still alive, normally 0.
+        """
+        self.begin_close()
+        with self._parser_lock:
+            for fanout in self._parser_fanouts:
+                fanout.shutdown(wait=False, cancel_futures=True)
+            running = list(self._parser_processes)
+        for process in running:
+            try:
+                process.kill()
+            except OSError:
+                pass
+        deadline = time.monotonic() + timeout
+        for process in running:
+            try:
+                process.wait(max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
+        return sum(process.poll() is None for process in running)
+
+    def _run_parser(self, command: list[str], timeout: float) -> subprocess.CompletedProcess:
+        """``subprocess.run`` for r6d, with the child known to ``close_parsers``."""
+        with self._parser_lock:
+            self._refuse_if_closing()
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=NO_WINDOW_FLAGS,
+            )
+            self._parser_processes.add(process)
+        try:
+            with process:
+                try:
+                    stdout, stderr = process.communicate(timeout=timeout)
+                except BaseException:
+                    process.kill()
+                    raise
+        finally:
+            with self._parser_lock:
+                self._parser_processes.discard(process)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
     def _parse(self, item: ReplayFile, *, timeout: float = PARSER_TIMEOUT_SECONDS) -> dict:
         self._require_parser()
         if self.parser.suffix.lower() == ".py":
@@ -957,19 +1042,13 @@ class ReplayLibrary:
         else:
             command = [str(self.parser), str(item.path)]
         try:
-            process = subprocess.run(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=timeout,
-                creationflags=NO_WINDOW_FLAGS,
-            )
+            process = self._run_parser(command, timeout)
         except subprocess.TimeoutExpired:
             raise ApiError(504, f"parser timed out on {item.name}")
         except OSError as exc:
             raise ApiError(500, f"could not run parser: {exc}")
         if process.returncode != 0:
+            self._refuse_if_closing()  # killed by close_parsers, not a parser failure
             detail = process.stderr.decode("utf-8", "replace").strip().splitlines()
             suffix = f": {detail[-1]}" if detail else ""
             raise ApiError(502, f"parser failed on {item.name} (exit {process.returncode}){suffix}")
@@ -980,6 +1059,41 @@ class ReplayLibrary:
         if not isinstance(data, dict):
             raise ApiError(502, f"parser returned non-object JSON for {item.name}")
         return data
+
+    def _parse_in_slot(self, item: ReplayFile) -> dict:
+        with self._parser_slots:
+            return self._parse(item)
+
+    def _parse_many(self, items: Sequence[ReplayFile], parse) -> list[dict]:
+        """``[parse(item) for item in items]`` with up to ``PARSER_THREADS`` at once.
+
+        Results keep the order of ``items``. If several files fail, the error of
+        the earliest one in file order is raised, as the sequential loop did. On
+        that error, files not yet started are cancelled and this returns without
+        waiting for parsers already running (each has its own timeout).
+        """
+        items = list(items)
+        if len(items) < 2 or PARSER_THREADS < 2:
+            return [parse(item) for item in items]
+        pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(PARSER_THREADS, len(items)), thread_name_prefix="srl-r6d")
+        try:
+            with self._parser_lock:
+                self._refuse_if_closing()
+                self._parser_fanouts.add(pool)
+                pending = [pool.submit(parse, item) for item in items]
+            results = [future.result() for future in pending]
+        except concurrent.futures.CancelledError:
+            self._refuse_if_closing()  # close_parsers cancelled the queued files
+            raise
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        finally:
+            with self._parser_lock:
+                self._parser_fanouts.discard(pool)
+        pool.shutdown(wait=True)
+        return results
 
     def matches(self) -> list[Match]:
         """Current inventory (fresh scan)."""
@@ -1421,7 +1535,10 @@ class ReplayLibrary:
             for item in selected:
                 if expected.get(item.name.casefold()) != (item.size, item.mtime_ns):
                     raise _StaleRevision(f"replay file {item.name!r} changed after Live Review verified it")
-        return selected, tuple(self._parse(item) for item in selected)
+        # An automatic import can run while the game is being played: one parser at a time.
+        if expected is not None:
+            return selected, tuple(self._parse(item) for item in selected)
+        return selected, tuple(self._parse_many(selected, self._parse_in_slot))
 
     def _verify_unchanged(self, selected: Sequence[ReplayFile],
                           generation: int | None = None) -> None:
@@ -1472,7 +1589,7 @@ class ReplayLibrary:
                 raise job.error
             return job.result
         try:
-            raw = self._parse(item)
+            raw = self._parse_in_slot(item)
             # A file replaced during parsing must not enter the shared cache or
             # be published under the old stamp.
             try:
@@ -1625,9 +1742,9 @@ class ReplayLibrary:
 
         # Parse and build outside the shared lock so review, native and
         # inventory requests keep answering while a replay is decoded.
-        raw_rounds = tuple(
-            reusable.get(item.fingerprint()) or self._raw_for(item, generation) for item in selected
-        )
+        missing = [item for item in selected if not reusable.get(item.fingerprint())]
+        parsed = iter(self._parse_many(missing, lambda item: self._raw_for(item, generation)))
+        raw_rounds = tuple(reusable.get(item.fingerprint()) or next(parsed) for item in selected)
         self._verify_unchanged(selected, generation)
         result = _build_decode(match, selected, raw_rounds)
         snapshot = _Snapshot(tuple(selected), raw_rounds, result)
@@ -2746,8 +2863,13 @@ class AimService:
         # exact full-current fingerprint proves the queued subset is indexed.
         return target, stored == self._fingerprint(queued) or stored == self._fingerprint(current)
 
+    def _app_closing(self) -> bool:
+        return getattr(self.library, "closing", False) or native_tracks.is_closing()
+
     def _process(self, targets: list[Match], force: bool, automatic: bool = False) -> None:
         for match in targets:
+            if self._app_closing():
+                return
             with self._state:
                 self._progress["current"] = match.name
             target, already = self._revalidate(match)
@@ -2773,6 +2895,8 @@ class AimService:
                 # poll reschedules against the new stamps.
                 self._skip_progress(match)
             except Exception as exc:  # never let one replay stop the import
+                if self._app_closing():
+                    return  # stopped by app exit: nothing to record against the replay
                 # Revalidate before publishing an error: the queued snapshot
                 # may be stale, or the files may be back at the indexed revision.
                 retry, already = self._revalidate(match)
@@ -2823,10 +2947,11 @@ class AimService:
         elif not force and self.store.fingerprint(match.id) == fingerprint:
             return False
         files, raw_rounds = self.library.parse_match(match, expected=expected)
-        payload = self.native_builder(
-            match.directory, raw_rounds, cache_dir=self.library.cache_dir / "native",
-            match_id=match.id, match_name=match.name, rate="full",
-            round_pairs=list(zip((item.path for item in files), raw_rounds, strict=True)))
+        with native_tracks.sequential_decode() if automatic else contextlib.nullcontext():
+            payload = self.native_builder(
+                match.directory, raw_rounds, cache_dir=self.library.cache_dir / "native",
+                match_id=match.id, match_name=match.name, rate="full",
+                round_pairs=list(zip((item.path for item in files), raw_rounds, strict=True)))
         if any(_file_stamp(item.path) != (item.size, item.mtime_ns) for item in files):
             if automatic:
                 raise _StaleRevision("replay files changed while the automatic import ran")
@@ -3903,6 +4028,30 @@ def _open_browser(url: str, log: Callable[[str], None]) -> None:
         log(f"could not open the browser: {exc}")
 
 
+def _stop_child_processes(library: ReplayLibrary, log) -> None:
+    """Stop parsers and decode workers, before the instance mutex is released.
+
+    The update installer replaces their files once the mutex is gone.
+    """
+    library.begin_close()  # both refuse new work before either is waited on
+    native_tracks.begin_close()
+    for kind, stop in (("parser", library.close_parsers),
+                       ("decode worker", native_tracks.shutdown_pool)):
+        try:
+            left = stop()
+        except Exception as exc:  # noqa: BLE001 - still stop the other kind
+            log(f"could not stop {kind} processes: {type(exc).__name__}: {exc}")
+        else:
+            if left:
+                log(f"{left} {kind} process(es) still running at exit")
+    # Python joins the parser fan-out threads at exit, and one may be waiting for
+    # a lock that a running build holds. Wait here, so the mutex outlives them.
+    deadline = time.monotonic() + PARSER_STOP_SECONDS
+    for thread in threading.enumerate():
+        if thread.name.startswith("srl-r6d"):
+            thread.join(max(0.0, deadline - time.monotonic()))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Local loopback API and UI host for Siege Replay Lab.")
     parser.add_argument(
@@ -4108,9 +4257,15 @@ def main(argv: list[str] | None = None) -> int:
                 log_handle.flush()
             except (OSError, ValueError):
                 pass
-        release_mutex()
+        try:
+            _stop_child_processes(library, log)
+        finally:
+            release_mutex()
     return 0
 
 
 if __name__ == "__main__":
+    # A frozen build starts decode worker processes from this same executable;
+    # without this call each one would run main() and open another server.
+    multiprocessing.freeze_support()
     raise SystemExit(main())
