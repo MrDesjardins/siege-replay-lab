@@ -24,7 +24,7 @@ The same 155 rounds, decoded before and after at full rate:
 
 The library changes while the game is in use. The first scan had 163 rounds (110 passed) and the second 165 (142 passed, 86.1%). Between them one match of 8 rounds left, another still being recorded gained 5, and one of 5 arrived, so 155 rounds are in both. Previously failing rounds are matched by file path; the passing rounds are the other files of the same matches that existed at the first scan.
 
-For `native_tracks/38` the 50 saved failing rounds were decoded again, and 10 more: the later rounds and the one outside the 155 that passed by death record. No round's failed checks or `deathsByRecord` changed, so the table and the 142 of 165 still hold. The other rounds were not decoded again; their results carry over from `/37`, as does the handle assignment count above. `/39` changes no validation input when every player's shells merge, as they did in these rounds, so its counts carry over.
+For `native_tracks/38` the 50 saved failing rounds were decoded again, and 10 more: the later rounds and the one outside the 155 that passed by death record. No round's failed checks or `deathsByRecord` changed, so the table and the 142 of 165 still hold. The other rounds were not decoded again; their results carry over from `/37`, as does the handle assignment count above. The 11 Skopos rounds were decoded again with `/39`, with identical failed checks, counts and `deathsByRecord`. `/39` changes no validation input when every player's shells merge, so the other rounds' results carry over.
 
 ## Causes of unmapped pawns (19 rounds)
 
@@ -56,7 +56,7 @@ Her two shells are separate entities whose records set other type bits: `dc03`, 
 
 The 5 Hz payload still has a short step from the old shell's held row to the new shell's first row: at most 0.30 s on these rounds (one is 16.76 m in 0.07 s). The round carries `shellSwitches`, the time of each incoming shell's first row per player, and readers must not treat a step into one as movement. Coaching leaves such steps out of distance, speed, floor changes and floor time and gives no position inside one; the replay map's trail and speed do the same. Coaching's distance totals on these rounds did not change, because it already drops `held` rows and the steps left were all longer than the 1 s it measures across.
 
-Limits: the replay map's player marker and the Aim engine judge gaps by time only. The marker shows the held old shell through the step; the Aim engine breaks after 0.5 s, shorter than every cut seen.
+Limits: the replay map's player marker, the Aim engine and the recap's highlight reel judge gaps by time only. The marker shows the held old shell through the step. The Aim engine breaks after 0.5 s, shorter than every cut seen. The reel drops `held` rows and interpolates across a cut shorter than 1.5 s (one of the 13).
 
 ### Iana
 
