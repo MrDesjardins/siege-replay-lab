@@ -999,14 +999,15 @@ def map_bodies(handles, id_votes, name_by_id, players, shells, unmerged):
     return h2n
 
 
-def merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches):
+def merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches, players=()):
     """Fold one player's shells into a single handle.
 
     Only the shell being played writes positions, so the union is the player's
     path; yaw and pitch come from the shell that owns each stretch. The handle
     with the most poses carries it. Returns ``{handle: name}``, ``{handle:
-    switch ticks}`` and the names left unmapped because their records are not
-    recognisably at most ``MAX_SHELLS`` shells.
+    switch ticks}`` and the names left unmapped: any of ``players`` (everyone
+    who plays shells) with none, and anyone whose records are not recognisably
+    at most ``MAX_SHELLS`` shells.
     """
     owned = collections.defaultdict(list)
     for h, pid in extras["shell_owners"].items():
@@ -1035,7 +1036,7 @@ def merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches):
         extras["deaths"].pop((primary, SHELL_DEATH_TYPE), None)
         if record:
             extras["deaths"][primary, SHELL_DEATH_TYPE] = record
-    return result, cuts, rejected
+    return result, cuts, rejected | set(players) - set(result.values())
 
 
 def split_rows(rows, cuts):
@@ -1043,6 +1044,11 @@ def split_rows(rows, cuts):
     times = [row[0] for row in rows]
     edges = [0, *(bisect.bisect_left(times, cut) for cut in cuts), len(rows)]
     return [rows[a:b] for a, b in zip(edges, edges[1:])]
+
+
+def same_shell(rows, cuts, t):
+    """The time-sorted ``rows`` of whichever shell was being played at ``t``."""
+    return split_rows(rows, cuts)[bisect.bisect_right(cuts, t)] if cuts else rows
 
 
 def switch_breaks(track, cuts):
@@ -1401,7 +1407,7 @@ def pitch_at(series, t, max_age=0.25, future_age=0.1, times=None):
     return None
 
 
-def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
+def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None, cuts=None):
     """Sparse activity anchors from accepted pawn poses, with no endpoint hold.
 
     ``heading`` is the direction the player was recorded facing at the shot, in
@@ -1411,7 +1417,9 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
     above the shooter; no kill with the victim clearly below existed in the saved
     matches, so the downward sign is unverified (docs/research/REPLAY_SCENES.md,
     ``research/native/shot_pitch_check.py``). Neither value is a bullet path.
-    ``pitches`` maps owner to a time-sorted ``[(seconds, degrees)]``.
+    ``pitches`` maps owner to a time-sorted ``[(seconds, degrees)]``. ``cuts``
+    maps owner to the times of a change of shell; a heading or pitch is never
+    taken from the other side of one.
     """
     pitches = pitches or {}
     pitch_times = {owner: [row[0] for row in series] for owner, series in pitches.items()}
@@ -1439,10 +1447,12 @@ def shot_positions(tracks, ammo, time_for_tick, yaws, pitches=None):
             pos = interp_pos(track, t, times[owner], max_gap=.32, max_edge=0)
             if pos is not None:
                 x, y, z = (round(v, 3) for v in pos)
-                facing = heading_at(yaws.get(owner), t, max_age=.25, future_age=.1)
+                cut = (cuts or {}).get(owner)
+                facing = heading_at(same_shell(yaws.get(owner) or [], cut, t), t, max_age=.25, future_age=.1)
+                series = same_shell(pitches.get(owner) or [], cut, t)
                 out.append({"owner": owner, "time": round(t, 6), "x": x, "y": y, "z": z,
                             "heading": signed_deg(facing, 1) if facing is not None else None,
-                            "pitch": (round(tilt, 1) if (tilt := pitch_at(pitches.get(owner), t, times=pitch_times.get(owner))) is not None else None)})
+                            "pitch": (round(tilt, 1) if (tilt := pitch_at(series, t, times=None if cut else pitch_times.get(owner))) is not None else None)})
     return out
 
 
@@ -1878,7 +1888,9 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
     handles = pawn_handles(type_counts)
 
     player_ids = gadget_player_ids(players, shared)
-    shells, shell_cuts, unmerged = merge_shells(extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches)
+    shells, shell_cuts, unmerged = merge_shells(
+        extras, name_by_id, pawn_samples, pawn_yaws, pawn_pitches,
+        [name for name, op in operator.items() if checked_pawns and op == "Skopos"])
     extra_bodies = holograms(handles, id_votes, name_by_id, pawn_samples,
                              [name for name, op in operator.items() if checked_pawns and op == "Iana"])
     h2n = map_bodies([h for h in handles if h not in extra_bodies and h not in shells
@@ -2137,7 +2149,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
         # At the packet the shooter can already have turned away. Check the
         # latest fresh heading at the victim's own pre-packet pose, and evaluate
         # bearing at that same sample time. A stale heading isn't evidence.
-        ys = yaws.get(killer) or []
+        ys = same_shell(yaws.get(killer) or [], cut_times.get(killer), anchor)
         k = bisect.bisect_right(ys, anchor + 1e-9, key=lambda p: p[0]) - 1
         if k >= 0 and anchor - ys[k][0] <= 0.10 + 1e-9:
             yt, head, typ, field = ys[k]
@@ -2339,7 +2351,7 @@ def process_round(rec_path, round_json, round_number, caveats, full=False):
             shot_pitches = {name: sorted((to_sec(t), v) for t, v in pawn_pitches.get(handle, {}).items())
                             for name, handle in n2h.items()} if pitch_checked else {}
             result["shotPositions"] = [
-                shot for shot in shot_positions(tracks, ammo, to_sec, facings, shot_pitches)
+                shot for shot in shot_positions(tracks, ammo, to_sec, facings, shot_pitches, cut_times)
                 if not in_break(breaks.get(shot["owner"], ()), shot["time"])]
             if not full:
                 poses = prep_poses(recorded, yaws, ammo)

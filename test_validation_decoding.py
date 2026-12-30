@@ -160,6 +160,18 @@ class Shells(unittest.TestCase):
         self.assertTrue(any(2.0 <= row[0] <= 2.5 and row[1] > 12 for row in rows))
         self.assertGreaterEqual(rows[-1][0], 7.8)
 
+    def test_a_shot_after_a_switch_takes_nothing_from_the_old_shell(self):
+        # The new shell's first pose is at 2 s; only the old one has a fresh heading and pitch.
+        track = [(t, 0.0, 0.0, 0.0) for t in (1.9, 1.99)] + [(t, 9.0, 0.0, 0.0) for t in (2.0, 2.1)]
+        ammo = {"weapons": [{"owner": "s", "ownerBasis": "id",
+                             "shots": [{"tick": 205, "fromT": 1.0, "timeBasis": "group_tick", "rounds": 1}]}]}
+        args = {"s": track}, ammo, lambda tick: tick / self.TPS
+        looking = {"s": [(1.99, 1.0, "b803", "body")]}, {"s": [(1.99, 30.0)]}
+        mixed = extract.shot_positions(*args, *looking)[0]
+        self.assertIsNotNone(mixed["heading"])
+        cut = extract.shot_positions(*args, *looking, {"s": [2.0]})[0]
+        self.assertEqual((cut["x"], cut["heading"], cut["pitch"]), (9.0, None, None))
+
     def test_yaw_inside_a_short_switch_is_not_given_a_position(self):
         poses = [(t, 0.0, 0.0, 0.0) for t in (0, 10, 40, 50)]
         args = poses, {25: (0.0, "b803", "body")}, {}, lambda tick: tick / self.TPS
@@ -191,6 +203,8 @@ class Shells(unittest.TestCase):
         for extras in (no_body, three):
             owned, _, unmerged, poses, _ = merge(extras)
             self.assertEqual((owned, unmerged, poses), ({}, {"s"}, {}))
+        # A shell player with no shell records at all (her id unread, say).
+        self.assertEqual(extract.merge_shells(extract.new_extras(), {}, {}, {}, {}, ["s"]), ({}, {}, {"s"}))
         players = [{"username": "a"}, {"username": "s"}]
         votes = {10: collections.Counter({5: 1}), 11: collections.Counter({7: 1})}
         names = {5: "a", 7: "s"}

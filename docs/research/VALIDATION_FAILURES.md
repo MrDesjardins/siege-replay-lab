@@ -46,15 +46,15 @@ Each player's block before the first snapshot holds the id their pawn records en
 
 ### Skopos
 
-Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the 11 rounds the two shared at most one tick. A player's shells are merged only if there are at most two and one of them has a `dc03` record; otherwise she is left unmapped, and elimination may not give her another pawn. All 20 shells with positions had `dc03` records.
+Her two shells are separate entities whose records set other type bits: `dc03`, `d803`, `d801` and `dc01` decode like `b803`, `b803`, `b801` and `b001` (the body quaternion at offset 16 was valid on every one of 2,754 `dc03` records in three rounds). Each shell ends one record with her id; the second shell's can be 157 bytes, under the 200-byte pawn vote rule. Only the shell being played writes positions: in the 11 rounds the two shared at most one tick. A player's shells are merged only if there are at most two and one of them has a `dc03` record. Otherwise, including when no shell of hers was found, she is left unmapped on this build: neither an id vote nor elimination may give her an ordinary pawn. All 20 shells with positions had `dc03` records.
 
-**A change of shell is a cut.** The 11 rounds had 17 switches, 13 after the round clock starts, one of those under 1.5 s (11.9 m in 1.31 s). Both shells' poses are kept. Nothing is filled or interpolated between the last pose of one and the first of the next, and kill, victim and shot positions are null there. Yaw and pitch are taken only from the shell being played. A tick both shells write stays with the one already playing.
+**A change of shell is a cut.** The 11 rounds had 17 switches, 13 after the round clock starts, one of those under 1.5 s (11.9 m in 1.31 s). Both shells' poses are kept. Nothing is filled or interpolated between the last pose of one and the first of the next, kill and victim positions are null there and shot positions are left out. Yaw and pitch, including a shot's and a kill's heading, are taken only from the shell being played. A tick both shells write stays with the one already playing.
 
 - Full rate has no rows in the cut; observed yaw inside it goes to `rotationOnly` as `pose_gap`.
 - 5 Hz keeps the old shell's position as `held` rows up to, but not including, the new shell's first pose. Without them a cut under 1.5 s would look like movement to readers that judge gaps by time.
 - On the 11 rounds at both rates, no full-rate row fell inside a cut and every 5 Hz row inside one was the old shell's position.
 
-Limits: readers that only look at time gaps still join the two bodies across the last step (0.12 s) of a 5 Hz cut, so the replay map's trail draws a line there, and a full-rate cut under 1.5 s is interpolated by them. An ordinary `held` stretch ends the same way.
+Limits: readers that only look at time gaps still join the two bodies across the last step of a 5 Hz cut (at most 0.30 s on the 11 rounds), so the replay map's trail draws a line there, and a full-rate cut under 1.5 s is interpolated by them. An ordinary `held` stretch ends the same way.
 
 ### Iana
 
@@ -89,7 +89,7 @@ The check passes a pawn that stopped more than 2 s before the feed death only wh
 
 So the rule catches lost movement, not a lost stretch in which the victim stayed put: that looks the same as standing still.
 
-**Skopos.** Only the record of the shell she played last is used. In 9 rounds with a `cc01` record it was always on that shell; an idle shell never had one. Whether an idle shell can be destroyed, and write one, before she dies is unknown; the rule does not depend on it.
+**Skopos.** Only the record of the shell she played last is used. In the 11 rounds, `cc01` records were only ever on that shell; an idle shell never had one. Eight of those rounds have a feed death for her. A ninth has a record 1.2 s after her last pose and 5 s before the recording ends, with no feed event naming her: unexplained. Whether an idle shell can be destroyed, and write one, before she dies is unknown; the rule does not depend on it.
 
 A wrongly mapped pawn would have to belong to a player who stopped moving before this death, within 1 m of where the record lies, and died within 2 s of it.
 
