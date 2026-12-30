@@ -149,10 +149,14 @@ Above the test's 0.45 limit, kept for the reason given:
 | `chair-stack` (1F) | 6 | 0.50 | Loose chairs |
 | `gym-weights` (2F) | 101 | 1.19 | Loose, knee-high; higher than at the drawn position |
 
+With the match of 2026-12-28 added, `counter-box` on 1F was walked 35 times at 5.64 of the room
+density, so it was removed. `pool-bench` (5 samples, 1.10) is kept and listed.
+
 Below the limit (walk / ratio):
 
 - B: `gun-bench` 5/0.05, `east-keg` 6/0.22.
-- 1F: `u-bar` 48/0.35, `wash-tub` 8/0.36, `island` 19/0.35, `garage-jerry` 6/0.26.
+- 1F: `u-bar` 48/0.35, `wash-tub` 8/0.36, `island` 19/0.35, `garage-jerry` 6/0.26
+  (21/0.70 with the 2026-12-28 match added; kept and listed as a loose low object).
 - 2F: `cons-lumber` 11/0.41, `cctv-white` 114/0.41, `red-rack` 20/0.27, `bed-sofa` 23/0.18,
   `gym-rack` 17/0.37, `cash-pallet` 66/0.20, `cash-stacks` 10/0.15, `cctv-case` 12/0.07,
   `cctv-desk` 26/0.06, `cash-table` 12/0.04.

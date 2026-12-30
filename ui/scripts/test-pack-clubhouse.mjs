@@ -370,6 +370,8 @@ const WALKED = {
   'chair-w0': 'small chair; tracks cross the whole chair row', 'chair-w1': 'as chair-w0', 'chair-w2': 'as chair-w0',
   'chair-w3': 'as chair-w0', 'chair-head': 'as chair-w0', 'supply-crate': '8 samples at one edge',
   'chair-stack': '6 samples, loose chairs', 'gym-weights': 'loose knee-high weights',
+  'garage-jerry': 'loose knee-high cans; 21 samples once the 2026-12-28 match was added',
+  'pool-bench': '5 samples, from the 2026-12-28 match',
   // Both passed as drawn; applying floorScale moves them a few pixels into an edge that is walked.
   'case-rack': '32 samples, all in the half nearest the wall, once scaled (0.60)', 'stage-arcade': '6 samples, 5 in its front half',
 };

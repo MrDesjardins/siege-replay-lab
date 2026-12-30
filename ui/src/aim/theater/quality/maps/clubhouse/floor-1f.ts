@@ -60,7 +60,6 @@ const PROPS: FloorPack['props'] = [
   item('pole-stage', 'stage', 'poleStage', 'Octagonal lit stage with a pole', facing(426, 521, 468, 563, 'S'), .4, 'inferred'),
   item('stage-counter', 'stage', 'stageCounter', 'Purple-rimmed counter, north arm', facing(431, 472, 505, 489, 'S'), 1.05, 'traced', { replaces: ['corner-long'] }),
   item('stage-counter-east', 'stage', 'stageCounter', 'Purple-rimmed counter, east arm', facing(506, 472, 523, 563, 'W'), 1.05, 'traced', { replaces: ['corner-east'] }),
-  item('counter-box', 'stage', 'appliance', 'Pale unit standing at the counter', facing(470, 452, 498, 471, 'S'), .95, 'inferred'),
   item('stage-sofa', 'stage', 'purpleSofa', 'Long purple sofa on the south wall', facing(391, 603, 467, 621, 'N'), .82, 'traced'),
   item('stage-arcade', 'stage', 'arcade', 'Lit machine near the east wall', facing(560, 494, 574, 522, 'W'), 1.7, 'inferred'),
   ...[[452, 498], [478, 498], [496, 522], [496, 546]].map(([x, y], i) =>
