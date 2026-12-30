@@ -185,7 +185,7 @@ class DeathPatternService:
     def _identity_for(self, match, item) -> dict[str, Any]:
         """Real match and round from the header, or an unidentified file.
 
-        Without both, ``realMatch`` is None and ``realRound`` names only this
+        Without an accepted header giving both, ``realMatch`` is None and ``realRound`` names only this
         file, so it is never merged with, or counted as, another recording.
         """
         info: Mapping[str, Any] = {}
@@ -200,7 +200,9 @@ class DeathPatternService:
                 info = value
         match_key = info.get("matchKey")
         round_number = info.get("round")
-        known = (isinstance(match_key, str) and bool(match_key)
+        # A rejected header can still carry both, so its status decides first, as
+        # it does for duplicate detection.
+        known = (info.get("status") == "ok" and isinstance(match_key, str) and bool(match_key)
                  and isinstance(round_number, int) and not isinstance(round_number, bool))
         return {"realMatch": match_key if known else None,
                 "realRound": f"{match_key}#r{round_number}" if known else f"file:{match.id}/{item.name}",

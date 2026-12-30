@@ -25,8 +25,8 @@ grouped.
   keeps results for next time. **Left out** lists excluded matches and files.
   Failures that may pass are counted separately and retried. An unresolved
   profile can still start analysis; pattern results require a verified identity.
-- **Unidentified recordings.** A file whose header does not give both the match
-  and the round is listed by name, with the number of the player's deaths in
+- **Unidentified recordings.** A file whose header is rejected, or does not give
+  both the match and the round, is listed by name, with the number of the player's deaths in
   such files. Those deaths are in no pattern, and the files count toward neither
   the match totals nor the two-match threshold. The header reader knows builds
   `10050079` and `10079330` only, so recordings from another build land here.

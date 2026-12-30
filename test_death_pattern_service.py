@@ -53,7 +53,7 @@ class FakeLibrary:
             for index, item in enumerate(match.files, 1):
                 # A readable header by default; pass {} for an unidentified file.
                 self.file_meta[str(item.path)] = (metadata or {}).get(
-                    (match.id, item.name), {"matchKey": "match-" + match.id, "round": index})
+                    (match.id, item.name), {"status": "ok", "matchKey": "match-" + match.id, "round": index})
 
     def _require_root(self):
         pass
@@ -241,9 +241,9 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_round_is_pending_until_that_same_round_is_read(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R02.rec", "R03.rec"])]
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
-                    ("b", "R02.rec"): {"matchKey": "K1", "round": 2},
-                    ("b", "R03.rec"): {"matchKey": "K1", "round": 3}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1},
+                    ("b", "R02.rec"): {"status": "ok", "matchKey": "K1", "round": 2},
+                    ("b", "R03.rec"): {"status": "ok", "matchKey": "K1", "round": 3}}
 
         def parse(item):
             if item.path.parent.name == "b":
@@ -257,8 +257,8 @@ class ServiceTest(unittest.TestCase):
     def test_a_readable_folder_does_not_cover_another_folders_unanalysed_rounds(self):
         first = make_match(self.dir, "a", ["R01.rec"])
         second = make_match(self.dir, "b", ["R02.rec"])
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
-                    ("b", "R02.rec"): {"matchKey": "K1", "round": 2}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1},
+                    ("b", "R02.rec"): {"status": "ok", "matchKey": "K1", "round": 2}}
         service, library = self.service([first], metadata=metadata)
         self.run_job(service)
         library.matches = [first, second]
@@ -272,7 +272,7 @@ class ServiceTest(unittest.TestCase):
                 root = self.dir / case
                 names = ["R01.rec", "R02.rec", "R03.rec"]
                 matches = [make_match(root, "a", names), make_match(root, "b", names)]
-                metadata = {(match.id, name): ({"matchKey": "K-" + match.id, "round": number}
+                metadata = {(match.id, name): ({"status": "ok", "matchKey": "K-" + match.id, "round": number}
                                                if match.id in identified else {})
                             for match in matches for number, name in enumerate(names, 1)}
                 service, library = self.service(matches, metadata=metadata)
@@ -294,7 +294,7 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_match_without_a_round_number_is_unidentified(self):
         service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])],
-                                  metadata={("a", "R01.rec"): {"matchKey": "K1", "round": None}})
+                                  metadata={("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": None}})
         before = service.results("Me")
         self.assertEqual(before["matches"]["total"], 0)
         self.assertEqual(before["unidentified"]["pending"], 1)
@@ -302,6 +302,14 @@ class ServiceTest(unittest.TestCase):
         after = service.results("Me")
         self.assertEqual((after["unidentified"]["pending"], after["deaths"]["unidentified"],
                           after["deaths"]["eligible"]), (0, 1, 0))
+
+    def test_a_rejected_header_is_unidentified_even_with_a_match_and_round(self):
+        # The header reader fills these before it rejects, say, a truncated time table.
+        service, _ = self.service([make_match(self.dir, "a", ["R01.rec"])], metadata={
+            ("a", "R01.rec"): {"status": "unknown", "reason": "truncated_table", "matchKey": "K1", "round": 1}})
+        result = service.results("Me")
+        self.assertEqual(result["matches"]["total"], 0)
+        self.assertEqual(len(result["unidentified"]["files"]), 1)
 
     def test_one_native_decode_error_does_not_hide_the_other_files(self):
         for error in (ValueError("bad chunk"), KeyError("missing"), native_tracks.NativeDependencyError("gone")):
@@ -391,8 +399,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_same_real_match_across_perspectives_counts_once_without_exposing_the_key(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
-                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
         service, library = self.service(matches, metadata=metadata)
         self.run_job(service)
         result = service.results("Me")
@@ -408,8 +416,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_same_folder_perspectives_are_deduplicated_and_unreadable_preferred_copy_falls_back(self):
         match = make_match(self.dir, "a", ["R01.rec", "R02.rec"])
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
-                    ("a", "R02.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("a", "R02.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
 
         def parse(item):
             if item.name == "R01.rec":
@@ -428,8 +436,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_a_failed_preferred_perspective_does_not_suppress_a_readable_match_copy(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
-                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
 
         def parse(item):
             if item.path.parent.name == "a":
@@ -447,8 +455,8 @@ class ServiceTest(unittest.TestCase):
     def test_readable_match_counts_as_analysed_with_pending_second_perspective(self):
         first = make_match(self.dir, "a", ["R01.rec"])
         second = make_match(self.dir, "b", ["R01.rec"])
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
-                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P2"}}
         service, library = self.service([first], metadata=metadata)
         self.run_job(service)
         library.matches = [first, second]
@@ -458,8 +466,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_inventory_refreshes_when_the_preferred_duplicate_copy_is_removed(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
-                    ("b", "R01.rec"): {"matchKey": "K1", "round": 1, "perspectiveKey": "P1"}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"},
+                    ("b", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1, "perspectiveKey": "P1"}}
         group = {"perspectives": [{"duplicate": True,
                                    "files": [{"match": "a", "file": "R01.rec"}, {"match": "b", "file": "R01.rec"}]}]}
         entries = [{"id": "a", "playedAt": "2026-12-10", "duplicates": {"groups": [group]}},
@@ -518,8 +526,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_profile_query_narrows_without_echoing_the_profile_id(self):
         matches = [make_match(self.dir, "a", ["R01.rec"]), make_match(self.dir, "b", ["R01.rec"])]
-        metadata = {("a", "R01.rec"): {"matchKey": "K1", "round": 1},
-                    ("b", "R01.rec"): {"matchKey": "K2", "round": 1}}
+        metadata = {("a", "R01.rec"): {"status": "ok", "matchKey": "K1", "round": 1},
+                    ("b", "R01.rec"): {"status": "ok", "matchKey": "K2", "round": 1}}
         service, _ = self.service(matches, metadata=metadata)
         self.run_job(service)
         result = service.results("Me", profile="p-Me")
