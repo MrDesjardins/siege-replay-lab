@@ -1,10 +1,15 @@
 """Tests for the native track payload, cache and real-match smoke check."""
 
+import contextlib
+import io
 import json
+import multiprocessing
+import os
 import struct
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -755,6 +760,12 @@ class BuildPayloadTest(unittest.TestCase):
         self.assertEqual(json.loads(dst.read_text(encoding="utf-8"))["cacheKey"], second["cacheKey"])
 
 
+def _mark_and_sleep(marker_dir, seconds):
+    """A round that is still decoding; runs in a spawned worker."""
+    Path(marker_dir, f"{os.getpid()}-{time.monotonic_ns()}").touch()
+    time.sleep(seconds)
+
+
 class ParallelDecodeTest(unittest.TestCase):
     """Round decoding may fan out to worker processes without changing what is built."""
 
@@ -762,8 +773,76 @@ class ParallelDecodeTest(unittest.TestCase):
     payload = BuildPayloadTest.payload
 
     def tearDown(self):
+        native_tracks.reopen()
         native_tracks._shutdown_pool(wait=True)
         BuildPayloadTest.tearDown(self)
+
+    def _wait_for(self, condition, what):
+        deadline = time.monotonic() + 60
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, f"timed out waiting for {what}")
+            time.sleep(0.02)
+
+    def test_closing_kills_running_workers_and_refuses_a_second_build(self):
+        marks = Path(self.temp.name) / "marks"
+        marks.mkdir()
+
+        def build(workers, outcome):
+            try:
+                outcome.append(native_tracks._decode_in_pool([(str(marks), 60)] * workers, workers))
+            except native_tracks.AppClosing as exc:
+                outcome.append(exc)
+
+        first, second, left = [], [], []
+        with mock.patch.object(native_tracks, "_decode_round_worker", _mark_and_sleep):
+            running = threading.Thread(target=build, args=(2, first), daemon=True)
+            running.start()
+            self._wait_for(lambda: len(list(marks.iterdir())) == 2, "two rounds in workers")
+            workers = multiprocessing.active_children()
+            self.assertGreaterEqual(len(workers), 2)
+            closing = threading.Thread(
+                target=lambda: left.append(native_tracks.shutdown_pool(timeout=2.0)), daemon=True)
+            closing.start()
+            self._wait_for(native_tracks.is_closing, "the pool to close")
+            build(4, second)  # while the running rounds are still being waited for
+            self.assertIsInstance(second[0], native_tracks.AppClosing)
+            self.assertLessEqual(set(multiprocessing.active_children()), set(workers))
+            closing.join(timeout=30)
+            self.assertEqual(left, [0])
+            self.assertEqual(multiprocessing.active_children(), [])
+            running.join(timeout=10)
+        self.assertEqual(len(first), 1)
+        self.assertIsInstance(first[0], native_tracks.AppClosing)  # no in-process fallback
+        self.assertEqual(len(list(marks.iterdir())), 2)
+        self.assertIsNone(native_tracks._POOL)
+
+    def test_a_caller_already_holding_a_pool_cannot_submit_after_closing(self):
+        pool = mock.Mock()
+
+        def taken_just_before_close(workers, info=None):
+            native_tracks.begin_close()
+            return pool
+
+        with mock.patch.object(native_tracks, "_get_pool", side_effect=taken_just_before_close):
+            with self.assertRaises(native_tracks.AppClosing):
+                native_tracks._decode_in_pool([("a",)], 2, {})
+        pool.submit.assert_not_called()
+        with self.assertRaises(native_tracks.AppClosing):
+            native_tracks._get_pool(2)
+
+    def test_a_pool_fallback_is_logged_once_with_its_reason(self):
+        log = io.StringIO()
+        with mock.patch.object(native_tracks, "decode_workers", return_value=4), \
+                mock.patch.object(native_tracks, "PARALLEL_MIN_BYTES", 1), \
+                mock.patch.object(native_tracks, "_get_pool", side_effect=OSError("no\nprocesses")), \
+                mock.patch.object(native_tracks._extract, "process_round", side_effect=fake_round), \
+                contextlib.redirect_stderr(log):
+            payload = native_tracks.build_payload(
+                self.root, self.rounds_json, cache_dir=self.cache, match_id="fallback")
+        self.assertEqual(len(payload["rounds"]), 2)
+        self.assertEqual(log.getvalue().splitlines(), [
+            "native decode: process pool unavailable (OSError: no processes); "
+            "decoding rounds in this process"])
 
     def test_worker_count_follows_the_environment_and_stays_bounded(self):
         for value, expected in (("1", 1), ("0", 1), ("3", 3), ("99", 16), ("junk", 1)):

@@ -48,6 +48,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -535,10 +536,39 @@ DECODE_WORKERS_ENV = "SRL_DECODE_WORKERS"
 # (and unit tests with tiny fixtures keep the plain sequential path).
 PARALLEL_MIN_BYTES = 4 * 1024 * 1024
 MAX_DECODE_WORKERS = 4  # each worker holds one ~64 MB decompressed stream plus its tables
+SHUTDOWN_WAIT_SECONDS = 5.0  # for running rounds to finish before their worker is killed
 _POOL: concurrent.futures.ProcessPoolExecutor | None = None
 _POOL_WORKERS = 0
 _POOL_LOCK = threading.Lock()
 _LOCAL = threading.local()
+_CLOSING = False  # set for good by shutdown_pool; guarded by _POOL_LOCK
+
+
+class AppClosing(RuntimeError):
+    """The app is closing, so no worker process may be started."""
+
+
+def _refuse_if_closing() -> None:
+    if _CLOSING:
+        raise AppClosing("Siege Replay Lab is closing")
+
+
+def is_closing() -> bool:
+    return _CLOSING
+
+
+def begin_close() -> None:
+    """Refuse new pools and jobs from now on. Waits for a submission in progress."""
+    global _CLOSING
+    with _POOL_LOCK:
+        _CLOSING = True
+
+
+def reopen() -> None:
+    """Accept pool work again, for tests that run the app's shutdown in-process."""
+    global _CLOSING
+    with _POOL_LOCK:
+        _CLOSING = False
 
 
 @contextlib.contextmanager
@@ -613,13 +643,29 @@ def _shutdown_pool(expected=None, *, wait: bool = False, cancel_futures: bool = 
         pool.shutdown(wait=wait, cancel_futures=cancel_futures and current)
 
 
-def shutdown_pool() -> None:
-    """Stop the decode workers and wait for them to exit.
+def shutdown_pool(timeout: float = SHUTDOWN_WAIT_SECONDS) -> int:
+    """Close the pool for good and stop every decode worker.
 
     The app calls this before it releases its instance mutex: the workers run
-    from its executable, which an update installer is about to replace.
+    from its executable, which an update installer is about to replace. No
+    pool or job is accepted afterwards. Queued rounds are cancelled, running
+    ones get ``timeout`` seconds, then their worker is killed. Returns the
+    number of workers still alive, normally 0.
     """
-    _shutdown_pool(wait=True)
+    begin_close()
+    _shutdown_pool(wait=False)
+    # Every multiprocessing child of the app is a decode worker. This also
+    # covers workers of replaced or discarded pools, which _POOL has dropped.
+    workers = multiprocessing.active_children()
+    deadline = time.monotonic() + timeout
+    for worker in workers:
+        worker.join(max(0.0, deadline - time.monotonic()))
+    for worker in workers:
+        if worker.is_alive():
+            worker.kill()
+    for worker in workers:
+        worker.join(SHUTDOWN_WAIT_SECONDS)
+    return sum(worker.is_alive() for worker in workers)
 
 
 def _discard_pool(pool) -> None:
@@ -643,6 +689,7 @@ def _get_pool(workers: int, info: dict | None = None) -> concurrent.futures.Proc
     """
     global _POOL, _POOL_WORKERS
     with _POOL_LOCK:
+        _refuse_if_closing()
         if _POOL is None or _POOL_WORKERS != workers:
             old = _POOL
             _POOL = concurrent.futures.ProcessPoolExecutor(
@@ -662,6 +709,14 @@ def _get_pool(workers: int, info: dict | None = None) -> concurrent.futures.Proc
         return _POOL
 
 
+def _submit(pool, job) -> concurrent.futures.Future:
+    # A submission is what starts spawn workers, and the caller may have taken
+    # the pool before the app began to close.
+    with _POOL_LOCK:
+        _refuse_if_closing()
+        return pool.submit(_decode_round_worker, *job)
+
+
 def _decode_in_pool(jobs, workers, info: dict | None = None):
     """Decode ``jobs`` (argument tuples) in order on the pool.
 
@@ -672,6 +727,7 @@ def _decode_in_pool(jobs, workers, info: dict | None = None):
     Pool-creation/submission exceptions fall back to the caller. On result
     retrieval only ``BrokenExecutor`` and ``CancelledError`` fall back; any
     other exception from a worker is treated as a decoder error and propagated.
+    Once the app is closing, ``AppClosing`` is raised instead of any fallback.
     """
     info = {} if info is None else info
     info.setdefault("pool_entered", False)
@@ -681,17 +737,19 @@ def _decode_in_pool(jobs, workers, info: dict | None = None):
     try:
         pool = _get_pool(workers, info)
         for job in jobs:
-            pending.append(pool.submit(_decode_round_worker, *job))
+            pending.append(_submit(pool, job))
             info["pool_entered"] = True
             info["jobs_submitted"] = len(pending)
     except Exception as exc:  # noqa: BLE001 - pool creation/submission fallback
         for future in pending:
             future.cancel()
+        _refuse_if_closing()
         if pool is not None and isinstance(
                 exc, (OSError, RuntimeError, ImportError, concurrent.futures.BrokenExecutor)):
             _discard_pool(pool)
         info["pool_fallback"] = True
         info["fallback_reason"] = type(exc).__name__
+        info["fallback_detail"] = " ".join(str(exc).split())
         return None
     results = []
     try:
@@ -699,14 +757,26 @@ def _decode_in_pool(jobs, workers, info: dict | None = None):
             results.append(future.result())
             info["jobs_completed"] = len(results)
     except (concurrent.futures.BrokenExecutor, concurrent.futures.CancelledError) as exc:
+        _refuse_if_closing()
         info["pool_fallback"] = True
         info["fallback_reason"] = type(exc).__name__
+        info["fallback_detail"] = " ".join(str(exc).split())
         _discard_pool(pool)
         return None
     finally:
         for future in pending:
             future.cancel()
     return results
+
+
+def _log_pool_fallback(info: Mapping[str, Any]) -> None:
+    # The installed app points stderr at its log file.
+    reason = ": ".join(filter(None, (info.get("fallback_reason"), info.get("fallback_detail"))))
+    try:
+        print(f"native decode: process pool unavailable ({reason}); decoding rounds in this process",
+              file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 def build_payload(
@@ -829,6 +899,7 @@ def build_payload(
             workers, info)
         if decoded is None:
             info["mode"] = "pool_fallback"
+            _log_pool_fallback(info)
         else:
             info["mode"] = "pool"
             info["pool_reused"] = not info.get("pool_launch", False)

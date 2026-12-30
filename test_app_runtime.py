@@ -5,7 +5,9 @@ injection."""
 import contextlib
 import io
 import json
+import multiprocessing
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -343,6 +345,10 @@ class SingleInstanceBindTest(AppRuntimeBase):
 
 
 class PortFallbackTest(unittest.TestCase):
+    def setUp(self):
+        # main() closes the decode pool for good on its way out
+        self.addCleanup(server.native_tracks.reopen)
+
     def test_skips_ports_held_by_other_programs(self):
         tried = []
 
@@ -423,6 +429,87 @@ class PortFallbackTest(unittest.TestCase):
             code = server.main(["--no-browser", "--port", "0", "--cache-dir", tmp])
         self.assertEqual(code, 0)
         self.assertEqual(order, ["workers", "mutex"])
+
+
+class ShutdownChildProcessTest(unittest.TestCase):
+    """The update installer replaces the app's files once the mutex is gone."""
+
+    def test_no_child_process_is_left_when_main_releases_the_instance_mutex(self):
+        native_tracks = server.native_tracks
+        self.addCleanup(native_tracks.reopen)
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        root = tmp / "replays"
+        match = root / "Match-2026-12-01_19-28-07-1"
+        match.mkdir(parents=True)
+        for number in range(1, 6):
+            (match / f"R0{number}.rec").write_bytes(b"x")
+        marks = tmp / "marks"
+        marks.mkdir()
+        parser = tmp / "slow_parser.py"
+        parser.write_text(
+            "import os, pathlib, sys, time\n"
+            "pathlib.Path(sys.argv[0]).with_name('marks').joinpath(str(os.getpid())).touch()\n"
+            "time.sleep(60)\n", encoding="utf-8")
+
+        parsers, threads, outcome, at_release = [], [], [], {}
+        real_popen = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            parsers.append(real_popen(*args, **kwargs))
+            return parsers[-1]
+
+        def decode(library):
+            try:
+                library.decode(library.matches()[0].id)
+            except server.ApiError as exc:
+                outcome.append(("parse", exc.status))
+
+        def build():
+            try:
+                native_tracks._decode_in_pool([(60,)] * 2, 2)
+            except native_tracks.AppClosing:
+                outcome.append(("build", "closing"))
+
+        def serve(httpd, *args, **kwargs):
+            threads.extend([threading.Thread(target=decode, args=(httpd.library,), daemon=True),
+                            threading.Thread(target=build, daemon=True)])
+            for thread in threads:
+                thread.start()
+            deadline = time.monotonic() + 60
+            while (len(list(marks.iterdir())) < 2 or len(multiprocessing.active_children()) < 2) \
+                    and time.monotonic() < deadline:
+                time.sleep(0.02)
+            at_release["in flight"] = (len(list(marks.iterdir())), len(multiprocessing.active_children()))
+
+        def released(handle):
+            at_release["parsers"] = [process.poll() for process in parsers]
+            at_release["workers"] = multiprocessing.active_children()
+
+        with mock.patch.object(server.ReplayHTTPServer, "serve_forever", serve), \
+                mock.patch.object(server, "PARSER_THREADS", 2), \
+                mock.patch.object(server.subprocess, "Popen", popen), \
+                mock.patch.object(native_tracks, "_decode_round_worker", time.sleep), \
+                mock.patch.object(native_tracks, "SHUTDOWN_WAIT_SECONDS", 2.0), \
+                mock.patch.object(native_tracks.shutdown_pool, "__defaults__", (1.0,)), \
+                mock.patch.object(server.app_paths, "release_instance_mutex", side_effect=released), \
+                mock.patch.dict(os.environ, {"SRL_DATA_DIR": str(tmp), "R6_REPLAY_ROOT": str(root)}):
+            code = server.main(["--no-browser", "--port", "0", "--cache-dir", str(tmp / "cache"),
+                                "--parser", str(parser)])
+            for thread in threads:
+                thread.join(timeout=30)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(at_release["in flight"][0], 2)
+        self.assertGreaterEqual(at_release["in flight"][1], 2)
+        self.assertEqual(len(at_release["parsers"]), 2)
+        self.assertNotIn(None, at_release["parsers"], "a parser still ran when the mutex was released")
+        self.assertEqual(at_release["workers"], [], "a decode worker outlived the mutex")
+        self.assertEqual(sorted(outcome), [("build", "closing"), ("parse", 503)])
+        # the three queued files are never parsed, then or later
+        time.sleep(0.5)
+        self.assertEqual((len(parsers), len(list(marks.iterdir()))), (2, 2))
 
 
 class HostPolicyTest(AppRuntimeBase):

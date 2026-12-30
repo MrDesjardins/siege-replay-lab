@@ -6,6 +6,7 @@ full-rate payload, so no replay or r6d.exe is touched.
 """
 
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -217,6 +218,36 @@ class AimServerTests(unittest.TestCase):
         with mock.patch.object(self.aim.engine, "METRIC_VERSION", "tierA/6"):
             self.import_all()
         self.assertEqual([item["reason"] for item in self.aim.status()["pending"]], ["changed", "changed"])
+
+    def test_only_a_manual_import_may_use_decode_workers(self):
+        seen = []
+
+        def builder(directory, raw_rounds, **kwargs):
+            seen.append(server.native_tracks.decode_workers())
+            return self._builder(directory, raw_rounds, **kwargs)
+
+        self.aim.native_builder = builder
+        first, second = self.library.matches()
+        with mock.patch.dict(os.environ, {server.native_tracks.DECODE_WORKERS_ENV: "4"}):
+            # an automatic import can run during a match, so it stays in this process
+            self.assertTrue(self.aim.import_match(first, automatic=True))
+            self.assertTrue(self.aim.import_match(second))
+        self.assertEqual(seen, [1, 4])
+
+    def test_an_import_stopped_by_app_exit_records_no_error(self):
+        def builder(directory, raw_rounds, **kwargs):
+            self.builder_calls.append(Path(directory).name)
+            self.library.begin_close()
+            raise server.native_tracks.AppClosing("closing")
+
+        self.aim.native_builder = builder
+        matches = self.library.matches()
+        with self.aim._state:
+            self.aim._begin_batch_locked(matches)
+        self.aim._run(matches, False)
+        self.assertEqual(len(self.builder_calls), 1)
+        self.assertEqual(self.aim.store.last_errors(), [])
+        self.assertEqual(self.aim._progress["errors"], [])
 
     def test_fingerprint_follows_the_sealed_files_actually_parsed(self):
         queued = self.library.matches()[0]          # inventory snapshot taken when queued

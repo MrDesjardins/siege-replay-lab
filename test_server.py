@@ -97,9 +97,42 @@ class ParseManyTest(unittest.TestCase):
 
     ITEMS = ["R01", "R02", "R03"]
 
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.library = server.ReplayLibrary(Path(temp.name), cache_dir=Path(temp.name) / "cache")
+
     def parse_many(self, parse, items=None, threads=3):
         with mock.patch.object(server, "PARSER_THREADS", threads):
-            return server.ReplayLibrary._parse_many(items or self.ITEMS, parse)
+            return self.library._parse_many(items or self.ITEMS, parse)
+
+    def test_closing_cancels_the_files_not_yet_started(self):
+        started, release, outcome = [], threading.Event(), []
+
+        def parse(item):
+            started.append(item)
+            release.wait(10)
+            return {}
+
+        def run():
+            try:
+                outcome.append(self.parse_many(parse, threads=2))
+            except server.ApiError as exc:
+                outcome.append(exc.status)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while len(started) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.library.close_parsers()
+        release.set()
+        thread.join(timeout=10)
+        self.assertEqual(sorted(started), ["R01", "R02"])
+        self.assertEqual(outcome, [503])
+        with self.assertRaises(server.ApiError):
+            self.parse_many(parse, threads=2)
+        self.assertEqual(len(started), 2)
 
     def test_results_keep_file_order_whatever_finishes_first(self):
         def parse(item):
@@ -1336,18 +1369,72 @@ class ParserWindowTest(unittest.TestCase):
             library = server.ReplayLibrary(Path(tmp), parser=parser, cache_dir=Path(tmp) / "c")
             calls = []
 
-            def fake_run(command, **kwargs):
-                calls.append(kwargs)
-                return subprocess.CompletedProcess(command, 0, b"{}", b"")
+            class FakeParser:
+                returncode = 0
+
+                def __init__(self, command, **kwargs):
+                    calls.append(kwargs)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def communicate(self, timeout=None):
+                    return b"{}", b""
 
             item = server.ReplayFile(name="R01.rec", path=replay, size=1, mtime_ns=0)
-            with mock.patch.object(server.subprocess, "run", fake_run):
+            with mock.patch.object(server.subprocess, "Popen", FakeParser):
                 library._parse(item)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["creationflags"], server.NO_WINDOW_FLAGS)
         self.assertIs(calls[0]["stdin"], subprocess.DEVNULL)
         if os.name == "nt":
             self.assertTrue(server.NO_WINDOW_FLAGS & subprocess.CREATE_NO_WINDOW)
+
+
+class ParserProcessTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        parser = root / "slow_parser.py"
+        parser.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+        replay = root / "R01.rec"
+        replay.write_bytes(b"x")
+        self.item = server.ReplayFile(name="R01.rec", path=replay, size=1, mtime_ns=0)
+        self.library = server.ReplayLibrary(root, parser=parser, cache_dir=root / "c")
+
+    def test_a_parser_past_its_timeout_is_killed_and_forgotten(self):
+        with self.assertRaises(server.ApiError) as caught:
+            self.library._parse(self.item, timeout=0.3)
+        self.assertEqual(caught.exception.status, 504)
+        self.assertEqual(self.library._parser_processes, set())
+
+    def test_closing_kills_a_running_parser_and_starts_no_other(self):
+        outcome = []
+
+        def run():
+            try:
+                self.library._parse(self.item)
+            except server.ApiError as exc:
+                outcome.append(exc.status)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not self.library._parser_processes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        process, = self.library._parser_processes
+        self.assertEqual(self.library.close_parsers(), 0)
+        self.assertIsNotNone(process.poll())
+        thread.join(timeout=10)
+        self.assertEqual(outcome, [503])  # not reported as a parser failure
+        with mock.patch.object(server.subprocess, "Popen") as popen:
+            with self.assertRaises(server.ApiError):
+                self.library._parse(self.item)
+        popen.assert_not_called()
 
 
 class PathSafetyTest(unittest.TestCase):
