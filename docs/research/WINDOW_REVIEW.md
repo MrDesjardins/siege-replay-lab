@@ -30,3 +30,10 @@ The original 18 proximity warnings were checked against the renderer's placed re
 - Villa 1F Mud Room shelf 4 / 2 / 2.
 
 No qualifying run for the other 11 original flags. Retained for further review are Oregon Rear Stage, Garage and Lobby, Villa Pantry and Master, Bank Square and both Archives units, Calypso Coat, Coastline Kitchen and Clubhouse Bedroom. Lack of a run does not clear a prop. The cross-pack regression check covers the middle half of framed spans with a 12 cm furniture inset, floor props at least 45 cm high at doors and 90 cm at windows. It does not check an entire approach or guarantee a playable passage.
+
+
+## Follow-up on the remaining eleven warnings
+
+The 2026-12-30 follow-up inspected local sheet crops around all eleven positions, together with the previously measured floor-level runs. The crops show a bed shape in Clubhouse Bedroom and wall-side features near several other items. Sheet artwork does not establish the height or depth of a modelled object, and its marks do not conclusively identify all eleven objects. The Oregon Lobby rail sits beside a stair, which needs particular care because tracks at different heights can overlap in plan view.
+
+No qualifying floor-level run was found through these eleven placed rectangles in the preceding saved-track probe. This observation covers only the saved matches, whose build identifiers are not consistently present. It does not establish that any doorway or window is clear in the game. The sheet crops and recorded samples do not justify moving or removing another prop. Keep the eleven as unresolved until independently labelled footage or an in-game observation identifies the opening and obstruction. No game footage was reviewed.

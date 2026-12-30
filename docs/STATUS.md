@@ -1,5 +1,7 @@
 # Current status and priorities
 
+- **2026-12-30 ? Remaining furniture warnings reviewed.** Local sheet crops and saved-track results were inspected for all eleven remaining flags. No further geometry change was supported. Independently labelled footage remains necessary. See the [opening review](research/WINDOW_REVIEW.md).
+
 - **2026-12-30 ? 3D openings and cover.** [Nine inferred window frames](research/WINDOW_REVIEW.md) across Kafe, Fortress, Border and Outback, seven conflicting Detailed props removed, and a Detailed bomb coverage notice. UI tests passed 856 with no skips and the production build passed. Inspected a Kafe Small Bakery render and checked touched local links. No new verified bomb positions. Eleven prop flags, remaining openings, in-app notice layout and independent footage checks are pending.
 
 - **2026-12-30 — Shared archive shelving polish.** Detailed archive racks now have steel shelf lips and more recognizable carton lids and handholds ([common props](research/maps/COMMON_PROPS.md)). All 852 UI tests and the build passed. A fresh Border 2F Archives render showed the racks and clear north window. Footage comparison remains pending. Tactical and placement evidence are unchanged.
