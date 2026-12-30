@@ -1,5 +1,10 @@
 # Decode speed plan · 2026-12-17
 
+**2026-12-29:** round decoding and `r6d.exe` now run in parallel and the decoder
+repeats less work. [Decode performance](research/DECODE_PERFORMANCE.md) has the
+measurements and what of this plan is still open: per-round feed persistence,
+the 20-match baseline and the Rust gate.
+
 Measure **time until the newest map opens** first, then total library time and
 responsiveness while decoding. A ready feed still needs native tracks for
 playback. Aim indexing is a separate operation. The [historical timings](archive/NEXT.md)

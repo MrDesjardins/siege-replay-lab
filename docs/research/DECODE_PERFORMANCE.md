@@ -1,0 +1,134 @@
+# Decode performance and equivalence
+
+What makes native decoding faster, how identical output was checked, and the
+measured times. It follows the [decode speed plan](../DECODE_SPEED.md). Raw
+replays, parser JSON, reference blobs and benchmark reports stay in ignored local
+output (`out/perf/` or `SRL_BENCH_OUT`); treat that folder as private.
+
+## What changed (2026-12-29)
+
+Ported from the 2026-12-17 work onto the current decoder (`native_tracks/39`).
+`EXTRACTOR` and the cache format are unchanged, so no cache is rebuilt.
+
+- **Rounds of one match decode in parallel.** A spawn process pool, used for the
+  default decoder with more than one round and at least 4 MiB of replay data.
+  `SRL_DECODE_WORKERS` sets the size (default `min(4, logical_cpus // 2)`, `1`
+  turns it off). Results keep file order and the earliest failing round keeps its
+  error. If the pool cannot start or breaks, the rounds decode in-process.
+  `build_payload(stats=...)` reports which path ran. Workers exit when their
+  parent process is gone (without that watcher, both workers of a test pool
+  stayed alive after their parent was killed), and the app stops them before it
+  releases the mutex the update installer waits on.
+- **`r6d.exe` runs up to `SRL_PARSER_THREADS` at once** (same default) for
+  whole-match decodes and manual Aim imports, under one process-wide limit. Live
+  Review never waits on that limit. Automatic Aim imports, which can run during
+  a match, and the background decode queue stay one at a time.
+- **Less repeated work in the decoder:** one `memoryview` over the `.rec`;
+  records scanned in place; time lists built once per track instead of once per
+  sample; the clock anchor checked at its fixed offset; the kill feed parsed once;
+  health and ammo share their property, countdown and timer-group scans; owner
+  refs found with `bytes.find`.
+- **The native cache is written with one `json.dumps`** call, not the streaming
+  encoder.
+
+Dropped from the old branch:
+
+- Its `load_stream` rewrite. It predates the joining of split zstd frames and
+  would have lost it. Only the `memoryview` slices and the single join were kept.
+- Its decode-path parser change, which assumed parsing inside the library lock.
+  The current path shares parser runs through `_raw_for`; the threads go over it.
+- Its inlined interpolation in `downsample`; passing the time list to
+  `interp_pos` does the same.
+
+## Equivalence
+
+`research/native/bench_decode.py` captures a reference from unmodified code and
+compares a later decode with it: strict JSON, sorted keys, SHA-256 per unit. It
+refuses to compare if replay files, parser output, the parser binary or the
+harness changed. Match units drop only `builtAt` and `cached`.
+
+Reference: captured at `dc5b1ea` on 2026-12-29 from a copy of the saved matches.
+
+| Set | Coverage |
+| --- | --- |
+| Local, build 10079330 | 30 matches, 167 rounds, 5 Hz and full; 30 match payloads |
+| Public collection, 11 older builds | 83 rounds (one per folder), 5 Hz and full |
+| Total | 530 units, all decoded, no errors |
+
+The reference rounds include (5 Hz units): 7 with Skopos shell switches, 13 with
+Skopos, 7 with Iana, 22 with a planted defuser, 7 with `possibleProne`, 198 with
+breach objects, 166 with health and ammo, and 1 with a split zstd frame.
+
+Results on 2026-12-29:
+
+- `check`: 530 of 530 units identical; 30 of 30 match payloads identical again
+  when reloaded from the cache.
+- `check --units match --decode-workers 2`: 30 of 30 identical; the pool ran for
+  27 of 27 eligible matches (164 of 164 rounds, no fallback). The other three
+  are single-round matches. Run with two workers because the game was open.
+- Native cache files of four sample matches at 5 Hz and full rate: same names and
+  same bytes as `dc5b1ea` apart from `builtAt` (8 of 8, 66 MB).
+
+Randomized comparisons with the `dc5b1ea` functions also matched for
+`scan_records` (with shell extras, pitch and stance flags), `parse_anchors`,
+`fill_facing`, `row_tag`, `downsample`, `shot_positions` with and without shell
+cuts, and `load_stream` with split, truncated and junk chunks. The random record
+data did not reach the stance branch; the saved rounds above cover it.
+
+Not covered: no saved round raises the extended-clock error (the synthetic clock
+tests cover it), and most public files are not in the reference.
+
+## Timings
+
+TIMINGS
+
+## Memory
+
+Largest local match (9 rounds), peak working set on this PC:
+
+| Run | Parent | Each worker, peak | Each worker, idle after |
+| --- | ---: | ---: | ---: |
+| `dc5b1ea`, full rate / 5 Hz | 310 / 238 MB | - | - |
+| New, sequential | 307 / 241 MB | - | - |
+| New, 4 workers | 206 / 99 MB | 180-212 MB | 50-56 MB |
+
+Workers stay alive until the app exits, about 220 MB for four.
+
+## Reproduce
+
+```powershell
+$env:SRL_BENCH_LOCAL_ROOT = "$PWD\out\replays\local"   # a copy of MatchReplay
+$env:SRL_BENCH_PUBLIC_ROOT = "<checkout with the public collection>\out\public-replays\MatchReplay"
+$env:SRL_BENCH_PARSER = "$PWD\r6d.exe"
+$env:SRL_BENCH_OUT = "$PWD\out\perf"
+
+# Baseline tree: the old code with today's harness copied in.
+New-Item -ItemType Directory -Force out\baseline | Out-Null
+git archive dc5b1ea -o out\baseline.tar; tar -xf out\baseline.tar -C out\baseline
+Copy-Item research\native\bench_decode.py out\baseline\research\native\
+
+python -m research.native.bench_decode r6d
+Push-Location out\baseline; python -m research.native.bench_decode ref; Pop-Location
+python -m research.native.bench_decode coverage
+python -m research.native.bench_decode check
+python -m research.native.bench_decode check --units match --decode-workers 4
+python -m research.native.bench_decode bench --out out\perf\bench.json    # also from out\baseline
+python -m research.native.bench_decode match --out out\perf\match.json
+```
+
+Without `SRL_BENCH_LOCAL_ROOT` the harness reads the folder the app would use.
+The game saves and rotates matches there, which makes `check` fail on a changed
+inventory, so copy them first. Run `bench` and `match` with the game closed.
+
+## Not done
+
+- The installer and the release spec were not built. A one-folder PyInstaller
+  6.22.3 build of `server.py` alone (no UI or artwork) decoded a 9-round match on
+  2026-12-29: one server, four decode workers, one listening port, and no process
+  left 4 s after the server was force-killed. It did not exercise an update.
+- No 2-4 core machine was timed.
+- Scripts that call `build_payload` need an `if __name__ == "__main__":` guard,
+  or set `SRL_DECODE_WORKERS=1`: spawned workers import the main script.
+- `gadget_evidence` and `plant_evidence` still walk the snapshot records several
+  times per round. Sharing one walk is the next candidate.
+- Rust was not prototyped; the [decision rules](../DECODE_SPEED.md) still apply.
