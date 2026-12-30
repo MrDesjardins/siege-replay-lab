@@ -15,10 +15,9 @@ from collections import Counter
 import re
 import time
 
-from research.native import extract, player_health as hp, scoreboard, tick_clock
+from research.native import builds, extract, player_health as hp, scoreboard, tick_clock
 
-VERSION = 1
-BUILD = tick_clock.BUILD
+VERSION = 2
 
 # Bounds for hostile or damaged input. The largest saved file had 21 MB on disk,
 # 389 zstd magics, 196 MB decompressed, 940,894 snapshot record tags (14,107
@@ -250,6 +249,7 @@ def _scoreboard_report(result, sanitized):
     coverage = result["coverage"]
     return {
         "status": result["status"], "reason": result["reason"], "players": players,
+        "gatedFields": result["gatedFields"],
         "rosterPlayers": coverage.get("rosterPlayers"),
         "joinedPlayers": coverage.get("joinedPlayers"),
         "unjoinedWrites": coverage.get("unjoinedWrites", {}),
@@ -258,7 +258,7 @@ def _scoreboard_report(result, sanitized):
 
 
 def _empty_scoreboard(reason):
-    return {"status": "rejected", "reason": reason, "players": [], "rosterPlayers": None,
+    return {"status": "rejected", "reason": reason, "players": [], "gatedFields": [], "rosterPlayers": None,
             "joinedPlayers": None, "unjoinedWrites": {}, "uncapturedTagHits": None}
 
 
@@ -271,6 +271,8 @@ def _comparison(result, sanitized, match_type, conflict):
     # Counters and the feed disagree widely on type 13, for reasons not known.
     if conflict:
         return _empty_comparison("suppressed", "match_type_conflict")
+    if result["gatedReason"] and match_type != 13:
+        return _empty_comparison("suppressed", result["gatedReason"])
     if match_type is None:
         return _empty_comparison("suppressed", "match_type_unknown")
     if match_type == 13:
@@ -359,6 +361,8 @@ def _objective(result, sanitized, clock):
     reason = None if result is not None else "scoreboard_unavailable"
     if result is not None and result["status"] == "rejected":
         reason = result["reason"]
+    elif result is not None and "fourth" in result["gatedFields"]:
+        reason = result["gatedReason"] or "unverified_on_build"
     elif result is not None:
         found = []
         for row in result["players"]:
@@ -415,11 +419,11 @@ def build(path, raw, *, time_budget=TIME_BUDGET_S):
     header_type = None
     step = "stream"
     try:
-        if code != BUILD:
+        if not any(builds.reads(reader, code) for reader in ("clock", *scoreboard.TAGS)):
             raise Unavailable("unsupported_build")
         info, table = tick_clock.read_header(path)
         header_type = info["metadata"].get("matchType")
-        if info["reason"] == "unsupported_build":
+        if info["reason"] == "unsupported_build" or info["build"] not in (None, code):
             raise Unavailable("build_mismatch")
         stream, skipped = load_bounded(path, deadline)
         body["stream"] = {"status": "partial" if skipped else "ok",
@@ -430,7 +434,11 @@ def build(path, raw, *, time_budget=TIME_BUDGET_S):
         _check(deadline)
 
         try:  # the clock does not depend on parser JSON, so it still runs
-            result = scoreboard.read_scoreboard(stream, sanitized["players"], build=code, frames=frames)
+            # Two different match types name none, so a gated build reads no counter.
+            types = {header_type, parsed_type} - {None}
+            result = scoreboard.read_scoreboard(
+                stream, sanitized["players"], build=code, frames=frames,
+                match_type=types.pop() if len(types) == 1 else None)
         except Exception as error:  # noqa: BLE001
             scoreboard_failure = _reason(error)
         _check(deadline)

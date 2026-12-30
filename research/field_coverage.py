@@ -225,7 +225,8 @@ def _add_round(bucket, round_record, raw, item):
         if label != "ok" and status.get("reason"):
             label += ":" + str(status["reason"])
         bucket["diagnostic" + key.title()][label] += 1
-        if status.get("status") == "ok":
+        # A scoreboard with its counters gated was not read.
+        if status.get("status") == "ok" and "kills" not in status.get("gatedFields", ()):
             bucket[metric] += 1
 
 

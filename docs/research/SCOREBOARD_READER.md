@@ -1,6 +1,6 @@
 # Scoreboard reader and discrepancy report
 
-2026-12-14 · handoff assignment C · build `10050079` only. [research/native/scoreboard.py](../../research/native/scoreboard.py) is implemented and tested on synthetic bytes and saved files. Only the optional [decode diagnostics](../DECODE_DIAGNOSTICS.md) calls it. All five fields (kills, deaths, assists, fourth, score) stay **candidates**: no value has been compared with a visible scoreboard.
+2026-12-14 · handoff assignment C · builds `10050079` (all fields) and `10079330` (kills, deaths, fourth on match types 1, 2, 7 and 22; [check](GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29), 2026-12-29). The evidence below is from `10050079`. [research/native/scoreboard.py](../../research/native/scoreboard.py) is implemented and tested on synthetic bytes and saved files. Only the optional [decode diagnostics](../DECODE_DIAGNOSTICS.md) calls it. All five fields (kills, deaths, assists, fourth, score) stay **candidates**: no value has been compared with a visible scoreboard.
 
 It extends the probe in the [follow-up](REPLAY_FOLLOWUP.md#recovered-scoreboard-fields), which read only the first field of each tail record. Its counts still reproduce unchanged.
 
@@ -10,7 +10,8 @@ It extends the probe in the [follow-up](REPLAY_FOLLOWUP.md#recovered-scoreboard-
 from research.native import extract, scoreboard
 
 stream = extract.load_stream(path)
-result = scoreboard.read_scoreboard(stream, raw['players'], build=raw['codeVersion'])  # frames= optional
+result = scoreboard.read_scoreboard(stream, raw['players'], build=raw['codeVersion'],
+                                    match_type=2)  # header match type; frames= optional
 feed = scoreboard.feed_differences(result, raw)
 gaps = scoreboard.adjacent_gaps(result, raw, next_result, next_raw)
 ~~~
@@ -21,7 +22,8 @@ gaps = scoreboard.adjacent_gaps(result, raw, next_result, next_raw)
 
 | Key | Meaning |
 |---|---|
-| `version`, `build`, `evidence` | `1`, the supplied build, always `"candidate"` |
+| `version`, `build`, `evidence` | `2`, the supplied build, always `"candidate"` |
+| `gatedFields`, `gatedReason` | Fields not read here. They are absent from every row, from `unjoinedWrites` and from `coverage.unjoinedWrites`; the baseline block is still read whole. `directWrites`, `chainedWrites` and `uncapturedTagHits` still count the writes of gated fields. `gatedReason` is `unverified_match_type` when `match_type` is not one checked on the build (on `10079330`: none, 3, 4, 13 and any other but 1, 2, 7, 22), and then all five are listed |
 | `status`, `reason` | `ok` (every listed player joined), `partial`, or `rejected` with a reason |
 | `players[]` | One row per listed player: `playerIndex`, `status`, `reason`, `baselineOffset`, `fields` (null when rejected) |
 | `fields.<name>` | `baseline`, `last`, `delta`, `writeCount`, `chainedWrites`, `decreases`, `writes[]` of `{offset, value, chained}` in file order, `writesTruncated` |

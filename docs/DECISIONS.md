@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-29 — Gate the header, clock and scoreboard readers one by one, per field and match type
+
+[Evidence](research/GAME_BUILDS.md#header-clock-and-scoreboard-readers-on-10079330-checked-2026-12-29).
+
+- **Why.** Build 10079330 keeps the old layouts, but not every value can be compared with something else. The parser reports 0 for every player's assists and score, lists no `gmSettings` and outputs no `matchResult` or `maxPlayersPerTeam`; no Custom round is saved on this build; type 13 counters disagree with the feed (19 of 20 rows).
+- **Rule.** A value is read on a new build only when a source other than this reader agrees: the parser's reading of the header, the kill feed, health records, clock resets, round results, and for the clock the header tick table and the known action length. Counters and clock are read only on match types 1, 2, 7 and 22. Repeating into the next round's baseline shows the layout but is the same counter, so it is not enough. Left-out scoreboard fields are absent and named in `gatedFields`, never zero.
+- **Kept apart.** `builds.READERS` does not feed Match Review's missing-field note, which `builds.VALIDATED` drives.
+- **Would change if.** A visible scoreboard confirms assists and score (a parser that reports them would be reading the same records, so that alone is not enough), or Custom rounds pass the clock and counter checks.
+
 ## 2026-12-29 — A pawn that stopped early passes the death check only on its own death record
 
 [Evidence](research/VALIDATION_FAILURES.md#death-record).

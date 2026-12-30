@@ -165,7 +165,7 @@ class OutputTests(unittest.TestCase):
         raw = {"players": PLAYERS, "teams": [{"role": "Attack"}, {"role": "Defense"}],
                "matchFeedback": [{"type": {"name": "Kill"}, "username": "SecretAttacker",
                                   "target": "SecretDefender"}]}
-        info = {"metadata": {"matchType": 2, "worldId": 7}}
+        info = {"build": "10050079", "metadata": {"matchType": 2, "worldId": 7}}
         result, handles, pawns = ep.summarize(raw, stream, frames, table,
                                               tick_clock.RoundClock(), info)
         self.assertEqual(result["counts"]["owner.descriptor.moving.unique"], 1)
