@@ -1,5 +1,22 @@
 # Known issues and evidence limits
 
+## 2026-12-30 · Gadget records: the clock gate refuses whole rounds
+
+Affects Custom 3D gadget points, breach objects and [Typical setups](TYPICAL_SETUPS.md). The gate (`usable_fit`) predates that page and was not changed.
+
+- **Expected:** a round with prep and action clock readings gets gadget points. **Observed:** on nine saved matches (build `10079330`), 10 of 45 rounds had both but were refused; in each, the median difference between one straight-line clock fit and the readings of prep or action was above the 3 s limit. Two more rounds lacked the readings.
+- **Impact:** those rounds add nothing and are reported as not read.
+- **Next check:** compare the fit per phase with the clock in footage before changing the gate.
+
+## 2026-12-30 · Typical setups: open limits
+
+[Typical setups](TYPICAL_SETUPS.md).
+
+- **Labels and positions are unverified against footage.**
+- **It shares the death-pattern walk's limits** below: a worse retry can replace a better result, a match can stay pending with no reason shown, the walk slows other requests, the native payload cache grows, and a file that always fails is retried each run.
+- **Two walks can run at once** (Patterns and Setups), each with one parser, and each stores its own records; neither was timed together.
+- **Not checked:** the installed app, a fully cold walk of a large library, and a folder change or app exit during a real walk.
+
 ## 2026-12-29 · Repeated deaths: retry and notice gaps
 
 From the second review of the port; none changes a counted death by itself. Next check: fix with the next change to Patterns.
